@@ -63,18 +63,24 @@ NUMERIC_FEATURES: Tuple[str, ...] = (
     "years_history", "scale_drag", "long_run_anchor",
 )
 
-# Curated core feature subset for interpretable linear/quantile models (avoids redundant collinear copies)
+# Curated non-collinear core features + interpretable non-linear interactions for calibrated models
 MODEL_FEATURES: Tuple[str, ...] = (
-    "estimated_organic_g1", "g3", "accel_1v3", "rev_vol_5y",
+    # Clean organic growth & trend (excess over nominal GDP — zero g3/g3_vs_gdp collinearity!)
+    "organic_g1_vs_gdp", "g3_vs_gdp", "accel_1v3", "rev_vol_5y",
     "positive_years_share_5y", "rev_to_5y_peak",
+    "hi_growth_hinge",
+    # Non-linear archetype & scale interactions
+    "ix_sw_x_org_g1", "ix_ph_x_org_g1", "ix_scale_x_org_g1",
+    # M&A & balance-sheet leading indicators
     "ma_intensity_1y", "ma_intensity_3y",
     "deferred_rev_spread", "receivables_spread", "inventory_spread",
-    "g1_vs_gdp", "g3_vs_gdp",
+    # Fundamental reinvestment, profitability & cycle
     "gross_margin", "operating_margin", "econ_roic",
     "capex_to_rev", "net_capex_to_rev", "rnd_to_rev",
     "organic_op_assets_g1", "reinvestment_rate", "fundamental_growth",
     "net_debt_to_ebitda", "dividend_payout_fcf",
     "op_margin_vol_5y", "op_margin_vs_5y_med", "cycle_peak",
+    # Scale ceiling & dynamic economic peers
     "log_rev_to_gdp", "scale_drag", "years_history",
     "peer_median_g3", "peer_median_g5", "company_vs_peer_g3",
 )
@@ -761,13 +767,134 @@ def _calibrate_structural_decay(
     return pred25, pred50, pred75, {"horizon": horizon, "by_size": params_by_size}
 
 
+def _enrich_features_and_gdp(df: pd.DataFrame, gdp_map: Optional[Dict[int, float]] = None) -> pd.DataFrame:
+    """Add non-collinear GDP-excess features, interpretable interactions, and PIT / forward GDP anchors."""
+    out = df.copy()
+    gmap = gdp_map or {}
+
+    def _trail_gdp_cagr(fy: int, n: int) -> float:
+        cur = gmap.get(int(fy))
+        prev = gmap.get(int(fy) - n)
+        if cur and prev and cur > 0 and prev > 0:
+            return float((cur / prev) ** (1.0 / n) - 1.0)
+        return 0.045
+
+    def _fwd_gdp_cagr(fy: int, n: int) -> float:
+        cur = gmap.get(int(fy))
+        fut = gmap.get(int(fy) + n)
+        if cur and fut and cur > 0 and fut > 0:
+            return float((fut / cur) ** (1.0 / n) - 1.0)
+        return 0.045
+
+    fys = out["fy"].astype(int).to_numpy()
+    gdp_g1_pit = np.array([_trail_gdp_cagr(y, 1) for y in fys], dtype=np.float64)
+    gdp_g5_pit = np.array([_trail_gdp_cagr(y, 5) for y in fys], dtype=np.float64)
+    # Point-in-time expected nominal GDP anchor (strictly backward-looking, damped toward 4.5% long-run US nominal GDP)
+    out["gdp_anchor_pit"] = np.clip(0.45 * gdp_g5_pit + 0.55 * 0.045, 0.035, 0.055)
+    for h in (1, 2, 3, 5):
+        out[f"gdp_fwd_cagr_{h}"] = np.array([_fwd_gdp_cagr(y, h) for y in fys], dtype=np.float64)
+
+    org_g1 = pd.to_numeric(out["estimated_organic_g1"], errors="coerce").fillna(
+        pd.to_numeric(out["g1"], errors="coerce")
+    ).to_numpy(dtype=np.float64)
+    org_vs_gdp = org_g1 - gdp_g1_pit
+    out["organic_g1_vs_gdp"] = org_vs_gdp
+    out["hi_growth_hinge"] = np.where(np.isfinite(org_g1), np.maximum(0.0, org_g1 - 0.25), 0.0)
+
+    arch = out["archetype"].astype(str).to_numpy()
+    sc_drag = pd.to_numeric(out["scale_drag"], errors="coerce").fillna(0.5).to_numpy(dtype=np.float64)
+    out["ix_sw_x_org_g1"] = np.where(arch == "SOFTWARE_DIGITAL", np.where(np.isfinite(org_vs_gdp), org_vs_gdp, 0.0), 0.0)
+    out["ix_ph_x_org_g1"] = np.where(arch == "IP_PHARMA_RND", np.where(np.isfinite(org_vs_gdp), org_vs_gdp, 0.0), 0.0)
+    out["ix_scale_x_org_g1"] = np.where(np.isfinite(org_vs_gdp), org_vs_gdp, 0.0) * sc_drag
+    return out
+
+
+def solve_coherent_path(y1_hat: float, cagr5_hat: float, anchor: float) -> Dict[str, Any]:
+    """Build a single smooth, monotonic A1..A5 trajectory consistent with calibrated Y1 and CAGR 5y.
+
+    Never allows artificial inversions (e.g. A1 < CAGR5 when growing above anchor).
+    Solves for decay factor `r` in `g_t = anchor + (y1 - anchor) * r^t` so 5y compounded == cagr5_hat.
+    """
+    a = float(max(0.015, min(0.075, anchor)))
+    c5 = float(max(-0.35, min(0.60, cagr5_hat)))
+    y1 = float(max(-0.40, min(0.80, y1_hat)))
+
+    # Enforce directional coherence between Y1 and CAGR5 relative to long-run anchor
+    if c5 > a and y1 < c5:
+        y1 = c5 + 0.35 * (c5 - a)
+    elif c5 < a and y1 > c5:
+        y1 = c5 - 0.35 * (a - c5)
+
+    ex0 = y1 - a
+    if abs(ex0) < 1e-4 or abs(y1 - c5) < 1e-4:
+        path = [c5] * 5
+        hl = None
+    else:
+        target_prod = (1.0 + c5) ** 5
+
+        def _prod_for(r: float) -> float:
+            p = 1.0
+            for t in range(5):
+                p *= max(0.05, 1.0 + a + ex0 * (r ** t))
+            return p
+
+        p_lo = _prod_for(0.05)
+        p_hi = _prod_for(1.0)
+        if (ex0 > 0 and target_prod <= p_lo) or (ex0 < 0 and target_prod >= p_lo):
+            r_sol = 0.05
+        elif (ex0 > 0 and target_prod >= p_hi) or (ex0 < 0 and target_prod <= p_hi):
+            r_sol = 1.0
+        else:
+            lo, hi = 0.05, 1.0
+            for _ in range(32):
+                mid = 0.5 * (lo + hi)
+                pm = _prod_for(mid)
+                if (ex0 > 0 and pm < target_prod) or (ex0 < 0 and pm > target_prod):
+                    lo = mid
+                else:
+                    hi = mid
+            r_sol = 0.5 * (lo + hi)
+        path = [a + ex0 * (r_sol ** t) for t in range(5)]
+        hl = round(math.log(0.5) / math.log(r_sol), 2) if 0.05 <= r_sol < 0.995 else None
+
+    def _comp(xs: Sequence[float]) -> float:
+        p = 1.0
+        for v in xs:
+            p *= max(0.05, 1.0 + v)
+        return p ** (1.0 / len(xs)) - 1.0
+
+    term = max(-0.01, min(0.035, 0.65 * a + 0.35 * path[-1]))
+    return {
+        "path_a1_a5": [round(x, 4) for x in path],
+        "cagr_2y": round(_comp(path[:2]), 4),
+        "cagr_3y": round(_comp(path[:3]), 4),
+        "cagr_5y": round(_comp(path[:5]), 4),
+        "half_life_years": hl,
+        "terminal_hint": round(term, 4),
+    }
+
+
 def _evaluate_horizon(df: pd.DataFrame, target_col: str, horizon: int, train_max_fy: int) -> Dict[str, Any]:
-    """Run strict temporal OOS evaluation for one horizon (`y1`, `cagr2`, `cagr3`, `cagr5`)."""
+    """Run strict temporal OOS evaluation for one horizon (`y1`, `cagr2`, `cagr3`, `cagr5`).
+
+    Trains models on realized EXCESS growth over realized nominal GDP (`y - gdp_fwd_cagr`),
+    then adds back strictly point-in-time `gdp_anchor_pit` at test time (zero look-ahead) so
+    inflation waves like 2021-2022 do not distort structural coefficients.
+    """
     sub = df[df[target_col].notna()].copy()
     train_df = sub[sub["fy"] <= train_max_fy].reset_index(drop=True)
     test_df = sub[sub["fy"] > train_max_fy].reset_index(drop=True)
     y_tr = train_df[target_col].to_numpy(dtype=np.float64)
     y_te = test_df[target_col].to_numpy(dtype=np.float64)
+
+    gdp_fwd_col = f"gdp_fwd_cagr_{horizon}"
+    gdp_tr_fwd = train_df[gdp_fwd_col].to_numpy(dtype=np.float64) if gdp_fwd_col in train_df.columns else np.full(len(train_df), 0.045)
+    gdp_te_fwd = test_df[gdp_fwd_col].to_numpy(dtype=np.float64) if gdp_fwd_col in test_df.columns else np.full(len(test_df), 0.045)
+    gdp_te_pit = test_df["gdp_anchor_pit"].to_numpy(dtype=np.float64) if "gdp_anchor_pit" in test_df.columns else np.full(len(test_df), 0.045)
+
+    # Excess-over-GDP target on train (strictly closed historical years!)
+    y_tr_ex = y_tr - gdp_tr_fwd
+    y_te_ex = y_te - gdp_te_fwd
 
     # --- Baselines ---
     b0_pred = test_df["g1"].fillna(0.045).to_numpy(dtype=np.float64)
@@ -787,19 +914,22 @@ def _evaluate_horizon(df: pd.DataFrame, target_col: str, horizon: int, train_max
         b3_pred = test_df["legacy_scurve_cagr5"].fillna(0.045).to_numpy(dtype=np.float64)
         scores["B3_current_scurve_mech"] = _metrics(y_te, b3_pred)
 
-    # --- Model M1: Global Quantile IRLS (33 curated features + archetype dummies) ---
+    # --- Model M1: Global Quantile IRLS in Excess-over-GDP (non-collinear + interactions) ---
     X_tr, X_te, feat_names, scaler = _prep_design_matrix(train_df, test_df, MODEL_FEATURES, include_archetype_dummies=True)
-    b50_m1, c50_m1 = fit_quantile_irls(X_tr, y_tr, tau=0.50, l2=80.0)
-    b25_m1, c25_m1 = fit_quantile_irls(X_tr, y_tr, tau=0.25, l2=80.0)
-    b75_m1, c75_m1 = fit_quantile_irls(X_tr, y_tr, tau=0.75, l2=80.0)
-    m1_50 = _predict_linear(X_te, b50_m1, c50_m1)
-    m1_25 = np.minimum(_predict_linear(X_te, b25_m1, c25_m1), m1_50)
-    m1_75 = np.maximum(_predict_linear(X_te, b75_m1, c75_m1), m1_50)
+    b50_m1, c50_m1 = fit_quantile_irls(X_tr, y_tr_ex, tau=0.50, l2=80.0)
+    b25_m1, c25_m1 = fit_quantile_irls(X_tr, y_tr_ex, tau=0.25, l2=80.0)
+    b75_m1, c75_m1 = fit_quantile_irls(X_tr, y_tr_ex, tau=0.75, l2=80.0)
+    m1_ex_50 = _predict_linear(X_te, b50_m1, c50_m1)
+    m1_50 = m1_ex_50 + gdp_te_pit
+    m1_25 = np.minimum(_predict_linear(X_te, b25_m1, c25_m1) + gdp_te_pit, m1_50)
+    m1_75 = np.maximum(_predict_linear(X_te, b75_m1, c75_m1) + gdp_te_pit, m1_50)
     scores["M1_quantile_global"] = _metrics(y_te, m1_50, m1_25, m1_75)
+    scores["M1_excess_vs_real_gdp"] = _metrics(y_te_ex, m1_ex_50)
 
-    # --- Model M2: Size & Archetype Shrunk Quantile IRLS (Empirical-Bayes toward M1) ---
+    # --- Model M2: Size-Shrunk Quantile IRLS in Excess-over-GDP ---
     tr_sz = _size_bucket(train_df).to_numpy()
     te_sz = _size_bucket(test_df).to_numpy()
+    m2_ex_50 = np.empty_like(m1_ex_50)
     m2_50 = np.empty_like(m1_50)
     m2_25 = np.empty_like(m1_25)
     m2_75 = np.empty_like(m1_75)
@@ -807,37 +937,41 @@ def _evaluate_horizon(df: pd.DataFrame, target_col: str, horizon: int, train_max
         mt = tr_sz == sz
         me = te_sz == sz
         if int(np.sum(mt)) >= 200:
-            b50_s, c50_s = fit_quantile_irls(X_tr[mt], y_tr[mt], tau=0.50, l2=20.0, prior_coef=c50_m1, prior_l2=120.0)
-            b25_s, c25_s = fit_quantile_irls(X_tr[mt], y_tr[mt], tau=0.25, l2=20.0, prior_coef=c25_m1, prior_l2=120.0)
-            b75_s, c75_s = fit_quantile_irls(X_tr[mt], y_tr[mt], tau=0.75, l2=20.0, prior_coef=c75_m1, prior_l2=120.0)
+            b50_s, c50_s = fit_quantile_irls(X_tr[mt], y_tr_ex[mt], tau=0.50, l2=20.0, prior_coef=c50_m1, prior_l2=120.0)
+            b25_s, c25_s = fit_quantile_irls(X_tr[mt], y_tr_ex[mt], tau=0.25, l2=20.0, prior_coef=c25_m1, prior_l2=120.0)
+            b75_s, c75_s = fit_quantile_irls(X_tr[mt], y_tr_ex[mt], tau=0.75, l2=20.0, prior_coef=c75_m1, prior_l2=120.0)
         else:
             b50_s, c50_s, b25_s, c25_s, b75_s, c75_s = b50_m1, c50_m1, b25_m1, c25_m1, b75_m1, c75_m1
         if np.any(me):
-            p50 = _predict_linear(X_te[me], b50_s, c50_s)
+            ex50 = _predict_linear(X_te[me], b50_s, c50_s)
+            m2_ex_50[me] = ex50
+            p50 = ex50 + gdp_te_pit[me]
             m2_50[me] = p50
-            m2_25[me] = np.minimum(_predict_linear(X_te[me], b25_s, c25_s), p50)
-            m2_75[me] = np.maximum(_predict_linear(X_te[me], b75_s, c75_s), p50)
+            m2_25[me] = np.minimum(_predict_linear(X_te[me], b25_s, c25_s) + gdp_te_pit[me], p50)
+            m2_75[me] = np.maximum(_predict_linear(X_te[me], b75_s, c75_s) + gdp_te_pit[me], p50)
     scores["M2_quantile_by_size"] = _metrics(y_te, m2_50, m2_25, m2_75)
+    scores["M2_excess_vs_real_gdp"] = _metrics(y_te_ex, m2_ex_50)
 
     # --- Model M3: Calibrated Structural Engine (7 interpretable drivers per size bucket) ---
     m3_25, m3_50, m3_75, m3_params = _calibrate_structural_decay(train_df, test_df, target_col, horizon)
     scores["M3_structural_calibrated"] = _metrics(y_te, m3_50, m3_25, m3_75)
 
-    # --- Model M4: 50/50 Ensemble (M2 + M3) ---
-    ens_50 = 0.5 * m2_50 + 0.5 * m3_50
-    ens_25 = 0.5 * m2_25 + 0.5 * m3_25
-    ens_75 = 0.5 * m2_75 + 0.5 * m3_75
+    # --- Model M4: 70/30 Ensemble (M2 + M3) ---
+    ens_50 = 0.70 * m2_50 + 0.30 * m3_50
+    ens_25 = 0.70 * m2_25 + 0.30 * m3_25
+    ens_75 = 0.70 * m2_75 + 0.30 * m3_75
     scores["M4_ensemble_M2_M3"] = _metrics(y_te, ens_50, ens_25, ens_75)
 
-    # Feature importance (standardized M1 coefficients + Spearman rank correlations on train)
+    # Feature importance (standardized M1 coefficients + Spearman rank correlations vs excess target on train)
     feat_imp = []
+    y_tr_ex_s = pd.Series(y_tr_ex, index=train_df.index)
     for j, fname in enumerate(feat_names):
         spearman = None
         if fname in train_df.columns:
             s_v = pd.to_numeric(train_df[fname], errors="coerce")
             valid = s_v.notna()
             if int(valid.sum()) >= 50 and s_v[valid].nunique() >= 2:
-                sp_val = s_v[valid].rank().corr(train_df.loc[valid, target_col].rank())
+                sp_val = s_v[valid].rank().corr(y_tr_ex_s[valid].rank())
                 if pd.notna(sp_val):
                     spearman = round(float(sp_val), 4)
         feat_imp.append({
@@ -871,6 +1005,7 @@ def _evaluate_horizon(df: pd.DataFrame, target_col: str, horizon: int, train_max
             "B1_base_rates_mae": _metrics(y_te[m], b1_50[m])["mae"],
             "B2_knn_mae": _metrics(y_te[m], b2_50[m])["mae"],
             "M1_global_mae": _metrics(y_te[m], m1_50[m])["mae"],
+            "M2_size_mae": _metrics(y_te[m], m2_50[m])["mae"],
             "M3_struct_mae": _metrics(y_te[m], m3_50[m])["mae"],
             "M4_ens_mae": _metrics(y_te[m], ens_50[m])["mae"],
         }
@@ -943,10 +1078,87 @@ def _survivorship_summary(df: pd.DataFrame) -> Dict[str, Any]:
     }
 
 
-def _preview_live_deep_companies(df: pd.DataFrame, h1_res: Dict[str, Any], h5_res: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Apply the trained M1 quantile model (fit on ALL closed history up to 2020/2024) to our live DEEP companies."""
+def _fit_final_calibrated_models(df: pd.DataFrame) -> Dict[str, Any]:
+    """Fit final excess-over-GDP quantile models (Global + Size-Shrunk) on ALL closed historical data."""
+    out: Dict[str, Any] = {}
+    for hk, col, hor in (("y1", "actual_y1", 1), ("cagr5", "actual_cagr5", 5)):
+        sub = df[df[col].notna()].reset_index(drop=True)
+        y_ex = sub[col].to_numpy(dtype=np.float64) - sub[f"gdp_fwd_cagr_{hor}"].to_numpy(dtype=np.float64)
+        X, _, feat_names, scaler = _prep_design_matrix(sub, sub.iloc[:1], MODEL_FEATURES, include_archetype_dummies=True)
+        b50_g, c50_g = fit_quantile_irls(X, y_ex, tau=0.50, l2=80.0)
+        b25_g, c25_g = fit_quantile_irls(X, y_ex, tau=0.25, l2=80.0)
+        b75_g, c75_g = fit_quantile_irls(X, y_ex, tau=0.75, l2=80.0)
+
+        sz_arr = _size_bucket(sub).to_numpy()
+        by_size: Dict[str, Any] = {}
+        for sz in ("Small", "Mid", "Large"):
+            m = sz_arr == sz
+            if int(np.sum(m)) >= 200:
+                b50, c50 = fit_quantile_irls(X[m], y_ex[m], tau=0.50, l2=20.0, prior_coef=c50_g, prior_l2=120.0)
+                b25, c25 = fit_quantile_irls(X[m], y_ex[m], tau=0.25, l2=20.0, prior_coef=c25_g, prior_l2=120.0)
+                b75, c75 = fit_quantile_irls(X[m], y_ex[m], tau=0.75, l2=20.0, prior_coef=c75_g, prior_l2=120.0)
+            else:
+                b50, c50, b25, c25, b75, c75 = b50_g, c50_g, b25_g, c25_g, b75_g, c75_g
+            by_size[sz] = {
+                "n_train": int(np.sum(m)),
+                "p25": {"intercept": round(b25, 6), "coef": [round(float(x), 6) for x in c25]},
+                "p50": {"intercept": round(b50, 6), "coef": [round(float(x), 6) for x in c50]},
+                "p75": {"intercept": round(b75, 6), "coef": [round(float(x), 6) for x in c75]},
+            }
+
+        out[hk] = {
+            "n_train": int(len(sub)),
+            "train_years": f"{int(sub['fy'].min())}..{int(sub['fy'].max())}",
+            "feature_names": feat_names,
+            "num_stats": {k: [round(v[0], 6), round(v[1], 6)] for k, v in scaler["num_stats"].items()},
+            "global": {
+                "p25": {"intercept": round(b25_g, 6), "coef": [round(float(x), 6) for x in c25_g]},
+                "p50": {"intercept": round(b50_g, 6), "coef": [round(float(x), 6) for x in c50_g]},
+                "p75": {"intercept": round(b75_g, 6), "coef": [round(float(x), 6) for x in c75_g]},
+            },
+            "by_size": by_size,
+        }
+    return out
+
+
+def _score_exported_model(row_df: pd.DataFrame, model_spec: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Evaluate an exported size-shrunk quantile excess-over-GDP model on a feature DataFrame."""
+    feat_names = model_spec["feature_names"]
+    num_stats = model_spec["num_stats"]
+    n = len(row_df)
+    X = np.zeros((n, len(feat_names)), dtype=np.float64)
+    for j, fname in enumerate(feat_names):
+        if fname.startswith("arch:"):
+            arch_name = fname.split(":", 1)[1]
+            X[:, j] = (row_df["archetype"].astype(str).to_numpy() == arch_name).astype(np.float64)
+        else:
+            med, std = num_stats[fname]
+            v = pd.to_numeric(row_df[fname], errors="coerce").to_numpy(dtype=np.float64) if fname in row_df.columns else np.full(n, np.nan)
+            X[:, j] = np.clip((np.where(np.isfinite(v), v, med) - med) / max(std, 1e-6), -4.0, 4.0)
+
+    sz_arr = _size_bucket(row_df).to_numpy()
+    gdp_anc = row_df["gdp_anchor_pit"].to_numpy(dtype=np.float64) if "gdp_anchor_pit" in row_df.columns else np.full(n, 0.045)
+    p25 = np.empty(n, dtype=np.float64)
+    p50 = np.empty(n, dtype=np.float64)
+    p75 = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        ms = model_spec["by_size"].get(str(sz_arr[i]), model_spec["global"])
+        q50 = float(ms["p50"]["intercept"] + np.dot(X[i], ms["p50"]["coef"])) + gdp_anc[i]
+        q25 = min(float(ms["p25"]["intercept"] + np.dot(X[i], ms["p25"]["coef"])) + gdp_anc[i], q50)
+        q75 = max(float(ms["p75"]["intercept"] + np.dot(X[i], ms["p75"]["coef"])) + gdp_anc[i], q50)
+        p25[i], p50[i], p75[i] = q25, q50, q75
+    return p25, p50, p75
+
+
+def _preview_live_deep_companies(
+    df: pd.DataFrame,
+    calibrated: Dict[str, Any],
+    gdp_map: Dict[int, float],
+) -> List[Dict[str, Any]]:
+    """Evaluate our live DEEP companies on fresh FY2025/2026 SEC accounts + real 2Q YoY quarterly momentum."""
     db_p = settings.DATA_DIR / "federales.db"
-    if not db_p.is_file():
+    sic_path = settings.DATA_DIR / "sec_edgar" / "sic_codes.json"
+    if not (db_p.is_file() and settings.FACTS_ZIP_PATH.is_file() and sic_path.is_file()):
         return []
     conn = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
@@ -964,48 +1176,92 @@ def _preview_live_deep_companies(df: pd.DataFrame, h1_res: Dict[str, Any], h5_re
     if not rows:
         return []
 
-    # Fit final M1 models on ALL available closed data for Y1 and CAGR5
-    sub1 = df[df["actual_y1"].notna()].reset_index(drop=True)
-    sub5 = df[df["actual_cagr5"].notna()].reset_index(drop=True)
-    latest_rows = []
-    for r in rows:
-        c_df = df[df["cik"] == r["cik"]].sort_values("fy")
-        if c_df.empty:
-            continue
-        last = c_df.iloc[-1].to_dict()
-        last["ticker"] = r["ticker"]
-        latest_rows.append(last)
-    if not latest_rows:
+    from src.financials import facts as fin_facts
+
+    cutoff = "2026-12-31"
+    cfg = gm.load_config()
+    fin_cfg = load_fin_cfg().concepts
+    concept_tags = {
+        k: list(spec.tags.get("us-gaap") or ()) + list(spec.tags.get("ifrs-full") or ())
+        for k, spec in fin_cfg.items()
+    }
+    sic_map = json.loads(sic_path.read_text(encoding="utf-8"))
+
+    # Use latest full cross-section from panel (`fy == max_fy`) as live peer universe
+    latest_fy = int(df["fy"].max())
+    sub_latest = df[df["fy"] == latest_fy]
+    peer_pool = [
+        gm.PeerPoint(
+            cik=str(r["cik"]), sic4=str(r["sic4"] or ""), ff48=str(r["ff48"] or ""),
+            revenue=float(r["revenue_usd"]), archetype=str(r["archetype"]),
+            gross_margin=float(r["gross_margin"]) if pd.notna(r["gross_margin"]) else None,
+            capex_to_rev=float(r["capex_to_rev"]) if pd.notna(r["capex_to_rev"]) else None,
+            rnd_to_rev=float(r["rnd_to_rev"]) if pd.notna(r["rnd_to_rev"]) else None,
+            asset_turnover=float(r["asset_turnover"]) if pd.notna(r["asset_turnover"]) else None,
+            rev_vol_5y=float(r["rev_vol_5y"]) if pd.notna(r["rev_vol_5y"]) else None,
+            g1=float(r["g1"]) if pd.notna(r["g1"]) else None,
+            g3=float(r["g3"]) if pd.notna(r["g3"]) else None,
+            g5=float(r["g5"]) if pd.notna(r["g5"]) else None,
+        )
+        for _, r in sub_latest.iterrows()
+        if pd.notna(r["revenue_usd"]) and float(r["revenue_usd"]) > 0
+    ]
+
+    live_rows: List[Dict[str, Any]] = []
+    with zipfile.ZipFile(settings.FACTS_ZIP_PATH) as z:
+        for r in rows:
+            cik, tk = r["cik"], r["ticker"]
+            fname = f"CIK{cik}.json"
+            if fname not in z.namelist():
+                continue
+            raw = json.loads(z.read(fname))
+            hist = gm.extract_annual_history_from_usgaap(raw.get("facts") or {}, cutoff, concept_tags)
+            if not hist:
+                continue
+            fy = max(y for y in hist if y <= 2026)
+            sic4 = str((sic_map.get(cik) or {}).get("sic") or "")
+            cf = fin_facts.extract(raw, cutoff, cik=cik)
+            qmom = gm.extract_quarterly_momentum_from_facts(cf)
+            gdp_ctx = nominal_gdp_context(fy, cutoff, gdp_by_year=gdp_map)
+            ev = gm.evaluate_company_growth(cik, sic4, hist, fy, peer_pool, gdp_ctx=gdp_ctx, quarterly=qmom, cfg=cfg)
+            if ev is None:
+                continue
+            vec = gm.extract_feature_vector(ev)
+            vec["ticker"] = tk
+            vec["revenue_usd"] = hist[fy].revenue
+            vec["recent_2q_yoy"] = qmom.get("recent_2q_yoy")
+            live_rows.append(vec)
+
+    if not live_rows:
         return []
 
-    live_df = pd.DataFrame(latest_rows)
-    X1_tr, X1_te, _, _ = _prep_design_matrix(sub1, live_df, MODEL_FEATURES, include_archetype_dummies=True)
-    b1_50, c1_50 = fit_quantile_irls(X1_tr, sub1["actual_y1"].to_numpy(dtype=np.float64), tau=0.50, l2=80.0)
-    y1_p50 = _predict_linear(X1_te, b1_50, c1_50)
-
-    X5_tr, X5_te, _, _ = _prep_design_matrix(sub5, live_df, MODEL_FEATURES, include_archetype_dummies=True)
-    b5_50, c5_50 = fit_quantile_irls(X5_tr, sub5["actual_cagr5"].to_numpy(dtype=np.float64), tau=0.50, l2=80.0)
-    b5_25, c5_25 = fit_quantile_irls(X5_tr, sub5["actual_cagr5"].to_numpy(dtype=np.float64), tau=0.25, l2=80.0)
-    b5_75, c5_75 = fit_quantile_irls(X5_tr, sub5["actual_cagr5"].to_numpy(dtype=np.float64), tau=0.75, l2=80.0)
-    c5_p50 = _predict_linear(X5_te, b5_50, c5_50)
-    c5_p25 = np.minimum(_predict_linear(X5_te, b5_25, c5_25), c5_p50)
-    c5_p75 = np.maximum(_predict_linear(X5_te, b5_75, c5_75), c5_p50)
+    live_df = _enrich_features_and_gdp(pd.DataFrame(live_rows), gdp_map)
+    _, y1_mod, _ = _score_exported_model(live_df, calibrated["y1"])
+    c5_25, c5_50, c5_75 = _score_exported_model(live_df, calibrated["cagr5"])
 
     out = []
     for i, row in live_df.iterrows():
+        q2 = float(row["recent_2q_yoy"]) if pd.notna(row["recent_2q_yoy"]) else None
+        # Gently anchor Year-1 with clean recent 2Q YoY when available (70% model / 30% live 2Q run-rate)
+        y1_eff = (0.70 * float(y1_mod[i]) + 0.30 * max(-0.35, min(0.80, q2))) if q2 is not None else float(y1_mod[i])
+        anc = float(row["long_run_anchor"]) if pd.notna(row["long_run_anchor"]) else float(row["gdp_anchor_pit"])
+        coh = solve_coherent_path(y1_eff, float(c5_50[i]), anc)
         out.append({
             "ticker": row["ticker"],
             "fy": int(row["fy"]),
             "archetype": row["archetype"],
             "g1": round(float(row["g1"]), 4) if pd.notna(row["g1"]) else None,
+            "recent_2q_yoy": round(q2, 4) if q2 is not None else None,
             "g3": round(float(row["g3"]), 4) if pd.notna(row["g3"]) else None,
             "fund_g": round(float(row["fundamental_growth"]), 4) if pd.notna(row["fundamental_growth"]) else None,
             "scale_drag": round(float(row["scale_drag"]), 2) if pd.notna(row["scale_drag"]) else None,
-            "legacy_scurve_5y": round(float(row["legacy_scurve_cagr5"]), 4) if pd.notna(row["legacy_scurve_cagr5"]) else None,
-            "cal_y1_p50": round(float(y1_p50[i]), 4),
-            "cal_cagr5_p25": round(float(c5_p25[i]), 4),
-            "cal_cagr5_p50": round(float(c5_p50[i]), 4),
-            "cal_cagr5_p75": round(float(c5_p75[i]), 4),
+            "cal_a1_a5": coh["path_a1_a5"],
+            "cal_cagr2": coh["cagr_2y"],
+            "cal_cagr5_p25": round(float(c5_25[i]), 4),
+            "cal_cagr5_p50": round(float(c5_50[i]), 4),
+            "cal_cagr5_p75": round(float(c5_75[i]), 4),
+            "half_life_years": coh["half_life_years"],
+            "terminal_hint": coh["terminal_hint"],
         })
     return out
 
@@ -1020,11 +1276,11 @@ def _pct(x: Optional[float], d: int = 1) -> str:
 
 def _render_report(res: Dict[str, Any]) -> str:
     L: List[str] = [
-        "# Estudio empírico del modelo de crecimiento (`growth-model`)",
+        "# Estudio empírico del modelo de crecimiento (`growth-model` — 2.ª pasada refinada)",
         "",
         f"- **Panel:** {res['panel']['rows']:,} observaciones empresa-año ({res['panel']['companies']:,} empresas no financieras, años base `{res['panel']['years']}`)",
         f"- **Supervivencia a 5 años (base ≤ 2020):** {res['survivorship']['eligible_n']:,} casos elegibles, **{_pct(res['survivorship']['overall_stopped_5y_pct'])}** dejaron de presentar 10-K antes del año 5.",
-        "- **Validación:** estrictamente fuera de muestra por corte temporal (sin solapamiento entre entrenamiento y test; cero datos de precio o múltiplos).",
+        "- **Refinamiento:** entrenamiento en **exceso sobre el PIB nominal realizado** (limpiando olas inflacionarias), sin colinealidad `g3`/`g3_vs_gdp`, con interacciones no lineales (`SOFTWARE_DIGITAL × org_g1`, `IP_PHARMA_RND × org_g1`, `scale_drag × org_g1`, bisagra `>25 %`) y curva coherente `A1..A5`.",
         "",
         "---",
         "",
@@ -1059,17 +1315,17 @@ def _render_report(res: Dict[str, Any]) -> str:
                 f"{_pct(d['M1_global_mae'], 2)} | {_pct(d['M2_size_mae'], 2)} | {_pct(d['M3_struct_mae'], 2)} | **{_pct(d['M4_ens_mae'], 2)}** |"
             )
         L.append("")
-        L.append("| Arquetipo económico | n | Base rates | kNN actual | M1 Global | M3 Estructural | M4 Ensamble |")
+        L.append("| Arquetipo económico | n | Base rates | kNN actual | M1 Global | M2 Por tamaño | M4 Ensamble |")
         L.append("|---|---:|---:|---:|---:|---:|---:|")
         for a, d in hr["by_archetype"].items():
             L.append(
                 f"| `{a}` | {d['n']:,} | {_pct(d['B1_base_rates_mae'], 2)} | {_pct(d['B2_knn_mae'], 2)} | "
-                f"{_pct(d['M1_global_mae'], 2)} | {_pct(d['M3_struct_mae'], 2)} | **{_pct(d['M4_ens_mae'], 2)}** |"
+                f"{_pct(d['M1_global_mae'], 2)} | {_pct(d.get('M2_size_mae'), 2)} | **{_pct(d['M4_ens_mae'], 2)}** |"
             )
         L.append("")
 
     # Feature importance
-    L.append("## 3. Variables que realmente predicen el crecimiento (coef. estandarizado M1 y Spearman)")
+    L.append("## 3. Variables que realmente predicen el exceso de crecimiento sobre el PIB (M1 y Spearman)")
     L.append("")
     for hk in ("y1", "cagr5"):
         hr = res["horizons"][hk]
@@ -1123,15 +1379,17 @@ def _render_report(res: Dict[str, Any]) -> str:
     L.append("")
 
     if res.get("live_preview"):
-        L.append("## 6. Vista previa calibrada en nuestras empresas DEEP vivas (sin LLM)")
+        L.append("## 6. Vista previa calibrada en nuestras 7 empresas DEEP vivas (FY2025/2026 + 2T YoY, sin LLM)")
         L.append("")
-        L.append("| Empresa | FY | Arquetipo | `g1` | `g3` | Motor reinv. | Curva S vieja (5a) | Calibrado A1 | Calibrado CAGR 5a (P25 / P50 / P75) |")
-        L.append("|---|---:|---|---:|---:|---:|---:|---:|---:|")
+        L.append("| Empresa | FY | Arquetipo | `g1` / `2T YoY` | Curva coherente `A1 → A5` | CAGR 2a | CAGR 5a (`P25 / P50 / P75`) | Half-life | Terminal |")
+        L.append("|---|---:|---|---:|---|---:|---:|---:|---:|")
         for r in res["live_preview"]:
+            path_s = " → ".join(_pct(x, 1) for x in r["cal_a1_a5"])
+            hl = f"{r['half_life_years']:.1f} a" if r["half_life_years"] is not None else "—"
             L.append(
-                f"| **{r['ticker']}** | {r['fy']} | `{r['archetype']}` | {_pct(r['g1'])} | {_pct(r['g3'])} | "
-                f"{_pct(r['fund_g'])} | {_pct(r['legacy_scurve_5y'])} | **{_pct(r['cal_y1_p50'])}** | "
-                f"{_pct(r['cal_cagr5_p25'])} / **{_pct(r['cal_cagr5_p50'])}** / {_pct(r['cal_cagr5_p75'])} |"
+                f"| **{r['ticker']}** | {r['fy']} | `{r['archetype']}` | {_pct(r['g1'])} / {_pct(r['recent_2q_yoy'])} | "
+                f"`{path_s}` | {_pct(r['cal_cagr2'])} | "
+                f"{_pct(r['cal_cagr5_p25'])} / **{_pct(r['cal_cagr5_p50'])}** / {_pct(r['cal_cagr5_p75'])} | {hl} | {_pct(r['terminal_hint'])} |"
             )
         L.append("")
 
@@ -1140,7 +1398,9 @@ def _render_report(res: Dict[str, Any]) -> str:
 
 def run(*, rebuild: bool = False, workers: int = 6, online: bool = True) -> Tuple[Path, Path]:
     """Execute the full empirical growth-model study and write report.md + results.json."""
-    df = build_panel(rebuild=rebuild, workers=workers, online=online)
+    df_raw = build_panel(rebuild=rebuild, workers=workers, online=online)
+    gdp_map = nominal_gdp_by_year("2026-12-31", online=online)
+    df = _enrich_features_and_gdp(df_raw, gdp_map)
 
     h_specs = (
         ("y1", "actual_y1", 1, 2019),
@@ -1149,12 +1409,12 @@ def run(*, rebuild: bool = False, workers: int = 6, online: bool = True) -> Tupl
         ("cagr5", "actual_cagr5", 5, 2016),
     )
     horizons: Dict[str, Any] = {}
-    raw_fits: Dict[str, Any] = {}
     for hk, col, hor, tmax in h_specs:
         ev = _evaluate_horizon(df, col, hor, tmax)
-        raw_fits[hk] = ev.pop("_m1_fit")
+        ev.pop("_m1_fit", None)
         horizons[hk] = ev
 
+    calibrated = _fit_final_calibrated_models(df)
     res = {
         "panel": {
             "rows": int(len(df)),
@@ -1164,7 +1424,8 @@ def run(*, rebuild: bool = False, workers: int = 6, online: bool = True) -> Tupl
         "survivorship": _survivorship_summary(df),
         "horizons": horizons,
         "decay_curves": _empirical_decay_curves(df),
-        "live_preview": _preview_live_deep_companies(df, raw_fits["y1"], raw_fits["cagr5"]),
+        "live_preview": _preview_live_deep_companies(df, calibrated, gdp_map),
+        "calibrated_model": calibrated,
     }
 
     out = _out_dir()

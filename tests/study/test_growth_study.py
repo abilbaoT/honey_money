@@ -93,13 +93,29 @@ def test_evaluate_horizon_runs_end_to_end_on_synthetic_panel():
                 "actual_cagr5": c5,
             })
             rows.append(row)
-    df = pd.DataFrame(rows)
+    df = gs._enrich_features_and_gdp(pd.DataFrame(rows), {y: 20e12 * (1.045 ** (y - 2010)) for y in range(2005, 2027)})
     ev = gs._evaluate_horizon(df, "actual_cagr5", horizon=5, train_max_fy=2016)
     assert ev["n_train"] > 200
     assert ev["n_test"] > 200
     assert "M1_quantile_global" in ev["scores"]
+    assert "M1_excess_vs_real_gdp" in ev["scores"]
     assert "M3_structural_calibrated" in ev["scores"]
     # Calibrated M1 must beat naive g1 extrapolation by a wide margin on synthetic OOS
     assert ev["scores"]["M1_quantile_global"]["mae"] < ev["scores"]["B0_naive_g1"]["mae"]
     cov = ev["scores"]["M1_quantile_global"]["cov_iqr"]
     assert 0.35 <= cov <= 0.65
+
+
+def test_solve_coherent_path_is_monotonic_and_matches_cagr5():
+    # Normal decaying high-growth case
+    coh = gs.solve_coherent_path(y1_hat=0.26, cagr5_hat=0.16, anchor=0.05)
+    p = coh["path_a1_a5"]
+    assert len(p) == 5
+    assert p[0] > p[1] > p[2] > p[3] > p[4] > 0.05
+    assert coh["cagr_5y"] == pytest.approx(0.16, abs=0.002)
+    assert coh["half_life_years"] is not None and coh["half_life_years"] > 0.5
+
+    # Artificial inversion guard: if y1_hat < cagr5_hat while both > anchor, corrects cleanly without inverting
+    inv = gs.solve_coherent_path(y1_hat=0.08, cagr5_hat=0.12, anchor=0.05)
+    assert inv["path_a1_a5"][0] >= inv["path_a1_a5"][-1]
+    assert inv["cagr_5y"] == pytest.approx(0.12, abs=0.002)
