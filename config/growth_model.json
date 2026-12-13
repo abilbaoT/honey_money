@@ -1,0 +1,168 @@
+{
+  "version": "1.0.0-precal",
+  "description": "General, strategy-agnostic, LLM-free revenue growth estimation model configuration. Initial prior parameters before empirical out-of-sample calibration via `honey_money study growth-model` (Block 3.1).",
+  "macro_anchor": {
+    "gdp_fred_series": "GDP",
+    "default_nominal_gdp_growth": 0.045,
+    "min_long_run_anchor": 0.015,
+    "max_long_run_anchor": 0.08,
+    "gdp_weight_in_anchor": 0.55,
+    "peer_weight_in_anchor": 0.45
+  },
+  "economic_classification": {
+    "archetypes": {
+      "SOFTWARE_DIGITAL": {
+        "label": "Software / Plataformas digitales",
+        "min_gross_margin": 0.65,
+        "min_rnd_to_rev": 0.06,
+        "min_deferred_to_rev": 0.08,
+        "max_capex_to_rev_no_deferred": 0.12,
+        "tech_ff48": ["BusSv", "Comps", "Telcm"],
+        "min_rnd_tech_high_capex": 0.10
+      },
+      "IP_PHARMA_RND": {
+        "label": "Farma / Biotech / Propiedad intelectual intensiva en I+D",
+        "min_gross_margin": 0.55,
+        "min_rnd_to_rev": 0.12,
+        "max_asset_turnover": 1.0,
+        "pharma_ff48": ["Drugs", "MedEq"],
+        "pharma_sic4": ["8731"],
+        "min_rnd_with_inventory": 0.22,
+        "min_inventory_to_rev": 0.005
+      },
+      "INDUSTRIAL_CYCLICAL": {
+        "label": "Industrial / Materias primas / Cíclica",
+        "max_gross_margin": 0.55,
+        "min_rev_vol_5y": 0.15,
+        "min_op_margin_vol_5y": 0.05,
+        "max_pos_years_share_for_vol": 0.85,
+        "cyclical_ff48": [
+          "Steel", "Oil", "Coal", "Mines", "Gold", "Chems", "BldMt", "Cnstr",
+          "Autos", "Mach", "FabPr", "Chips", "Ships", "Paper", "Boxes", "Agric"
+        ]
+      },
+      "HIGH_TURNOVER_RETAIL": {
+        "label": "Distribución / Comercio de alta rotación",
+        "min_asset_turnover": 1.2,
+        "max_gross_margin": 0.42,
+        "min_inventory_to_rev": 0.04,
+        "retail_ff48": ["Rtail", "Whlsl", "Food", "Meals"]
+      },
+      "CAPITAL_INTENSIVE_STABLE": {
+        "label": "Intensiva en capital estable (infraestructuras / utilities)",
+        "min_capex_to_rev": 0.08,
+        "max_rev_vol_5y": 0.15
+      },
+      "ASSET_LIGHT_BRAND_PLATFORM": {
+        "label": "Marcas / Servicios / Plataformas ligeras en activos",
+        "min_gross_margin": 0.30,
+        "max_capex_to_rev": 0.07
+      },
+      "GENERAL_MIXED": {
+        "label": "Modelo mixto / General"
+      }
+    },
+    "peers": {
+      "k": 25,
+      "min_ff48_peers": 15,
+      "min_archetype_peers": 12,
+      "feature_scales": {
+        "gross_margin": 0.15,
+        "capex_to_rev": 0.05,
+        "rnd_to_rev": 0.06,
+        "asset_turnover": 0.60,
+        "rev_vol_5y": 0.10
+      },
+      "feature_weights": {
+        "gross_margin": 2.0,
+        "capex_to_rev": 1.2,
+        "rnd_to_rev": 1.3,
+        "asset_turnover": 1.0,
+        "rev_vol_5y": 1.0
+      },
+      "peer_cagr_bounds": [-0.10, 0.25]
+    },
+    "sec_sector_reliability": {
+      "min_sic4_peers": 8,
+      "max_gross_margin_gap": 0.20,
+      "max_non_us_revenue_share": 0.50,
+      "catch_all_sic4": [
+        "7370", "7371", "7374", "7389", "8731", "8742", "8999", "9995", "9999",
+        "3990", "3999", "5099", "5199", "5999", "7299", "7399"
+      ]
+    }
+  },
+  "momentum": {
+    "growth_clamp": [-0.50, 1.50],
+    "ma_revenue_multiplier": 0.50,
+    "ma_high_intensity_1y": 0.15,
+    "ma_high_intensity_3y": 0.25,
+    "goodwill_jump_high_3y": 0.25,
+    "receivables_warning_spread": 0.12,
+    "inventory_warning_spread": 0.15,
+    "deferred_positive_spread": 0.05,
+    "blend_weights": {
+      "organic_g1": 0.45,
+      "recent_2q_yoy": 0.30,
+      "g3": 0.25
+    }
+  },
+  "reinvestment": {
+    "fallback_tax_rate": 0.21,
+    "operating_cash_to_rev": 0.02,
+    "min_ic_to_rev": 0.05,
+    "rnd_capitalization_share": 0.50,
+    "rnd_amortization_years": 4.0,
+    "roic_bounds": [-0.30, 0.60],
+    "reinvestment_rate_bounds": [-0.50, 1.50],
+    "fundamental_growth_bounds": [-0.10, 0.40],
+    "high_leverage_nd_ebitda": 3.5,
+    "high_payout_fcf": 0.70,
+    "cycle_peak": {
+      "min_op_margin_excess": 0.04,
+      "min_op_margin_vol_5y": 0.035,
+      "min_gross_margin_excess": 0.04
+    }
+  },
+  "scale_and_decay": {
+    "log_rev_to_gdp_small": -5.0,
+    "log_rev_to_gdp_mega": -2.0,
+    "peer_p90_ratio_ref": 1.0,
+    "scale_gdp_weight": 0.65,
+    "scale_peer_weight": 0.35,
+    "base_half_life_by_archetype": {
+      "SOFTWARE_DIGITAL": 4.0,
+      "IP_PHARMA_RND": 3.2,
+      "ASSET_LIGHT_BRAND_PLATFORM": 3.8,
+      "HIGH_TURNOVER_RETAIL": 3.0,
+      "INDUSTRIAL_CYCLICAL": 1.8,
+      "CAPITAL_INTENSIVE_STABLE": 3.5,
+      "GENERAL_MIXED": 3.0
+    },
+    "half_life_bounds": [1.0, 7.0],
+    "half_life_adjustments": {
+      "scale_drag_penalty": -1.5,
+      "stability_bonus": 0.8,
+      "high_roic_bonus": 0.7,
+      "ma_intensity_penalty": -1.2,
+      "cycle_peak_penalty": -1.0,
+      "high_leverage_penalty": -0.6
+    },
+    "engine_weights_by_size": {
+      "small_max_rev_to_gdp": 0.00005,
+      "large_min_rev_to_gdp": 0.0005,
+      "small": {"momentum": 0.55, "reinvestment": 0.25, "peer_anchor": 0.20},
+      "large": {"momentum": 0.30, "reinvestment": 0.45, "peer_anchor": 0.25}
+    },
+    "band_half_width": {
+      "base": 0.045,
+      "per_rev_vol": 0.35,
+      "per_ma_intensity": 0.12,
+      "cycle_peak_add": 0.03,
+      "small_size_add": 0.025,
+      "min_width": 0.025,
+      "max_width": 0.22
+    },
+    "terminal_bounds": [-0.01, 0.035]
+  }
+}

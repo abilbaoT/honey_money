@@ -130,6 +130,64 @@ def load_all_series(cutoff: str, online: bool = True) -> Dict[str, SeriesPoints]
     return out
 
 
+def nominal_gdp_by_year(cutoff: str, online: bool = True) -> Dict[int, float]:
+    """Point-in-time US Nominal GDP in USD by calendar year from FRED `GDP` (billions USD, SAAR).
+
+    Strictly filters quarterly observations to dates <= `cutoff` (respecting a ~45-day release lag
+    when `cutoff` falls inside the same quarter, because FRED dates each quarter by its first day).
+    Returns `{year: gdp_usd}` where each year's level is the mean of its available quarterly SAAR
+    observations multiplied by 1e9.
+    """
+    cfg = load()
+    spec = (cfg.get("fred") or {}).get("series", {}).get("us_nominal_gdp") or {"id": "GDP"}
+    pts = fetch_fred(spec["id"], cutoff, online=online)
+    if not pts:
+        return {}
+    # Q1 (Jan 1) is first released ~late April (+120d after quarter start); avoid look-ahead inside
+    # a quarter that has not even ended by `cutoff` (require quarter start <= cutoff - 95 days).
+    try:
+        max_q_start = (date.fromisoformat(cutoff[:10]) - timedelta(days=95)).isoformat()
+    except ValueError:
+        max_q_start = cutoff[:10]
+    by_yr: Dict[int, List[float]] = {}
+    for dt, val in pts:
+        if dt <= max_q_start and val > 0:
+            try:
+                by_yr.setdefault(int(dt[:4]), []).append(float(val) * 1e9)
+            except ValueError:
+                continue
+    return {yr: sum(vs) / len(vs) for yr, vs in sorted(by_yr.items()) if vs}
+
+
+def nominal_gdp_context(
+    fy: int,
+    cutoff: str,
+    gdp_by_year: Optional[Dict[int, float]] = None,
+    online: bool = False,
+) -> Dict[str, Optional[float]]:
+    """Return US nominal GDP level (USD) and 1y/3y/5y nominal CAGRs for fiscal year `fy`."""
+    ymap = gdp_by_year if gdp_by_year is not None else nominal_gdp_by_year(cutoff, online=online)
+    if not ymap:
+        return {"gdp_usd": None, "gdp_g1": None, "gdp_g3": None, "gdp_g5": None}
+    ref_yr = fy if fy in ymap else max((y for y in ymap if y <= fy), default=None)
+    if ref_yr is None:
+        return {"gdp_usd": None, "gdp_g1": None, "gdp_g3": None, "gdp_g5": None}
+    cur = ymap[ref_yr]
+
+    def _cagr(n: int) -> Optional[float]:
+        prev = ymap.get(ref_yr - n)
+        if prev and prev > 0 and cur > 0:
+            return (cur / prev) ** (1.0 / n) - 1.0
+        return None
+
+    return {
+        "gdp_usd": cur,
+        "gdp_g1": _cagr(1),
+        "gdp_g3": _cagr(3),
+        "gdp_g5": _cagr(5),
+    }
+
+
 def fetch_finnhub_general(cutoff: str, online: bool = True) -> List[Dict[str, Any]]:
     """Fetches general market/macro headlines from Finnhub (1 request, cached locally per cutoff).
 
