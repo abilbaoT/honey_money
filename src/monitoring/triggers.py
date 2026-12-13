@@ -436,20 +436,17 @@ def _relative_return(
 
 
 def _strategy_config_map() -> Dict[str, Dict[str, Any]]:
-    """Load strategy JSON configs from config/strategies/*.json keyed by uppercase strategy_id."""
-    from pathlib import Path as _Path
+    """Load strategy JSON configs via `strategy_registry` keyed by uppercase strategy_id."""
+    from src.strategy_registry import all_strategies
 
-    sdir = _Path(__file__).resolve().parents[2] / "config" / "strategies"
     out: Dict[str, Dict[str, Any]] = {}
-    if sdir.is_dir():
-        for p in sorted(sdir.glob("*.json")):
-            try:
-                raw = json.loads(p.read_text(encoding="utf-8"))
-                sid = str(raw.get("strategy_id") or "").upper()
-                if sid:
-                    out[sid] = raw
-            except Exception:
-                continue
+    for s in all_strategies(include_inactive=True):
+        try:
+            raw = json.loads(s.config_path.read_text(encoding="utf-8"))
+            if s.strategy_id:
+                out[s.strategy_id] = raw
+        except Exception:
+            continue
     return out
 
 

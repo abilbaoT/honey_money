@@ -801,7 +801,7 @@ def evaluate_watchlist(
                     "severity": "green",
                     "ticker": tk,
                     "strategy_id": sid,
-                    "title": f"{tk} ({c['strategies'].get(sid, sid)}) — {zone_label}",
+                    "title": f"{tk} ({strategy_label(sid, conn=conn)}) — {zone_label}",
                     "detail": (
                         f"Cotiza a {F.price(px)} frente a techo {F.price(eff_ceiling)} "
                         + (f"(rentabilidad esperada hoy {F.pct(deep['expected_return'])})." if deep.get("expected_return") is not None else ".")

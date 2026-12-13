@@ -583,22 +583,12 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
     base_weights = dict(acfg["base_weights"])
     for s in all_strategies():
         base_weights.setdefault(s.strategy_id, 0.0)
-    labels = {
-        sid: strategy_label(sid) if sid not in (acfg.get("strategy_labels") or {}) else acfg["strategy_labels"][sid]
-        for sid in base_weights
-    }
+    labels = {sid: strategy_label(sid) for sid in base_weights}
     # Strategies with explicit positive base weight participate in Macro tilts & simplex clamping;
     # newly added strategies with 0 % base weight remain at 0 % until the user allocates them in Ajustes.
     weights = {sid: float(w) for sid, w in base_weights.items() if float(w) > 0.0}
     zero_sids = [sid for sid, w in base_weights.items() if float(w) <= 0.0]
     tilts = acfg["tilts"]
-    # Map macro_profile -> canonical template strategy_id in config/macro.json tilts so new strategies
-    # inherit the right macro sensitivity automatically without editing config/macro.json.
-    _profile_ref = {
-        "defensive_value": "VALUE_INVESTING",
-        "quality_growth": "MID_LARGE_COMPOUNDER",
-        "small_asymmetry": "SMALL_CAP_ASYMMETRY",
-    }
     reasons: List[str] = []
 
     def _apply(tilt_key: str, why: str) -> None:
@@ -607,9 +597,9 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
             if sid in tmap:
                 weights[sid] += tmap[sid]
             else:
-                ref_sid = _profile_ref.get(macro_profile_of(sid))
-                if ref_sid and ref_sid in tmap:
-                    weights[sid] += tmap[ref_sid]
+                prof = macro_profile_of(sid)
+                if prof in tmap:
+                    weights[sid] += tmap[prof]
         reasons.append(why)
 
     def _shift_one(target_sid: str, delta: float, why: str) -> None:
@@ -712,7 +702,8 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
                     f"mediana {F.num(val_med, 1)} sobre 100) → algo menos de peso para no pagar múltiplos altos.",
                 )
 
-    lo, hi = acfg["min_weight"], acfg["max_weight"]
+    lo = min(acfg["min_weight"], 1.0 / len(weights)) if weights else acfg["min_weight"]
+    hi = acfg["max_weight"]
     # Project weights onto the bounded simplex [lo, hi] summing strictly to 1.0
     w = {k: max(lo, min(hi, v)) for k, v in weights.items()}
     for _ in range(10):

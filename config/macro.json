@@ -1,6 +1,6 @@
 {
-  "version": "2.4.0",
-  "description": "Deterministic market-climate and multi-strategy context for Value Investing, Compounders and Small Caps (daily/weekly market prices + credit direction/CCC/NFCI + short-term 2Y rates + IWM/QQQ/SPY; internal FAST/DEEP thermometer disabled by default).",
+  "version": "2.4.1",
+  "description": "Deterministic market-climate and multi-strategy context (daily/weekly market prices + credit direction/CCC/NFCI + short-term 2Y rates + IWM/QQQ/SPY; tilts keyed by strategy macro_profile; internal FAST/DEEP thermometer disabled by default).",
   "cache_max_age_hours": 12,
   "history_years": 10,
   "min_percentile_years": 5.0,
@@ -99,26 +99,21 @@
       "MID_LARGE_COMPOUNDER": 0.40,
       "SMALL_CAP_ASYMMETRY": 0.20
     },
-    "strategy_labels": {
-      "VALUE_INVESTING": "Value Investing",
-      "MID_LARGE_COMPOUNDER": "Compounders",
-      "SMALL_CAP_ASYMMETRY": "Small Caps"
-    },
     "min_weight": 0.10,
     "max_weight": 0.65,
     "tilts": {
-      "high_real_rates": {"VALUE_INVESTING": 0.04, "MID_LARGE_COMPOUNDER": 0.00, "SMALL_CAP_ASYMMETRY": -0.04},
-      "low_real_rates": {"VALUE_INVESTING": -0.02, "MID_LARGE_COMPOUNDER": 0.02, "SMALL_CAP_ASYMMETRY": 0.00},
-      "rates_falling_fast": {"VALUE_INVESTING": -0.06, "MID_LARGE_COMPOUNDER": 0.03, "SMALL_CAP_ASYMMETRY": 0.03},
-      "rates_rising_fast": {"VALUE_INVESTING": 0.07, "MID_LARGE_COMPOUNDER": -0.03, "SMALL_CAP_ASYMMETRY": -0.04},
-      "credit_widening": {"VALUE_INVESTING": 0.06, "MID_LARGE_COMPOUNDER": 0.02, "SMALL_CAP_ASYMMETRY": -0.08},
-      "credit_stress": {"VALUE_INVESTING": 0.06, "MID_LARGE_COMPOUNDER": 0.02, "SMALL_CAP_ASYMMETRY": -0.08},
-      "credit_tense": {"VALUE_INVESTING": 0.03, "MID_LARGE_COMPOUNDER": 0.01, "SMALL_CAP_ASYMMETRY": -0.04},
-      "credit_easing_from_tension": {"VALUE_INVESTING": -0.04, "MID_LARGE_COMPOUNDER": -0.02, "SMALL_CAP_ASYMMETRY": 0.06},
-      "credit_relaxed_and_normal_rates": {"VALUE_INVESTING": -0.02, "MID_LARGE_COMPOUNDER": 0.00, "SMALL_CAP_ASYMMETRY": 0.02},
-      "vix_panic": {"VALUE_INVESTING": 0.03, "MID_LARGE_COMPOUNDER": 0.02, "SMALL_CAP_ASYMMETRY": -0.05},
-      "iwm_pullback_opportunity": {"VALUE_INVESTING": -0.03, "MID_LARGE_COMPOUNDER": -0.02, "SMALL_CAP_ASYMMETRY": 0.05},
-      "qqq_pullback_opportunity": {"VALUE_INVESTING": -0.04, "MID_LARGE_COMPOUNDER": 0.05, "SMALL_CAP_ASYMMETRY": -0.01}
+      "high_real_rates": {"defensive_value": 0.04, "quality_growth": 0.00, "small_asymmetry": -0.04},
+      "low_real_rates": {"defensive_value": -0.02, "quality_growth": 0.02, "small_asymmetry": 0.00},
+      "rates_falling_fast": {"defensive_value": -0.06, "quality_growth": 0.03, "small_asymmetry": 0.03},
+      "rates_rising_fast": {"defensive_value": 0.07, "quality_growth": -0.03, "small_asymmetry": -0.04},
+      "credit_widening": {"defensive_value": 0.06, "quality_growth": 0.02, "small_asymmetry": -0.08},
+      "credit_stress": {"defensive_value": 0.06, "quality_growth": 0.02, "small_asymmetry": -0.08},
+      "credit_tense": {"defensive_value": 0.03, "quality_growth": 0.01, "small_asymmetry": -0.04},
+      "credit_easing_from_tension": {"defensive_value": -0.04, "quality_growth": -0.02, "small_asymmetry": 0.06},
+      "credit_relaxed_and_normal_rates": {"defensive_value": -0.02, "quality_growth": 0.00, "small_asymmetry": 0.02},
+      "vix_panic": {"defensive_value": 0.03, "quality_growth": 0.02, "small_asymmetry": -0.05},
+      "iwm_pullback_opportunity": {"defensive_value": -0.03, "quality_growth": -0.02, "small_asymmetry": 0.05},
+      "qqq_pullback_opportunity": {"defensive_value": -0.04, "quality_growth": 0.05, "small_asymmetry": -0.01}
     },
     "internal_thermometer": {
       "enabled": false,

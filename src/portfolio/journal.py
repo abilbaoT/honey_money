@@ -16,6 +16,7 @@ from src.deep import report as deep_report
 from src.deep import tracking as deep_tracking
 from src.deep import valuation as deep_val
 from src.deep.config import default_profile, load as load_deep_cfg, strategy_profile
+from src.labels import strategy_label
 from src.portfolio.config import load as load_portfolio_cfg
 from src.portfolio.market import resolve_us_company, split_factor_between
 from src.portfolio.store import splits_for_cik
@@ -402,7 +403,6 @@ def build_company_timeline(
     frozen buy snapshots and structured exit reasons, `deep check` reviews, material monitoring
     events and personal dated notes."""
     c = cfg or load_portfolio_cfg()
-    strat_labels = c.get("strategies") or {}
     events: List[Dict[str, Any]] = []
 
     # 1. DEEP finished analyses (+ differential reconciliation if available)
@@ -446,7 +446,7 @@ def build_company_timeline(
             "badge": "Revisión DEEP" if is_review else "Análisis DEEP",
             "color": "blue" if not is_review else "amber",
             "strategy_id": sid,
-            "strategy_label": strat_labels.get(sid, sid),
+            "strategy_label": strategy_label(sid, conn=conn) if sid else "",
             "title": (
                 f"Revisión diferencial DEEP #{ar['id']} (vs #{ar['prev_analysis_id']})"
                 if is_review else f"Análisis DEEP #{ar['id']}"
@@ -487,7 +487,7 @@ def build_company_timeline(
             "badge": "Compra" if is_buy else "Venta",
             "color": "green" if is_buy else "amber",
             "strategy_id": sid,
-            "strategy_label": strat_labels.get(sid, sid),
+            "strategy_label": strategy_label(sid, conn=conn) if sid else "",
             "title": (
                 f"Entrada / ampliación ({float(tr['shares']):g} acc. @ {float(tr['price_usd']):.2f} $)"
                 if is_buy
@@ -521,7 +521,7 @@ def build_company_timeline(
             "badge": f"Seguimiento N{lvl}",
             "color": col,
             "strategy_id": sid,
-            "strategy_label": strat_labels.get(sid, sid),
+            "strategy_label": strategy_label(sid, conn=conn) if sid else "",
             "title": f"Tesis {rv['thesis_state']} — Nivel {lvl} ({rv['alert_label']})",
             "detail": (rv["reason"] or "") + ret_txt,
             "extra_text": rv["text"] or "",
@@ -546,7 +546,7 @@ def build_company_timeline(
                 "badge": "Disparador" if mr["recommends_deep"] else "Insider +",
                 "color": "red" if mr["recommends_deep"] else "green",
                 "strategy_id": sid,
-                "strategy_label": strat_labels.get(sid, sid) if sid else "",
+                "strategy_label": strategy_label(sid, conn=conn) if sid else "",
                 "title": mr["title"],
                 "detail": mr["detail"] or "",
                 "url": mr["url"] or "",
@@ -565,7 +565,7 @@ def build_company_timeline(
             "badge": f"Nota · {n['tag_label']}",
             "color": "none",
             "strategy_id": n["strategy_id"] or "",
-            "strategy_label": strat_labels.get(n["strategy_id"], n["strategy_id"]) if n["strategy_id"] else "",
+            "strategy_label": strategy_label(n["strategy_id"], conn=conn) if n["strategy_id"] else "",
             "title": f"Nota personal ({n['tag_label']})",
             "detail": n["content"],
             "note_id": int(n["id"]),

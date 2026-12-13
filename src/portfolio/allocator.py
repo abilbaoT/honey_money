@@ -406,7 +406,7 @@ def evaluate_new_money(
             if open_sid == sid:
                 return  # Already evaluated as a Portfolio add-on
             _reject(
-                f"Ya está abierta en Portfolio bajo {c['strategies'].get(open_sid, open_sid)} "
+                f"Ya está abierta en Portfolio bajo {strategy_label(open_sid, conn=conn)} "
                 "(una única estrategia asignada por posición para evitar doble conteo)."
             )
             return

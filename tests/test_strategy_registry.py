@@ -16,6 +16,8 @@ from fastapi.testclient import TestClient
 
 from src import db, labels, state, strategy, strategy_registry as reg, user_settings
 from src.macro import config as macro_cfg, engine as macro_engine
+from src.monitoring import triggers as mon_triggers
+from src.portfolio import config as portfolio_cfg, journal as portfolio_journal
 from src.screening.config.settings import settings
 from src.ui.app import create_app
 
@@ -81,9 +83,9 @@ def test_fourth_strategy_discovered_end_to_end_without_python_changes(tmp_path, 
     reg.clear_cache()
 
     try:
-        # 1. Registry, labels and CLI resolution discover the 4th strategy automatically
+        # 1. Registry, labels, triggers and CLI resolution discover the 4th strategy automatically
         assert "QUALITY_DIVIDEND" in reg.valid_strategy_ids()
-        assert "QUALITY_DIVIDEND" in labels.VALID_STRATEGIES
+        assert "QUALITY_DIVIDEND" in labels.valid_strategy_ids()
         assert labels.strategy_label("QUALITY_DIVIDEND") == "Dividendos de Calidad"
         assert labels.strategy_cli_key("QUALITY_DIVIDEND") == "quality-dividend"
         assert labels.normalize_strategy_id("qdiv") == "QUALITY_DIVIDEND"
@@ -92,6 +94,7 @@ def test_fourth_strategy_discovered_end_to_end_without_python_changes(tmp_path, 
         loaded = strategy.load("quality-dividend")
         assert loaded["strategy_id"] == "QUALITY_DIVIDEND"
         assert not reg.has_deep_profile("QUALITY_DIVIDEND")
+        assert "QUALITY_DIVIDEND" in mon_triggers._strategy_config_map()
 
         # 2. SQLite strategy_registry syncs the 4th strategy and FAST import marks it is_latest=1
         conn = db.connect(tmp_path / "federales.db")
@@ -182,7 +185,10 @@ def test_fourth_strategy_discovered_end_to_end_without_python_changes(tmp_path, 
             conn.commit()
             state.sync_all_states(conn, as_of="2026-12-10")
 
-            # 5. Web UI renders all key screens showing the 4th strategy without any code changes
+            # 5. Journal timeline & Web UI render the 4th strategy without any legacy maps
+            tl = portfolio_journal.build_company_timeline(conn, "0000123456")
+            assert any(e["strategy_id"] == "QUALITY_DIVIDEND" and e["strategy_label"] == "Dividendos de Calidad" for e in tl)
+
             client = TestClient(create_app(demo_mode=True))
             for url in ("/fast", "/settings", "/watchlist", "/journal?tab=diario", "/allocate", "/track-record?tab=forward"):
                 resp = client.get(url)
@@ -201,7 +207,24 @@ def test_fourth_strategy_discovered_end_to_end_without_python_changes(tmp_path, 
             assert archived["active"] == 0
             assert archived["display_name"] == "Dividendos de Calidad"
             assert reg.strategy_label("QUALITY_DIVIDEND", conn=conn) == "Dividendos de Calidad"
+            tl_after = portfolio_journal.build_company_timeline(conn, "0000123456")
+            assert any(e["strategy_id"] == "QUALITY_DIVIDEND" and e["strategy_label"] == "Dividendos de Calidad" for e in tl_after)
         finally:
             conn.close()
     finally:
         reg.clear_cache()
+
+
+def test_no_legacy_strategy_maps_or_shims():
+    pcfg = portfolio_cfg.load()
+    assert "strategies" not in pcfg
+
+    mcfg = macro_cfg.load()
+    alloc = mcfg["allocation"]
+    assert "strategy_labels" not in alloc
+    valid_profiles = set(reg.MACRO_PROFILES)
+    for tilt_name, tmap in alloc["tilts"].items():
+        assert set(tmap.keys()).issubset(valid_profiles), f"Tilt {tilt_name} uses non-profile keys: {tmap}"
+
+    for legacy_attr in ("STRATEGY_SPECS", "VALID_STRATEGIES", "CLI_KEY_BY_STRATEGY", "STRATEGY_BY_CLI_KEY"):
+        assert not hasattr(labels, legacy_attr), f"Legacy shim labels.{legacy_attr} should be removed"

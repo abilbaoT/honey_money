@@ -93,23 +93,6 @@ def strategy_specs(include_inactive: bool = False) -> Tuple[Dict[str, Any], ...]
     return tuple(s.as_dict() for s in all_strategies(include_inactive=include_inactive))
 
 
-def __getattr__(name: str) -> Any:
-    """Dynamic compatibility accessors so legacy imports always reflect live `config/strategies/*.json`."""
-    if name == "STRATEGY_SPECS":
-        return strategy_specs()
-    if name == "VALID_STRATEGIES":
-        return valid_strategy_ids()
-    if name == "CLI_KEY_BY_STRATEGY":
-        return {s.strategy_id: s.cli_key for s in all_strategies(include_inactive=True)}
-    if name == "STRATEGY_BY_CLI_KEY":
-        out: Dict[str, str] = {}
-        for s in all_strategies(include_inactive=True):
-            for a in s.aliases:
-                out[a] = s.strategy_id
-        return out
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def strategy_label(strategy_id: Optional[str], conn: Any = None) -> str:
     """User-facing Spanish name of a strategy (reads `config/strategies/*.json` -> SQLite registry)."""
     return _registry_label(strategy_id, conn=conn)

@@ -157,10 +157,16 @@ def load_study_summary(base_dir: Optional[Path] = None) -> Dict[str, Any]:
             "bil": bil_m,
         }
 
-    # Precompute small_cap & mid_large survivorship highlights for caveats block
+    # Precompute survivorship highlights per strategy using primary recommended thresholds (or lowest available)
+    rec_ths = (primary_rec or {}).get("thresholds") or {}
     caveat_surv: Dict[str, Any] = {}
-    for sk, th_str in (("value-investing", "85"), ("mid-large", "80"), ("small", "80")):
-        e2 = ((strategies.get(sk) or {}).get("thresholds") or {}).get(th_str, {}).get("e2_deep_entry") or {}
+    for sk, sdata in strategies.items():
+        ths = (sdata or {}).get("thresholds") or {}
+        if not ths:
+            continue
+        pref_th = str(rec_ths.get(sk)) if sk in rec_ths else sorted(ths.keys())[0]
+        th_str = pref_th if pref_th in ths else sorted(ths.keys())[0]
+        e2 = (ths.get(th_str) or {}).get("e2_deep_entry") or {}
         sv = e2.get("survivorship") or {}
         caveat_surv[sk] = {
             "threshold": th_str,
