@@ -2,6 +2,17 @@
   "strategy_id": "MID_LARGE_COMPOUNDER",
   "strategy_version": "4.2.0",
   "schema_version": "3",
+  "metadata": {
+    "display_name": "Compounders",
+    "cli_key": "mid-large",
+    "aliases": ["mid_large", "mid_large_compounder"],
+    "short": "growth",
+    "color": "#059669",
+    "benchmark": "QQQ",
+    "macro_profile": "quality_growth",
+    "order": 2,
+    "active": true
+  },
   "description": "Compounders medianos y grandes: empresas que aumentan su caja por acción durante muchos años reinvirtiendo con rentabilidades altas, con ventaja visible, crecimiento propio y balance sano, a un precio que no descuenta todo ese futuro. Peligro: el crecimiento que se agota, el que se compra caro o el que ya está pagado en el precio. Diseño y calibración: config/studies/growth_persistence.json (federales study growth-persistence).",
   "hygiene": {
     "description": "What is not analysed: sector profiles left out (config/sectors.json), foreign issuers (20-F / 40-F), the size range (market_cap_usd, null = no limit) and the metrics a company must have. The companies that pass it are the universe of the strategy (the comparison group of the score). Distress (bankruptcy, going concern, liquidation) is checked on the survivors.",

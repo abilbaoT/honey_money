@@ -2,6 +2,17 @@
   "strategy_id": "VALUE_INVESTING",
   "strategy_version": "2.2.0",
   "schema_version": "3",
+  "metadata": {
+    "display_name": "Value Investing",
+    "cli_key": "value-investing",
+    "aliases": ["value_investing", "value"],
+    "short": "value",
+    "color": "#2563eb",
+    "benchmark": "SPY",
+    "macro_profile": "defensive_value",
+    "order": 1,
+    "active": true
+  },
   "description": "Buscar buenos negocios consolidados comprados baratos frente a un valor prudente sin crecimiento: caja de mantenimiento estable y consistente, ROIC alto y sostenido, balance sólido y buen trato al accionista sin apalancar repartos ni infrainvertir, con valoración que descuenta SBC y reconoce la I+D como inversión.",
   "hygiene": {
     "description": "Same scope as mid_large: excludes REIT, SPAC, banks, insurance, commodities, biotech, foreign issuers and companies below 3.6 B$ market cap. Survivors form the comparison universe.",

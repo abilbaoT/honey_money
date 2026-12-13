@@ -1468,7 +1468,7 @@ def create_app(
     def jobs_run(
         request: Request,
         action: str = Form(...),
-        strategy: str = Form("value-investing"),
+        strategy: str = Form(""),
         cutoff: str = Form(""),
         ticker: str = Form(""),
         run_name: str = Form(""),
@@ -1476,7 +1476,7 @@ def create_app(
         explain: Optional[str] = Form(None),
         inline_banner: Optional[str] = Form(None),
     ):
-        from src.labels import normalize_strategy_id, strategy_cli_key
+        from src.labels import default_cli_key, normalize_strategy_id, strategy_cli_key
 
         if is_demo:
             demo_notice = (
@@ -1507,14 +1507,15 @@ def create_app(
                 if tok:
                     if "|" in tok:
                         tok, s_part = tok.split("|", 1)
-                        if not strategy or strategy == "value-investing":
+                        if not strategy or strategy == default_cli_key():
                             strategy = s_part
                     if not _SAFE_TICKER.match(tok):
                         raise HTTPException(status_code=400, detail=f"Ticker inválido: {tok}")
                     clean_tickers.append(tok)
 
-        norm_sid = normalize_strategy_id(strategy, allow_external=False) if strategy else ""
-        cli_strat = strategy_cli_key(strategy) if strategy else "value-investing"
+        eff_strategy = strategy or default_cli_key()
+        norm_sid = normalize_strategy_id(eff_strategy, allow_external=False)
+        cli_strat = strategy_cli_key(eff_strategy)
 
         def _resolve_cik(tk: str) -> Optional[str]:
             conn = connect()

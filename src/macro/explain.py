@@ -131,9 +131,9 @@ def markers(snap: Dict[str, Any], cfg: Optional[Dict[str, Any]] = None) -> Dict[
     # Suggested & base allocation weights
     sw = alloc.get("suggested_weights") or {}
     bw = alloc.get("base_weights") or {}
-    from src.labels import STRATEGY_SPECS
+    from src.strategy_registry import all_strategies
 
-    short_map = {s["strategy_id"]: s["short"] for s in STRATEGY_SPECS}
+    short_map = {s.strategy_id: s.short for s in all_strategies(include_inactive=True)}
     for sid, short in short_map.items():
         if sid in sw:
             put(f"w_{short}", _fmt_pct(sw[sid] * 100.0, 0))

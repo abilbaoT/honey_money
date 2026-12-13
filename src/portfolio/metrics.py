@@ -27,6 +27,7 @@ from src.deep import report as deep_report
 from src.deep import tracking as deep_tracking
 from src.deep import valuation as deep_val
 from src.deep.config import load as load_deep_cfg
+from src.labels import strategy_label
 from src.portfolio.config import load as load_portfolio_cfg
 from src.portfolio.market import fx_on_date, latest_close, sector_label, split_factor_between
 from src.portfolio.store import splits_for_cik
@@ -672,7 +673,7 @@ def evaluate_watchlist(
         open_sid = open_pos_by_cik.get(cik)
         in_pf_same = bool(open_sid and open_sid == sid)
         in_pf_other = (
-            {"strategy_id": open_sid, "strategy_label": c["strategies"].get(open_sid, open_sid)}
+            {"strategy_id": open_sid, "strategy_label": strategy_label(open_sid, conn=conn)}
             if (open_sid and open_sid != sid)
             else None
         )
@@ -683,7 +684,7 @@ def evaluate_watchlist(
             "name": it.get("canonical_name") or it.get("name") or tk,
             "effective_target_weight": round(eff_tw, 4),
             "is_custom_target_weight": bool(raw_tw is not None and float(raw_tw) > 0),
-            "strategy_label": c["strategies"].get(sid, sid),
+            "strategy_label": strategy_label(sid, conn=conn),
             "price_usd": round(px, 2) if px is not None else None,
             "price_date": px_date,
             "fx_eurusd": fx_now,
@@ -913,7 +914,7 @@ def evaluate_portfolio(
 
         rec = {
             **pos,
-            "strategy_label": c["strategies"].get(sid, sid),
+            "strategy_label": strategy_label(sid, conn=conn),
             "shares": round(held_shares, 6),
             "avg_cost_usd": round(avg_cost_usd, 2) if avg_cost_usd is not None else None,
             "price_usd": round(eff_px, 2) if eff_px is not None else None,
@@ -1052,7 +1053,7 @@ def evaluate_portfolio(
             })
 
         sid = p["strategy_id"] or "EXTERNAL"
-        st_b = by_strategy.setdefault(sid, {"strategy_id": sid, "label": c["strategies"].get(sid, sid), "value_eur": 0.0, "weight": 0.0, "count": 0})
+        st_b = by_strategy.setdefault(sid, {"strategy_id": sid, "label": strategy_label(sid, conn=conn), "value_eur": 0.0, "weight": 0.0, "count": 0})
         st_b["value_eur"] += p["market_value_eur"]
         st_b["weight"] += w_stock
         st_b["count"] += 1
@@ -1077,7 +1078,7 @@ def evaluate_portfolio(
     strategy_rows: List[Dict[str, Any]] = []
     all_sids = list(dict.fromkeys(list(macro_bands.keys()) + list(by_strategy.keys())))
     for sid in all_sids:
-        cur = by_strategy.get(sid, {"strategy_id": sid, "label": c["strategies"].get(sid, sid), "value_eur": 0.0, "weight": 0.0, "count": 0})
+        cur = by_strategy.get(sid, {"strategy_id": sid, "label": strategy_label(sid, conn=conn), "value_eur": 0.0, "weight": 0.0, "count": 0})
         target = macro_bands.get(sid)
         diff = round(cur["weight"] - target, 4) if target is not None else None
         flagged = bool(diff is not None and abs(diff) >= band_dev and total_value_usd > 0)

@@ -30,6 +30,18 @@ def all_profiles() -> Dict[str, Dict[str, Any]]:
     return {sid: data for sid, (_, data) in _profiles_index().items()}
 
 
+def clear_cache() -> None:
+    load.cache_clear()
+    _profiles_index.cache_clear()
+
+
+try:
+    from src.strategy_registry import register_cache_clear as _reg_clear
+    _reg_clear(clear_cache)
+except Exception:
+    pass
+
+
 def strategy_profile(strategy_id: str) -> Dict[str, Any]:
     idx = _profiles_index()
     if strategy_id not in idx:

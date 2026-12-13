@@ -24,7 +24,7 @@
       <select name="strategy" id="fast-strategy-select" class="form-select form-select-sm" style="width: auto;">
         {% for s in view.strategies %}
           {% set is_busy = active_scopes.get('fast:' ~ s.strategy_id) %}
-          <option value="{{ s.key }}" data-sid="{{ s.strategy_id }}" {% if s.key == 'value-investing' %}selected{% endif %}>
+          <option value="{{ s.key }}" data-sid="{{ s.strategy_id }}" {% if (view.available and view.selected.strategy_id == s.strategy_id) or (not view.available and loop.first) %}selected{% endif %}>
             {{ s.label }}{% if is_busy %} (en curso…){% endif %}
           </option>
         {% endfor %}

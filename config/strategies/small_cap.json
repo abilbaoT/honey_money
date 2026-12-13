@@ -2,6 +2,17 @@
   "strategy_id": "SMALL_CAP_ASYMMETRY",
   "strategy_version": "4.4.0",
   "schema_version": "3",
+  "metadata": {
+    "display_name": "Small Caps",
+    "cli_key": "small",
+    "aliases": ["small_cap", "small-cap", "small_cap_asymmetry"],
+    "short": "small",
+    "color": "#d97706",
+    "benchmark": "IWM",
+    "macro_profile": "small_asymmetry",
+    "order": 3,
+    "active": true
+  },
   "description": "Small y micro caps asimétricas (50 M$ a 4.400 M$): empresas en crecimiento consistente por acción, cerca del punto de equilibrio o en temprana rentabilidad (permitiendo pre-rentables que invierten en I+D/crecimiento), con economía unitaria sólida, disciplina contra dilución/SBC y valoración adaptada que reconoce el 100 % de la I+D. Diseño y calibración: config/studies/small_cap_asymmetry.json (`federales study small-cap-asymmetry`).",
   "hygiene": {
     "description": "Excluye emisores extranjeros, perfiles no comparables (REIT, SPAC, fondos, bancos, aseguradoras, materias primas, cíclicas, biotech clínica < 10 M$), inmobiliarias/promotoras y REITs hipotecarios bajo SIC 6500/6510/6512/6513/6519/6552 (MLP, AXR, etc.), gestoras externas de REITs por CIK (RMR) y pharma/biotech (SIC 2834/2835/2836) en pérdidas o con ingresos erráticos por pagos puntuales de licencias. Rango de capitalización: 50 M$ a 4.400 M$ (incluye micro caps).",

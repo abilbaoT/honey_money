@@ -27,15 +27,18 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from src.db import stored_path, upsert
 from src.scoring.selection import gate_for, selection_config
 from src.labels import (
-    VALID_STRATEGIES,
+    EXTERNAL_STRATEGY_ID,
     action_label,
+    known_strategy_ids,
     normalize_strategy_id,
     review_kind_label,
     stage_color,
     stage_label,
     strategy_cli_key,
     strategy_label,
+    valid_strategy_ids,
 )
+from src.strategy_registry import sync_strategy_registry
 from src.screening.config.settings import settings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -95,8 +98,13 @@ def freshness_config() -> Dict[str, int]:
 
 
 def _version_files() -> Tuple[Tuple[str, int], ...]:
-    files = sorted((REPO_ROOT / "config" / "strategies").glob("*.json")) + [
-        REPO_ROOT / "config" / n for n in ("deep.json", "technical.json", "macro.json")]
+    from src import strategy_registry as _reg
+
+    files = (
+        sorted(_reg.STRATEGIES_DIR.glob("*.json"))
+        + sorted(_reg.DEEP_STRATEGIES_DIR.glob("*.json"))
+        + [REPO_ROOT / "config" / n for n in ("deep.json", "technical.json", "macro.json")]
+    )
     return tuple((str(f), f.stat().st_mtime_ns) for f in files if f.is_file())
 
 
@@ -108,8 +116,10 @@ def active_versions() -> Dict[str, Any]:
 
 @lru_cache(maxsize=4)
 def _active_versions(_files_key: Tuple[Tuple[str, int], ...]) -> Dict[str, Any]:
+    from src import strategy_registry as _reg
+
     fast_v: Dict[str, str] = {}
-    strat_dir = REPO_ROOT / "config" / "strategies"
+    strat_dir = _reg.STRATEGIES_DIR
     if strat_dir.is_dir():
         for p in sorted(strat_dir.glob("*.json")):
             try:
@@ -127,7 +137,7 @@ def _active_versions(_files_key: Tuple[Tuple[str, int], ...]) -> Dict[str, Any]:
         pass
 
     deep_prof_v: Dict[str, str] = {}
-    deep_prof_dir = REPO_ROOT / "config" / "deep_strategies"
+    deep_prof_dir = _reg.DEEP_STRATEGIES_DIR
     if deep_prof_dir.is_dir():
         for p in sorted(deep_prof_dir.glob("*.json")):
             try:
@@ -494,6 +504,7 @@ def sync_pair_state(
 
 def sync_all_states(conn: sqlite3.Connection, as_of: Optional[str] = None) -> int:
     """Rebuilds `company_strategy_state` for every known `(cik, strategy_id)` pair in SQLite."""
+    sync_strategy_registry(conn, commit=False)
     pairs = set()
     queries = (
         "SELECT fr.cik, f.strategy_id FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id WHERE f.is_control = 0",
@@ -772,9 +783,9 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
 
     # 2. Actualizar FAST de <Estrategia> if stale (> 45d), version outdated, or suggested by Macro
     macro_suggested_strats, transition = _macro_fast_suggestions(conn, macro_row)
-    for sid in VALID_STRATEGIES:
+    for sid in valid_strategy_ids():
         fr = _latest_fast_run_for_strategy(conn, sid)
-        lbl = strategy_label(sid)
+        lbl = strategy_label(sid, conn=conn)
         if fr is None:
             tasks.append({
                 "kind": "run_fast",
@@ -1004,7 +1015,7 @@ def _macro_fast_suggestions(conn, latest):
     ).fetchone()
     before = (json.loads(previous["payload_json"]).get("allocation") or {}).get("suggested_weights") or {}
     after = (json.loads(transition["payload_json"]).get("allocation") or {}).get("suggested_weights") or {}
-    return {sid for sid in VALID_STRATEGIES if sid in before and sid in after and after[sid] > before[sid]}, transition
+    return {sid for sid in valid_strategy_ids() if sid in before and sid in after and after[sid] > before[sid]}, transition
 
 
 _BIAS_GROUP_LABELS = {
@@ -1161,7 +1172,7 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
 
     raw_sid = run_meta.get("strategy_id") or scores.get("strategy_id") or ""
     sid = normalize_strategy_id(raw_sid, allow_external=False)
-    if sid not in VALID_STRATEGIES:
+    if not sid or sid == EXTERNAL_STRATEGY_ID:
         return None
     cutoff = str(run_meta.get("data_cutoff") or scores.get("data_cutoff") or rpath.name[:10])[:10]
     strat_ver = str(run_meta.get("strategy_version") or scores.get("strategy_version") or "")
@@ -1169,7 +1180,14 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
     cf_mod = str(((run_meta.get("companyfacts_zip") or {}).get("sec_last_modified")) or "")
     is_control = 1 if "control_" in rpath.name.lower() or "control_" in str(rpath).lower() else 0
 
-    sel_cfg = selection_config(sid)
+    try:
+        sel_cfg = selection_config(sid)
+    except KeyError:
+        strat_ref = run_meta.get("strategy")
+        if not strat_ref:
+            return None
+        from src.strategy import load as load_strategy
+        sel_cfg = load_strategy(str(strat_ref))["selection"]
     qmin = float(sel_cfg["min_quality"])
     auto_t = float(sel_cfg["auto_threshold"])
     manual_t = float(sel_cfg["manual_threshold"])
@@ -1395,7 +1413,7 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
 
 def _refresh_latest_fast_flags(conn: sqlite3.Connection) -> None:
     conn.execute("UPDATE fast_run SET is_latest = 0")
-    for sid in VALID_STRATEGIES:
+    for sid in known_strategy_ids(conn):
         row = conn.execute(
             "SELECT id FROM fast_run WHERE strategy_id = ? AND is_control = 0 "
             "ORDER BY data_cutoff DESC, id DESC LIMIT 1",

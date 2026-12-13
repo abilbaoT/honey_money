@@ -94,7 +94,14 @@ def _evaluate_rates(us2y: Dict[str, Any], us10y: Dict[str, Any], real10y: Dict[s
     hurdle = cfg["thresholds"]["equity_hurdle_rate_pct"]
     # Each strategy's required return is its DEEP discount rate (config/deep_strategies/), not a copy here.
     from src.deep.run import policy
-    strat_hurdles = {sid: round(policy(sid).discount_rate * 100.0, 2) for sid in cfg["allocation"]["base_weights"]}
+    from src.strategy_registry import all_strategies
+    active_ids = list(dict.fromkeys([*cfg["allocation"]["base_weights"].keys(), *(s.strategy_id for s in all_strategies())]))
+    strat_hurdles: Dict[str, float] = {}
+    for sid in active_ids:
+        try:
+            strat_hurdles[sid] = round(policy(sid).discount_rate * 100.0, 2)
+        except KeyError:
+            strat_hurdles[sid] = float(hurdle)
     v_2y, v_nom, v_real = us2y.get("value"), us10y.get("value"), real10y.get("value")
 
     if v_real is not None:
@@ -570,15 +577,39 @@ def internal_strategies(cutoff: str) -> Dict[str, Dict[str, Any]]:
 def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: Dict[str, Any],
                        internal: Dict[str, Dict[str, Any]], cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Computes soft, bounded new-money orientation across strategies with explicit plain-Spanish reasons."""
+    from src.strategy_registry import all_strategies, macro_profile_of, strategy_label
+
     acfg = cfg["allocation"]
-    weights = dict(acfg["base_weights"])
+    base_weights = dict(acfg["base_weights"])
+    for s in all_strategies():
+        base_weights.setdefault(s.strategy_id, 0.0)
+    labels = {
+        sid: strategy_label(sid) if sid not in (acfg.get("strategy_labels") or {}) else acfg["strategy_labels"][sid]
+        for sid in base_weights
+    }
+    # Strategies with explicit positive base weight participate in Macro tilts & simplex clamping;
+    # newly added strategies with 0 % base weight remain at 0 % until the user allocates them in Ajustes.
+    weights = {sid: float(w) for sid, w in base_weights.items() if float(w) > 0.0}
+    zero_sids = [sid for sid, w in base_weights.items() if float(w) <= 0.0]
     tilts = acfg["tilts"]
+    # Map macro_profile -> canonical template strategy_id in config/macro.json tilts so new strategies
+    # inherit the right macro sensitivity automatically without editing config/macro.json.
+    _profile_ref = {
+        "defensive_value": "VALUE_INVESTING",
+        "quality_growth": "MID_LARGE_COMPOUNDER",
+        "small_asymmetry": "SMALL_CAP_ASYMMETRY",
+    }
     reasons: List[str] = []
 
     def _apply(tilt_key: str, why: str) -> None:
-        for sid, delta in (tilts.get(tilt_key) or {}).items():
-            if sid in weights:
-                weights[sid] += delta
+        tmap = tilts.get(tilt_key) or {}
+        for sid in weights:
+            if sid in tmap:
+                weights[sid] += tmap[sid]
+            else:
+                ref_sid = _profile_ref.get(macro_profile_of(sid))
+                if ref_sid and ref_sid in tmap:
+                    weights[sid] += tmap[ref_sid]
         reasons.append(why)
 
     def _shift_one(target_sid: str, delta: float, why: str) -> None:
@@ -639,14 +670,13 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
     fast_tilt = float(itcfg["fast_val_tilt"])
     scar_tilt = float(itcfg["scarcity_tilt"])
     hurdles = rates["strategy_hurdle_rates_pct"]
-    labels = acfg["strategy_labels"]
 
     for sid in (list(weights) if thermometer_on else []):
         info = internal.get(sid)
         if not info:
             continue
         lbl = labels.get(sid, sid).split(" (")[0]
-        hurdle_dec = float(hurdles[sid]) / 100.0
+        hurdle_dec = float(hurdles.get(sid, cfg["thresholds"]["equity_hurdle_rate_pct"])) / 100.0
         d_ret = info.get("deep_weighted_return_median")
         val_med = info.get("selected_valuation_median")
         if (info.get("deep_analysed") or 0) >= min_deep and d_ret is not None:
@@ -697,9 +727,11 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
             w[k] = max(lo, min(hi, w[k] + step))
     final_w = {k: round(v, 3) for k, v in w.items()}
     diff = round(1.0 - sum(final_w.values()), 3)
-    if diff != 0:
+    if diff != 0 and final_w:
         adj_k = max(final_w, key=lambda k: final_w[k] if diff < 0 else (hi - final_w[k]))
         final_w[adj_k] = round(final_w[adj_k] + diff, 3)
+    for zsid in zero_sids:
+        final_w[zsid] = 0.0
 
     if not reasons:
         reasons.append("Clima equilibrado sin extremos claros: se mantiene el reparto base.")
@@ -715,9 +747,9 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
     )
 
     return {
-        "base_weights": acfg["base_weights"],
+        "base_weights": base_weights,
         "suggested_weights": final_w,
-        "labels": acfg["strategy_labels"],
+        "labels": labels,
         "reasons": reasons,
         "internal_note": internal_note,
     }

@@ -15,14 +15,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.deep import numbers as N
 from src.deep import signals as S
-from src.labels import CLI_KEY_BY_STRATEGY
+from src.labels import strategy_choices, strategy_cli_key, strategy_label
 from src.portfolio.config import load as load_portfolio_cfg
 from src.screening.config.settings import settings
-
-# One display name per strategy, from config/portfolio.json (the three investable strategies only).
-STRATEGY_LABELS = {k: v for k, v in load_portfolio_cfg()["strategies"].items() if k != "UNASSIGNED"}
-
-STRATEGY_SLUGS = dict(CLI_KEY_BY_STRATEGY)
 
 
 def study_dir() -> Path:
@@ -303,7 +298,7 @@ def load_forward_registry(
             "ticker": tk,
             "name": r.get("name") or tk,
             "strategy_id": r.get("strategy_id") or "",
-            "strategy_label": STRATEGY_LABELS.get(r.get("strategy_id") or "", r.get("strategy_id") or ""),
+            "strategy_label": strategy_label(r.get("strategy_id") or "", conn=conn),
             "strategy_version": r.get("strategy_version") or "",
             "cutoff": c_dt,
             "rank": r.get("rank"),
@@ -328,7 +323,14 @@ def load_forward_registry(
     exs = [x["excess_spy_pct"] for x in items if x["excess_spy_pct"] is not None]
     days_list = [x["days_held"] for x in items if x["days_held"] is not None]
     by_strat: Dict[str, Dict[str, Any]] = {}
-    for sid, lbl in STRATEGY_LABELS.items():
+    strat_list = strategy_choices(include_external=False, include_inactive=True, conn=conn)
+    seen_sids = {sid for sid, _ in strat_list}
+    for x in items:
+        xsid = x.get("strategy_id") or ""
+        if xsid and xsid not in seen_sids:
+            strat_list.append((xsid, strategy_label(xsid, conn=conn)))
+            seen_sids.add(xsid)
+    for sid, lbl in strat_list:
         sub = [x for x in items if x["strategy_id"] == sid]
         sr = [x["return_pct"] for x in sub if x["return_pct"] is not None]
         se = [x["excess_spy_pct"] for x in sub if x["excess_spy_pct"] is not None]
@@ -356,7 +358,7 @@ def load_forward_registry(
                 "name": fr["run_name"] or Path(str(fr["run_dir"] or "")).name,
                 "cutoff": fr["data_cutoff"] or "",
                 "strategy_id": sid,
-                "strategy_label": STRATEGY_LABELS.get(sid, sid),
+                "strategy_label": strategy_label(sid, conn=conn),
                 "strategy_version": fr["strategy_version"] or "",
                 "survivors": meta.get("survivors") or meta.get("mandate_passed"),
                 "auto_deep": meta.get("auto_deep") or meta.get("selected"),
@@ -372,6 +374,7 @@ def load_forward_registry(
         "include_controls": include_controls,
         "control_count": control_count,
         "strategy_filter": strategy_filter or "",
+        "strategies": [{"strategy_id": sid, "label": lbl} for sid, lbl in strat_list],
         "items": items,
         "summary": {
             "total": len(items),
@@ -460,7 +463,7 @@ def load_projection_calibration(
                 "ticker": (a["ticker"] or "").upper(),
                 "name": a.get("name") or a["ticker"],
                 "strategy_id": a.get("strategy_id") or "",
-                "strategy_label": STRATEGY_LABELS.get(a.get("strategy_id") or "", a.get("strategy_id") or ""),
+                "strategy_label": strategy_label(a.get("strategy_id") or "", conn=conn),
                 "analysis_cutoff": str(a["cutoff"])[:10],
                 "year": yr,
                 "period_end": pend,
@@ -536,7 +539,7 @@ def load_projection_calibration(
         upside_notes.append({
             "analysis_id": int(a["id"]),
             "ticker": (a["ticker"] or "").upper(),
-            "strategy_label": STRATEGY_LABELS.get(a.get("strategy_id") or "", a.get("strategy_id") or ""),
+            "strategy_label": strategy_label(a.get("strategy_id") or "", conn=conn),
             "cutoff": str(a["cutoff"])[:10],
             "deep_version": a.get("deep_config_version") or "",
             "price": float(px),

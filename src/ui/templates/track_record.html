@@ -763,9 +763,9 @@
     <div class="d-flex flex-wrap align-items-center gap-2">
       <div class="btn-group btn-group-sm" role="group" aria-label="Filtrar por estrategia">
         <a class="btn {% if not forward.strategy_filter %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/track-record?tab=forward{% if include_controls %}&amp;controls=1{% endif %}">Todas</a>
-        <a class="btn {% if forward.strategy_filter == 'VALUE_INVESTING' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/track-record?tab=forward&amp;strategy=VALUE_INVESTING{% if include_controls %}&amp;controls=1{% endif %}">Value</a>
-        <a class="btn {% if forward.strategy_filter == 'MID_LARGE_COMPOUNDER' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/track-record?tab=forward&amp;strategy=MID_LARGE_COMPOUNDER{% if include_controls %}&amp;controls=1{% endif %}">Compounders</a>
-        <a class="btn {% if forward.strategy_filter == 'SMALL_CAP_ASYMMETRY' %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/track-record?tab=forward&amp;strategy=SMALL_CAP_ASYMMETRY{% if include_controls %}&amp;controls=1{% endif %}">Small Cap</a>
+        {% for st_item in forward.strategies %}
+          <a class="btn {% if forward.strategy_filter == st_item.strategy_id %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/track-record?tab=forward&amp;strategy={{ st_item.strategy_id }}{% if include_controls %}&amp;controls=1{% endif %}">{{ st_item.label }}</a>
+        {% endfor %}
       </div>
       <div class="btn-group btn-group-sm" role="group" id="ctrl-fwd-range" aria-label="Ventana temporal">
         <button type="button" class="btn btn-primary" data-days="0">Todo</button>
@@ -1011,11 +1011,21 @@
   }
 
   function stratMeta(col) {
-    return {
+    var base = {
       "value-investing": { label: "Value Investing", color: col.blue },
       "mid-large":       { label: "Compounders", color: col.emerald },
       "small":           { label: "Small Caps", color: col.honey }
     };
+    var fallbackColors = [col.purple, col.orange, col.blue, col.emerald, col.honey];
+    var idx = 0;
+    Object.keys(DATA.strategies || {}).forEach(function(sk) {
+      if (!base[sk]) {
+        var meta = (DATA.strategies[sk] || {}).meta || {};
+        base[sk] = { label: meta.label || sk, color: fallbackColors[idx % fallbackColors.length] };
+        idx += 1;
+      }
+    });
+    return base;
   }
 
   function fmtPct(v, dec, signed) {

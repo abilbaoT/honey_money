@@ -20,13 +20,14 @@ from typing import Any, Dict, List
 from src.financials.catalog import require
 from src.screening import rules
 from src.screening.sectors import profile_names
+from src import strategy_registry as _reg
 
 STRATEGIES_DIR = Path(__file__).resolve().parents[1] / "config" / "strategies"
-STRATEGY_FILES = {"mid-large": "mid_large.json", "small": "small_cap.json", "value-investing": "value_investing.json"}
 SCHEMA_VERSION = "3"
-TOP_KEYS = {"strategy_id", "strategy_version", "schema_version", "description", "hygiene", "mandate", "quality",
-            "penalties", "valuation", "selection", "exit_monitoring", "use_deep_entry_veto"}
+TOP_KEYS = {"strategy_id", "strategy_version", "schema_version", "description", "metadata", "hygiene", "mandate",
+            "quality", "penalties", "valuation", "selection", "exit_monitoring", "use_deep_entry_veto"}
 KEYS = {
+    "metadata": {"display_name", "cli_key", "aliases", "short", "color", "benchmark", "macro_profile", "order", "active"},
     "hygiene": {"description", "exclude_profiles", "exclude_foreign_issuers", "market_cap_usd", "required_metrics",
                 "exclude_sic_codes", "exclude_ciks", "exclude_sic_when"},
     "quality": {"description", "recency", "peers", "business_model", "min_pillar_coverage", "pillars"},
@@ -51,19 +52,25 @@ class StrategyError(ValueError):
 
 
 def path_of(name: str) -> Path:
-    alias = {"small-cap": "small", "small_cap": "small", "mid_large": "mid-large", "value_investing": "value-investing"}.get(name, name)
-    if alias in STRATEGY_FILES:
-        return STRATEGIES_DIR / STRATEGY_FILES[alias]
+    spec = _reg.get_strategy(name, include_inactive=True)
+    if spec is not None and spec.config_path.is_file():
+        return spec.config_path
     p = Path(name)
     if p.suffix == ".json" and p.is_file():
         return p.resolve()
-    raise StrategyError(f"Unknown strategy {name!r}: use one of {sorted(STRATEGY_FILES)} or the path of a strategy file")
+    p_in_dir = STRATEGIES_DIR / name
+    if p_in_dir.suffix == ".json" and p_in_dir.is_file():
+        return p_in_dir.resolve()
+    avail = sorted(s.cli_key for s in _reg.all_strategies(include_inactive=True))
+    raise StrategyError(f"Unknown strategy {name!r}: use one of {avail} or the path of a strategy file")
 
 
 def key_of(name: str) -> str:
     """Short name used in file names: the CLI key, or the file name of a strategy given by path."""
-    alias = {"small-cap": "small", "small_cap": "small", "mid_large": "mid-large", "value_investing": "value-investing"}.get(name, name)
-    return alias if alias in STRATEGY_FILES else Path(name).stem
+    spec = _reg.get_strategy(name, include_inactive=True)
+    if spec is not None:
+        return spec.cli_key
+    return Path(name).stem.lower().replace("_", "-")
 
 
 def _keys(d: Dict[str, Any], allowed: set, where: str, required: set = frozenset()) -> None:
@@ -93,7 +100,18 @@ def _curve(points, where: str) -> None:
 
 
 def _check(d: Dict[str, Any], where: str) -> None:
-    _keys(d, TOP_KEYS, where, TOP_KEYS - {"description", "exit_monitoring", "use_deep_entry_veto"})
+    _keys(d, TOP_KEYS, where, TOP_KEYS - {"description", "metadata", "exit_monitoring", "use_deep_entry_veto"})
+    if "metadata" in d:
+        meta = d["metadata"]
+        _keys(meta, KEYS["metadata"], f"{where} metadata")
+        if "aliases" in meta and not (isinstance(meta["aliases"], list) and all(isinstance(x, str) for x in meta["aliases"])):
+            raise StrategyError(f"{where} metadata.aliases: must be a list of strings")
+        if "macro_profile" in meta and meta["macro_profile"] not in _reg.MACRO_PROFILES:
+            raise StrategyError(f"{where} metadata.macro_profile: must be one of {_reg.MACRO_PROFILES}")
+        if "order" in meta and (not isinstance(meta["order"], int) or isinstance(meta["order"], bool)):
+            raise StrategyError(f"{where} metadata.order: must be an integer")
+        if "active" in meta and not isinstance(meta["active"], bool):
+            raise StrategyError(f"{where} metadata.active: must be a boolean")
     if "use_deep_entry_veto" in d and not isinstance(d["use_deep_entry_veto"], bool):
         raise StrategyError(f"{where}.use_deep_entry_veto: must be a boolean")
     if "exit_monitoring" in d:
@@ -210,6 +228,9 @@ def load(name: str) -> Dict[str, Any]:
     _check(data, where)
     require(metric_names(data), where)
     return data
+
+
+_reg.register_cache_clear(load.cache_clear)
 
 
 def metric_names(data: Dict[str, Any]) -> List[str]:

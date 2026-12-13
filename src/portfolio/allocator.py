@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 
 from src.deep import fmt
+from src.labels import strategy_label
 from src.portfolio.config import load as load_portfolio_cfg
 from src.portfolio.market import sector_label
 from src.portfolio.metrics import weekly_returns
@@ -316,7 +317,7 @@ def evaluate_new_money(
 
         row_b = {
             "strategy_id": sid,
-            "label": c["strategies"].get(sid, sid),
+            "label": strategy_label(sid, conn=conn),
             "current_value_eur": round(float(cur.get("value_eur") or 0.0), 2),
             "current_weight": round(cur_w, 4),
             "macro_target": round(float(target), 4) if target is not None else None,
@@ -354,7 +355,7 @@ def evaluate_new_money(
         if strategy_filter and sid != strategy_filter:
             return
 
-        strat_lbl = c["strategies"].get(sid, sid)
+        strat_lbl = strategy_label(sid, conn=conn)
         px = rec.get("price_usd")
         exp_ret = rec.get("expected_return")
         has_deep = bool(rec.get("has_deep"))
@@ -553,7 +554,7 @@ def evaluate_new_money(
 
         other_wl_strats = [s for s in (wl_strats_by_cik.get(cik) or []) if s != sid]
         if other_wl_strats:
-            names = ", ".join(c["strategies"].get(s, s) for s in other_wl_strats)
+            names = ", ".join(strategy_label(s, conn=conn) for s in other_wl_strats)
             risk_warnings.append({
                 "level": "info",
                 "text": f"También vigilada en {names}: al abrir posición en cartera se asigna una única estrategia.",

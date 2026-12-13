@@ -14,7 +14,13 @@ from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.db import connect, resolve_path
-from src.labels import VALID_STRATEGIES
+from src.labels import (
+    all_strategies,
+    default_strategy_id,
+    strategy_choices,
+    strategy_label as _reg_strategy_label,
+    valid_strategy_ids,
+)
 from src.scoring.selection import gate_for, selection_config
 from src.deep import fmt as F
 from src.deep import html_report as HR
@@ -57,34 +63,12 @@ def _safe_float(v: Any) -> Optional[float]:
 
 
 def strategy_label(strategy_id: Optional[str]) -> str:
-    """The one display name of a strategy (single source in src/labels.py + config/portfolio.json)."""
-    from src.labels import strategy_label as _lbl
-
-    return _lbl(strategy_id)
+    """The one display name of a strategy (single source in src/strategy_registry.py)."""
+    return _reg_strategy_label(strategy_id)
 
 
-def list_strategies() -> List[Dict[str, str]]:
-    from src.labels import STRATEGY_SPECS, strategy_label as _lbl
-
-    cfg_dir = REPO_ROOT / "config" / "strategies"
-    out: List[Dict[str, str]] = []
-    for spec in STRATEGY_SPECS:
-        p = cfg_dir / spec["config_file"]
-        ver = ""
-        if p.is_file():
-            try:
-                raw = json.loads(p.read_text(encoding="utf-8"))
-                ver = str(raw.get("strategy_version") or "")
-            except Exception:
-                ver = ""
-        out.append({
-            "key": spec["cli_key"],
-            "strategy_id": spec["strategy_id"],
-            "label": _lbl(spec["strategy_id"]),
-            "version": ver,
-            "file": spec["config_file"],
-        })
-    return out
+def list_strategies(include_inactive: bool = False) -> List[Dict[str, Any]]:
+    return [s.as_dict() for s in all_strategies(include_inactive=include_inactive)]
 
 
 def llm_queue_state(running: bool) -> Dict[str, Any]:
@@ -289,7 +273,7 @@ def list_fast_runs() -> List[Dict[str, Any]]:
             "FROM fast_run f "
             "WHERE f.is_control = 0 AND EXISTS (SELECT 1 FROM fast_company_result fr WHERE fr.fast_run_id = f.id) "
             "ORDER BY f.data_cutoff DESC, (f.strategy_id = ?) DESC, f.id DESC",
-            (VALID_STRATEGIES[0],),
+            (default_strategy_id(),),
         ).fetchall()
         out = []
         for r in rows:
@@ -448,7 +432,7 @@ def _stub_fast_run(run_dir: str, strategy_id: str, strategy_version: str, cutoff
     """Fallback when the original FAST run directory is no longer on disk (e.g. archived/control)."""
     return SimpleNamespace(
         run_dir=Path(run_dir),
-        strategy_id=strategy_id or VALID_STRATEGIES[0],
+        strategy_id=strategy_id or default_strategy_id(),
         strategy_version=strategy_version or "",
         data_cutoff=cutoff or "",
         get=lambda _key: SimpleNamespace(
@@ -462,10 +446,10 @@ def _stub_fast_run(run_dir: str, strategy_id: str, strategy_version: str, cutoff
 def _fast_for_analysis(conn: sqlite3.Connection, fast_run_id: Optional[int], fallback_cutoff: str) -> Any:
     """Builds a FastRun-compatible view strictly from SQLite (`fast_run` + `fast_company_result`)."""
     if fast_run_id is None:
-        return _stub_fast_run("unknown", VALID_STRATEGIES[0], "", fallback_cutoff)
+        return _stub_fast_run("unknown", default_strategy_id(), "", fallback_cutoff)
     row = conn.execute("SELECT * FROM fast_run WHERE id=?", (fast_run_id,)).fetchone()
     if not row:
-        return _stub_fast_run("unknown", VALID_STRATEGIES[0], "", fallback_cutoff)
+        return _stub_fast_run("unknown", default_strategy_id(), "", fallback_cutoff)
     by_key: Dict[str, Any] = {}
     for fr in conn.execute("SELECT * FROM fast_company_result WHERE fast_run_id=?", (fast_run_id,)).fetchall():
         pillars = json.loads(fr["pillars_json"] or "{}")
@@ -499,7 +483,7 @@ def _fast_for_analysis(conn: sqlite3.Connection, fast_run_id: Optional[int], fal
 
     return SimpleNamespace(
         run_dir=resolve_path(row["run_dir"]) if row["run_dir"] else Path("sqlite"),
-        strategy_id=row["strategy_id"] or VALID_STRATEGIES[0],
+        strategy_id=row["strategy_id"] or default_strategy_id(),
         strategy_version=row["strategy_version"] or "",
         data_cutoff=row["data_cutoff"] or fallback_cutoff,
         get=_get,
@@ -1327,7 +1311,7 @@ def load_watchlist_view() -> Dict[str, Any]:
         "macro": macro,
         "last_update": last_update,
         "eligible_options": eligible_options,
-        "strategy_choices": [(k, v) for k, v in cfg["strategies"].items() if k not in ("UNASSIGNED", "EXTERNAL")],
+        "strategy_choices": strategy_choices(include_external=False),
     }
 
 
@@ -1366,7 +1350,7 @@ def load_portfolio_view() -> Dict[str, Any]:
         "opportunity_cost": opp,
         "last_update": last_update,
         "config": cfg,
-        "strategy_choices": [(k, v) for k, v in cfg["strategies"].items() if k != "UNASSIGNED"],
+        "strategy_choices": strategy_choices(include_external=True),
         "exit_reasons": pf_journal.exit_reasons(cfg),
         "default_target_weight_pct": round(float(cfg["new_money"]["default_target_position_weight"]) * 100.0, 1),
         "default_commission_usd": float((cfg.get("trades") or {}).get("default_commission_usd", 0.0)),
@@ -1397,7 +1381,7 @@ def load_journal_view(ticker_filter: Optional[str] = None, strategy_filter: Opti
             "open_positions": [],
             "exit_reasons": pf_journal.exit_reasons(cfg),
             "note_tags": pf_journal.note_tags(cfg),
-            "strategy_choices": [(k, v) for k, v in cfg["strategies"].items() if k != "UNASSIGNED"],
+            "strategy_choices": strategy_choices(include_external=True),
             "ticker_filter": "",
             "strategy_filter": "",
             "last_update": None,
@@ -1448,7 +1432,7 @@ def load_journal_view(ticker_filter: Optional[str] = None, strategy_filter: Opti
                 continue
             if st_f and d["strategy_id"] != st_f:
                 continue
-            d["strategy_label"] = cfg["strategies"].get(d["strategy_id"], d["strategy_id"])
+            d["strategy_label"] = _reg_strategy_label(d["strategy_id"], conn=conn)
             snapshots.append(d)
 
         notes = pf_journal.list_notes(conn)
@@ -1475,7 +1459,7 @@ def load_journal_view(ticker_filter: Optional[str] = None, strategy_filter: Opti
             "known_tickers": known_tickers,
             "exit_reasons": pf_journal.exit_reasons(cfg),
             "note_tags": pf_journal.note_tags(cfg),
-            "strategy_choices": [(k, v) for k, v in cfg["strategies"].items() if k != "UNASSIGNED"],
+            "strategy_choices": strategy_choices(include_external=True, include_inactive=True, conn=conn),
             "ticker_filter": raw_f,
             "resolved_ticker": resolved_ticker,
             "strategy_filter": st_f,
@@ -1507,7 +1491,7 @@ def load_allocate_view(
             "available": False,
             "result": None,
             "last_update": None,
-            "strategy_choices": [(k, v) for k, v in cfg["strategies"].items() if k not in ("UNASSIGNED", "EXTERNAL")],
+            "strategy_choices": strategy_choices(include_external=False),
         }
     try:
         bench = cfg["market"]["benchmark_symbol"]
@@ -1535,14 +1519,14 @@ def load_allocate_view(
             "message": str(exc),
             "result": None,
             "last_update": last_update,
-            "strategy_choices": [(k, v) for k, v in cfg["strategies"].items() if k not in ("UNASSIGNED", "EXTERNAL")],
+            "strategy_choices": strategy_choices(include_external=False),
         }
     else:
         return {
             "available": True,
             "result": res,
             "last_update": last_update,
-            "strategy_choices": [(k, v) for k, v in cfg["strategies"].items() if k not in ("UNASSIGNED", "EXTERNAL")],
+            "strategy_choices": strategy_choices(include_external=False),
         }
     finally:
         conn.close()
@@ -1641,7 +1625,7 @@ def load_company_360_view(
             in_wl = any(r["strategy_id"] == sid and r["status"] == "active" for r in wl_rows)
             available_strategies.append({
                 "strategy_id": sid,
-                "label": cfg["strategies"].get(sid, sid),
+                "label": _reg_strategy_label(sid, conn=conn),
                 "is_selected": sid == sel_strat,
                 "is_portfolio_strategy": sid == pf_strat,
                 "has_deep": has_d,
@@ -1833,7 +1817,7 @@ def load_company_360_view(
             "company_closed": company_closed,
             "exit_reasons": pf_journal.exit_reasons(cfg),
             "note_tags": pf_journal.note_tags(cfg),
-            "strategy_choices": list(cfg["strategies"].items()),
+            "strategy_choices": strategy_choices(include_external=True, include_inactive=True, conn=conn),
         }
     finally:
         conn.close()
@@ -1843,14 +1827,14 @@ def _strategy_full_cfg(strategy_id: str) -> Optional[Dict[str, Any]]:
     """Loads the full strategy JSON config from config/strategies/*.json by strategy_id."""
     if not strategy_id:
         return None
-    for p in sorted((REPO_ROOT / "config" / "strategies").glob("*.json")):
-        try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-            if str(raw.get("strategy_id") or "").upper() == str(strategy_id).upper():
-                return raw
-        except Exception:
-            continue
-    return None
+    from src.strategy_registry import get_strategy
+    spec = get_strategy(strategy_id, include_inactive=True)
+    if spec is None or not spec.config_path.is_file():
+        return None
+    try:
+        return json.loads(spec.config_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
 
 
 def _build_company_tracking(
@@ -2516,7 +2500,7 @@ def load_user_settings_view() -> Dict[str, Any]:
             return " / ".join(F.num(x * 100, 1).removesuffix(",0") for x in v)
         if kind == "strategy_weights":
             if isinstance(v, dict):
-                return " / ".join(F.num(float(v.get(k, 0.0)) * 100, 1).removesuffix(",0") for k in VALID_STRATEGIES)
+                return " / ".join(F.num(float(v.get(k, 0.0)) * 100, 1).removesuffix(",0") for k in valid_strategy_ids())
             return str(v)
         if kind == "money":
             return F.num(v, 2).removesuffix(",00")
@@ -2681,7 +2665,7 @@ def _discover() -> List[Dict[str, Any]]:
             "FROM fast_run f "
             "WHERE f.is_control = 0 AND EXISTS (SELECT 1 FROM fast_company_result fr WHERE fr.fast_run_id = f.id) "
             "ORDER BY f.is_latest DESC, f.data_cutoff DESC, (f.strategy_id = ?) DESC, f.id DESC",
-            (VALID_STRATEGIES[0],),
+            (default_strategy_id(),),
         ).fetchall()
         latest_by_sid: List[sqlite3.Row] = []
         seen = set()

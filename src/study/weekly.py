@@ -71,7 +71,7 @@ def _scoring_fingerprint(strat: Dict[str, Any]) -> Dict[str, Any]:
     version labels and descriptive metadata so threshold-only bumps reuse cached weekly snaps)."""
     out = {
         k: v for k, v in strat.items()
-        if k not in ("strategy_version", "description", "notes", "selection")
+        if k not in ("strategy_version", "description", "notes", "selection", "metadata")
     }
     sel = strat.get("selection")
     if isinstance(sel, dict):

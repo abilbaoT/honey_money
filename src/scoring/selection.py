@@ -27,12 +27,11 @@ def combined(q: Optional[float], v: Optional[float], a: float) -> Optional[float
 def selection_config(strategy_id: str) -> Dict[str, Any]:
     """The `selection` block of the strategy with that id (config/strategies/<file>.json): the only source of
     the gate thresholds."""
-    from src.strategy import STRATEGIES_DIR
+    from src.strategy_registry import get_strategy
 
-    for path in sorted(STRATEGIES_DIR.glob("*.json")):
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if str(raw.get("strategy_id") or "").upper() == str(strategy_id or "").upper():
-            return raw["selection"]
+    spec = get_strategy(strategy_id, include_inactive=True)
+    if spec is not None and spec.config_path.is_file():
+        return json.loads(spec.config_path.read_text(encoding="utf-8"))["selection"]
     raise KeyError(f"No hay configuración de FAST para la estrategia {strategy_id} en config/strategies/")
 
 

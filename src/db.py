@@ -1321,8 +1321,28 @@ SCHEMA_16 = """
 ALTER TABLE portfolio_trade ADD COLUMN cash_delta_eur REAL NOT NULL DEFAULT 0;
 """
 
+SCHEMA_17 = """
+-- v17: dynamic strategy registry synced from config/strategies/*.json (+ config/deep_strategies/*.json)
+--      so any new strategy appears automatically across the app and historical records keep display names.
+CREATE TABLE IF NOT EXISTS strategy_registry (
+    strategy_id TEXT PRIMARY KEY CHECK (TRIM(strategy_id) != '' AND UPPER(strategy_id) NOT IN ('EXTERNAL', 'UNASSIGNED')),
+    cli_key TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    config_file TEXT NOT NULL DEFAULT '',
+    fast_version TEXT NOT NULL DEFAULT '',
+    deep_version TEXT NOT NULL DEFAULT '',
+    has_deep_profile INTEGER NOT NULL DEFAULT 0 CHECK (has_deep_profile IN (0, 1)),
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    benchmark TEXT NOT NULL DEFAULT 'SPY',
+    color TEXT NOT NULL DEFAULT '',
+    macro_profile TEXT NOT NULL DEFAULT 'neutral',
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    synced_at TEXT NOT NULL
+);
+"""
+
 MIGRATIONS = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10,
-              SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16]     # applied in order; an applied migration is never edited
+              SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17]     # applied in order; an applied migration is never edited
 
 
 def db_path() -> Path:
@@ -1386,6 +1406,11 @@ def migrate(conn: sqlite3.Connection) -> int:
         fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
         if fk_errors:
             raise sqlite3.IntegrityError(f"Foreign key violations after migration: {[tuple(r) for r in fk_errors[:5]]}")
+        try:
+            from src.strategy_registry import sync_strategy_registry
+            sync_strategy_registry(conn, commit=True)
+        except Exception:
+            pass
     return len(MIGRATIONS)
 
 

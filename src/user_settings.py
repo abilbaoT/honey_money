@@ -14,9 +14,20 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.db import db_path
-from src.labels import VALID_STRATEGIES, STRATEGY_SPECS
+from src.strategy_registry import all_strategies, valid_strategy_ids
 
-STRATEGY_LABELS_DEFAULT = {s["strategy_id"]: s["default_label"] for s in STRATEGY_SPECS}
+
+def _strategy_weight_meta() -> tuple[str, str]:
+    specs = all_strategies()
+    names = [s.display_name for s in specs]
+    if not names:
+        return ("Reparto base entre estrategias", "Porcentajes objetivo por estrategia (deben sumar 100 %).")
+    joined_slash = " / ".join(names)
+    joined_comma = ", ".join(names[:-1]) + f" y {names[-1]}" if len(names) > 1 else names[0]
+    return (
+        f"Reparto base entre estrategias ({joined_slash})",
+        f"Porcentajes objetivo entre {joined_comma} (deben sumar 100 %).",
+    )
 
 LLM_MODES = {
     "skill": "Con LLM, respondido por el asistente de código (cola de peticiones)",
@@ -145,16 +156,20 @@ def validate(key: str, raw: Any) -> Any:
             raise ValueError(f"{spec['label']}: opción no válida.")
         return raw
     if kind == "strategy_weights":
+        active_specs = all_strategies()
+        active_ids = [s.strategy_id for s in active_specs]
+        labels_by_id = {s.strategy_id: s.display_name for s in active_specs}
+        lbl_txt, _ = _strategy_weight_meta()
         if isinstance(raw, dict):
-            vals = [float(raw[k]) for k in VALID_STRATEGIES]
+            vals = [float(raw.get(k, 0.0)) for k in active_ids]
         else:
             parts = [p for p in str(raw).replace(";", "/").split("/") if p.strip()]
             vals = [_number(p, spec) / 100.0 for p in parts]
-        n = len(VALID_STRATEGIES)
+        n = len(active_ids)
         if len(vals) != n or any(v < 0 for v in vals) or abs(sum(vals) - 1.0) > 0.001:
-            raise ValueError(f"{spec['label']}: escribe {n} porcentajes que sumen 100, uno por estrategia "
-                             "en este orden: " + " / ".join(STRATEGY_LABELS_DEFAULT[k] for k in VALID_STRATEGIES) + ".")
-        return {k: round(v, 4) for k, v in zip(VALID_STRATEGIES, vals)}
+            raise ValueError(f"{lbl_txt}: escribe {n} porcentajes que sumen 100, uno por estrategia "
+                             "en este orden: " + " / ".join(labels_by_id[k] for k in active_ids) + ".")
+        return {k: round(v, 4) for k, v in zip(active_ids, vals)}
     if kind == "tranches":
         parts = [p for p in str(raw).replace(";", "/").split("/") if p.strip()]
         vals = [_number(p, spec) / 100.0 for p in parts]
@@ -206,9 +221,18 @@ def rows() -> List[Dict[str, Any]]:
     saved = stored()
     out = []
     for spec in SETTINGS:
-        default = _default(spec)
-        out.append({**spec, "value": saved.get(spec["key"], default), "default": default,
-                    "overridden": spec["key"] in saved})
+        row_spec = dict(spec)
+        default = _default(row_spec)
+        val = saved.get(row_spec["key"], default)
+        if row_spec["kind"] == "strategy_weights":
+            row_spec["label"], row_spec["help"] = _strategy_weight_meta()
+            active_ids = list(valid_strategy_ids())
+            if isinstance(default, dict):
+                default = {k: float(default.get(k, 0.0)) for k in active_ids}
+            if isinstance(val, dict):
+                val = {k: float(val.get(k, 0.0)) for k in active_ids}
+        out.append({**row_spec, "value": val, "default": default,
+                    "overridden": row_spec["key"] in saved})
     return out
 
 

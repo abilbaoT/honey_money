@@ -1,52 +1,25 @@
 """Single source of truth for user-facing Spanish labels across the entire app.
 
 Internal identifiers (MID_LARGE_COMPOUNDER, NO_VALID_ENTRY, fast_candidate, …) never leak into
-templates or messages: every screen reads display names from here.
+templates or messages: every screen reads display names from here. Strategy definitions and
+display names come dynamically from `src/strategy_registry.py` (`config/strategies/*.json`).
 """
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-# Canonical strategy keys (CLI / config file stem / DB strategy_id / short marker name): the only list of the
-# strategies in the code; everything else derives from it.
-STRATEGY_SPECS = (
-    {
-        "strategy_id": "VALUE_INVESTING",
-        "cli_key": "value-investing",
-        "config_file": "value_investing.json",
-        "default_label": "Value Investing",
-        "short": "value",
-    },
-    {
-        "strategy_id": "MID_LARGE_COMPOUNDER",
-        "cli_key": "mid-large",
-        "config_file": "mid_large.json",
-        "default_label": "Compounders",
-        "short": "growth",
-    },
-    {
-        "strategy_id": "SMALL_CAP_ASYMMETRY",
-        "cli_key": "small",
-        "config_file": "small_cap.json",
-        "default_label": "Small Caps",
-        "short": "small",
-    },
+from src.strategy_registry import (
+    EXTERNAL_STRATEGY_ID,
+    all_strategies,
+    default_cli_key,
+    default_strategy_id,
+    known_strategy_ids,
+    resolve_strategy_id,
+    strategy_choices,
+    strategy_cli_key as _registry_cli_key,
+    strategy_label as _registry_label,
+    valid_strategy_ids,
 )
-
-VALID_STRATEGIES = tuple(s["strategy_id"] for s in STRATEGY_SPECS)
-CLI_KEY_BY_STRATEGY: Dict[str, str] = {s["strategy_id"]: s["cli_key"] for s in STRATEGY_SPECS}
-STRATEGY_BY_CLI_KEY: Dict[str, str] = {
-    s["cli_key"]: s["strategy_id"] for s in STRATEGY_SPECS
-}
-STRATEGY_BY_CLI_KEY.update({
-    "value_investing": "VALUE_INVESTING",
-    "value": "VALUE_INVESTING",
-    "mid_large": "MID_LARGE_COMPOUNDER",
-    "mid_large_compounder": "MID_LARGE_COMPOUNDER",
-    "small_cap": "SMALL_CAP_ASYMMETRY",
-    "small-cap": "SMALL_CAP_ASYMMETRY",
-    "small_cap_asymmetry": "SMALL_CAP_ASYMMETRY",
-})
 
 STAGE_LABELS: Dict[str, str] = {
     "fast_blocked": "Descartada en FAST",
@@ -114,47 +87,42 @@ TASK_STATUS_LABELS: Dict[str, str] = {
     "cancelled": "Cancelada",
 }
 
-EXTERNAL_STRATEGY_ID = "EXTERNAL"
+
+def strategy_specs(include_inactive: bool = False) -> Tuple[Dict[str, Any], ...]:
+    """Dynamic strategy spec dicts derived from `config/strategies/*.json`."""
+    return tuple(s.as_dict() for s in all_strategies(include_inactive=include_inactive))
 
 
-def strategy_label(strategy_id: Optional[str]) -> str:
-    """User-facing Spanish name of a strategy (reads `config/portfolio.json` `strategies`)."""
-    from src.portfolio.config import load as load_pf_cfg
+def __getattr__(name: str) -> Any:
+    """Dynamic compatibility accessors so legacy imports always reflect live `config/strategies/*.json`."""
+    if name == "STRATEGY_SPECS":
+        return strategy_specs()
+    if name == "VALID_STRATEGIES":
+        return valid_strategy_ids()
+    if name == "CLI_KEY_BY_STRATEGY":
+        return {s.strategy_id: s.cli_key for s in all_strategies(include_inactive=True)}
+    if name == "STRATEGY_BY_CLI_KEY":
+        out: Dict[str, str] = {}
+        for s in all_strategies(include_inactive=True):
+            for a in s.aliases:
+                out[a] = s.strategy_id
+        return out
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
-    raw = (strategy_id or "").strip().upper().replace("-", "_")
-    if not raw or raw in ("UNASSIGNED", "EXTERNAL"):
-        return load_pf_cfg().get("strategies", {}).get("EXTERNAL", "Externa (sin análisis)")
-    mapping = load_pf_cfg().get("strategies") or {}
-    if raw in mapping:
-        return str(mapping[raw])
-    norm = STRATEGY_BY_CLI_KEY.get(raw.lower())
-    if norm and norm in mapping:
-        return str(mapping[norm])
-    return raw.replace("_", " ").title()
+
+def strategy_label(strategy_id: Optional[str], conn: Any = None) -> str:
+    """User-facing Spanish name of a strategy (reads `config/strategies/*.json` -> SQLite registry)."""
+    return _registry_label(strategy_id, conn=conn)
 
 
 def strategy_cli_key(strategy_id: Optional[str]) -> str:
-    """Canonical CLI key (`value-investing`, `mid-large`, `small`) for a strategy id or alias."""
-    raw = (strategy_id or "").strip()
-    low = raw.lower()
-    if low in ("value-investing", "mid-large", "small"):
-        return low
-    sid = STRATEGY_BY_CLI_KEY.get(low) or STRATEGY_BY_CLI_KEY.get(low.replace("-", "_")) or raw.upper()
-    return CLI_KEY_BY_STRATEGY.get(sid, low)
+    """Canonical CLI key (`value-investing`, `mid-large`, `small`, …) for any strategy id or alias."""
+    return _registry_cli_key(strategy_id)
 
 
 def normalize_strategy_id(raw: Optional[str], allow_external: bool = True) -> str:
-    """Normalizes any strategy alias into the canonical uppercase ID."""
-    if not raw or not str(raw).strip():
-        return EXTERNAL_STRATEGY_ID if allow_external else ""
-    low = str(raw).strip().lower()
-    if low in ("external", "externa", "unassigned", "sin_tesis", "sin_analisis"):
-        return EXTERNAL_STRATEGY_ID if allow_external else ""
-    sid = STRATEGY_BY_CLI_KEY.get(low) or STRATEGY_BY_CLI_KEY.get(low.replace("-", "_"))
-    if sid:
-        return sid
-    up = str(raw).strip().upper().replace("-", "_")
-    return up
+    """Normalizes any strategy alias into its canonical uppercase ID."""
+    return resolve_strategy_id(raw, allow_external=allow_external)
 
 
 def stage_label(stage: Optional[str]) -> str:
@@ -171,3 +139,29 @@ def action_label(action: Optional[str]) -> str:
 
 def review_kind_label(kind: Optional[str]) -> str:
     return REVIEW_KIND_LABELS.get(str(kind or ""), str(kind or "—"))
+
+
+__all__ = [
+    "ACTION_LABELS",
+    "DEEP_STAGE_LABELS",
+    "EXTERNAL_STRATEGY_ID",
+    "REVIEW_KIND_LABELS",
+    "STAGE_COLORS",
+    "STAGE_LABELS",
+    "TASK_STATUS_LABELS",
+    "THESIS_STATE_LABELS",
+    "action_label",
+    "all_strategies",
+    "default_cli_key",
+    "default_strategy_id",
+    "known_strategy_ids",
+    "normalize_strategy_id",
+    "review_kind_label",
+    "stage_color",
+    "stage_label",
+    "strategy_choices",
+    "strategy_cli_key",
+    "strategy_label",
+    "strategy_specs",
+    "valid_strategy_ids",
+]
