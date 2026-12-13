@@ -413,7 +413,7 @@ def regime_break_symptoms(cf: CompanyFacts, sigs: List[S.Signal]) -> List[Dict[s
 
 
 # ---------------------------------------------------------------------------
-# Blind LLM calls for Pathway 1 (Bottom-Up) and Pathway 2 (Top-Down S-Curve)
+# Blind LLM call for Pathway 1 (Bottom-Up)
 # ---------------------------------------------------------------------------
 
 def _filter_facts(conn, cik: str, cutoff: str, doc_ids: List[str], topics: set,

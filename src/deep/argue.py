@@ -189,7 +189,7 @@ def _scenario_prompt_parts(profile: Dict[str, Any]) -> Tuple[str, str, str]:
     if tg_b:
         tg_rule = (f" Además, cada escenario propone un `terminal_growth` numérico anclado en los datos "
                    f"(entre {F.pct(tg_b[0])} y {F.pct(tg_b[1])}, con orden bajista <= normal <= alcista), "
-                   f"justificado por la curva S del sector y el año 5 de los análogos históricos — sin suponer un 2,5 % automático.")
+                   f"justificado por el modelo general calibrado y el año 5 de los análogos históricos — sin suponer un 2,5 % automático.")
     ext_rule = sc_cfg.get("extremes_rule")
     if mode == "constant":
         schema = (

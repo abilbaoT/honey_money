@@ -6,12 +6,13 @@
 3. DEEP projection calibration (Fase 7.2): projected `bear`/`base`/`bull` revenue and `FCF - SBC`
    margin (`projection` table) contrasted against subsequent reported SEC XBRL actuals.
 """
-from datetime import date, datetime
+import calendar
+from datetime import date, datetime, timedelta
 import json
 from pathlib import Path
 import sqlite3
 import statistics
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.deep import numbers as N
 from src.deep import signals as S
@@ -399,56 +400,390 @@ def load_forward_registry(
     }
 
 
-def _match_actual_ttm(cf: Any, target_end: str, tolerance_days: int = 45) -> Tuple[Optional[float], Optional[float], Optional[str]]:
-    """Find reported TTM revenue & FCF-SBC margin matching `target_end` within `tolerance_days`."""
+_MONTH_ABBR_ES = {
+    1: "ene", 2: "feb", 3: "mar", 4: "abr", 5: "may", 6: "jun",
+    7: "jul", 8: "ago", 9: "sep", 10: "oct", 11: "nov", 12: "dic",
+}
+
+_PATHWAY_META: Tuple[Tuple[str, str], ...] = (
+    ("base", "Normal DEEP"),
+    ("v1", "Vía 1 · Abajo arriba"),
+    ("v2", "Vía 2 · Modelo calibrado"),
+    ("v3", "Vía 3 · Análogos"),
+)
+
+
+def _track_cfg() -> Dict[str, Any]:
+    return load_portfolio_cfg()["track_record"]
+
+
+def _annual_points(cf: Any, concept: str) -> List[Tuple[str, float]]:
+    """Sorted descending `(end_iso, val)` pairs from `cf.annual[concept]`."""
+    ann = getattr(cf, "annual", None)
+    if not isinstance(ann, dict):
+        return []
+    bucket = ann.get(concept)
+    if not isinstance(bucket, dict):
+        return []
+    pts: List[Tuple[str, float]] = []
+    for k, fact in bucket.items():
+        val = getattr(fact, "val", fact)
+        if val is None:
+            continue
+        end_s = str(getattr(fact, "end", None) or k)[:10]
+        try:
+            date.fromisoformat(end_s)
+            pts.append((end_s, float(val)))
+        except (TypeError, ValueError):
+            continue
+    pts.sort(key=lambda x: x[0], reverse=True)
+    return pts
+
+
+def _detect_fiscal_calendar(cf: Any) -> Dict[str, Any]:
+    """Detect fiscal year-end month/day and 52/53-week calendars from local annual XBRL facts."""
+    pts = _annual_points(cf, "revenue")[:4]
+    if not pts:
+        return {"end_month": None, "end_day": None, "is_52_53_week": False, "label": "", "latest_annual_end": None}
+    dates = [date.fromisoformat(e) for e, _ in pts]
+    latest = dates[0]
+    all_month_end = all(d.day == calendar.monthrange(d.year, d.month)[1] for d in dates)
+    same_month = len({d.month for d in dates}) == 1
+    varying_days = len({(d.month, d.day) for d in dates}) > 1
+    # 52/53-week calendars (e.g. MLI last Saturday of Dec) either land off month-end or shift day across years
+    is_52_53 = (not all_month_end) or (varying_days and not (all_month_end and same_month))
+    m_lbl = _MONTH_ABBR_ES.get(latest.month, str(latest.month))
+    if is_52_53:
+        label = f"52/53 sem ({m_lbl})"
+    else:
+        label = f"{latest.day} {m_lbl}"
+    return {
+        "end_month": latest.month,
+        "end_day": latest.day,
+        "is_52_53_week": is_52_53,
+        "label": label,
+        "latest_annual_end": latest.isoformat(),
+    }
+
+
+def _aligns_fiscal_year(period_end: str, fcal: Dict[str, Any], tolerance_days: int) -> Optional[bool]:
+    """True if `period_end` falls within `tolerance_days` of the company's fiscal year-end."""
+    m, d = fcal.get("end_month"), fcal.get("end_day")
+    if not m or not d:
+        return None
+    try:
+        pd_dt = date.fromisoformat(period_end[:10])
+    except ValueError:
+        return None
+    for yr in (pd_dt.year - 1, pd_dt.year, pd_dt.year + 1):
+        max_d = calendar.monthrange(yr, int(m))[1]
+        cand = date(yr, int(m), min(int(d), max_d))
+        if abs((pd_dt - cand).days) <= tolerance_days:
+            return True
+    return False
+
+
+def _annual_fcf_sbc(cf: Any, target_date: date, max_days: int) -> Optional[float]:
+    """Exact audited annual `OCF - CapEx - SBC` matching `target_date` within `max_days`."""
+    ocf_pts = _annual_points(cf, "operating_cash_flow")
+    cap_pts = _annual_points(cf, "capex")
+    sbc_pts = _annual_points(cf, "stock_based_compensation")
+
+    def _closest(pts: List[Tuple[str, float]]) -> Optional[Tuple[int, float]]:
+        best: Optional[Tuple[int, float]] = None
+        for e, v in pts:
+            diff = abs((date.fromisoformat(e) - target_date).days)
+            if diff <= max_days and (best is None or diff < best[0]):
+                best = (diff, v)
+        return best
+
+    ocf = _closest(ocf_pts)
+    cap = _closest(cap_pts)
+    if ocf is None or cap is None:
+        return None
+    sbc = _closest(sbc_pts)
+    return ocf[1] - cap[1] - (sbc[1] if sbc is not None else 0.0)
+
+
+def _match_actual_period(
+    cf: Any,
+    target_end: str,
+    tolerance_days: Optional[int] = None,
+    fcf_tolerance_days: Optional[int] = None,
+) -> Tuple[Optional[float], Optional[float], Optional[str], Optional[str]]:
+    """Find reported 12m revenue & FCF-SBC margin matching `target_end` within `tolerance_days`.
+
+    Prefers audited annual (`10-K`/`20-F`) values when `target_end` coincides with a fiscal year-end
+    (avoiding quarterly capex proration and surviving missing Q4 tags), otherwise uses 4-quarter TTM.
+    Returns `(revenue, margin, matched_end, source)` where `source` is `'10-K'` or `'TTM'`.
+    """
+    cfg = _track_cfg()
+    tol = int(cfg["match_tolerance_days"]) if tolerance_days is None else int(tolerance_days)
+    fcf_tol = int(cfg["fcf_match_tolerance_days"]) if fcf_tolerance_days is None else int(fcf_tolerance_days)
     try:
         td = date.fromisoformat(target_end[:10])
     except ValueError:
-        return None, None, None
+        return None, None, None, None
+
+    best_ann: Optional[Tuple[int, str, float]] = None
+    for e, v in _annual_points(cf, "revenue"):
+        if v <= 0:
+            continue
+        diff = abs((date.fromisoformat(e) - td).days)
+        if diff <= tol and (best_ann is None or diff < best_ann[0]):
+            best_ann = (diff, e, v)
+
     rev_q = S.quarters(cf, "revenue")
-    fcf_q = N._fcf_sbc(cf)
-    best_rev: Optional[Tuple[int, str, float]] = None
+    best_ttm: Optional[Tuple[int, str, float]] = None
     for k in range(0, max(0, len(rev_q) - 3)):
         rt = S.ttm(rev_q, k)
         if not rt or rt[1] <= 0:
             continue
         diff = abs((date.fromisoformat(rt[0][:10]) - td).days)
-        if diff <= tolerance_days and (best_rev is None or diff < best_rev[0]):
-            best_rev = (diff, rt[0], float(rt[1]))
-    if best_rev is None:
-        return None, None, None
-    matched_end, rev_val = best_rev[1], best_rev[2]
+        if diff <= tol and (best_ttm is None or diff < best_ttm[0]):
+            best_ttm = (diff, rt[0], float(rt[1]))
+
+    if best_ann is None and best_ttm is None:
+        return None, None, None, None
+
+    if best_ann is not None and (best_ttm is None or best_ann[0] <= best_ttm[0] + 7):
+        matched_end, rev_val, source = best_ann[1], best_ann[2], "10-K"
+    else:
+        assert best_ttm is not None
+        matched_end, rev_val, source = best_ttm[1], best_ttm[2], "TTM"
+
     md = date.fromisoformat(matched_end[:10])
-    margin_val = None
-    for k in range(0, max(0, len(fcf_q) - 3)):
-        ft = S.ttm(fcf_q, k)
-        if ft and abs((date.fromisoformat(ft[0][:10]) - md).days) <= 15:
-            margin_val = float(ft[1]) / rev_val
-            break
-    return rev_val, margin_val, matched_end
+    margin_val: Optional[float] = None
+    if source == "10-K":
+        ann_fcf = _annual_fcf_sbc(cf, md, fcf_tol)
+        if ann_fcf is not None:
+            margin_val = ann_fcf / rev_val
+    if margin_val is None:
+        fcf_q = N._fcf_sbc(cf)
+        for k in range(0, max(0, len(fcf_q) - 3)):
+            ft = S.ttm(fcf_q, k)
+            if ft and abs((date.fromisoformat(ft[0][:10]) - md).days) <= fcf_tol:
+                margin_val = float(ft[1]) / rev_val
+                break
+    if margin_val is None and source == "TTM":
+        ann_fcf = _annual_fcf_sbc(cf, md, fcf_tol)
+        if ann_fcf is not None:
+            margin_val = ann_fcf / rev_val
+    return rev_val, margin_val, matched_end, source
+
+
+def _match_actual_ttm(
+    cf: Any,
+    target_end: str,
+    tolerance_days: Optional[int] = None,
+) -> Tuple[Optional[float], Optional[float], Optional[str]]:
+    """Back-compat 3-tuple wrapper around `_match_actual_period`."""
+    rev, margin, matched_end, _ = _match_actual_period(cf, target_end, tolerance_days=tolerance_days)
+    return rev, margin, matched_end
+
+
+def _compute_interim_progress(
+    cf: Any,
+    start_as_of: Optional[str],
+    start_rev: Optional[float],
+    target_end: str,
+    base_growth: Optional[float],
+    tolerance_days: int,
+    fcf_tolerance_days: int,
+) -> Optional[Dict[str, Any]]:
+    """Interim TTM progress for a pending Year-1 projection once newer SEC filings arrive.
+
+    Strictly informational (never mixed into closed-period error statistics): triggers only when
+    the latest reported 12-month period is at least ~1 quarter after `start_as_of` and still
+    before `target_end - tolerance_days`.
+    """
+    if not start_as_of:
+        return None
+    try:
+        start_dt = date.fromisoformat(start_as_of[:10])
+        target_dt = date.fromisoformat(target_end[:10])
+    except ValueError:
+        return None
+
+    rev_q = S.quarters(cf, "revenue")
+    ttm0 = S.ttm(rev_q, 0)
+    ann_pts = _annual_points(cf, "revenue")
+    ann0 = ann_pts[0] if ann_pts else None
+
+    cands: List[Tuple[str, float, bool]] = []
+    if ttm0 and ttm0[1] > 0:
+        is_fy = any(abs((date.fromisoformat(e) - date.fromisoformat(ttm0[0][:10])).days) <= 7 for e, _ in ann_pts)
+        cands.append((ttm0[0][:10], float(ttm0[1]), is_fy))
+    if ann0 and ann0[1] > 0:
+        cands.append((ann0[0][:10], float(ann0[1]), True))
+    if not cands:
+        return None
+    # Prefer the newest date; on equal/near-equal date prefer audited annual (`10-K`)
+    cands.sort(key=lambda x: (x[0], 1 if x[2] else 0), reverse=True)
+    latest_end, ttm_rev, is_fiscal_close = cands[0]
+    latest_dt = date.fromisoformat(latest_end)
+
+    days_since_start = (latest_dt - start_dt).days
+    days_before_target = (target_dt - latest_dt).days
+    if days_since_start < 45 or days_before_target <= tolerance_days:
+        return None
+
+    quarters_elapsed = min(3, max(1, int(round(days_since_start / 91.25))))
+    ttm_margin: Optional[float] = None
+    if is_fiscal_close:
+        ann_fcf = _annual_fcf_sbc(cf, latest_dt, fcf_tolerance_days)
+        if ann_fcf is not None:
+            ttm_margin = ann_fcf / ttm_rev
+    if ttm_margin is None:
+        fcf_q = N._fcf_sbc(cf)
+        for k in range(0, max(0, len(fcf_q) - 3)):
+            ft = S.ttm(fcf_q, k)
+            if ft and abs((date.fromisoformat(ft[0][:10]) - latest_dt).days) <= fcf_tolerance_days:
+                ttm_margin = float(ft[1]) / ttm_rev
+                break
+
+    cum_growth = (ttm_rev / start_rev - 1.0) if (start_rev and start_rev > 0) else None
+    gap_vs_y1 = (cum_growth - base_growth) if (cum_growth is not None and base_growth is not None) else None
+    return {
+        "latest_end": latest_end,
+        "quarters_elapsed": quarters_elapsed,
+        "is_fiscal_close": is_fiscal_close,
+        "ttm_rev": ttm_rev,
+        "ttm_margin": ttm_margin,
+        "cum_growth_vs_start": cum_growth,
+        "gap_vs_base_y1": gap_vs_y1,
+    }
+
+
+def _compound_path(rates: Sequence[Any], years: int) -> Optional[float]:
+    if years <= 0 or len(rates) < years:
+        return None
+    prod = 1.0
+    for r in rates[:years]:
+        if r is None:
+            return None
+        v = float(r)
+        if v <= -1.0:
+            return None
+        prod *= 1.0 + v
+    return (prod ** (1.0 / years)) - 1.0
+
+
+def _extract_growth_pathways(tri: Optional[Dict[str, Any]], year: int) -> Dict[str, Optional[float]]:
+    """Extract horizon-matched annualized growth (0 -> Year `year`) for the 3 current DEEP pathways:
+    Vía 1 (bottom_up, 1-2y only), Vía 2 (calibrated_model only), Vía 3 (historical analogs)."""
+    out: Dict[str, Optional[float]] = {
+        "v1_cagr": None,
+        "v2_cagr": None,
+        "v3_cagr": None,
+        "v2_margin_5y": None,
+    }
+    if not isinstance(tri, dict) or year < 1 or year > 5:
+        return out
+
+    bu = tri.get("bottom_up") or {}
+    if year == 1 and bu.get("y1") is not None:
+        out["v1_cagr"] = float(bu["y1"])
+    elif year == 2:
+        if bu.get("cagr_2y") is not None:
+            out["v1_cagr"] = float(bu["cagr_2y"])
+        elif bu.get("y1") is not None and bu.get("y2") is not None:
+            out["v1_cagr"] = _compound_path([bu["y1"], bu["y2"]], 2)
+
+    cal = tri.get("calibrated_model")
+    if isinstance(cal, dict):
+        path = cal.get("path_a1_a5") or []
+        if year == 1:
+            out["v2_cagr"] = float(path[0]) if path and path[0] is not None else None
+        elif year == 2:
+            out["v2_cagr"] = float(cal["cagr_2y"]) if cal.get("cagr_2y") is not None else _compound_path(path, 2)
+        elif year in (3, 4):
+            out["v2_cagr"] = _compound_path(path, year)
+        elif year == 5:
+            out["v2_cagr"] = float(cal["cagr_5y_p50"]) if cal.get("cagr_5y_p50") is not None else _compound_path(path, 5)
+        if cal.get("margin_5y_p50") is not None:
+            out["v2_margin_5y"] = float(cal["margin_5y_p50"])
+
+    hist = tri.get("historical")
+    if isinstance(hist, dict):
+        crv = hist.get("curve5") or []
+        if year == 1:
+            v3 = hist.get("y1_p50") if hist.get("y1_p50") is not None else (crv[0] if crv else None)
+            out["v3_cagr"] = float(v3) if v3 is not None else None
+        elif year == 2:
+            v3 = hist.get("y2_p50") if hist.get("y2_p50") is not None else _compound_path(crv, 2)
+            out["v3_cagr"] = float(v3) if v3 is not None else None
+        elif year in (3, 4):
+            out["v3_cagr"] = _compound_path(crv, year)
+        elif year == 5:
+            v3 = hist.get("cagr_5y_p50") if hist.get("cagr_5y_p50") is not None else _compound_path(crv, 5)
+            out["v3_cagr"] = float(v3) if v3 is not None else None
+
+    return out
+
+
+def _pathway_scorecard(closed_rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Aggregate accuracy (MAE, median signed bias, closest-pathway wins) across closed periods."""
+    board: List[Dict[str, Any]] = []
+    for key, label in _PATHWAY_META:
+        errs = [float(r[f"err_{key}"]) for r in closed_rows if r.get(f"err_{key}") is not None]
+        wins = sum(1 for r in closed_rows if r.get("closest_pathway") == key)
+        board.append({
+            "key": key,
+            "label": label,
+            "count": len(errs),
+            "mae": statistics.mean(abs(e) for e in errs) if errs else None,
+            "median_error": statistics.median(errs) if errs else None,
+            "wins": wins,
+        })
+    return board
 
 
 def load_projection_calibration(
     conn: sqlite3.Connection,
     cutoff: Optional[str] = None,
     include_controls: bool = False,
+    include_xbrl: bool = True,
 ) -> Dict[str, Any]:
-    """Fase 7.2: compare DEEP `projection` rows (`bear`/`base`/`bull`) against actual reported XBRL results."""
+    """Fase 7.2: compare DEEP `projection` rows (`bear`/`base`/`bull`) and the 3 stored growth
+    pathways (`result.growth_triangulation`) against subsequent reported SEC XBRL actuals."""
     from src.financials import store
+    from src.deep.current import current_analyses
+
+    cfg = _track_cfg()
+    tol_days = int(cfg["match_tolerance_days"])
+    fcf_tol_days = int(cfg["fcf_match_tolerance_days"])
+    bias_band = float(cfg["bias_neutral_band"])
+    opt_upside = float(cfg["optimistic_base_upside"])
 
     ref_dt = cutoff or date.today().isoformat()
-    from src.deep.current import current_analyses
+    ref_date = date.fromisoformat(ref_dt[:10])
+    close_cutoff_iso = (ref_date + timedelta(days=tol_days)).isoformat()
 
     analyses = current_analyses(conn, exclude_controls=not include_controls)
     selected = sorted([dict(a) for a in analyses], key=lambda a: (a["cutoff"], a["ticker"] or ""), reverse=True)
     closed_rows: List[Dict[str, Any]] = []
     pending_rows: List[Dict[str, Any]] = []
     cf_cache: Dict[str, Any] = {}
+    fcal_cache: Dict[str, Dict[str, Any]] = {}
 
-    # Batch-load projections and scenario values for all selected analyses in 2 queries (instead of 2*N)
+    def _get_cf_and_fcal(cik: str) -> Tuple[Any, Dict[str, Any]]:
+        if cik not in cf_cache:
+            try:
+                cf_cache[cik] = store.load(cik, ref_dt)
+            except Exception:
+                cf_cache[cik] = None
+            fcal_cache[cik] = _detect_fiscal_calendar(cf_cache[cik]) if cf_cache[cik] is not None else {
+                "end_month": None, "end_day": None, "is_52_53_week": False, "label": "", "latest_annual_end": None,
+            }
+        return cf_cache[cik], fcal_cache[cik]
+
+    # Batch-load projections, scenario values, numbers.base and growth_triangulation in 3 queries total
     sel_aids = [int(a["id"]) for a in selected]
     projs_by_aid: Dict[int, List[sqlite3.Row]] = {}
     scens_by_aid: Dict[int, Dict[str, Any]] = {}
+    num_base_by_aid: Dict[int, Dict[str, Any]] = {}
+    tri_by_aid: Dict[int, Dict[str, Any]] = {}
     if sel_aids:
         marks = ",".join("?" for _ in sel_aids)
         for pr in conn.execute(
@@ -463,6 +798,22 @@ def load_projection_calibration(
             tuple(sel_aids),
         ).fetchall():
             scens_by_aid.setdefault(int(sr["analysis_id"]), {})[sr["name"]] = sr["value_mid"]
+        for rr in conn.execute(
+            f"SELECT analysis_id, name, content FROM result "
+            f"WHERE analysis_id IN ({marks}) AND name IN ('growth_triangulation', 'numbers')",
+            tuple(sel_aids),
+        ).fetchall():
+            try:
+                parsed = json.loads(rr["content"])
+            except Exception:
+                continue
+            aid_k = int(rr["analysis_id"])
+            if rr["name"] == "growth_triangulation" and isinstance(parsed, dict):
+                tri_by_aid[aid_k] = parsed
+            elif rr["name"] == "numbers" and isinstance(parsed, dict):
+                nb = parsed.get("base")
+                if isinstance(nb, dict):
+                    num_base_by_aid[aid_k] = nb
 
     for a in selected:
         aid = int(a["id"])
@@ -471,12 +822,43 @@ def load_projection_calibration(
         for pr in projs:
             by_year.setdefault(int(pr["year"]), {})[pr["scenario"]] = pr
 
+        nb = num_base_by_aid.get(aid) or {}
+        tri = tri_by_aid.get(aid)
+        start_rev: Optional[float] = float(nb["revenue"]) if nb.get("revenue") else None
+        start_as_of: Optional[str] = str(nb["as_of"])[:10] if nb.get("as_of") else (
+            str(a.get("facts_as_of") or "")[:10] or None
+        )
+        # Fallback start revenue from Year-1 base row when `result.numbers` is absent (e.g. minimal unit tests)
+        if start_rev is None and 1 in by_year and "base" in by_year[1]:
+            b1 = by_year[1]["base"]
+            if b1["revenue"] is not None and b1["growth"] is not None and (1.0 + float(b1["growth"])) > 0:
+                start_rev = float(b1["revenue"]) / (1.0 + float(b1["growth"]))
+
         for yr, sc_map in sorted(by_year.items()):
             base_r = sc_map.get("base")
             if not base_r or not base_r["period_end"]:
                 continue
             pend = str(base_r["period_end"])[:10]
             bear_r, bull_r = sc_map.get("bear"), sc_map.get("bull")
+            base_rev_f = float(base_r["revenue"]) if base_r["revenue"] is not None else None
+            base_g_f = float(base_r["growth"]) if base_r["growth"] is not None else None
+            if yr == 1:
+                base_cagr = base_g_f if base_g_f is not None else (
+                    (base_rev_f / start_rev - 1.0) if (base_rev_f and start_rev and start_rev > 0) else None
+                )
+            elif base_rev_f and start_rev and start_rev > 0 and base_rev_f > 0:
+                base_cagr = (base_rev_f / start_rev) ** (1.0 / yr) - 1.0
+            else:
+                base_cagr = None
+
+            pw = _extract_growth_pathways(tri, yr)
+
+            # Load local XBRL facts lazily only when needed (closed window or pending Year 1)
+            cf = None
+            fcal: Dict[str, Any] = {"end_month": None, "end_day": None, "is_52_53_week": False, "label": "", "latest_annual_end": None}
+            if include_xbrl and (pend <= close_cutoff_iso or yr == 1):
+                cf, fcal = _get_cf_and_fcal(a["cik"])
+
             rec: Dict[str, Any] = {
                 "analysis_id": aid,
                 "cik": a["cik"],
@@ -485,24 +867,31 @@ def load_projection_calibration(
                 "strategy_id": a.get("strategy_id") or "",
                 "strategy_label": strategy_label(a.get("strategy_id") or "", conn=conn),
                 "analysis_cutoff": str(a["cutoff"])[:10],
+                "start_as_of": start_as_of,
+                "start_rev": start_rev,
                 "year": yr,
                 "period_end": pend,
+                "fiscal_year_end_label": fcal["label"],
+                "is_52_53_week": bool(fcal["is_52_53_week"]),
+                "aligns_fiscal_year": _aligns_fiscal_year(pend, fcal, tol_days) if fcal["label"] else None,
                 "bear_rev": float(bear_r["revenue"]) if (bear_r and bear_r["revenue"] is not None) else None,
-                "base_rev": float(base_r["revenue"]) if base_r["revenue"] is not None else None,
+                "base_rev": base_rev_f,
                 "bull_rev": float(bull_r["revenue"]) if (bull_r and bull_r["revenue"] is not None) else None,
-                "base_growth": float(base_r["growth"]) if base_r["growth"] is not None else None,
+                "base_growth": base_g_f,
+                "base_cagr": base_cagr,
+                "v1_cagr": pw["v1_cagr"],
+                "v2_cagr": pw["v2_cagr"],
+                "v3_cagr": pw["v3_cagr"],
+                "v2_margin_5y": pw["v2_margin_5y"],
                 "bear_margin": float(bear_r["fcf_margin"]) if (bear_r and bear_r["fcf_margin"] is not None) else None,
                 "base_margin": float(base_r["fcf_margin"]) if base_r["fcf_margin"] is not None else None,
                 "bull_margin": float(bull_r["fcf_margin"]) if (bull_r and bull_r["fcf_margin"] is not None) else None,
             }
-            if pend <= ref_dt:
-                if a["cik"] not in cf_cache:
-                    try:
-                        cf_cache[a["cik"]] = store.load(a["cik"], ref_dt)
-                    except Exception:
-                        cf_cache[a["cik"]] = None
-                cf = cf_cache[a["cik"]]
-                act_rev, act_m, act_end = _match_actual_ttm(cf, pend) if cf is not None else (None, None, None)
+
+            if pend <= close_cutoff_iso and cf is not None:
+                act_rev, act_m, act_end, act_src = _match_actual_period(
+                    cf, pend, tolerance_days=tol_days, fcf_tolerance_days=fcf_tol_days,
+                )
                 if act_rev is not None:
                     rev_err = ((act_rev - rec["base_rev"]) / rec["base_rev"]) if (rec["base_rev"] and rec["base_rev"] > 0) else None
                     m_err = (act_m - rec["base_margin"]) if (act_m is not None and rec["base_margin"] is not None) else None
@@ -517,26 +906,55 @@ def load_projection_calibration(
                         else None
                     )
                     bias = (
-                        "optimista" if (rev_err is not None and rev_err < -0.02)
-                        else "prudente" if (rev_err is not None and rev_err > 0.02)
+                        "optimista" if (rev_err is not None and rev_err < -bias_band)
+                        else "prudente" if (rev_err is not None and rev_err > bias_band)
                         else "en_linea"
                     )
+                    actual_cagr = (
+                        ((act_rev / start_rev) ** (1.0 / yr) - 1.0)
+                        if (start_rev and start_rev > 0 and act_rev > 0)
+                        else None
+                    )
+                    errs_map: Dict[str, Optional[float]] = {}
+                    for pk, field in (("base", "base_cagr"), ("v1", "v1_cagr"), ("v2", "v2_cagr"), ("v3", "v3_cagr")):
+                        pred_v = rec.get(field)
+                        errs_map[pk] = (actual_cagr - pred_v) if (actual_cagr is not None and pred_v is not None) else None
+                    closest_pw = None
+                    avail_pw = [(abs(errs_map[pk]), idx, pk) for idx, pk in enumerate(("base", "v2", "v1", "v3")) if errs_map[pk] is not None]
+                    if avail_pw:
+                        avail_pw.sort()
+                        closest_pw = avail_pw[0][2]
+
                     rec.update({
                         "actual_end": act_end,
+                        "actual_source": act_src,
                         "actual_rev": act_rev,
                         "actual_margin": act_m,
+                        "actual_cagr": actual_cagr,
                         "rev_error_pct": rev_err,
                         "margin_error_pts": m_err,
                         "in_band_rev": in_rev,
                         "in_band_margin": in_m,
                         "bias": bias,
+                        "err_base": errs_map["base"],
+                        "err_v1": errs_map["v1"],
+                        "err_v2": errs_map["v2"],
+                        "err_v3": errs_map["v3"],
+                        "closest_pathway": closest_pw,
                     })
                     closed_rows.append(rec)
                     continue
+
             try:
-                rec["days_to_close"] = (date.fromisoformat(pend) - date.fromisoformat(ref_dt)).days
+                rec["days_to_close"] = (date.fromisoformat(pend) - ref_date).days
             except ValueError:
                 rec["days_to_close"] = None
+            if yr == 1 and cf is not None:
+                rec["interim"] = _compute_interim_progress(
+                    cf, start_as_of, start_rev, pend, rec["base_cagr"], tol_days, fcf_tol_days,
+                )
+            else:
+                rec["interim"] = None
             pending_rows.append(rec)
 
     pending_rows.sort(key=lambda x: (x["period_end"], x["ticker"]))
@@ -544,6 +962,8 @@ def load_projection_calibration(
     m_errs = [r["margin_error_pts"] for r in closed_rows if r["margin_error_pts"] is not None]
     rev_bands = [r["in_band_rev"] for r in closed_rows if r["in_band_rev"] is not None]
     m_bands = [r["in_band_margin"] for r in closed_rows if r["in_band_margin"] is not None]
+    scorecard = _pathway_scorecard(closed_rows)
+    pending_y1 = [r for r in pending_rows if r["year"] == 1]
 
     # Collect initial implied upside distribution on current analyses (transparent optimism check)
     upside_notes: List[Dict[str, Any]] = []
@@ -562,7 +982,7 @@ def load_projection_calibration(
             "price": float(px),
             "bear_vs_price": (b_mid / px - 1.0) if b_mid is not None else None,
             "base_vs_price": (n_mid / px - 1.0) if n_mid is not None else None,
-            "base_optimistic": n_mid is not None and (n_mid / px - 1.0) > load_portfolio_cfg()["track_record"]["optimistic_base_upside"],
+            "base_optimistic": n_mid is not None and (n_mid / px - 1.0) > opt_upside,
             "bull_vs_price": (u_mid / px - 1.0) if u_mid is not None else None,
         })
 
@@ -571,16 +991,18 @@ def load_projection_calibration(
         "total_analyses": len(selected),
         "closed": closed_rows,
         "pending": pending_rows,
-        "pending_y1": [r for r in pending_rows if r["year"] == 1],
+        "pending_y1": pending_y1,
         "upside_notes": upside_notes,
+        "pathway_scorecard": scorecard,
         "summary": {
             "closed_count": len(closed_rows),
             "pending_count": len(pending_rows),
+            "interim_y1_count": sum(1 for r in pending_y1 if r.get("interim")),
             "median_rev_error_pct": statistics.median(rev_errs) if rev_errs else None,
             "median_margin_error_pts": statistics.median(m_errs) if m_errs else None,
             "in_band_rev_pct": (sum(1 for b in rev_bands if b) / len(rev_bands)) if rev_bands else None,
             "in_band_margin_pct": (sum(1 for b in m_bands if b) / len(m_bands)) if m_bands else None,
-            "optimism_share_rev": (sum(1 for e in rev_errs if e < -0.02) / len(rev_errs)) if rev_errs else None,
+            "optimism_share_rev": (sum(1 for e in rev_errs if e < -bias_band) / len(rev_errs)) if rev_errs else None,
             "next_period_end": pending_rows[0]["period_end"] if pending_rows else None,
         },
         "chart_closed": [

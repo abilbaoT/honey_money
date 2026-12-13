@@ -862,40 +862,75 @@
     </div>
   </div>
 
-  <!-- Single DEEP Projection Calibration block (auto-expanded once closed periods exist) -->
-  <details class="card mb-3" id="calibracion" {% if calibration.closed %}open{% endif %}>
+  <!-- Single DEEP Projection Calibration block (auto-expanded once closed periods or interim updates exist) -->
+  <details class="card mb-3" id="calibracion" {% if calibration.closed or cs.interim_y1_count > 0 %}open{% endif %}>
     <summary class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2" style="cursor:pointer;">
       <div class="d-flex flex-wrap align-items-center gap-2">
         <span class="card-title mb-0">Calibración de proyecciones DEEP</span>
-        <span onclick="event.stopPropagation();">{{ info_tip('tr-cal', 'Contrasta los ingresos y el margen FCF − SBC proyectados por el modelo DEEP frente a los estados financieros reales que publique cada empresa en la SEC al cerrar el ejercicio (independiente del ruido bursátil a corto plazo).') }}</span>
+        <span onclick="event.stopPropagation();">{{ info_tip('tr-cal', 'Contrasta los ingresos, el margen FCF − SBC y las 3 vías independientes de crecimiento frente a los estados financieros reales publicados en la SEC. Los periodos cerrados miden el error exacto; los avances en curso (1/4–3/4 T) son informativos y no se mezclan con el marcador cerrado.') }}</span>
         {% if cs.closed_count > 0 %}
           <span class="fed-pill fed-pill-green num">{{ cs.closed_count }} cerrados · {{ cs.pending_count }} pendientes</span>
         {% else %}
           <span class="fed-pill fed-pill-none num">0 cerrados · {{ cs.pending_count }} pendientes</span>
+        {% endif %}
+        {% if cs.interim_y1_count > 0 %}
+          <span class="fed-pill fed-pill-blue num">{{ cs.interim_y1_count }} con avance en curso</span>
         {% endif %}
       </div>
       <span class="text-secondary small">Desplegar ▾</span>
     </summary>
     <div class="card-body">
       {% if calibration.closed %}
-        <div class="mb-3">
-          <div class="small fw-semibold mb-2">Error de proyección por periodo cerrado (real − normal)</div>
-          <div id="chart-calibration" style="height: 240px;"></div>
+        <div class="row g-3 mb-3">
+          <div class="col-lg-7">
+            <div class="small fw-semibold mb-2">Error de proyección por periodo cerrado (real − normal)</div>
+            <div id="chart-calibration" style="height: 240px;"></div>
+          </div>
+          <div class="col-lg-5">
+            <div class="small fw-semibold mb-2">Precisión por vía de crecimiento (periodos cerrados)</div>
+            <div class="table-responsive">
+              <table class="table table-sm table-vcenter small mb-0">
+                <thead>
+                  <tr>
+                    <th>Vía</th>
+                    <th class="text-end">N</th>
+                    <th class="text-end">MAE</th>
+                    <th class="text-end">Sesgo med.</th>
+                    <th class="text-end">Más cerca</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {% for pw in calibration.pathway_scorecard %}
+                  <tr>
+                    <td class="{% if pw.key == 'base' %}fw-semibold{% endif %}">{{ pw.label }}</td>
+                    <td class="text-end num">{{ pw.count }}</td>
+                    <td class="text-end num">{{ pw.mae|pct(1) if pw.mae is not none else "—" }}</td>
+                    <td class="text-end num {% if pw.median_error is not none %}{% if pw.median_error < -0.02 %}text-danger{% elif pw.median_error > 0.02 %}text-success{% endif %}{% endif %}">
+                      {{ pw.median_error|pct(1, true) if pw.median_error is not none else "—" }}
+                    </td>
+                    <td class="text-end num">{{ pw.wins if pw.count > 0 else "—" }}</td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <div class="text-secondary mt-2" style="font-size: 0.72rem;">
+              Sesgo negativo = la vía fue optimista; positivo = prudente. Todas las vías se comparan en el mismo horizonte exacto (0 → Año t).
+            </div>
+          </div>
         </div>
 
         <div class="table-responsive mb-3">
-          <table class="table table-sm table-vcenter">
+          <table class="table table-sm table-vcenter small">
             <thead>
               <tr>
                 <th>Ticker</th>
                 <th>Estrategia</th>
                 <th>Año / Cierre</th>
-                <th class="text-end">Ingr. normal (M$)</th>
-                <th class="text-end">Ingr. real (M$)</th>
+                <th class="text-end">Ingr. normal → real (M$)</th>
                 <th class="text-end">Error ingr.</th>
-                <th class="text-end">Margen normal</th>
-                <th class="text-end">Margen real</th>
-                <th class="text-end">Error margen</th>
+                <th class="text-end">Margen normal → real</th>
+                <th class="text-end">Crec. real vs vías (N / V1 / V2 / V3)</th>
                 <th>Sesgo</th>
               </tr>
             </thead>
@@ -903,14 +938,32 @@
               {% for r in calibration.closed %}
               <tr>
                 <td><a href="/deep/{{ r.analysis_id }}" class="fw-bold text-decoration-none">{{ r.ticker }}</a></td>
-                <td class="small">{{ r.strategy_label }}</td>
-                <td class="text-nowrap num">A{{ r.year }} · {{ r.period_end }}</td>
-                <td class="text-end num">{{ (r.base_rev / 1e6)|num(0) if r.base_rev else "—" }}</td>
-                <td class="text-end fw-semibold num">{{ (r.actual_rev / 1e6)|num(0) if r.actual_rev else "—" }}</td>
-                <td class="text-end num {% if r.rev_error_pct is not none %}{% if r.rev_error_pct >= 0 %}text-success{% else %}text-danger{% endif %}{% endif %}">{{ r.rev_error_pct|pct(1, true) }}</td>
-                <td class="text-end num">{{ r.base_margin|pct(1) }}</td>
-                <td class="text-end fw-semibold num">{{ r.actual_margin|pct(1) }}</td>
-                <td class="text-end num">{{ r.margin_error_pts|pct(1, true) }}</td>
+                <td>{{ r.strategy_label }}</td>
+                <td class="text-nowrap num">
+                  <div>A{{ r.year }} · {{ r.period_end }}</div>
+                  <div class="text-secondary" style="font-size:0.7rem;">
+                    {% if r.actual_source %}{{ r.actual_source }}{% endif %}{% if r.actual_end and r.actual_end != r.period_end %} ({{ r.actual_end }}){% endif %}{% if r.fiscal_year_end_label %} · FY {{ r.fiscal_year_end_label }}{% endif %}
+                  </div>
+                </td>
+                <td class="text-end num text-nowrap">
+                  {{ (r.base_rev / 1e6)|num(0) if r.base_rev else "—" }} → <strong>{{ (r.actual_rev / 1e6)|num(0) if r.actual_rev else "—" }}</strong>
+                </td>
+                <td class="text-end num {% if r.rev_error_pct is not none %}{% if r.rev_error_pct >= 0 %}text-success{% else %}text-danger{% endif %}{% endif %}">
+                  {{ r.rev_error_pct|pct(1, true) }}
+                </td>
+                <td class="text-end num text-nowrap">
+                  {{ r.base_margin|pct(1) }} → <strong>{{ r.actual_margin|pct(1) }}</strong>
+                  <div class="text-secondary" style="font-size:0.7rem;">{{ r.margin_error_pts|pct(1, true) }}</div>
+                </td>
+                <td class="text-end num text-nowrap">
+                  <div><strong>{{ r.actual_cagr|pct(1, true) if r.actual_cagr is not none else "—" }}</strong> real</div>
+                  <div class="text-secondary" style="font-size:0.7rem;">
+                    <span class="{% if r.closest_pathway == 'base' %}fw-bold text-body{% endif %}">N {{ r.base_cagr|pct(1) if r.base_cagr is not none else "—" }}</span> ·
+                    <span class="{% if r.closest_pathway == 'v1' %}fw-bold text-body{% endif %}">V1 {{ r.v1_cagr|pct(1) if r.v1_cagr is not none else "—" }}</span> ·
+                    <span class="{% if r.closest_pathway == 'v2' %}fw-bold text-body{% endif %}">V2 {{ r.v2_cagr|pct(1) if r.v2_cagr is not none else "—" }}</span> ·
+                    <span class="{% if r.closest_pathway == 'v3' %}fw-bold text-body{% endif %}">V3 {{ r.v3_cagr|pct(1) if r.v3_cagr is not none else "—" }}</span>
+                  </div>
+                </td>
                 <td>
                   {% if r.bias == 'optimista' %}<span class="fed-pill fed-pill-red">optimista</span>
                   {% elif r.bias == 'prudente' %}<span class="fed-pill fed-pill-green">prudente</span>
@@ -930,32 +983,64 @@
       {% endif %}
 
       {% if calibration.pending_y1 %}
-        <div class="small fw-semibold mb-2">Próximos cierres de Año 1 pendientes de comprobación</div>
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+          <div class="small fw-semibold">Próximos cierres de Año 1 pendientes de comprobación</div>
+          <div class="text-secondary" style="font-size:0.72rem;">V1 = Abajo arriba · V2 = Modelo calibrado · V3 = Análogos históricos</div>
+        </div>
         <div class="table-responsive">
-          <table class="table table-sm table-vcenter mb-0">
+          <table class="table table-sm table-vcenter small mb-0">
             <thead>
               <tr>
                 <th>Ticker</th>
                 <th>Estrategia</th>
-                <th>Cierre Año 1</th>
-                <th class="text-end">Ingr. bajista (M$)</th>
-                <th class="text-end">Ingr. normal (M$)</th>
-                <th class="text-end">Ingr. alcista (M$)</th>
-                <th class="text-end">Margen normal</th>
-                <th class="text-end">Días restantes</th>
+                <th>Cierre Año 1 / Calendario</th>
+                <th class="text-end">Ingr. B / N / A (M$)</th>
+                <th class="text-end">Crec. A1 (N · V1 / V2 / V3)</th>
+                <th class="text-end">Margen N</th>
+                <th class="text-end">Avance en curso / Restante</th>
               </tr>
             </thead>
             <tbody>
               {% for r in calibration.pending_y1 %}
               <tr>
                 <td><a href="/deep/{{ r.analysis_id }}" class="fw-bold text-decoration-none">{{ r.ticker }}</a></td>
-                <td class="small">{{ r.strategy_label }}</td>
-                <td class="text-nowrap num">{{ r.period_end }}</td>
-                <td class="text-end text-secondary num">{{ (r.bear_rev / 1e6)|num(0) if r.bear_rev else "—" }}</td>
-                <td class="text-end fw-semibold num">{{ (r.base_rev / 1e6)|num(0) if r.base_rev else "—" }}</td>
-                <td class="text-end text-secondary num">{{ (r.bull_rev / 1e6)|num(0) if r.bull_rev else "—" }}</td>
+                <td>{{ r.strategy_label }}</td>
+                <td class="text-nowrap num">
+                  <div>{{ r.period_end }}</div>
+                  {% if r.fiscal_year_end_label %}
+                    <div class="text-secondary" style="font-size:0.7rem;">
+                      FY {{ r.fiscal_year_end_label }} · {% if r.aligns_fiscal_year %}cierre anual{% else %}ventana TTM{% endif %}
+                    </div>
+                  {% endif %}
+                </td>
+                <td class="text-end num text-nowrap">
+                  <span class="text-secondary">{{ (r.bear_rev / 1e6)|num(0) if r.bear_rev else "—" }}</span> /
+                  <strong>{{ (r.base_rev / 1e6)|num(0) if r.base_rev else "—" }}</strong> /
+                  <span class="text-secondary">{{ (r.bull_rev / 1e6)|num(0) if r.bull_rev else "—" }}</span>
+                </td>
+                <td class="text-end num text-nowrap">
+                  <div><strong>{{ r.base_cagr|pct(1) if r.base_cagr is not none else "—" }}</strong></div>
+                  <div class="text-secondary" style="font-size:0.7rem;">
+                    V1 {{ r.v1_cagr|pct(1) if r.v1_cagr is not none else "—" }} ·
+                    V2 {{ r.v2_cagr|pct(1) if r.v2_cagr is not none else "—" }} ·
+                    V3 {{ r.v3_cagr|pct(1) if r.v3_cagr is not none else "—" }}
+                  </div>
+                </td>
                 <td class="text-end num">{{ r.base_margin|pct(1) }}</td>
-                <td class="text-end num">{{ r.days_to_close if r.days_to_close is not none else "—" }}</td>
+                <td class="text-end num text-nowrap">
+                  {% if r.interim %}
+                    {% set itm = r.interim %}
+                    <div>
+                      <span class="fed-pill fed-pill-blue">{{ itm.quarters_elapsed }}/4 T{% if itm.is_fiscal_close %} · 10-K{% endif %}</span>
+                      <span class="ms-1 fw-semibold">{{ itm.cum_growth_vs_start|pct(1, true) if itm.cum_growth_vs_start is not none else "—" }}</span>
+                    </div>
+                    <div class="text-secondary" style="font-size:0.7rem;">
+                      a {{ itm.latest_end }}{% if itm.ttm_margin is not none %} · mgn {{ itm.ttm_margin|pct(1) }}{% endif %}{% if r.days_to_close is not none %} · {{ r.days_to_close }} d{% endif %}
+                    </div>
+                  {% else %}
+                    <span>{{ r.days_to_close ~ ' d' if r.days_to_close is not none else "—" }}</span>
+                  {% endif %}
+                </td>
               </tr>
               {% endfor %}
             </tbody>

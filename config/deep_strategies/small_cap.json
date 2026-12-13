@@ -1,6 +1,6 @@
 {
   "strategy_id": "SMALL_CAP_ASYMMETRY",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "DEEP profile for small_cap (asymmetry, 50–4.400 M$ including micro caps and pre-profitable scalers): evaluates whether rapid growth rests on scalable unit economics (including pre-R&D margins) and concrete 1–3y catalysts with attractive bull-vs-bear asymmetry, or fragile growth / illusion of scale (one-off spike, customer concentration, dilution, runway risk, priced-in perfection). 11% required return, recovery scenarios with honest asymmetric extremes, pre-profitable implied-margin reverse DCF, severity-tiered checklist, 5 calibrated strengths, 10 questions, 8 historical control cases.",
   "framing": {
     "thesis_prompt": {
@@ -94,14 +94,14 @@
         "enum_field": "primary_way",
         "enum_values": [
           "abajo_arriba",
-          "arriba_abajo_curva_s",
+          "modelo_calibrado",
           "historica",
           "mixta"
         ],
         "text_field": "resolution",
         "require_evidence": true,
-        "prompt_schema": "\"growth_synthesis\": {\"primary_way\": \"abajo_arriba|arriba_abajo_curva_s|historica|mixta\", \"resolution\": \"2-4 frases: qué vía pesa más, cómo resuelves la discrepancia entre las 3 vías y en qué datos anclas el terminal_growth de cada escenario\", \"evidence\": [\"F...\", \"S:...\"]}",
-        "prompt_rule": "\"growth_synthesis\" (obligatorio en esta estrategia): sintetiza las 3 vías independientes de crecimiento (abajo arriba, arriba abajo/curva S sectorial e histórica), explica cómo resuelves discrepancias y ancla el `terminal_growth`."
+        "prompt_schema": "\"growth_synthesis\": {\"primary_way\": \"abajo_arriba|modelo_calibrado|historica|mixta\", \"resolution\": \"2-4 frases: qué vía pesa más, cómo resuelves la discrepancia entre las 3 vías y en qué datos anclas el terminal_growth de cada escenario\", \"evidence\": [\"F...\", \"S:...\"]}",
+        "prompt_rule": "\"growth_synthesis\" (obligatorio en esta estrategia): sintetiza las 3 vías independientes de crecimiento (abajo arriba, modelo general calibrado e histórica), explica cómo resuelves discrepancias y ancla el `terminal_growth`."
       },
       {
         "key": "fragility_checks",

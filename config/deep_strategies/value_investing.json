@@ -1,7 +1,7 @@
 {
   "strategy_id": "VALUE_INVESTING",
-  "version": "1.5.0",
-  "description": "DEEP profile for value_investing: good business cheap against prudent/no-growth value, 3-way blind growth triangulation (bottom-up Y1-2, SEC listed-sector S-curve, FF48+phase historical analogs) with data-anchored terminal growth, recovery scenarios for atypical year 1 with conservative asymmetric extremes, severity-tiered critical/warning checklist, calibrated value strengths, 3 qualitative focus checks, dividends & insider ownership, prudent buybacks, smell test, margin of safety + weighted return.",
+  "version": "1.5.1",
+  "description": "DEEP profile for value_investing: good business cheap against prudent/no-growth value, 3-way growth triangulation (bottom-up Y1-2, calibrated general growth model, FF48+phase historical analogs) with data-anchored terminal growth, recovery scenarios for atypical year 1 with conservative asymmetric extremes, severity-tiered critical/warning checklist, calibrated value strengths, 3 qualitative focus checks, dividends & insider ownership, prudent buybacks, smell test, margin of safety + weighted return.",
   "framing": {
     "thesis_prompt": {
       "thesis_kind": "value investing",
@@ -57,11 +57,11 @@
         "key": "growth_synthesis",
         "label": "Síntesis de las 3 vías de crecimiento",
         "enum_field": "primary_way",
-        "enum_values": ["abajo_arriba", "arriba_abajo_curva_s", "historica", "mixta"],
+        "enum_values": ["abajo_arriba", "modelo_calibrado", "historica", "mixta"],
         "text_field": "resolution",
         "require_evidence": true,
-        "prompt_schema": "\"growth_synthesis\": {\"primary_way\": \"abajo_arriba|arriba_abajo_curva_s|historica|mixta\", \"resolution\": \"explica en 2-4 frases qué vía de crecimiento pesa más, por qué (incluyendo si hay segmentos en fases distintas o síntomas de ruptura), cómo resuelves la discrepancia entre las 3 vías y en qué datos anclas el crecimiento terminal de cada escenario\", \"evidence\": [\"F...\", \"S:...\"]}",
-        "prompt_rule": "\"growth_synthesis\" (obligatorio en esta estrategia): sintetiza las 3 vías independientes de crecimiento (abajo arriba, arriba abajo/curva S sectorial e histórica), explica qué vía pesa más, cómo resuelves la discrepancia y en qué datos anclas el `terminal_growth` de cada escenario."
+        "prompt_schema": "\"growth_synthesis\": {\"primary_way\": \"abajo_arriba|modelo_calibrado|historica|mixta\", \"resolution\": \"explica en 2-4 frases qué vía de crecimiento pesa más, por qué (incluyendo si hay segmentos en fases distintas o síntomas de ruptura), cómo resuelves la discrepancia entre las 3 vías y en qué datos anclas el crecimiento terminal de cada escenario\", \"evidence\": [\"F...\", \"S:...\"]}",
+        "prompt_rule": "\"growth_synthesis\" (obligatorio en esta estrategia): sintetiza las 3 vías independientes de crecimiento (abajo arriba, modelo general calibrado e histórica), explica qué vía pesa más, cómo resuelves la discrepancia y en qué datos anclas el `terminal_growth` de cada escenario."
       },
       {
         "key": "reinvestment_quality",

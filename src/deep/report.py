@@ -744,16 +744,14 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
             if tri:
                 bu = tri.get("bottom_up") or {}
                 cal = tri.get("calibrated_model")
-                td = tri.get("top_down") or {}
                 h = tri.get("historical") or {}
                 disc = tri.get("discrepancy_pts")
                 hi_d = tri.get("high_discrepancy")
                 d_lbl = "discrepancia alta" if hi_d else "acuerdo razonable"
-                w2_5y = cal.get("cagr_5y_p50") if cal else td.get("cagr_5y_base")
-                w2_short = "modelo calibrado 5a" if cal else "curva S sectorial 5a"
+                w2_5y = cal.get("cagr_5y_p50") if cal else None
                 short_parts.append(
                     f"contraste de crecimiento (3 vías): abajo arriba 2a {_pct(bu.get('cagr_2y'))}, "
-                    f"{w2_short} {_pct(w2_5y)}, análogos 5a {_pct(h.get('cagr_5y_p50'))} "
+                    f"modelo calibrado 5a {_pct(w2_5y)}, análogos 5a {_pct(h.get('cagr_5y_p50'))} "
                     f"(discrepancia {F.pts(disc, 1)} — {d_lbl})"
                 )
                 lines += [
@@ -783,13 +781,6 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
                         if cal.get("margin_terminal") is not None:
                             m_bits.append(f"terminal A10 {_pct(cal.get('margin_terminal'))}")
                         lines.append(f"| 2b. Margen FCF−SBC calibrado (arquetipo + mantenimiento) | Año 5 / A10 | {_pct(cal.get('margin_5y_p50'))} | {m_band} | {' · '.join(m_bits)} |")
-                else:
-                    td_py = td.get("python") or {}
-                    td_c = td.get("curves") or {}
-                    if td_py:
-                        td_band = (f"{_pct(td_c['bear']['cagr_5y'])} a {_pct(td_c['bull']['cagr_5y'])}" if ("bear" in td_c and "bull" in td_c) else "—")
-                        td_note = f"{td_py['sector_label']}: cuota hoy {F.pct(td_py['company_share'], 2)}, sector {F.pct(td_py['sector_growth_used'])}"
-                        lines.append(f"| 2. Arriba abajo + Curva S (sector cotizado SEC) | 5 años | {_pct(td.get('cagr_5y_base'))} | {td_band} | {td_note} |")
                 if h:
                     h_band = f"P25 {_pct(h.get('cagr_5y_p25'))} a P75 {_pct(h.get('cagr_5y_p75'))}"
                     crv = " → ".join(F.pct(g, 1) for g in (h.get("curve5") or []))

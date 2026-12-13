@@ -32,12 +32,12 @@ def test_failed_analysis_is_flagged_and_skipped_as_running(tmp_path):
 
     conn = db.connect(tmp_path / "f.db")
     value = _run(conn, "runs/2026-11-22_value-investing", "VALUE_INVESTING")
-    _analysis(conn, "A", value, "growth_top_down", "k1")
+    _analysis(conn, "A", value, "growth_bottom_up", "k1")
     _analysis(conn, "B", value, "thesis", "k2")
     aid = conn.execute("SELECT id FROM analysis WHERE cik='A'").fetchone()["id"]
-    record_failure(conn, aid, "growth_top_down", "la estimación arriba abajo no pasa el validador", ["evidence: falta evidencia citada"])
+    record_failure(conn, aid, "growth_bottom_up", "la estimación abajo arriba no pasa el validador", ["evidence: falta evidencia citada"])
     rows = {a["cik"]: a for a in in_progress(conn)}
-    assert rows["A"]["failure"]["stage"] == "growth_top_down"
+    assert rows["A"]["failure"]["stage"] == "growth_bottom_up"
     assert rows["A"]["running"] is False
     assert rows["B"]["failure"] is None and rows["B"]["running"] is False   # paused, no task is running it
     conn.execute("INSERT INTO background_task (id, action, scope_key, cik, strategy_id, label, status, started_at) "

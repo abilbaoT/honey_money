@@ -371,7 +371,7 @@ def create_app(
         try:
             from src.study import track_record as TR
             with connect() as _c:
-                cal = TR.load_projection_calibration(_c, include_controls=False)
+                cal = TR.load_projection_calibration(_c, include_controls=False, include_xbrl=False)
                 optimism_watch = list(cal.get("upside_notes") or [])
         except Exception:
             optimism_watch = []
@@ -1357,7 +1357,9 @@ def create_app(
                 include_controls=include_ctrl,
                 strategy_filter=strategy or None,
             )
-            cal_view = TR.load_projection_calibration(conn, include_controls=include_ctrl)
+            cal_view = TR.load_projection_calibration(
+                conn, include_controls=include_ctrl, include_xbrl=(active_tab == "forward"),
+            )
         finally:
             conn.close()
         return templates.TemplateResponse(

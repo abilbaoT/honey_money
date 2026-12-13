@@ -48,7 +48,6 @@ DEEP_STAGE_LABELS: Dict[str, str] = {
     "reading": "Leyendo informes SEC",
     "news": "Analizando noticias",
     "growth_bottom_up": "Estimando crecimiento (abajo arriba)",
-    "growth_top_down": "Estimando crecimiento (sector)",
     "thesis": "Construyendo tesis",
     "antithesis": "Construyendo antítesis",
     "smell_test": "Prueba de coherencia",
