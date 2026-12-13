@@ -135,8 +135,8 @@ def main(argv=None) -> int:
     p_demo.add_argument("--no-auto-shutdown", action="store_true", help="Keep server running after all browser tabs close.")
     p_demo.add_argument("--keep-temp", action="store_true", help="Keep the temporary demo directory after exiting.")
 
-    p_study = sub.add_parser("study", help="Historical study of a config/studies/*.json (or `compare` / `growth-model`).")
-    p_study.add_argument("study", help="Study id, path (e.g. growth-persistence), `compare`, or `growth-model`.")
+    p_study = sub.add_parser("study", help="Historical study of a config/studies/*.json (or `compare` / `growth-model` / `exit-deterioration`).")
+    p_study.add_argument("study", help="Study id, path (e.g. growth-persistence), `compare`, `growth-model`, or `exit-deterioration`.")
     p_study.add_argument("--config", default="strategy_comparison", help="Config id or path for `study compare`.")
     p_study.add_argument("--rebuild", action="store_true", help="Rebuild cached panel/snapshots (else reused).")
     p_study.add_argument("--start", help="Optional start date YYYY-MM-DD for `study compare`.")
@@ -264,6 +264,15 @@ def _study(args) -> None:
             online=not args.offline,
         )
         print(f"Growth model study complete:\n  Markdown: {md_p}\n  JSON:     {json_p}")
+        return
+    if args.study == "exit-deterioration":
+        from src.study import exit_study
+
+        md_p, json_p = exit_study.run(
+            rebuild=args.rebuild,
+            workers=args.workers,
+        )
+        print(f"Exit deterioration study complete:\n  Markdown: {md_p}\n  JSON:     {json_p}")
         return
     from src.study import analysis, panel
 

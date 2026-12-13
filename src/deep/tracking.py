@@ -399,10 +399,11 @@ def recalculate_return(base_info: Dict[str, Any], net_debt: Optional[float], sc_
     for k in SCENARIOS:
         s = sc_data[k]
         tg = s.get("terminal_growth")
+        mt = s.get("margin_terminal")
         if s.get("half_life_years") is not None and s.get("year1_growth") is not None:
-            three[k] = (s["year1_growth"], s["fcf_margin"], s["half_life_years"], tg, s.get("recovery_growth"))
+            three[k] = (s["year1_growth"], s["fcf_margin"], s["half_life_years"], tg, s.get("recovery_growth"), mt)
         else:
-            three[k] = (s["revenue_growth"], s["fcf_margin"], None, tg)
+            three[k] = (s["revenue_growth"], s["fcf_margin"], None, tg, None, mt)
     raw_probs = {k: sc_data[k].get("probability") for k in SCENARIOS}
     if (
         all(isinstance(raw_probs[k], (int, float)) and raw_probs[k] > 0 for k in SCENARIOS)

@@ -1,6 +1,6 @@
 {
   "strategy_id": "MID_LARGE_COMPOUNDER",
-  "strategy_version": "4.2.0",
+  "strategy_version": "4.2.1",
   "schema_version": "3",
   "metadata": {
     "display_name": "Compounders",
@@ -590,8 +590,10 @@
     "max_auto_companies": 10
   },
   "exit_monitoring": {
-    "description": "Avisos en cartera: deterioro por pérdida de calidad mínima o mandato en FAST (S2) y sobreextensión por vProf < 35 con salida técnica en 2 escalones (reparto base 50 % / 50 %, adaptado por volatilidad y tendencia respetada; referencia SMA 50s).",
+    "description": "Avisos en cartera (calibrado en estudio 2012-2026): deterioro por pérdida persistente de calidad mínima o mandato en FAST durante 2 cortes seguidos (S2 2T) o caída brusca de calidad ≥ 18 pts desde la entrada; sobreextensión por vProf < 35 con salida técnica en 2 escalones (reparto base 50 % / 50 %, adaptado por volatilidad y tendencia respetada; referencia SMA 50s).",
     "deterioration_mode": "quality_or_mandate",
+    "deterioration_persist_runs": 2,
+    "quality_drop_from_entry": 18.0,
     "overextension_vprof_below": 35.0,
     "overextension_sma_weeks": 50,
     "overextension_exit_split": [0.50, 0.50]

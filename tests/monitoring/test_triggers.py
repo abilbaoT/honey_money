@@ -308,10 +308,12 @@ def test_fast_deterioration_and_overextension_exit_monitoring(tmp_path: Path, mo
     from src.screening.config.settings import settings
 
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
-    # Seed latest FAST runs for VALUE_INVESTING and MID_LARGE_COMPOUNDER
+    # Seed latest FAST runs for VALUE_INVESTING and MID_LARGE_COMPOUNDER (2 consecutive cuts for CMP2 persistence)
     r_val = tmp_path / "runs" / "2026-12-05_value-investing"
+    r_ml_prev = tmp_path / "runs" / "2026-10-05_mid-large"
     r_ml = tmp_path / "runs" / "2026-12-05_mid-large"
     r_val.mkdir(parents=True)
+    r_ml_prev.mkdir(parents=True)
     r_ml.mkdir(parents=True)
 
     (r_val / "company_scores.json").write_text(json.dumps({
@@ -319,6 +321,21 @@ def test_fast_deterioration_and_overextension_exit_monitoring(tmp_path: Path, mo
         "companies": [{"cik": "0000000001", "ticker": "VAL1", "quality": {"score": 78.0},
                        "valuation": {"score": 60.0, "profitable_score": 55.0},
                        "selection": {"combined": 71.2}}],
+    }), encoding="utf-8")
+    (r_ml_prev / "company_scores.json").write_text(json.dumps({
+        "data_cutoff": "2026-10-05", "strategy_id": "MID_LARGE_COMPOUNDER",
+        "companies": [
+            {"cik": "0000000002", "ticker": "CMP1", "quality": {"score": 82.0},
+             "valuation": {"score": 32.0, "profitable_score": 30.0}, "selection": {"combined": 75.0}},
+            {"cik": "0000000003", "ticker": "CMP2", "quality": {"score": 56.0},
+             "valuation": {"score": 65.0, "profitable_score": 60.0}, "selection": {"combined": 57.0}},
+        ],
+    }), encoding="utf-8")
+    (r_ml_prev / "filter.json").write_text(json.dumps({
+        "companies": [
+            {"cik": "0000000002", "ticker": "CMP1", "passed": True},
+            {"cik": "0000000003", "ticker": "CMP2", "passed": True},
+        ]
     }), encoding="utf-8")
     (r_ml / "company_scores.json").write_text(json.dumps({
         "data_cutoff": "2026-12-05", "strategy_id": "MID_LARGE_COMPOUNDER",
@@ -342,6 +359,7 @@ def test_fast_deterioration_and_overextension_exit_monitoring(tmp_path: Path, mo
     _seed_tracked(conn, cik="0000000003", ticker="CMP2", strategy="MID_LARGE_COMPOUNDER", deep_cutoff="2026-10-01", in_portfolio=True)
     from src import state as _st
     _st.import_fast_run_to_db(conn, r_val)
+    _st.import_fast_run_to_db(conn, r_ml_prev)
     _st.import_fast_run_to_db(conn, r_ml)
 
     # 60 weeks of Fridays: CMP1 rallies to 200 then breaks below its 50-week SMA (~150) at 130
@@ -409,3 +427,68 @@ def test_value_exit_fires_exactly_below_the_configured_combined_score(tmp_path: 
                          ).fetchone()[0] > 0
     assert fired is triggers
     conn.close()
+
+
+def test_compounders_option_a_persistence_and_sharp_quality_drop():
+    from src.monitoring.triggers import evaluate_deterioration_state
+    from src.strategy import load as load_strategy
+
+    ml_cfg = load_strategy("mid-large")
+    # 1st S2 dip (57 < 60, drop -13 pts < 18): watch (amber), NOT exit
+    h1 = [
+        {"data_cutoff": "2026-12-05", "passed_filter": 1, "quality": 57.0, "combined": 58.0},
+        {"data_cutoff": "2026-09-05", "passed_filter": 1, "quality": 70.0, "combined": 72.0},
+    ]
+    r1 = evaluate_deterioration_state(ml_cfg, h1, entry_quality=70.0)
+    assert r1["status"] == "watch"
+    assert r1["color"] == "amber"
+    assert r1["s2_streak"] == 1
+
+    # 2nd consecutive S2 cut -> confirmed exit (red)
+    h2 = [
+        {"data_cutoff": "2027-03-05", "passed_filter": 1, "quality": 56.0, "combined": 57.0},
+        {"data_cutoff": "2026-12-05", "passed_filter": 1, "quality": 57.0, "combined": 58.0},
+        {"data_cutoff": "2026-09-05", "passed_filter": 1, "quality": 70.0, "combined": 72.0},
+    ]
+    r2 = evaluate_deterioration_state(ml_cfg, h2, entry_quality=70.0)
+    assert r2["status"] == "exit"
+    assert r2["color"] == "red"
+    assert r2["s2_streak"] == 2
+
+    # Sharp quality crash >= 18 pts from entry (80 -> 61, even while >= 60!) -> immediate exit
+    h3 = [{"data_cutoff": "2026-12-05", "passed_filter": 1, "quality": 61.0, "combined": 68.0}]
+    r3 = evaluate_deterioration_state(ml_cfg, h3, entry_quality=80.0)
+    assert r3["status"] == "exit"
+    assert r3["color"] == "red"
+    assert r3["delta_quality"] == pytest.approx(-19.0)
+
+
+def test_small_cap_option_a_agile_cross_confirmation_and_survival_guard():
+    from src.monitoring.triggers import evaluate_deterioration_state
+    from src.strategy import load as load_strategy
+
+    sc_cfg = load_strategy("small")
+    healthy_hist = [{"data_cutoff": "2026-12-05", "passed_filter": 1, "quality": 74.0, "combined": 79.0}]
+
+    # 1. Only demand weakens, margin/cash intact -> watch (amber), no exit
+    r_one = evaluate_deterioration_state(
+        sc_cfg, healthy_hist, agile_metrics={"pace_now": 0.03, "delta_gm_entry": 0.01, "wc_bloat": 0.02}
+    )
+    assert r_one["status"] == "watch"
+    assert r_one["color"] == "amber"
+
+    # 2. Demand AND margin/cash break simultaneously -> immediate agile exit (red)
+    r_both = evaluate_deterioration_state(
+        sc_cfg, healthy_hist, agile_metrics={"pace_now": 0.03, "delta_gm_entry": -0.03, "wc_bloat": 0.02}
+    )
+    assert r_both["status"] == "exit"
+    assert r_both["color"] == "red"
+    assert "doble confirmación ágil" in (r_both["reason"] or "")
+
+    # 3. Survival guard (runway < 18m or dilution > 8%) -> immediate exit (red)
+    r_surv = evaluate_deterioration_state(
+        sc_cfg, healthy_hist, agile_metrics={"pace_now": 0.25, "cash_runway_m": 14.0}
+    )
+    assert r_surv["status"] == "exit"
+    assert r_surv["color"] == "red"
+    assert "solvencia" in (r_surv["reason"] or "")

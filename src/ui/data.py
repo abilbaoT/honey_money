@@ -1946,75 +1946,64 @@ def _build_company_tracking(
         ).fetchall():
             fast_history.append(dict(fr))
 
-    # 3. Block A: Strategy exit criteria (read strictly from config/strategies/*.json + shared overextension evaluator)
+    # 3. Block A: Strategy exit criteria (shared config-driven evaluators with `monitoring/triggers.py`)
     exit_criteria: List[Dict[str, Any]] = []
     strat_cfg = _strategy_full_cfg(strategy_id) if is_studied else None
     latest_fast = fast_history[0] if fast_history else None
     watch_margins = ((load_mon_cfg().get("triggers") or {}).get("exit_watch_margins") or {})
-    comb_margin = float(watch_margins.get("combined_pts", 3.0))
-    qual_margin = float(watch_margins.get("quality_pts", 5.0))
     ticker_sym = (ticker or (pair_state or {}).get("ticker") or cik).upper()
     if strat_cfg:
+        from src.monitoring.triggers import (
+            compute_live_agile_metrics,
+            entry_quality_for_target,
+            evaluate_deterioration_state,
+        )
+
+        pos_open_row = conn.execute(
+            "SELECT opened_at FROM portfolio_position WHERE cik=? AND status='open' LIMIT 1",
+            (cik,),
+        ).fetchone()
+        opened_at = pos_open_row["opened_at"] if pos_open_row else None
+        entry_q = entry_quality_for_target(conn, cik, strategy_id, opened_at)
         em = strat_cfg.get("exit_monitoring") or {}
-        sel = strat_cfg.get("selection") or {}
-        mode = str(em.get("deterioration_mode") or "")
-        if mode == "combined_below":
-            th = float(em.get("combined_below", 75.0))
-            comb = latest_fast.get("combined") if latest_fast else None
-            passed = bool(latest_fast.get("passed_filter")) if latest_fast else None
-            ftype = (latest_fast.get("failure_type") or "") if latest_fast else ""
-            if latest_fast is None:
-                st_c, st_lbl, cur_txt = "none", "Sin corte FAST", "—"
-            elif not passed and ftype == "DATA_QUALITY":
-                st_c, st_lbl, cur_txt = "none", "Dato no disponible", latest_fast.get("failure_reasons") or "Datos insuficientes en el corte FAST"
-            elif not passed:
-                st_c, st_lbl, cur_txt = "red", "Mandato incumplido", latest_fast.get("failure_reasons") or "Fuera de filtro"
-            elif comb is not None and float(comb) < th:
-                st_c, st_lbl, cur_txt = "red", "Por debajo del umbral", f"{F.num(float(comb), 1)} / {th:.0f}"
-            elif comb is not None and float(comb) < th + comb_margin:
-                st_c, st_lbl, cur_txt = "amber", "Cerca del umbral", f"{F.num(float(comb), 1)} / {th:.0f}"
-            elif comb is not None:
-                st_c, st_lbl, cur_txt = "green", "En rango", f"{F.num(float(comb), 1)} / {th:.0f}"
-            else:
-                st_c, st_lbl, cur_txt = "none", "Sin dato", "—"
+        agile_m = None
+        if (em.get("agile_deterioration") or {}).get("enabled"):
+            agile_m = compute_live_agile_metrics(cik, today_iso, opened_at)
+
+        # Deduplicate fast_history by data_cutoff so repeated runs on the same cutoff don't double-count streaks
+        dedup_fh: List[Dict[str, Any]] = []
+        seen_dc: set = set()
+        for r_fh in fast_history:
+            dc_fh = str(r_fh.get("data_cutoff") or "")
+            if dc_fh not in seen_dc:
+                seen_dc.add(dc_fh)
+                dedup_fh.append(r_fh)
+
+        det = evaluate_deterioration_state(
+            strat_cfg, dedup_fh, entry_quality=entry_q, agile_metrics=agile_m, watch_margins=watch_margins,
+        )
+        if det["applicable"]:
+            det_title = (
+                "Deterioro o pérdida de atractivo (FAST)"
+                if det["mode"] == "combined_below"
+                else "Deterioro fundamental (estrategia)"
+            )
+            det_note = det["reason"] or (
+                f"Último corte FAST: {latest_fast['data_cutoff']}"
+                if latest_fast
+                else "Sin cortes FAST registrados todavía."
+            )
             exit_criteria.append({
                 "key": "deterioration",
-                "title": "Deterioro o pérdida de atractivo (FAST)",
-                "rule_label": f"Combinada < {th:.0f} o fallo de mandato",
-                "current_text": cur_txt,
-                "status_label": st_lbl,
-                "color": st_c,
-                "note": f"Último corte FAST: {latest_fast['data_cutoff']}" if latest_fast else "Sin cortes FAST registrados todavía.",
-            })
-        elif mode == "quality_or_mandate":
-            qmin = float(sel["min_quality"])
-            qual = latest_fast.get("quality") if latest_fast else None
-            passed = bool(latest_fast.get("passed_filter")) if latest_fast else None
-            ftype = (latest_fast.get("failure_type") or "") if latest_fast else ""
-            if latest_fast is None:
-                st_c, st_lbl, cur_txt = "none", "Sin corte FAST", "—"
-            elif not passed and ftype == "DATA_QUALITY":
-                st_c, st_lbl, cur_txt = "none", "Dato no disponible", latest_fast.get("failure_reasons") or "Datos insuficientes en el corte FAST"
-            elif not passed:
-                st_c, st_lbl, cur_txt = "red", "Mandato incumplido", latest_fast.get("failure_reasons") or "Fuera de filtro"
-            elif qual is not None and float(qual) < qmin:
-                st_c, st_lbl, cur_txt = "red", "Calidad bajo mínimo", f"{F.num(float(qual), 1)} / {qmin:.0f}"
-            elif qual is not None and float(qual) < qmin + qual_margin:
-                st_c, st_lbl, cur_txt = "amber", "Margen estrecho", f"{F.num(float(qual), 1)} / {qmin:.0f}"
-            elif qual is not None:
-                st_c, st_lbl, cur_txt = "green", "Calidad sólida", f"{F.num(float(qual), 1)} / {qmin:.0f}"
-            else:
-                st_c, st_lbl, cur_txt = "none", "Sin dato", "—"
-            exit_criteria.append({
-                "key": "deterioration",
-                "title": "Deterioro fundamental (FAST)",
-                "rule_label": f"Calidad < {qmin:.0f} o fallo de mandato",
-                "current_text": cur_txt,
-                "status_label": st_lbl,
-                "color": st_c,
-                "note": f"Último corte FAST: {latest_fast['data_cutoff']}" if latest_fast else "Sin cortes FAST registrados todavía.",
+                "title": det_title,
+                "rule_label": det["rule_label"],
+                "current_text": det["current_text"],
+                "status_label": det["label"],
+                "color": det["color"],
+                "note": det_note,
             })
 
+        if det["mode"] == "quality_or_mandate":
             vprof = latest_fast.get("vprof") if latest_fast else None
             ov = evaluate_overextension_state(ticker_sym, strategy_id, vprof, stock_df, today_iso, strat_cfg)
             if ov["applicable"]:

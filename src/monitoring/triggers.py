@@ -770,15 +770,536 @@ def evaluate_overextension_state(
     }
 
 
+def load_fast_history_for_exit(
+    conn: sqlite3.Connection,
+    cik: str,
+    strategy_id: str,
+    limit: int = 8,
+) -> List[Dict[str, Any]]:
+    """Distinct-cutoff FAST history (newest first) for `(cik, strategy_id)` from SQLite."""
+    rows = conn.execute(
+        "SELECT fr.passed_filter, fr.failure_type, fr.failure_reasons, fr.quality, fr.combined, "
+        "fr.vprof, f.data_cutoff, f.run_name "
+        "FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
+        "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
+        "ORDER BY f.data_cutoff DESC, f.id DESC LIMIT ?",
+        (cik, strategy_id, max(limit * 2, 16)),
+    ).fetchall()
+    out: List[Dict[str, Any]] = []
+    seen_cut: set = set()
+    for r in rows:
+        dc = str(r["data_cutoff"] or "")
+        if dc in seen_cut:
+            continue
+        seen_cut.add(dc)
+        out.append(dict(r))
+        if len(out) >= limit:
+            break
+    return out
+
+
+def entry_quality_for_target(
+    conn: sqlite3.Connection,
+    cik: str,
+    strategy_id: str,
+    opened_at: Optional[str] = None,
+) -> Optional[float]:
+    """FAST quality score at position entry (closest run <= opened_at, else deep_selection, else earliest run)."""
+    ref = (opened_at or "")[:10]
+    if ref:
+        r = conn.execute(
+            "SELECT fr.quality FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
+            "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
+            "AND f.data_cutoff <= ? AND fr.quality IS NOT NULL "
+            "ORDER BY f.data_cutoff DESC, f.id DESC LIMIT 1",
+            (cik, strategy_id, ref),
+        ).fetchone()
+        if r and r["quality"] is not None:
+            return float(r["quality"])
+    # Fallback: first non-null quality recorded for this pair (e.g. opened before first FAST cut in DB)
+    r2 = conn.execute(
+        "SELECT fr.quality FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
+        "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 AND fr.quality IS NOT NULL "
+        "ORDER BY f.data_cutoff ASC, f.id ASC LIMIT 1",
+        (cik, strategy_id),
+    ).fetchone()
+    if r2 and r2["quality"] is not None:
+        return float(r2["quality"])
+    return None
+
+
+def compute_live_agile_metrics(
+    cik: str,
+    cutoff: str,
+    entry_date: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Pure local SEC XBRL agile deterioration signals (zero network, fast cache read).
+
+    Returns None gracefully if local companyfacts are unavailable (e.g. minimal unit-test DBs).
+    """
+    from src.deep import growth_model as GM
+    from src.financials import facts as FX
+
+    try:
+        raw = fin_store.load_company_json(cik)
+    except Exception:
+        raw = None
+    if not raw:
+        return None
+    try:
+        cf = FX.extract(raw, cutoff, cik=cik)
+    except Exception:
+        return None
+
+    def _ttm_val(cf_obj, concept: str, off: int = 0) -> Optional[float]:
+        p = S.ttm(S.quarters(cf_obj, concept), off)
+        return float(p[1]) if p else None
+
+    def _inst_latest(cf_obj, concept: str) -> Optional[Tuple[str, float]]:
+        pts = cf_obj.instants.get(concept) or {}
+        if not pts:
+            return None
+        d = max(pts)
+        return d, float(pts[d].val)
+
+    def _inst_prev_y(cf_obj, concept: str, ref_end: str) -> Optional[float]:
+        pts = cf_obj.instants.get(concept) or {}
+        if not pts:
+            return None
+        d0 = date.fromisoformat(ref_end[:10])
+        tgt = date(d0.year - 1, 2, 28) if (d0.month == 2 and d0.day == 29) else d0.replace(year=d0.year - 1)
+        best_d, best_gap = None, 999
+        for d in pts:
+            gap = abs((date.fromisoformat(d[:10]) - tgt).days)
+            if gap < best_gap and gap <= 55:
+                best_gap, best_d = gap, d
+        return float(pts[best_d].val) if best_d else None
+
+    rev = _ttm_val(cf, "revenue", 0)
+    if not rev or rev <= 0:
+        return None
+    rev_prev = _ttm_val(cf, "revenue", 4)
+    rev_yoy = (rev / rev_prev - 1.0) if (rev_prev and rev_prev > 0) else None
+    qmom = GM.extract_quarterly_momentum_from_facts(cf)
+    pace_now = qmom.get("recent_2q_yoy") if qmom.get("recent_2q_yoy") is not None else rev_yoy
+
+    hist = GM.extract_annual_history_from_facts(cf, cutoff)
+    g3 = None
+    econ_roic = None
+    if hist:
+        fy = max(hist)
+        mom = GM.compute_momentum_features(hist, fy)
+        rei = GM.compute_reinvestment_features(hist, fy)
+        g3 = mom.get("g3")
+        econ_roic = rei.get("econ_roic")
+
+    gp = _ttm_val(cf, "gross_profit", 0)
+    oi = _ttm_val(cf, "operating_income", 0)
+    rnd = abs(_ttm_val(cf, "research_and_development", 0) or 0.0)
+    ocf = _ttm_val(cf, "operating_cash_flow", 0)
+    capex = abs(_ttm_val(cf, "capital_expenditures", 0) or 0.0)
+    da = _ttm_val(cf, "depreciation_and_amortization", 0)
+    sbc = abs(_ttm_val(cf, "stock_based_compensation", 0) or 0.0)
+
+    gm_now = (gp / rev) if gp is not None else None
+    pre_rnd_om = ((oi + rnd) / rev) if oi is not None else None
+    maint_capex = min(capex, abs(da)) if da is not None else capex
+    fcf_sbc = (ocf - capex - sbc) if ocf is not None else None
+    maint_fcf_m = ((ocf - maint_capex - sbc) / rev) if ocf is not None else None
+
+    gm_hist = []
+    for off in (4, 8, 12):
+        rp, gpp = _ttm_val(cf, "revenue", off), _ttm_val(cf, "gross_profit", off)
+        if rp and rp > 0 and gpp is not None:
+            gm_hist.append(gpp / rp)
+    gm_vs_3y = (gm_now - sum(gm_hist) / len(gm_hist)) if (gm_now is not None and gm_hist) else None
+
+    def _spread(concept: str) -> Optional[float]:
+        cur = _inst_latest(cf, concept)
+        if not cur or cur[1] <= 0 or rev_yoy is None:
+            return None
+        prev = _inst_prev_y(cf, concept, cur[0])
+        if prev is None or prev <= 0:
+            return None
+        return (cur[1] / prev - 1.0) - rev_yoy
+
+    ar_sp, inv_sp, def_sp = _spread("accounts_receivable"), _spread("inventory"), _spread("deferred_revenue")
+    wc_vals = [x for x in (ar_sp, inv_sp) if x is not None]
+    wc_bloat = max(wc_vals) if wc_vals else None
+
+    # Solvency, dilution, cash runway
+    sh_q = S.quarters(cf, "shares_diluted")
+    dilution_yoy = (sh_q[0][1] / sh_q[4][1] - 1.0) if (len(sh_q) >= 5 and sh_q[0][1] > 0 and sh_q[4][1] > 0) else None
+    cash_p = _inst_latest(cf, "cash_and_equivalents")
+    sti_p = _inst_latest(cf, "short_term_investments")
+    debt_p = _inst_latest(cf, "total_debt") or _inst_latest(cf, "long_term_debt")
+    cash_tot = (cash_p[1] if cash_p else 0.0) + (sti_p[1] if sti_p else 0.0)
+    nd = ((debt_p[1] if debt_p else 0.0) - cash_tot) if (debt_p is not None or cash_p is not None) else None
+    nd_to_ebit = (
+        (nd / oi) if (nd is not None and oi is not None and oi > 0)
+        else (9.9 if (nd is not None and nd > 0 and oi is not None and oi <= 0) else None)
+    )
+    runway_m = (12.0 * cash_tot / abs(fcf_sbc)) if (fcf_sbc is not None and fcf_sbc < 0 and cash_tot > 0) else None
+
+    # Entry-relative deltas (using SEC XBRL at entry_date when available)
+    d_gm = d_pre_rnd = d_maint = d_roic = None
+    if entry_date and entry_date[:10] < cutoff[:10]:
+        try:
+            cf0 = FX.extract(raw, entry_date[:10], cik=cik)
+            r0 = _ttm_val(cf0, "revenue", 0)
+            if r0 and r0 > 0:
+                gp0 = _ttm_val(cf0, "gross_profit", 0)
+                oi0 = _ttm_val(cf0, "operating_income", 0)
+                rnd0 = abs(_ttm_val(cf0, "research_and_development", 0) or 0.0)
+                ocf0 = _ttm_val(cf0, "operating_cash_flow", 0)
+                cap0 = abs(_ttm_val(cf0, "capital_expenditures", 0) or 0.0)
+                da0 = _ttm_val(cf0, "depreciation_and_amortization", 0)
+                sbc0 = abs(_ttm_val(cf0, "stock_based_compensation", 0) or 0.0)
+                if gm_now is not None and gp0 is not None:
+                    d_gm = gm_now - (gp0 / r0)
+                if pre_rnd_om is not None and oi0 is not None:
+                    d_pre_rnd = pre_rnd_om - ((oi0 + rnd0) / r0)
+                if maint_fcf_m is not None and ocf0 is not None:
+                    mc0 = min(cap0, abs(da0)) if da0 is not None else cap0
+                    d_maint = maint_fcf_m - ((ocf0 - mc0 - sbc0) / r0)
+            h0 = GM.extract_annual_history_from_facts(cf0, entry_date[:10])
+            if h0 and econ_roic is not None:
+                r0_roic = GM.compute_reinvestment_features(h0, max(h0)).get("econ_roic")
+                if r0_roic is not None:
+                    d_roic = econ_roic - r0_roic
+        except Exception:
+            pass
+
+    return {
+        "pace_now": pace_now,
+        "decel_2q_vs_g3": (pace_now - g3) if (pace_now is not None and g3 is not None) else None,
+        "rev_vs_peer_g1": None,
+        "def_rev_spread": def_sp,
+        "delta_gm_entry": d_gm,
+        "gm_vs_3y": gm_vs_3y,
+        "delta_pre_rnd_om_entry": d_pre_rnd,
+        "delta_maint_fcf_entry": d_maint,
+        "delta_roic_entry": d_roic,
+        "wc_bloat": wc_bloat,
+        "cash_runway_m": runway_m,
+        "dilution_yoy": dilution_yoy,
+        "net_debt_to_ebit": nd_to_ebit,
+    }
+
+
+def evaluate_deterioration_state(
+    strat_cfg: Optional[Dict[str, Any]],
+    fast_history: Sequence[Dict[str, Any]],
+    entry_quality: Optional[float] = None,
+    agile_metrics: Optional[Dict[str, Any]] = None,
+    watch_margins: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Single shared fundamental deterioration evaluator for triggers AND Vista 360° (`3. Seguimiento`).
+
+    Strictly driven by `config/strategies/*.json -> exit_monitoring`:
+      - `combined_below` (Value): `combined < threshold` or mandate failure.
+      - `quality_or_mandate`:
+          * `deterioration_persist_runs` (default 1; 2 for Compounders): consecutive FAST cuts failing S2.
+          * `quality_drop_from_entry` (optional; 18 pts for Compounders): immediate exit on sharp quality drop.
+          * `agile_deterioration` (optional; Small Caps): immediate survival guard OR 1-quarter cross-confirmation
+            (`demand_break` AND `margin_cash_break`).
+    """
+    em = (strat_cfg or {}).get("exit_monitoring") or {}
+    sel = (strat_cfg or {}).get("selection") or {}
+    mode = str(em.get("deterioration_mode") or "")
+    wm = watch_margins or {}
+    comb_margin = float(wm.get("combined_pts", 3.0))
+    qual_margin = float(wm.get("quality_pts", 5.0))
+    latest = fast_history[0] if fast_history else None
+    fast_cut = str(latest.get("data_cutoff") or "") if latest else ""
+
+    if mode == "combined_below":
+        th = float(em.get("combined_below", 75.0))
+        rule_label = f"Combinada < {th:.0f} o fallo de mandato"
+        if latest is None:
+            return {
+                "applicable": True, "mode": mode, "status": "no_data", "color": "none",
+                "label": "Sin corte FAST", "rule_label": rule_label, "current_text": "—",
+                "reason": None, "s2_streak": 0, "delta_quality": None, "fast_cutoff": "",
+            }
+        passed = bool(latest.get("passed_filter", True))
+        ftype = str(latest.get("failure_type") or "")
+        comb = latest.get("combined")
+        if not passed and ftype == "DATA_QUALITY":
+            return {
+                "applicable": True, "mode": mode, "status": "unavailable", "color": "none",
+                "label": "Dato no disponible", "rule_label": rule_label,
+                "current_text": latest.get("failure_reasons") or "Datos insuficientes en el corte FAST",
+                "reason": latest.get("failure_reasons") or "El corte no permite aplicar la regla de permanencia.",
+                "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+            }
+        if not passed:
+            rs = latest.get("failure_reasons") or "Fuera de filtro"
+            return {
+                "applicable": True, "mode": mode, "status": "exit", "color": "red",
+                "label": "Mandato incumplido", "rule_label": rule_label, "current_text": rs,
+                "reason": f"incumple mandato/filtro FAST ({ftype or 'mandato'}: {rs}, corte {fast_cut})",
+                "s2_streak": 1, "delta_quality": None, "fast_cutoff": fast_cut,
+            }
+        if comb is not None and float(comb) < th:
+            return {
+                "applicable": True, "mode": mode, "status": "exit", "color": "red",
+                "label": "Por debajo del umbral", "rule_label": rule_label,
+                "current_text": f"{F.num(float(comb), 1)} / {th:.0f}",
+                "reason": f"puntuación combinada FAST {F.num(float(comb), 1)} < {th:.0f} (corte {fast_cut})",
+                "s2_streak": 1, "delta_quality": None, "fast_cutoff": fast_cut,
+            }
+        if comb is not None and float(comb) < th + comb_margin:
+            return {
+                "applicable": True, "mode": mode, "status": "watch", "color": "amber",
+                "label": "Cerca del umbral", "rule_label": rule_label,
+                "current_text": f"{F.num(float(comb), 1)} / {th:.0f}",
+                "reason": None, "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+            }
+        if comb is not None:
+            return {
+                "applicable": True, "mode": mode, "status": "ok", "color": "green",
+                "label": "En rango", "rule_label": rule_label,
+                "current_text": f"{F.num(float(comb), 1)} / {th:.0f}",
+                "reason": None, "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+            }
+        return {
+            "applicable": True, "mode": mode, "status": "no_data", "color": "none",
+            "label": "Sin dato", "rule_label": rule_label, "current_text": "—",
+            "reason": None, "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+        }
+
+    if mode != "quality_or_mandate":
+        return {
+            "applicable": False, "mode": mode, "status": "not_applicable", "color": "none",
+            "label": "No aplica", "rule_label": "", "current_text": "—",
+            "reason": None, "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+        }
+
+    qmin = float(sel.get("min_quality", 60.0))
+    persist_req = max(1, int(em.get("deterioration_persist_runs", 1)))
+    qdrop_th = float(em["quality_drop_from_entry"]) if em.get("quality_drop_from_entry") is not None else None
+    agile_cfg = em.get("agile_deterioration") or {}
+    agile_on = bool(agile_cfg.get("enabled"))
+
+    # Build human-readable rule label strictly from config
+    rule_parts = [f"Calidad < {qmin:.0f} o mandato" + (f" ({persist_req} cortes)" if persist_req > 1 else "")]
+    if qdrop_th is not None:
+        rule_parts.append(f"caída calidad ≥ {qdrop_th:.0f} pts")
+    if agile_on:
+        rule_parts.append("doble conf. ágil (1T) o solvencia")
+    rule_label = " · o ".join(rule_parts)
+
+    if latest is None:
+        return {
+            "applicable": True, "mode": mode, "status": "no_data", "color": "none",
+            "label": "Sin corte FAST", "rule_label": rule_label, "current_text": "—",
+            "reason": None, "s2_streak": 0, "delta_quality": None, "fast_cutoff": "",
+        }
+
+    passed = bool(latest.get("passed_filter", True))
+    ftype = str(latest.get("failure_type") or "")
+    qual = float(latest["quality"]) if latest.get("quality") is not None else None
+    if not passed and ftype == "DATA_QUALITY":
+        return {
+            "applicable": True, "mode": mode, "status": "unavailable", "color": "none",
+            "label": "Dato no disponible", "rule_label": rule_label,
+            "current_text": latest.get("failure_reasons") or "Datos insuficientes en el corte FAST",
+            "reason": latest.get("failure_reasons") or "El corte no permite aplicar la regla de permanencia.",
+            "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+        }
+
+    def _is_s2_row(r: Dict[str, Any]) -> bool:
+        p = bool(r.get("passed_filter", True))
+        ft = str(r.get("failure_type") or "")
+        if not p:
+            return ft != "DATA_QUALITY"
+        q = r.get("quality")
+        return q is not None and float(q) < qmin
+
+    # Count consecutive FAST cuts breaking S2 (newest first)
+    s2_streak = 0
+    for r in fast_history:
+        if _is_s2_row(r):
+            s2_streak += 1
+        else:
+            break
+
+    delta_q = (qual - float(entry_quality)) if (qual is not None and entry_quality is not None) else None
+    cur_bits = []
+    if not passed:
+        cur_bits.append(latest.get("failure_reasons") or "Mandato incumplido")
+    elif qual is not None:
+        cur_bits.append(f"{F.num(qual, 1)} / {qmin:.0f}")
+    if delta_q is not None:
+        cur_bits.append(f"Δ entrada {delta_q:+.1f} pts".replace(".", ","))
+    if persist_req > 1 and s2_streak > 0:
+        cur_bits.append(f"racha S2 {s2_streak}/{persist_req}")
+    current_text = " · ".join(cur_bits) or "—"
+
+    # 1. Sharp FAST quality drop from entry (e.g. Compounders ΔQ <= -18 pts)
+    if qdrop_th is not None and delta_q is not None and delta_q <= -qdrop_th:
+        return {
+            "applicable": True, "mode": mode, "status": "exit", "color": "red",
+            "label": f"Caída brusca de calidad ({delta_q:+.1f} pts)".replace(".", ","),
+            "rule_label": rule_label, "current_text": current_text,
+            "reason": (
+                f"calidad FAST cae {abs(delta_q):.1f} pts desde entrada "
+                f"({F.num(float(entry_quality), 1)} → {F.num(qual, 1)}, umbral ≥ {qdrop_th:.0f} pts; corte {fast_cut})"
+            ),
+            "s2_streak": s2_streak, "delta_quality": round(delta_q, 2), "fast_cutoff": fast_cut,
+        }
+
+    # 2. FAST S2 confirmed across `persist_req` cuts
+    if s2_streak >= persist_req:
+        if not passed:
+            rs = latest.get("failure_reasons") or ""
+            base_r = f"incumple mandato/filtro FAST ({ftype or 'mandato'}" + (f": {rs}" if rs else "") + f", corte {fast_cut})"
+            lbl = "Mandato incumplido" if persist_req == 1 else f"Mandato incumplido ({s2_streak}/{persist_req} cortes)"
+        else:
+            base_r = f"calidad FAST {F.num(qual, 1)} por debajo del mínimo {qmin:.0f} (corte {fast_cut})"
+            lbl = "Calidad bajo mínimo" if persist_req == 1 else f"Calidad bajo mínimo ({s2_streak}/{persist_req} cortes)"
+        if persist_req > 1:
+            base_r = f"{base_r} durante {s2_streak} cortes consecutivos"
+        return {
+            "applicable": True, "mode": mode, "status": "exit", "color": "red",
+            "label": lbl, "rule_label": rule_label, "current_text": current_text,
+            "reason": base_r, "s2_streak": s2_streak,
+            "delta_quality": round(delta_q, 2) if delta_q is not None else None,
+            "fast_cutoff": fast_cut,
+        }
+
+    # 3. Agile 1-quarter deterioration (Small Caps: survival guard OR demand + margin/cash cross-confirmation)
+    agile_detail: Optional[Dict[str, Any]] = None
+    if agile_on and agile_metrics:
+        sg = agile_cfg.get("survival_guard") or {}
+        db = agile_cfg.get("demand_break") or {}
+        mb = agile_cfg.get("margin_cash_break") or {}
+        surv_hits: List[str] = []
+        dem_hits: List[str] = []
+        mar_hits: List[str] = []
+
+        rw = agile_metrics.get("cash_runway_m")
+        if rw is not None and sg.get("cash_runway_months_below") is not None and float(rw) < float(sg["cash_runway_months_below"]):
+            surv_hits.append(f"pista de caja {rw:.0f} m (< {float(sg['cash_runway_months_below']):.0f} m)")
+        dil = agile_metrics.get("dilution_yoy")
+        if dil is not None and sg.get("dilution_yoy_above") is not None and float(dil) > float(sg["dilution_yoy_above"]):
+            surv_hits.append(f"dilución anual {F.pct(float(dil))} (> {F.pct(float(sg['dilution_yoy_above']), 0)})")
+        nde = agile_metrics.get("net_debt_to_ebit")
+        if nde is not None and sg.get("net_debt_to_ebit_above") is not None and float(nde) > float(sg["net_debt_to_ebit_above"]):
+            surv_hits.append(f"deuda neta/EBIT {nde:.1f}× (> {float(sg['net_debt_to_ebit_above']):.0f}×)")
+
+        pace = agile_metrics.get("pace_now")
+        if pace is not None and db.get("pace_2q_yoy_below") is not None and float(pace) < float(db["pace_2q_yoy_below"]):
+            dem_hits.append(f"ritmo 2T YoY {F.pct(float(pace))} (< {F.pct(float(db['pace_2q_yoy_below']), 0)})")
+        pv = agile_metrics.get("rev_vs_peer_g1")
+        if pv is not None and db.get("vs_peer_g1_below") is not None and float(pv) <= float(db["vs_peer_g1_below"]):
+            dem_hits.append(f"frente a pares {F.pts(float(pv), 1, True)}")
+        dc = agile_metrics.get("decel_2q_vs_g3")
+        if dc is not None and db.get("decel_vs_g3_below") is not None and float(dc) <= float(db["decel_vs_g3_below"]):
+            dem_hits.append(f"frenazo vs 3a {F.pts(float(dc), 1, True)}")
+        ds = agile_metrics.get("def_rev_spread")
+        if ds is not None and db.get("deferred_rev_spread_below") is not None and float(ds) <= float(db["deferred_rev_spread_below"]):
+            dem_hits.append(f"diferidos vs ventas {F.pts(float(ds), 1, True)}")
+
+        dgm = agile_metrics.get("delta_gm_entry")
+        if dgm is not None and mb.get("gross_margin_drop_from_entry") is not None and float(dgm) <= float(mb["gross_margin_drop_from_entry"]):
+            mar_hits.append(f"margen bruto {F.pts(float(dgm), 1, True)} vs entrada")
+        gm3 = agile_metrics.get("gm_vs_3y")
+        if gm3 is not None and mb.get("gross_margin_vs_3y_below") is not None and float(gm3) <= float(mb["gross_margin_vs_3y_below"]):
+            mar_hits.append(f"margen bruto {F.pts(float(gm3), 1, True)} vs 3a")
+        dpr = agile_metrics.get("delta_pre_rnd_om_entry")
+        if dpr is not None and mb.get("pre_rnd_om_drop_from_entry") is not None and float(dpr) <= float(mb["pre_rnd_om_drop_from_entry"]):
+            mar_hits.append(f"margen pre-I+D {F.pts(float(dpr), 1, True)} vs entrada")
+        dmf = agile_metrics.get("delta_maint_fcf_entry")
+        if dmf is not None and mb.get("maint_fcf_drop_from_entry") is not None and float(dmf) <= float(mb["maint_fcf_drop_from_entry"]):
+            mar_hits.append(f"caja mantenimiento {F.pts(float(dmf), 1, True)} vs entrada")
+        dro = agile_metrics.get("delta_roic_entry")
+        if dro is not None and mb.get("roic_drop_from_entry") is not None and float(dro) <= float(mb["roic_drop_from_entry"]):
+            mar_hits.append(f"ROIC {F.pts(float(dro), 1, True)} vs entrada")
+        wc = agile_metrics.get("wc_bloat")
+        if wc is not None and mb.get("wc_bloat_above") is not None and float(wc) >= float(mb["wc_bloat_above"]):
+            mar_hits.append(f"circulante {F.pts(float(wc), 1, True)} sobre ventas")
+
+        agile_detail = {"survival_hits": surv_hits, "demand_hits": dem_hits, "margin_hits": mar_hits}
+        if surv_hits:
+            return {
+                "applicable": True, "mode": mode, "status": "exit", "color": "red",
+                "label": "Alerta de solvencia / dilución",
+                "rule_label": rule_label, "current_text": f"{current_text} · {', '.join(surv_hits[:2])}",
+                "reason": f"guarda de solvencia/dilución ágil: {', '.join(surv_hits)} (corte {fast_cut})",
+                "s2_streak": s2_streak, "delta_quality": round(delta_q, 2) if delta_q is not None else None,
+                "agile_detail": agile_detail, "fast_cutoff": fast_cut,
+            }
+        if dem_hits and mar_hits:
+            return {
+                "applicable": True, "mode": mode, "status": "exit", "color": "red",
+                "label": "Deterioro ágil (demanda + margen)",
+                "rule_label": rule_label,
+                "current_text": f"{current_text} · {dem_hits[0]} + {mar_hits[0]}",
+                "reason": f"doble confirmación ágil 1T — demanda ({', '.join(dem_hits[:2])}) y margen/caja ({', '.join(mar_hits[:2])})",
+                "s2_streak": s2_streak, "delta_quality": round(delta_q, 2) if delta_q is not None else None,
+                "agile_detail": agile_detail, "fast_cutoff": fast_cut,
+            }
+        if dem_hits or mar_hits:
+            one_lbl = f"demanda ({dem_hits[0]})" if dem_hits else f"margen/caja ({mar_hits[0]})"
+            return {
+                "applicable": True, "mode": mode, "status": "watch", "color": "amber",
+                "label": "Vigilancia ágil (1 grupo)",
+                "rule_label": rule_label, "current_text": f"{current_text} · {one_lbl}",
+                "reason": f"1 solo grupo debilitado ({one_lbl}); sin doble confirmación todavía.",
+                "s2_streak": s2_streak, "delta_quality": round(delta_q, 2) if delta_q is not None else None,
+                "agile_detail": agile_detail, "fast_cutoff": fast_cut,
+            }
+
+    # 4. First S2 cut when persist_req > 1 -> amber watch (avoiding 1-quarter whipsaw!)
+    if s2_streak > 0:
+        return {
+            "applicable": True, "mode": mode, "status": "watch", "color": "amber",
+            "label": f"Vigilancia ({s2_streak}/{persist_req} cortes S2)",
+            "rule_label": rule_label, "current_text": current_text,
+            "reason": (
+                f"1.er corte por debajo del criterio FAST ({current_text}); "
+                f"la estrategia espera {persist_req} cortes seguidos salvo caída brusca de calidad."
+            ),
+            "s2_streak": s2_streak, "delta_quality": round(delta_q, 2) if delta_q is not None else None,
+            "agile_detail": agile_detail, "fast_cutoff": fast_cut,
+        }
+
+    # 5. Narrow margin or healthy quality
+    if qual is not None and qual < qmin + qual_margin:
+        return {
+            "applicable": True, "mode": mode, "status": "watch", "color": "amber",
+            "label": "Margen estrecho", "rule_label": rule_label, "current_text": current_text,
+            "reason": None, "s2_streak": 0,
+            "delta_quality": round(delta_q, 2) if delta_q is not None else None,
+            "agile_detail": agile_detail, "fast_cutoff": fast_cut,
+        }
+    if qual is not None:
+        return {
+            "applicable": True, "mode": mode, "status": "ok", "color": "green",
+            "label": "Calidad sólida", "rule_label": rule_label, "current_text": current_text,
+            "reason": None, "s2_streak": 0,
+            "delta_quality": round(delta_q, 2) if delta_q is not None else None,
+            "agile_detail": agile_detail, "fast_cutoff": fast_cut,
+        }
+    return {
+        "applicable": True, "mode": mode, "status": "no_data", "color": "none",
+        "label": "Sin dato", "rule_label": rule_label, "current_text": "—",
+        "reason": None, "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+    }
+
+
 def _evaluate_fast_and_overextension_exit(
     target: Dict[str, Any],
     cutoff: str,
     stock_df: Optional[pd.DataFrame],
     strat_cfg: Optional[Dict[str, Any]],
     fast_snap: Optional[Dict[str, Any]],
+    conn: Optional[sqlite3.Connection] = None,
 ) -> List[Dict[str, Any]]:
     """Non-mechanical exit recommendations validated in the 2012-2026 historical study for open Portfolio positions:
-      1. FAST deterioration (`combined < 75` for value_investing; failing min_quality or mandate S2 for mid_large/small_cap).
+      1. Fundamental deterioration via shared `evaluate_deterioration_state` (config-driven per strategy).
       2. Overextension (`vProf < threshold` -> Technical 2-step exit plan: Step 1 earlier signal, Step 2 definitive trend break).
     """
     if not target.get("in_portfolio") or not strat_cfg or not fast_snap:
@@ -797,51 +1318,68 @@ def _evaluate_fast_and_overextension_exit(
         return []
 
     events: List[Dict[str, Any]] = []
-    qmin = float((strat_cfg.get("selection") or {}).get("min_quality", 60.0))
-    det_mode = em.get("deterioration_mode")
+    # Build newest-first FAST history from SQLite (or synthesize current snapshot if conn is None)
+    fast_hist = load_fast_history_for_exit(conn, cik, sid, limit=6) if conn is not None else []
+    if not fast_hist or str(fast_hist[0].get("data_cutoff") or "") < fast_cut:
+        cur_row = {
+            "data_cutoff": fast_cut,
+            "passed_filter": 0 if (filt is not None and filt.get("failure_type")) else 1,
+            "failure_type": (filt or {}).get("failure_type"),
+            "failure_reasons": "; ".join(((filt or {}).get("reasons") or [])[:2]),
+            "quality": ((scored or {}).get("quality") or {}).get("score"),
+            "combined": ((scored or {}).get("selection") or {}).get("combined"),
+        }
+        fast_hist = [cur_row] + [r for r in fast_hist if str(r.get("data_cutoff") or "") != fast_cut]
 
-    # 1. FAST deterioration recommendation (non-mechanical)
-    det_reason = None
-    if filt is not None and filt.get("failure_type") == "DATA_QUALITY":
+    entry_q = entry_quality_for_target(conn, cik, sid, target.get("since")) if conn is not None else None
+    agile_m = None
+    if (em.get("agile_deterioration") or {}).get("enabled"):
+        agile_m = compute_live_agile_metrics(cik, cutoff, target.get("since"))
+
+    det = evaluate_deterioration_state(strat_cfg, fast_hist, entry_quality=entry_q, agile_metrics=agile_m)
+    if det["status"] == "unavailable":
         return [{
             "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "fast_data_unavailable",
             "severity": "context", "source": "fast", "event_date": fast_cut,
             "dedup_key": f"fast_data:{cik}:{sid}:{fast_cut}",
             "title": f"{ticker}: datos insuficientes para evaluar permanencia en FAST",
-            "detail": "; ".join(filt.get("reasons") or []) or "El corte no permite aplicar la regla de permanencia.",
+            "detail": det["reason"] or "El corte no permite aplicar la regla de permanencia.",
             "payload": {"fast_cutoff": fast_cut},
             "url": f"/company/{ticker}?strategy={sid}&tab=seguimiento",
             "recommends_deep": False,
         }]
-    if det_mode == "combined_below":
-        th = float(em.get("combined_below", 75.0))
-        if scored is not None:
-            comb = (scored.get("selection") or {}).get("combined")
-            if comb is not None and float(comb) < th:
-                det_reason = f"puntuación combinada FAST {F.num(float(comb), 1)} < {th:.0f} (corte {fast_cut})"
-    elif det_mode == "quality_or_mandate":
-        if filt is not None and filt.get("failure_type") == "ECONOMIC":
-            ftype = filt.get("failure_type") or "mandato"
-            rs = "; ".join((filt.get("reasons") or [])[:2])
-            det_reason = f"incumple mandato/filtro FAST ({ftype}" + (f": {rs}" if rs else "") + f", corte {fast_cut})"
-        elif scored is not None:
-            q_sc = (scored.get("quality") or {}).get("score")
-            if q_sc is not None and float(q_sc) < qmin:
-                det_reason = f"calidad FAST {F.num(float(q_sc), 1)} por debajo del mínimo {qmin:.0f} (corte {fast_cut})"
-
-    if det_reason:
+    if det["status"] == "exit" and det["reason"]:
         events.append({
             "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "fast_deterioration",
             "severity": "trigger", "source": "fast", "event_date": fast_cut,
             "dedup_key": f"fast_det:{cik}:{sid}:{fast_cut}",
-            "title": f"{ticker}: deterioro en FAST — ya no cumple los criterios de permanencia",
+            "title": f"{ticker}: deterioro fundamental — ya no cumple los criterios de permanencia",
             "detail": (
-                f"Referencia principal de salida de la estrategia ({det_reason}). "
+                f"Referencia principal de salida de la estrategia ({det['reason']}). "
                 "Aviso no mecánico: conviene revisar la posición y comprobar si la tesis sigue intacta."
             ),
-            "payload": {"fast_cutoff": fast_cut, "run_name": fast_snap["run_name"], "mode": det_mode, "reason": det_reason},
-            "url": f"/company/{ticker}?strategy={sid}",
+            "payload": {
+                "fast_cutoff": fast_cut, "run_name": fast_snap["run_name"],
+                "mode": det["mode"], "reason": det["reason"],
+                "s2_streak": det["s2_streak"], "delta_quality": det["delta_quality"],
+            },
+            "url": f"/company/{ticker}?strategy={sid}&tab=seguimiento",
             "recommends_deep": True,
+        })
+    elif det["status"] == "watch" and det["reason"]:
+        events.append({
+            "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "fast_deterioration_watch",
+            "severity": "context", "source": "fast", "event_date": fast_cut,
+            "dedup_key": f"fast_det_watch:{cik}:{sid}:{fast_cut}",
+            "title": f"{ticker}: vigilancia de deterioro ({det['label']})",
+            "detail": det["reason"],
+            "payload": {
+                "fast_cutoff": fast_cut, "run_name": fast_snap["run_name"],
+                "mode": det["mode"], "reason": det["reason"],
+                "s2_streak": det["s2_streak"], "delta_quality": det["delta_quality"],
+            },
+            "url": f"/company/{ticker}?strategy={sid}&tab=seguimiento",
+            "recommends_deep": False,
         })
 
     # 2. Overextension recommendation — unified 2-step evaluator (vProf -> Technical exit steps)
@@ -1210,7 +1748,7 @@ def evaluate_triggers(
             sid = t["strategy_id"]
             # --- Strategy exit monitoring (Portfolio only: FAST deterioration + overextension vProf/SMA) ---
             for fev in _evaluate_fast_and_overextension_exit(
-                t, cutoff, stock_df, strat_cfgs.get(sid.upper()), fast_snaps.get(sid.upper())
+                t, cutoff, stock_df, strat_cfgs.get(sid.upper()), fast_snaps.get(sid.upper()), conn=conn
             ):
                 new_events += int(record_event(conn, fev))
 

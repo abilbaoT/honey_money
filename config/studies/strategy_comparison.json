@@ -53,10 +53,12 @@
         "threshold": 80,
         "deep_entry": true,
         "exit_mode": "fast_quality",
+        "deterioration_persist_filings": 2,
+        "quality_drop_from_entry": 18.0,
         "val_expensive_below": 35.0,
         "val_basis": "profitable",
         "sma_weeks": 50,
-        "note": "Calidad/mandato (S2) para deterioro + vProf < 35 y SMA 50s para sobreextensión."
+        "note": "Calidad/mandato persistente 2T (S2 2T) o caída brusca de calidad ≥ 18 pts desde entrada + vProf < 35 y SMA 50s para sobreextensión."
       },
       "exit_matrix": [
         {"id": "fast75_v20_s40", "label": "Veto <2r + combined < 75 (base vProf<20 SMA40s)", "deep_entry": true, "exit_mode": "fast_combined", "val_below": 20.0, "sma_weeks": 40},
@@ -84,11 +86,12 @@
         "threshold": 80,
         "deep_entry": true,
         "exit_mode": "fast_quality",
+        "agile_deterioration": true,
         "val_expensive_below": 50.0,
         "val_basis": "profitable",
         "sma_weeks": 40,
         "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"],
-        "note": "Universo 4.2.0 (umbral auto 80, sin REITs/SIC 65xx/RMR y filtro anti-pico <= 2,5x); veto de entrada 0 rojas en las 3 alertas letales; salida S2 (cal./mandato) + sobreextensión vProf < 50 y SMA 40s."
+        "note": "Universo 4.4.1 (umbral estudio 80, veto 0 rojas en 3 letales); salida ágil S2 o doble confirmación (1T: demanda + margen/pre-I+D/circulante) o solvencia/dilución/runway + sobreextensión vProf < 50 y SMA 40s."
       },
       "exit_matrix": [
         {"id": "s2_strict3_v50_s40", "label": "Veto 0r (3 letales) + S2 + vProf<50 SMA40s (ref. aprobada)", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 50.0, "sma_weeks": 40, "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"]},

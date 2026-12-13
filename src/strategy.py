@@ -40,7 +40,11 @@ KEYS = {
     "valuation": {"description", "yields", "yields_weight", "relative", "ev_floor_to_market_cap"},
     "relative": {"weight", "multiple", "drivers", "industry_dummies", "min_r2", "min_companies"},
     "selection": {"description", "min_quality", "quality_exponent", "auto_threshold", "manual_threshold", "max_auto_companies"},
-    "exit_monitoring": {"description", "deterioration_mode", "combined_below", "overextension_vprof_below", "overextension_sma_weeks", "overextension_exit_split"},
+    "exit_monitoring": {
+        "description", "deterioration_mode", "combined_below",
+        "deterioration_persist_runs", "quality_drop_from_entry", "agile_deterioration",
+        "overextension_vprof_below", "overextension_sma_weeks", "overextension_exit_split",
+    },
 }
 SCORE_KEYS = {"absolute": {"normalization", "curve"}, "peer": {"normalization", "higher_is_better"},
               "blend": {"normalization", "curve", "higher_is_better", "absolute_weight"}}

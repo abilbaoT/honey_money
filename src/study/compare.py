@@ -265,6 +265,9 @@ def simulate_portfolio(
     sma_weeks: Optional[int] = None,
     val_basis: str = "all",
     entry_veto_any_red: Optional[List[str]] = None,
+    deterioration_persist_filings: int = 1,
+    quality_drop_from_entry: Optional[float] = None,
+    extra_deterioration_fn: Optional[Callable[[int, int, Dict[str, Any]], Optional[str]]] = None,
 ) -> Dict[str, Any]:
     """Run one weekly realistic portfolio simulation (10 % per slot, max 10 positions, top 3/week)."""
     from src.deep import signals as S
@@ -415,8 +418,27 @@ def simulate_portfolio(
                         else:
                             pos["red_streak"] = 0
             elif exit_mode == "fast_quality":
-                if (not passed) or (not math.isfinite(qs)) or (qs < qmin):
+                s2_bad = (not passed) or (not math.isfinite(qs)) or (qs < qmin)
+                if deterioration_persist_filings > 1 or quality_drop_from_entry is not None:
+                    if new_filing:
+                        eq = pos.get("entry_quality")
+                        if (
+                            quality_drop_from_entry is not None
+                            and eq is not None
+                            and math.isfinite(qs)
+                            and (qs - eq) <= -float(quality_drop_from_entry)
+                        ):
+                            reason = f"caida_calidad_{int(quality_drop_from_entry)}"
+                        elif s2_bad:
+                            pos["s2_streak"] = pos.get("s2_streak", 0) + 1
+                            if pos["s2_streak"] >= deterioration_persist_filings:
+                                reason = f"deterioro_calidad_{deterioration_persist_filings}t"
+                        else:
+                            pos["s2_streak"] = 0
+                elif s2_bad:
                     reason = "deterioro_calidad"
+                if reason is None and new_filing and extra_deterioration_fn is not None:
+                    reason = extra_deterioration_fn(ci, w, pos)
             else:  # "fast_combined"
                 if (not passed) or (not math.isfinite(cs)) or (cs < fast_exit_th):
                     reason = "deterioro_fast"
@@ -1320,13 +1342,17 @@ def run(
                 if ep:
                     ep_mode = str(ep.get("exit_mode", "fast_combined"))
                     ep_de = bool(ep.get("deep_entry", True))
+                    ep_persist = int(ep.get("deterioration_persist_filings", 1))
+                    ep_qdrop = float(ep["quality_drop_from_entry"]) if ep.get("quality_drop_from_entry") is not None else None
                     sa1_ep = simulate_portfolio(
                         ds, skey, th, ep_de, ep_mode, rf_adj, s_val_main, cost_bps,
                         sma_weeks=s_sma_w, val_basis=s_val_basis, entry_veto_any_red=s_veto if ep_de else None,
+                        deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
                     )
                     sa2_ep = simulate_portfolio(
                         ds, skey, th, ep_de, ep_mode, spy_adj, s_val_main, cost_bps,
                         sma_weeks=s_sma_w, val_basis=s_val_basis, entry_veto_any_red=s_veto if ep_de else None,
+                        deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
                     )
                     rec_nav_store[(skey, th, "a1")] = sa1_ep["nav"]
                     rec_nav_store[(skey, th, "a2")] = sa2_ep["nav"]
