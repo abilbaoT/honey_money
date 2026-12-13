@@ -1,0 +1,105 @@
+"""Unit tests for the empirical growth-model study engine (`src/study/growth_study.py`)."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.deep import growth_model as gm
+from src.study import growth_study as gs
+
+
+def test_quantile_irls_recovers_median_and_interquartile_bounds():
+    rng = np.random.default_rng(42)
+    n = 600
+    X = rng.normal(0.0, 1.0, size=(n, 3))
+    noise = rng.normal(0.0, 0.05, size=n)
+    # Add heavy right-tail outliers (like biotech spikes) to confirm robustness
+    outliers = rng.random(n) < 0.04
+    noise[outliers] += 0.60
+    y = 0.06 + 0.04 * X[:, 0] - 0.02 * X[:, 1] + 0.015 * X[:, 2] + noise
+
+    b50, c50 = gs.fit_quantile_irls(X, y, tau=0.50, l2=5.0)
+    b25, c25 = gs.fit_quantile_irls(X, y, tau=0.25, l2=5.0)
+    b75, c75 = gs.fit_quantile_irls(X, y, tau=0.75, l2=5.0)
+
+    assert b50 == pytest.approx(0.06, abs=0.015)
+    assert c50[0] == pytest.approx(0.04, abs=0.01)
+    assert c50[1] == pytest.approx(-0.02, abs=0.01)
+
+    p25 = b25 + X @ c25
+    p50 = b50 + X @ c50
+    p75 = b75 + X @ c75
+    assert np.mean(p25 < p50) > 0.98
+    assert np.mean(p50 < p75) > 0.98
+    cov = float(np.mean((y >= p25) & (y <= p75)))
+    assert 0.42 <= cov <= 0.58
+
+
+def test_fast_economic_peers_matches_reference_growth_model():
+    cfg = gm.load_config()
+    peers = [
+        gm.PeerPoint(
+            cik=f"C{i}",
+            sic4="7372" if i < 15 else "3312",
+            ff48="BusSv" if i < 15 else "Steel",
+            revenue=(0.5 + i * 0.4) * 1e9,
+            archetype="SOFTWARE_DIGITAL" if i < 15 else "INDUSTRIAL_CYCLICAL",
+            gross_margin=0.75 + (i % 5) * 0.02 if i < 15 else 0.22 + (i % 5) * 0.02,
+            capex_to_rev=0.04 if i < 15 else 0.07,
+            rnd_to_rev=0.16 if i < 15 else 0.01,
+            asset_turnover=0.7 if i < 15 else 1.1,
+            rev_vol_5y=0.06 if i < 15 else 0.18,
+            g1=0.14 if i < 15 else 0.04,
+            g3=0.12 if i < 15 else 0.03,
+            g5=0.10 if i < 15 else 0.04,
+        )
+        for i in range(30)
+    ]
+    pidx = gs._build_year_peer_index(peers, cfg)
+    fast = gs._fast_economic_peers(0, pidx, cfg)
+    ref = gm.build_economic_peers(peers[0], peers, cfg=cfg)
+
+    assert fast["peer_count"] == ref["peer_count"]
+    assert fast["peer_median_g3"] == pytest.approx(ref["peer_median_g3"], abs=1e-6)
+    assert fast["peer_median_gm"] == pytest.approx(ref["peer_median_gm"], abs=1e-6)
+    assert fast["sec_sector_reliability"]["reliable"] == ref["sec_sector_reliability"]["reliable"]
+
+
+def test_evaluate_horizon_runs_end_to_end_on_synthetic_panel():
+    rng = np.random.default_rng(7)
+    rows = []
+    archs = ["SOFTWARE_DIGITAL", "ASSET_LIGHT_BRAND_PLATFORM", "INDUSTRIAL_CYCLICAL"]
+    for fy in range(2012, 2021):
+        for i in range(80):
+            g1 = float(rng.normal(0.10, 0.12))
+            g3 = float(0.6 * g1 + rng.normal(0.03, 0.05))
+            rev = float(10 ** rng.uniform(8.0, 10.8))
+            rtg = rev / 25e12
+            arch = archs[i % len(archs)]
+            reinv = float(rng.normal(0.08, 0.05))
+            ma3 = float(abs(rng.normal(0.04, 0.05)))
+            c5 = 0.03 + 0.25 * g1 + 0.20 * reinv - 0.15 * ma3 - 0.015 * np.log10(rev / 1e9) + float(rng.normal(0.0, 0.05))
+            row = {col: 0.0 for col in gs.NUMERIC_FEATURES}
+            row.update({
+                "cik": f"C{i:04d}", "fy": fy, "sic4": "7372", "ff48": "BusSv",
+                "archetype": arch, "revenue_usd": rev, "log10_revenue": np.log10(rev),
+                "rev_to_gdp": rtg, "log_rev_to_gdp": np.log10(rtg),
+                "g1": g1, "g3": g3, "estimated_organic_g1": g1 - 0.4 * ma3,
+                "fundamental_growth": reinv, "ma_intensity_3y": ma3,
+                "operating_margin": 0.18, "scale_drag": 0.4, "long_run_anchor": 0.05,
+                "peer_median_g3": 0.07, "prior_cagr_5y": 0.06 + 0.3 * g1,
+                "legacy_scurve_cagr5": 0.05 + 0.2 * g1,
+                "actual_cagr5": c5,
+            })
+            rows.append(row)
+    df = pd.DataFrame(rows)
+    ev = gs._evaluate_horizon(df, "actual_cagr5", horizon=5, train_max_fy=2016)
+    assert ev["n_train"] > 200
+    assert ev["n_test"] > 200
+    assert "M1_quantile_global" in ev["scores"]
+    assert "M3_structural_calibrated" in ev["scores"]
+    # Calibrated M1 must beat naive g1 extrapolation by a wide margin on synthetic OOS
+    assert ev["scores"]["M1_quantile_global"]["mae"] < ev["scores"]["B0_naive_g1"]["mae"]
+    cov = ev["scores"]["M1_quantile_global"]["cov_iqr"]
+    assert 0.35 <= cov <= 0.65

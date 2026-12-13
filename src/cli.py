@@ -135,8 +135,8 @@ def main(argv=None) -> int:
     p_demo.add_argument("--no-auto-shutdown", action="store_true", help="Keep server running after all browser tabs close.")
     p_demo.add_argument("--keep-temp", action="store_true", help="Keep the temporary demo directory after exiting.")
 
-    p_study = sub.add_parser("study", help="Historical study of a config/studies/*.json (or `compare` for cross-strategy comparison).")
-    p_study.add_argument("study", help="Study id, path (e.g. growth-persistence), or `compare`.")
+    p_study = sub.add_parser("study", help="Historical study of a config/studies/*.json (or `compare` / `growth-model`).")
+    p_study.add_argument("study", help="Study id, path (e.g. growth-persistence), `compare`, or `growth-model`.")
     p_study.add_argument("--config", default="strategy_comparison", help="Config id or path for `study compare`.")
     p_study.add_argument("--rebuild", action="store_true", help="Rebuild cached panel/snapshots (else reused).")
     p_study.add_argument("--start", help="Optional start date YYYY-MM-DD for `study compare`.")
@@ -254,6 +254,16 @@ def _study(args) -> None:
             workers=args.workers,
         )
         print(f"Strategy comparison complete:\n  Markdown: {md_p}\n  HTML:     {html_p}\n  JSON:     {json_p}")
+        return
+    if args.study == "growth-model":
+        from src.study import growth_study
+
+        md_p, json_p = growth_study.run(
+            rebuild=args.rebuild,
+            workers=args.workers,
+            online=not args.offline,
+        )
+        print(f"Growth model study complete:\n  Markdown: {md_p}\n  JSON:     {json_p}")
         return
     from src.study import analysis, panel
 

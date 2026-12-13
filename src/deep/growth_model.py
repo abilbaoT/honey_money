@@ -1439,6 +1439,7 @@ def extract_feature_vector(evaluation: Dict[str, Any]) -> Dict[str, Any]:
         "cycle_peak": 1 if rei["cycle_peak"] else 0,
         # Block 4: Scale & pre-calibration trajectory
         "log10_revenue": sc["log10_revenue"],
+        "rev_to_gdp": sc["rev_to_gdp"],
         "log_rev_to_gdp": sc["log_rev_to_gdp"],
         "rev_to_peer_median": sc["rev_to_peer_median"],
         "rev_to_peer_p90": sc["rev_to_peer_p90"],
