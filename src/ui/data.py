@@ -517,8 +517,10 @@ def list_deep_analyses(strategy_filter: Optional[str] = None, latest_only: bool 
         return {"available": False, "rows": [], "strategies": [], "in_progress": [], "queue": pending_llm_queue()}
     try:
         if latest_only:
-            selected_rows = current_analyses(conn, strategy=strategy_filter or None)
-            strategies = sorted({r["strategy_id"] for r in current_analyses(conn) if r["strategy_id"]})
+            all_cur = current_analyses(conn)
+            strategies = sorted({r["strategy_id"] for r in all_cur if r["strategy_id"]})
+            selected_rows = [r for r in all_cur if not strategy_filter or r["strategy_id"] == strategy_filter]
+            cur_done_map = {(str(r["cik"]), str(r["strategy_id"] or "")): r for r in all_cur}
         else:
             all_done = conn.execute(
                 "SELECT a.id, a.cik, a.fast_run_id, a.cutoff, a.mode, "
@@ -533,11 +535,13 @@ def list_deep_analyses(strategy_filter: Optional[str] = None, latest_only: bool 
             ).fetchall()
             strategies = sorted({r["strategy_id"] for r in all_done if r["strategy_id"]})
             selected_rows = [r for r in all_done if not strategy_filter or r["strategy_id"] == strategy_filter]
+            cur_done_map = {(str(r["cik"]), str(r["strategy_id"] or "")): r for r in current_analyses(conn)}
 
         in_prog = in_progress_analyses(conn)
 
         tech_map = _latest_tech_by_pair()
         fast_cache: Dict[int, Any] = {}
+        loaded_batch = R._load_batch(conn, [int(r["id"]) for r in selected_rows])
         entries: List[Dict[str, Any]] = []
 
         for r in selected_rows:
@@ -546,7 +550,7 @@ def list_deep_analyses(strategy_filter: Optional[str] = None, latest_only: bool 
                 fast_cache[frid] = _fast_for_analysis(conn, frid, r["cutoff"])
             fast = fast_cache[frid]
             prof = strategy_profile(r["strategy_id"]) if r["strategy_id"] else default_profile()
-            d = R._load(conn, r["id"], profile=prof)
+            d = loaded_batch.get(int(r["id"])) or R._load(conn, r["id"], profile=prof)
             ans = R.answers(d, fast, prof)
             text = {k: (nr["text"] or "") for k, nr in d["narrative"].items()}
             num = d["res"].get("numbers") or {}
@@ -612,7 +616,7 @@ def list_deep_analyses(strategy_filter: Optional[str] = None, latest_only: bool 
         for idx, e in enumerate(entries, start=1):
             e["display_rank"] = idx
 
-        live_in_prog = [dict(x) for x in in_prog if not _superseded_unfinished(conn, x)]
+        live_in_prog = [dict(x) for x in in_prog if not _superseded_unfinished(conn, x, _cur_map=cur_done_map)]
 
         return {
             "available": True,
@@ -1088,9 +1092,8 @@ def load_technical_view(ticker: Optional[str] = None, strategy_id: Optional[str]
     try:
         if conn is not None:
             eligible_pairs = [pair for pair in st.list_states(conn, with_deep_only=True) if pair["can_run_technical"]]
-            plans = [p for p in plans if not st.fast_entry_veto(
-                conn, p["cik"], p["strategy_id"], date.today().isoformat()
-            )]
+            vetos = st.fast_entry_vetos_map(conn, date.today().isoformat())
+            plans = [p for p in plans if (str(p["cik"]), str(p["strategy_id"] or "")) not in vetos]
             pending_pairs = [
                 e for e in eligible_pairs
                 if not e["current_technical_plan_id"] or e["freshness"]["technical_expired"]
@@ -1276,7 +1279,7 @@ def _load_portfolio_and_watchlist(as_of: Optional[str] = None) -> Tuple[Dict[str
         symbols = sorted({str(r["ticker"]).upper() for r in rows if r["ticker"]} | {bench})
         mkt = fetch_market_batch(symbols, cut, online=False, cfg=cfg)
         fx_df = fetch_eurusd(cut, online=False, cfg=cfg)
-        fq = latest_fast_quality_map()
+        fq = latest_fast_quality_map(conn)
         pf = evaluate_portfolio(conn, mkt, fx_df, mkt.get(bench), cut, fast_quality=fq, cfg=cfg)
         wl = evaluate_watchlist(conn, mkt, fx_df, cut, fast_quality=fq, cfg=cfg)
         snap_row = conn.execute("SELECT MAX(as_of) AS last_as_of FROM portfolio_snapshot").fetchone()
@@ -1640,7 +1643,7 @@ def load_company_360_view(
         syms = sorted({str(r["ticker"]).upper() for r in all_tks_rows if r["ticker"]} | {ticker, bench})
         mkt = fetch_market_batch(syms, today_iso, online=False, cfg=cfg)
         fx_df = fetch_eurusd(today_iso, online=False, cfg=cfg)
-        fq = latest_fast_quality_map()
+        fq = latest_fast_quality_map(conn)
         pf = evaluate_portfolio(conn, mkt, fx_df, mkt.get(bench), today_iso, fast_quality=fq, cfg=cfg)
         wl = evaluate_watchlist(conn, mkt, fx_df, today_iso, fast_quality=fq, cfg=cfg)
 
@@ -2727,12 +2730,14 @@ def _discover() -> List[Dict[str, Any]]:
         conn.close()
 
 
-def _superseded_unfinished(conn, a) -> bool:
+def _superseded_unfinished(conn, a, *, _cur_map: Optional[Dict[Tuple[str, str], Any]] = None) -> bool:
     """An unfinished analysis older than the finished one in force (same or newer facts) is an abandoned run:
     hidden in Inicio and DEEP (retention cleans it). A newer rerun stays visible so it can be continued or cancelled."""
-    from src.deep.current import current_analysis
-
-    cur_done = current_analysis(conn, a["cik"], a["strategy_id"])
+    if _cur_map is not None:
+        cur_done = _cur_map.get((str(a["cik"]), str(a["strategy_id"] or "")))
+    else:
+        from src.deep.current import current_analysis
+        cur_done = current_analysis(conn, a["cik"], a["strategy_id"])
     return (
         cur_done is not None
         and int(a["id"]) < int(cur_done["id"])
@@ -2748,13 +2753,17 @@ def _deep_progress() -> Dict[str, Any]:
     conn = _connect_if_exists()
     try:
         todo_raw = in_progress_analyses(conn) if conn else []
+        cur_map = (
+            {(str(r["cik"]), str(r["strategy_id"] or "")): r for r in current_analyses(conn)}
+            if (conn and todo_raw) else {}
+        )
         llm_on = deep_llm.is_llm_enabled(conn)
         active_items: List[Dict[str, Any]] = []
         paused_items: List[Dict[str, Any]] = []
         unfinished_items: List[Dict[str, Any]] = []
         failed_items: List[Dict[str, Any]] = []
         for a in todo_raw:
-            if _superseded_unfinished(conn, a):
+            if _superseded_unfinished(conn, a, _cur_map=cur_map):
                 continue
             item = {
                 "id": a["id"],

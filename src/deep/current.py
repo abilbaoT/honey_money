@@ -290,6 +290,35 @@ def resolvable_without_llm_types() -> List[str]:
     return list(monitoring_cfg()["triggers"]["resolvable_without_llm"])
 
 
+def pending_llm_triggers_map(conn: sqlite3.Connection) -> Dict[str, List[Dict[str, Any]]]:
+    """Batch loader of all open LLM-requiring DEEP triggers grouped by CIK (one query)."""
+    numeric = set(resolvable_without_llm_types())
+    rows = conn.execute(
+        "SELECT cik, UPPER(COALESCE(strategy_id, '')) AS strategy_id, "
+        "id, event_type, event_date, title, detail, url "
+        "FROM monitoring_event "
+        "WHERE recommends_deep = 1 AND status IN ('unread', 'read') "
+        "ORDER BY event_date DESC, id DESC"
+    ).fetchall()
+    by_cik: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        if r["event_type"] not in numeric:
+            by_cik.setdefault(str(r["cik"]), []).append(dict(r))
+    return by_cik
+
+
+def has_pending_llm_trigger(
+    triggers_by_cik: Dict[str, List[Dict[str, Any]]],
+    cik: str,
+    strategy_id: Optional[str] = None,
+) -> bool:
+    sid = _norm_strategy(strategy_id)
+    for ev in triggers_by_cik.get(str(cik), ()):
+        if not sid or ev["strategy_id"] in (sid, ""):
+            return True
+    return False
+
+
 def pending_llm_triggers(
     conn: sqlite3.Connection,
     cik: str,

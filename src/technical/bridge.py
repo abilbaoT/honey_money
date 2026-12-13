@@ -23,34 +23,135 @@ def list_deep_targets(conn: sqlite3.Connection, cutoff: str,
     return [dict(r) for r in current_analyses(conn, cutoff=cutoff, only=only, strategy=strategy)]
 
 
+def preload_deep_bundles(
+    conn: sqlite3.Connection,
+    analysis_ids: List[int],
+    cutoff: str,
+) -> Dict[int, Dict[str, Any]]:
+    """Batch-load all SQLite rows needed by `load_deep_context` and `deep_snapshot_for_pair`
+    for many `analysis_id`s in 7 `IN (...)` queries instead of ~10*N individual queries."""
+    uniq = sorted({int(aid) for aid in analysis_ids if aid is not None})
+    if not uniq:
+        return {}
+    marks = ",".join("?" for _ in uniq)
+    t_ids = tuple(uniq)
+
+    a_rows = {
+        int(r["id"]): dict(r)
+        for r in conn.execute(
+            f"SELECT a.id, a.cik, a.fast_run_id, c.ticker, c.name, a.cutoff, a.price, a.deep_config_version, "
+            f"a.mode, COALESCE(NULLIF(a.facts_as_of, ''), a.cutoff) AS facts_as_of, "
+            f"a.strategy_id, f.strategy_version "
+            f"FROM analysis a "
+            f"JOIN company c ON c.cik = a.cik "
+            f"LEFT JOIN fast_run f ON f.id = a.fast_run_id "
+            f"WHERE a.id IN ({marks})",
+            t_ids,
+        ).fetchall()
+    }
+
+    scens_by: Dict[int, Dict[str, Dict[str, Any]]] = {}
+    for r in conn.execute(f"SELECT * FROM scenario WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        scens_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = dict(r)
+
+    res_by: Dict[int, Dict[str, Dict[str, Any]]] = {}
+    for r in conn.execute(
+        f"SELECT analysis_id, name, content FROM result WHERE analysis_id IN ({marks}) AND name IN ('numbers', 'basic')",
+        t_ids,
+    ).fetchall():
+        res_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = json.loads(r["content"]) if r["content"] else {}
+
+    rev_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(
+        f"SELECT * FROM review WHERE analysis_id IN ({marks}) AND cutoff <= ? ORDER BY cutoff DESC, id DESC",
+        (*t_ids, cutoff),
+    ).fetchall():
+        rev_by.setdefault(int(r["analysis_id"]), dict(r))
+
+    rules_by: Dict[int, List[Dict[str, Any]]] = {}
+    for r in conn.execute(
+        f"SELECT r.analysis_id, r.id, r.kind, r.metric, r.operator, r.threshold, r.description, r.deadline, "
+        f"(SELECT rc.status FROM rule_check rc WHERE rc.rule_id = r.id AND rc.cutoff <= ? "
+        f" ORDER BY rc.cutoff DESC, rc.checked_at DESC LIMIT 1) AS status "
+        f"FROM rule r WHERE r.analysis_id IN ({marks}) ORDER BY r.analysis_id, r.kind, r.id",
+        (cutoff, *t_ids),
+    ).fetchall():
+        rules_by.setdefault(int(r["analysis_id"]), []).append(dict(r))
+
+    sigs_by: Dict[int, Dict[str, Dict[str, Any]]] = {}
+    for r in conn.execute(
+        f"SELECT analysis_id, name, value, color FROM signal WHERE analysis_id IN ({marks})",
+        t_ids,
+    ).fetchall():
+        sigs_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = dict(r)
+
+    fr_ids = sorted({int(a["fast_run_id"]) for a in a_rows.values() if a.get("fast_run_id") is not None})
+    sel_by_pair: Dict[tuple, Optional[float]] = {}
+    if fr_ids:
+        fmarks = ",".join("?" for _ in fr_ids)
+        for r in conn.execute(
+            f"SELECT fast_run_id, cik, quality FROM deep_selection WHERE fast_run_id IN ({fmarks})",
+            tuple(fr_ids),
+        ).fetchall():
+            sel_by_pair[(int(r["fast_run_id"]), str(r["cik"]))] = (
+                float(r["quality"]) if r["quality"] is not None else None
+            )
+
+    out: Dict[int, Dict[str, Any]] = {}
+    for aid, a in a_rows.items():
+        frid = a.get("fast_run_id")
+        out[aid] = {
+            "analysis": a,
+            "scenarios": scens_by.get(aid) or {},
+            "numbers": (res_by.get(aid) or {}).get("numbers") or {},
+            "basic": (res_by.get(aid) or {}).get("basic"),
+            "review": rev_by.get(aid),
+            "rules": rules_by.get(aid) or [],
+            "signals": sigs_by.get(aid) or {},
+            "selection_quality": sel_by_pair.get((int(frid), str(a["cik"]))) if frid is not None else None,
+        }
+    return out
+
+
 def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
-                      cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                      cfg: Optional[Dict[str, Any]] = None,
+                      *,
+                      splits: Optional[List[Any]] = None,
+                      include_events: bool = True,
+                      include_triggers: bool = True,
+                      needs_llm_override: Optional[bool] = None,
+                      _bundle: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Extracts valuation ranges, invalidation rules, upcoming dates and latest `deep check` review from SQLite."""
     c = cfg or load()
     vb = c["valuation_bridge"]
 
-    a = conn.execute(
-        "SELECT a.id, a.cik, c.ticker, c.name, a.cutoff, a.price, a.deep_config_version, "
-        "a.mode, COALESCE(NULLIF(a.facts_as_of, ''), a.cutoff) AS facts_as_of, "
-        "a.strategy_id, f.strategy_version "
-        "FROM analysis a "
-        "JOIN company c ON c.cik = a.cik "
-        "LEFT JOIN fast_run f ON f.id = a.fast_run_id "
-        "WHERE a.id = ?",
-        (analysis_id,),
-    ).fetchone()
-    if a is None:
-        raise ValueError(f"Análisis DEEP {analysis_id} no encontrado")
+    if _bundle is not None:
+        a = _bundle["analysis"]
+        scens = _bundle["scenarios"]
+        numbers = _bundle["numbers"]
+    else:
+        a = conn.execute(
+            "SELECT a.id, a.cik, c.ticker, c.name, a.cutoff, a.price, a.deep_config_version, "
+            "a.mode, COALESCE(NULLIF(a.facts_as_of, ''), a.cutoff) AS facts_as_of, "
+            "a.strategy_id, f.strategy_version "
+            "FROM analysis a "
+            "JOIN company c ON c.cik = a.cik "
+            "LEFT JOIN fast_run f ON f.id = a.fast_run_id "
+            "WHERE a.id = ?",
+            (analysis_id,),
+        ).fetchone()
+        if a is None:
+            raise ValueError(f"Análisis DEEP {analysis_id} no encontrado")
 
-    scens = {
-        r["name"]: dict(r)
-        for r in conn.execute("SELECT * FROM scenario WHERE analysis_id = ?", (analysis_id,)).fetchall()
-    }
-    res_row = conn.execute(
-        "SELECT content FROM result WHERE analysis_id = ? AND name = 'numbers'",
-        (analysis_id,),
-    ).fetchone()
-    numbers = json.loads(res_row["content"]) if res_row and res_row["content"] else {}
+        scens = {
+            r["name"]: dict(r)
+            for r in conn.execute("SELECT * FROM scenario WHERE analysis_id = ?", (analysis_id,)).fetchall()
+        }
+        res_row = conn.execute(
+            "SELECT content FROM result WHERE analysis_id = ? AND name = 'numbers'",
+            (analysis_id,),
+        ).fetchone()
+        numbers = json.loads(res_row["content"]) if res_row and res_row["content"] else {}
     comp = numbers.get("comparison") or {}
     weighted_val = comp.get("weighted_value")
     weighted_ret = numbers.get("weighted_return")
@@ -86,7 +187,8 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
     from src.portfolio.market import split_factor_between
     from src.portfolio.store import splits_for_cik
 
-    post_split = split_factor_between(splits_for_cik(conn, a["cik"]), str(a["cutoff"]), cutoff)
+    sp_list = splits if splits is not None else splits_for_cik(conn, a["cik"])
+    post_split = split_factor_between(sp_list, str(a["cutoff"]), cutoff)
 
     def _adj(v: Optional[float]) -> Optional[float]:
         return round(float(v) / post_split, 2) if v is not None else None
@@ -104,29 +206,37 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
         fair_hi = _adj(fair_hi)
 
     # Latest `deep check` review up to cutoff
-    rev_row = conn.execute(
-        "SELECT * FROM review WHERE analysis_id = ? AND cutoff <= ? ORDER BY cutoff DESC, id DESC LIMIT 1",
-        (analysis_id, cutoff),
-    ).fetchone()
+    if _bundle is not None:
+        rev_row = _bundle["review"]
+    else:
+        rev_row = conn.execute(
+            "SELECT * FROM review WHERE analysis_id = ? AND cutoff <= ? ORDER BY cutoff DESC, id DESC LIMIT 1",
+            (analysis_id, cutoff),
+        ).fetchone()
 
     # Active unresolved triggers recommending "Revisar DEEP" (Phase 4 monitoring_event)
-    tr_rows = conn.execute(
-        "SELECT title FROM monitoring_event "
-        "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
-        "AND recommends_deep = 1 AND status IN ('unread', 'read') "
-        "ORDER BY event_date DESC, id DESC",
-        (a["cik"], a["strategy_id"] or ""),
-    ).fetchall()
-    pending_triggers = [str(r["title"]) for r in tr_rows if r["title"]]
+    pending_triggers: List[str] = []
+    if include_triggers:
+        tr_rows = conn.execute(
+            "SELECT title FROM monitoring_event "
+            "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
+            "AND recommends_deep = 1 AND status IN ('unread', 'read') "
+            "ORDER BY event_date DESC, id DESC",
+            (a["cik"], a["strategy_id"] or ""),
+        ).fetchall()
+        pending_triggers = [str(r["title"]) for r in tr_rows if r["title"]]
 
     # Invalidation rules and confirmation milestones + latest status
-    rule_rows = conn.execute(
-        "SELECT r.id, r.kind, r.metric, r.operator, r.threshold, r.description, r.deadline, "
-        "(SELECT rc.status FROM rule_check rc WHERE rc.rule_id = r.id AND rc.cutoff <= ? "
-        " ORDER BY rc.cutoff DESC, rc.checked_at DESC LIMIT 1) AS status "
-        "FROM rule r WHERE r.analysis_id = ? ORDER BY r.kind, r.id",
-        (cutoff, analysis_id),
-    ).fetchall()
+    if _bundle is not None:
+        rule_rows = _bundle["rules"]
+    else:
+        rule_rows = conn.execute(
+            "SELECT r.id, r.kind, r.metric, r.operator, r.threshold, r.description, r.deadline, "
+            "(SELECT rc.status FROM rule_check rc WHERE rc.rule_id = r.id AND rc.cutoff <= ? "
+            " ORDER BY rc.cutoff DESC, rc.checked_at DESC LIMIT 1) AS status "
+            "FROM rule r WHERE r.analysis_id = ? ORDER BY r.kind, r.id",
+            (cutoff, analysis_id),
+        ).fetchall()
     invalidation_rules = [dict(r) for r in rule_rows if r["kind"] == "invalidation"]
     milestones = [dict(r) for r in rule_rows if r["kind"] == "confirm"]
 
@@ -150,59 +260,63 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
 
     # Upcoming dates extracted by DEEP from SEC filings (`datum` kind='date') + Phase 4 `calendar_event`
     upcoming_events: List[Dict[str, Any]] = []
-    seen_ev_keys = set()
-    cut_d = date.fromisoformat(cutoff)
-    horizon_d = cut_d + timedelta(days=int(c["planning"]["event_pause_sessions"]) * 3 + 7)
-    dat_rows = conn.execute(
-        "SELECT x.fields, x.quote, d.form, d.filed_at FROM datum x JOIN document d ON d.id = x.document_id "
-        "WHERE d.cik = ? AND x.kind = 'date' AND x.verified = 1 AND d.filed_at <= ?",
-        (a["cik"], cutoff),
-    ).fetchall()
-    for dr in dat_rows:
-        try:
-            fields = json.loads(dr["fields"]) if isinstance(dr["fields"], str) else (dr["fields"] or {})
-            ev_dt_s = str(fields.get("date") or "")[:10]
-            if len(ev_dt_s) == 10:
-                ev_d = date.fromisoformat(ev_dt_s)
-                if cut_d <= ev_d <= horizon_d:
-                    desc = str(fields.get("event") or fields.get("description") or dr["quote"][:120])
-                    key = (ev_dt_s, desc[:40].lower())
-                    if key not in seen_ev_keys:
-                        seen_ev_keys.add(key)
-                        upcoming_events.append({
-                            "date": ev_dt_s,
-                            "days_away": (ev_d - cut_d).days,
-                            "description": desc,
-                            "source": f"{dr['form']} {dr['filed_at']}",
-                        })
-        except Exception:
-            continue
-    try:
-        cal_rows = conn.execute(
-            "SELECT event_date, event_type, title, source FROM calendar_event "
-            "WHERE cik = ? AND event_type = 'earnings' AND event_date >= ? AND event_date <= ? "
-            "ORDER BY event_date ASC",
-            (a["cik"], cutoff, horizon_d.isoformat()),
+    if include_events:
+        seen_ev_keys = set()
+        cut_d = date.fromisoformat(cutoff)
+        horizon_d = cut_d + timedelta(days=int(c["planning"]["event_pause_sessions"]) * 3 + 7)
+        dat_rows = conn.execute(
+            "SELECT x.fields, x.quote, d.form, d.filed_at FROM datum x JOIN document d ON d.id = x.document_id "
+            "WHERE d.cik = ? AND x.kind = 'date' AND x.verified = 1 AND d.filed_at <= ?",
+            (a["cik"], cutoff),
         ).fetchall()
-        for cr in cal_rows:
-            ev_dt_s = str(cr["event_date"])[:10]
-            desc = str(cr["title"] or cr["event_type"])
-            key = (ev_dt_s, desc[:40].lower())
-            if key not in seen_ev_keys:
-                seen_ev_keys.add(key)
-                ev_d = date.fromisoformat(ev_dt_s)
-                upcoming_events.append({
-                    "date": ev_dt_s,
-                    "days_away": (ev_d - cut_d).days,
-                    "description": desc,
-                    "source": f"calendario ({cr['source']})",
-                })
-    except sqlite3.OperationalError:
-        pass
-    upcoming_events.sort(key=lambda x: x["date"])
+        for dr in dat_rows:
+            try:
+                fields = json.loads(dr["fields"]) if isinstance(dr["fields"], str) else (dr["fields"] or {})
+                ev_dt_s = str(fields.get("date") or "")[:10]
+                if len(ev_dt_s) == 10:
+                    ev_d = date.fromisoformat(ev_dt_s)
+                    if cut_d <= ev_d <= horizon_d:
+                        desc = str(fields.get("event") or fields.get("description") or dr["quote"][:120])
+                        key = (ev_dt_s, desc[:40].lower())
+                        if key not in seen_ev_keys:
+                            seen_ev_keys.add(key)
+                            upcoming_events.append({
+                                "date": ev_dt_s,
+                                "days_away": (ev_d - cut_d).days,
+                                "description": desc,
+                                "source": f"{dr['form']} {dr['filed_at']}",
+                            })
+            except Exception:
+                continue
+        try:
+            cal_rows = conn.execute(
+                "SELECT event_date, event_type, title, source FROM calendar_event "
+                "WHERE cik = ? AND event_type = 'earnings' AND event_date >= ? AND event_date <= ? "
+                "ORDER BY event_date ASC",
+                (a["cik"], cutoff, horizon_d.isoformat()),
+            ).fetchall()
+            for cr in cal_rows:
+                ev_dt_s = str(cr["event_date"])[:10]
+                desc = str(cr["title"] or cr["event_type"])
+                key = (ev_dt_s, desc[:40].lower())
+                if key not in seen_ev_keys:
+                    seen_ev_keys.add(key)
+                    ev_d = date.fromisoformat(ev_dt_s)
+                    upcoming_events.append({
+                        "date": ev_dt_s,
+                        "days_away": (ev_d - cut_d).days,
+                        "description": desc,
+                        "source": f"calendario ({cr['source']})",
+                    })
+        except sqlite3.OperationalError:
+            pass
+        upcoming_events.sort(key=lambda x: x["date"])
 
-    from src.deep.current import pending_llm_triggers
-    needs_llm_rev = bool(pending_llm_triggers(conn, a["cik"], a["strategy_id"] or ""))
+    if needs_llm_override is not None:
+        needs_llm_rev = bool(needs_llm_override)
+    else:
+        from src.deep.current import pending_llm_triggers
+        needs_llm_rev = bool(pending_llm_triggers(conn, a["cik"], a["strategy_id"] or ""))
 
     return {
         "analysis_id": int(a["id"]),
@@ -215,6 +329,7 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
         "strategy_version": a["strategy_version"],
         "deep_cutoff": a["cutoff"],
         "deep_price_at_analysis": _adj(a["price"]) if a["price"] is not None else None,
+        "numbers": numbers,
         "valuation": {
             "bear_mid": round(bear_mid, 2) if bear_mid is not None else None,
             "base_low": round(base_low, 2) if base_low is not None else None,

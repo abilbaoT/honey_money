@@ -75,6 +75,8 @@ def _write_universe(base_dir: Path, cutoff: str, tickers: List[tuple[str, str]])
 
 def test_incremental_equals_full_and_handles_splits_and_cache_hits(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.delenv("MASSIVE_API_KEY", raising=False)
+    monkeypatch.setattr(MD, "_massive_api_key", lambda: "")
     monkeypatch.setattr(settings, "FACTS_ZIP_PATH", tmp_path / "dummy.zip")
     monkeypatch.setattr(MD, "_pit_shares", lambda zp, ciks, cutoff: [(10_000_000.0, cutoff) for _ in ciks])
 

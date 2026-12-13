@@ -30,7 +30,7 @@ from src.deep.config import load as load_deep_cfg
 from src.labels import strategy_label
 from src.portfolio.config import load as load_portfolio_cfg
 from src.portfolio.market import fx_on_date, latest_close, sector_label, split_factor_between
-from src.portfolio.store import splits_for_cik
+from src.portfolio.store import splits_for_cik, splits_for_ciks
 from src.screening.config.settings import settings
 from src.technical import bridge as tech_bridge
 from src.technical import report as tech_report
@@ -246,6 +246,27 @@ def latest_basic_sheet(conn: sqlite3.Connection, cik: str, strategy_id: str) -> 
     return _load_basic_payload(conn, row)
 
 
+def _latest_tech_plan_map(conn: sqlite3.Connection) -> Dict[Tuple[str, str], Dict[str, Any]]:
+    """Batch loader for latest technical_plan per `(cik, strategy_id)` in one query."""
+    rows = conn.execute(
+        "SELECT cik, strategy_id, plan_status, cutoff, price, max_acceptable_price "
+        "FROM technical_plan ORDER BY cutoff DESC, id DESC"
+    ).fetchall()
+    exact: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    fallback: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        d = dict(r)
+        ck = str(d["cik"])
+        sid = str(d["strategy_id"] or "")
+        if sid:
+            exact.setdefault((ck, sid), d)
+        else:
+            fallback.setdefault(ck, d)
+    for ck, d in fallback.items():
+        exact.setdefault((ck, ""), d)
+    return exact
+
+
 def deep_snapshot_for_pair(
     conn: sqlite3.Connection,
     cik: str,
@@ -253,6 +274,12 @@ def deep_snapshot_for_pair(
     current_price_usd: Optional[float],
     as_of: str,
     splits: Optional[List[Tuple[str, float]]] = None,
+    *,
+    _analysis_row: Any = None,
+    _analysis_preloaded: bool = False,
+    _needs_llm: Optional[bool] = None,
+    _tech_plan_map: Optional[Dict[Tuple[str, str], Dict[str, Any]]] = None,
+    _bundle: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Loads current finished DEEP analysis for `(cik, strategy_id)` (LLM or mechanical under
     the single prevalence rule) and recalculates expected return at `current_price_usd`."""
@@ -262,18 +289,35 @@ def deep_snapshot_for_pair(
         return no_deep_snapshot()
 
     historical = as_of < date.today().isoformat()     # a past date sees the DEEP as it was then
-    row = current_analysis(conn, cik, strategy_id, cutoff=as_of if historical else None, exclude_controls=historical)
+    if _analysis_preloaded:
+        row = _analysis_row
+    else:
+        row = current_analysis(conn, cik, strategy_id, cutoff=as_of if historical else None, exclude_controls=historical)
     if not row:
         return no_deep_snapshot()
 
     aid = int(row["id"])
     amode = row["mode"] or "llm"
     is_mech = amode == "mechanical"
-    basic_payload = _load_basic_payload(conn, row) if is_mech else None
-    needs_llm = bool(pending_llm_triggers(conn, cik, strategy_id))
+    if is_mech and _bundle is not None:
+        raw_basic = _bundle.get("basic")
+        basic_payload = ({**raw_basic, "analysis_id": aid, "cutoff": row["cutoff"], "mode": amode} if raw_basic else None)
+    else:
+        basic_payload = _load_basic_payload(conn, row) if is_mech else None
+    needs_llm = bool(_needs_llm) if _needs_llm is not None else bool(pending_llm_triggers(conn, cik, strategy_id))
+    sp_list = splits if splits is not None else splits_for_cik(conn, cik)
 
     try:
-        ctx = tech_bridge.load_deep_context(conn, aid, as_of)
+        ctx = tech_bridge.load_deep_context(
+            conn,
+            aid,
+            as_of,
+            splits=sp_list,
+            include_events=False,
+            include_triggers=False,
+            needs_llm_override=needs_llm,
+            _bundle=_bundle,
+        )
     except ValueError:
         # Mechanical analysis without calculable valuation scenarios (e.g. missing market price / base rates)
         return {
@@ -285,16 +329,16 @@ def deep_snapshot_for_pair(
             "deep_cutoff": row["cutoff"],
             "basic": basic_payload,
         }
-    num_row = conn.execute(
-        "SELECT content FROM result WHERE analysis_id=? AND name='numbers'",
-        (aid,),
-    ).fetchone()
-    num = json.loads(num_row["content"]) if num_row and num_row["content"] else {}
-    nd_row = conn.execute(
-        "SELECT value FROM signal WHERE analysis_id=? AND name='net_debt'",
-        (aid,),
-    ).fetchone()
-    net_debt = nd_row["value"] if nd_row else None
+    num = ctx.get("numbers") or {}
+    if _bundle is not None:
+        nd_sig = (_bundle.get("signals") or {}).get("net_debt")
+        net_debt = nd_sig["value"] if nd_sig else None
+    else:
+        nd_row = conn.execute(
+            "SELECT value FROM signal WHERE analysis_id=? AND name='net_debt'",
+            (aid,),
+        ).fetchone()
+        net_debt = nd_row["value"] if nd_row else None
 
     vcfg = load_deep_cfg()["valuation"]
     pol_d = num.get("policy") or {}
@@ -307,7 +351,6 @@ def deep_snapshot_for_pair(
 
     # `load_deep_context` already split-adjusts per-share valuation ranges up to `as_of`;
     # `recalculate_return` still needs `px_for_recalc` on the DEEP-cutoff share basis.
-    sp_list = splits if splits is not None else splits_for_cik(conn, cik)
     post_split = split_factor_between(sp_list, str(row["cutoff"]), as_of)
 
     max_price = ctx["valuation"]["maximum_acceptable_price"]
@@ -332,18 +375,27 @@ def deep_snapshot_for_pair(
         else None
     )
 
-    # Trap risk level + FAST quality fallback from deep_selection
-    d_loaded = deep_report._load(conn, aid)
-    risk_lvl = d_loaded.get("risk_level") or "bajo"
-    sel_row = d_loaded.get("sel")
-    fast_q = float(sel_row["quality"]) if (sel_row is not None and sel_row["quality"] is not None) else None
+    # Trap risk level + FAST quality fallback from deep_selection (0 queries when preloaded in bundle)
+    if _bundle is not None:
+        prof = deep_report.strategy_profile(strategy_id) if strategy_id else deep_report.default_profile()
+        chk_rows = deep_report._checklist({"sig": _bundle.get("signals") or {}, "profile": prof}, prof)
+        reds = sum(1 for _, s in chk_rows if s and s["color"] == "red")
+        risk_lvl = deep_report.risk_level(reds, prof, chk_rows) or "bajo"
+        fast_q = _bundle.get("selection_quality")
+    else:
+        risk_lvl, fast_q = deep_report.load_risk_and_selection(
+            conn, aid, strategy_id, row["fast_run_id"], cik
+        )
 
     # Latest technical plan for this (cik, strategy_id)
-    tp = conn.execute(
-        "SELECT plan_status, cutoff, price, max_acceptable_price FROM technical_plan "
-        "WHERE cik=? AND (strategy_id=? OR strategy_id='') ORDER BY (strategy_id=?) DESC, cutoff DESC, id DESC LIMIT 1",
-        (cik, strategy_id, strategy_id),
-    ).fetchone()
+    if _tech_plan_map is not None:
+        tp = _tech_plan_map.get((cik, strategy_id)) or _tech_plan_map.get((cik, ""))
+    else:
+        tp = conn.execute(
+            "SELECT plan_status, cutoff, price, max_acceptable_price FROM technical_plan "
+            "WHERE cik=? AND (strategy_id=? OR strategy_id='') ORDER BY (strategy_id=?) DESC, cutoff DESC, id DESC LIMIT 1",
+            (cik, strategy_id, strategy_id),
+        ).fetchone()
 
     rev = ctx["review"]
     return {
@@ -632,6 +684,19 @@ def evaluate_watchlist(
     archived_items: List[Dict[str, Any]] = []
     alerts: List[Dict[str, Any]] = []
 
+    from src.deep.current import current_analyses, has_pending_llm_trigger, pending_llm_triggers_map
+
+    historical = as_of < date.today().isoformat()
+    splits_by_cik = splits_for_ciks(conn, [it["cik"] for it in all_rows])
+    llm_triggers_map = pending_llm_triggers_map(conn)
+    tech_map = _latest_tech_plan_map(conn)
+    cur_map = {
+        (str(a["cik"]), str(a["strategy_id"] or "")): a
+        for a in current_analyses(conn, cutoff=as_of if historical else None, exclude_controls=historical)
+    }
+    wl_aids = [int(cur_map[(it["cik"], it["strategy_id"])]["id"]) for it in all_rows if (it["cik"], it["strategy_id"]) in cur_map]
+    bundles = tech_bridge.preload_deep_bundles(conn, wl_aids, as_of)
+
     open_pos_by_cik = {
         str(r["cik"]): str(r["strategy_id"] or "EXTERNAL")
         for r in conn.execute("SELECT cik, strategy_id FROM portfolio_position WHERE status='open'").fetchall()
@@ -640,9 +705,22 @@ def evaluate_watchlist(
         tk = it["ticker"].upper()
         cik = it["cik"]
         sid = it["strategy_id"]
-        splits = splits_for_cik(conn, cik)
+        splits = splits_by_cik.get(cik, [])
         px, px_date = latest_close(market_data.get(tk), cutoff=as_of)
-        deep = deep_snapshot_for_pair(conn, cik, sid, px, as_of, splits=splits)
+        arow = cur_map.get((cik, sid))
+        deep = deep_snapshot_for_pair(
+            conn,
+            cik,
+            sid,
+            px,
+            as_of,
+            splits=splits,
+            _analysis_row=arow,
+            _analysis_preloaded=True,
+            _needs_llm=has_pending_llm_trigger(llm_triggers_map, cik, sid),
+            _tech_plan_map=tech_map,
+            _bundle=bundles.get(int(arow["id"])) if arow is not None else None,
+        )
         fq = fq_map.get((cik, sid)) or {}
         quality_score = fq.get("quality") if fq.get("quality") is not None else deep.get("fast_quality_fallback")
 
@@ -804,13 +882,18 @@ def evaluate_portfolio(
         fx_source = "last_trade" if fx_now else None
 
     from src.financials import splits as splits_reg
-    from src.portfolio.store import splits_for_cik
+    from src.deep.current import current_analyses, has_pending_llm_trigger, pending_llm_triggers_map
 
-    splits_by_cik: Dict[str, List[Tuple[str, float]]] = {}
-    for pos in positions:
-        c_cik = pos["cik"]
-        if c_cik not in splits_by_cik:
-            splits_by_cik[c_cik] = splits_for_cik(conn, c_cik)
+    historical = as_of < date.today().isoformat()
+    splits_by_cik = splits_for_ciks(conn, [pos["cik"] for pos in positions])
+    llm_triggers_map = pending_llm_triggers_map(conn)
+    tech_map = _latest_tech_plan_map(conn)
+    cur_map = {
+        (str(a["cik"]), str(a["strategy_id"] or "")): a
+        for a in current_analyses(conn, cutoff=as_of if historical else None, exclude_controls=historical)
+    }
+    pf_aids = [int(cur_map[(p["cik"], p["strategy_id"] or "EXTERNAL")]["id"]) for p in positions if (p["cik"], p["strategy_id"] or "EXTERNAL") in cur_map]
+    bundles = tech_bridge.preload_deep_bundles(conn, pf_aids, as_of)
 
     open_positions: List[Dict[str, Any]] = []
     closed_positions: List[Dict[str, Any]] = []
@@ -904,7 +987,20 @@ def evaluate_portfolio(
         ret_eur = (total_pl_e / pos_buy_eur) if pos_buy_eur > 1e-6 else None
         avg_cost_usd = (cost_basis_usd / held_shares) if held_shares > 1e-6 else None
 
-        deep = deep_snapshot_for_pair(conn, cik, sid, eff_px, as_of, splits=splits)
+        arow = cur_map.get((cik, sid))
+        deep = deep_snapshot_for_pair(
+            conn,
+            cik,
+            sid,
+            eff_px,
+            as_of,
+            splits=splits,
+            _analysis_row=arow,
+            _analysis_preloaded=True,
+            _needs_llm=has_pending_llm_trigger(llm_triggers_map, cik, sid),
+            _tech_plan_map=tech_map,
+            _bundle=bundles.get(int(arow["id"])) if arow is not None else None,
+        )
         beta = compute_beta_vs_spy(
             market_data.get(tk), spy_df, as_of,
             weeks=int(rcfg["beta_weeks"]), min_obs=int(rcfg["beta_min_observations"]),
@@ -1073,7 +1169,7 @@ def evaluate_portfolio(
     open_positions.sort(key=lambda x: (-x["weight"], x["ticker"]))
 
     # Strategy weights vs Macro orientation bands
-    macro_bands = _latest_macro_bands()
+    macro_bands = _latest_macro_bands(conn)
     band_dev = float(rcfg["strategy_macro_band_deviation"])
     strategy_rows: List[Dict[str, Any]] = []
     all_sids = list(dict.fromkeys(list(macro_bands.keys()) + list(by_strategy.keys())))

@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 import math
 import sqlite3
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import pandas as pd
 
@@ -349,21 +349,35 @@ def check_trade_price(
 
 def splits_for_cik(conn: sqlite3.Connection, cik: str) -> List[Tuple[str, float]]:
     """Same-class splits for one CIK: unified registry merged with SQLite corporate_split (manual rows win)."""
+    return splits_for_ciks(conn, [cik]).get(cik, [])
+
+
+def splits_for_ciks(conn: sqlite3.Connection, ciks: Iterable[str]) -> Dict[str, List[Tuple[str, float]]]:
+    """Batch version of `splits_for_cik`: one SQLite query for all requested CIKs."""
     from src.financials import splits as splits_reg
 
-    by_date: Dict[str, float] = {
-        str(ev["effective_date"])[:10]: float(ev["ratio"])
-        for ev in splits_reg.portfolio_events(cik)
+    uniq = sorted({str(c) for c in ciks if c})
+    if not uniq:
+        return {}
+    by_cik: Dict[str, Dict[str, float]] = {
+        c: {
+            str(ev["effective_date"])[:10]: float(ev["ratio"])
+            for ev in splits_reg.portfolio_events(c)
+        }
+        for c in uniq
     }
+    marks = ",".join("?" for _ in uniq)
     rows = conn.execute(
-        "SELECT split_date, ratio, source FROM corporate_split WHERE cik=? ORDER BY split_date ASC",
-        (cik,),
+        f"SELECT cik, split_date, ratio, source FROM corporate_split WHERE cik IN ({marks}) ORDER BY split_date ASC",
+        tuple(uniq),
     ).fetchall()
     for r in rows:
+        c = str(r["cik"])
         dt = str(r["split_date"])[:10]
-        if r["source"] == "manual" or dt not in by_date:
-            by_date[dt] = float(r["ratio"])
-    return sorted(by_date.items())
+        bucket = by_cik.setdefault(c, {})
+        if r["source"] == "manual" or dt not in bucket:
+            bucket[dt] = float(r["ratio"])
+    return {c: sorted(m.items()) for c, m in by_cik.items()}
 
 
 def position_shares_as_of(

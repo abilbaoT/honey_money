@@ -70,6 +70,159 @@ def _pts(v: Optional[float], sign: bool = False) -> str:
     return "sin dato" if v is None else F.pts(v, 1, sign)
 
 
+def load_risk_and_selection(
+    conn: sqlite3.Connection,
+    aid: int,
+    strategy_id: Optional[str],
+    fast_run_id: Optional[int],
+    cik: str,
+) -> tuple[str, Optional[float]]:
+    """Lightweight equivalent of `_load`'s `risk_level` and `sel.quality` (2 queries instead of 13)."""
+    prof = strategy_profile(strategy_id) if strategy_id else default_profile()
+    sig = {
+        s["name"]: s
+        for s in conn.execute("SELECT name, color FROM signal WHERE analysis_id=?", (aid,)).fetchall()
+    }
+    chk_rows = _checklist({"sig": sig, "profile": prof}, prof)
+    reds = sum(1 for _, s in chk_rows if s and s["color"] == "red")
+    rlvl = risk_level(reds, prof, chk_rows) or "bajo"
+    sel_row = (
+        conn.execute(
+            "SELECT quality FROM deep_selection WHERE fast_run_id=? AND cik=?",
+            (fast_run_id, cik),
+        ).fetchone()
+        if fast_run_id is not None
+        else None
+    )
+    fast_q = float(sel_row["quality"]) if (sel_row is not None and sel_row["quality"] is not None) else None
+    return rlvl, fast_q
+
+
+def _load_batch(
+    conn: sqlite3.Connection,
+    aids: List[int],
+) -> Dict[int, Dict[str, Any]]:
+    """Batch version of `_load` for the `/deep` index: 11 `IN (...)` queries total instead of 13*N."""
+    uniq = sorted({int(aid) for aid in aids})
+    if not uniq:
+        return {}
+    marks = ",".join("?" for _ in uniq)
+    t_ids = tuple(uniq)
+
+    a_map = {
+        int(r["id"]): r
+        for r in conn.execute(
+            f"SELECT a.id, a.cik, a.fast_run_id, a.cutoff, a.stage, a.mode, a.facts_as_of, "
+            f"a.deep_config_version, a.inputs_key, a.code_commit, a.price, a.created_at, a.updated_at, "
+            f"c.ticker, c.name, c.industry, c.sic, a.strategy_id "
+            f"FROM analysis a JOIN company c ON c.cik=a.cik WHERE a.id IN ({marks})",
+            t_ids,
+        ).fetchall()
+    }
+    args_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM argument WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        args_by.setdefault(int(r["analysis_id"]), {})[r["kind"]] = r
+    res_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM result WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        res_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = json.loads(r["content"])
+    rules_by: Dict[int, List[Any]] = {}
+    for r in conn.execute(
+        f"SELECT r.*, (SELECT status FROM rule_check k WHERE k.rule_id=r.id ORDER BY checked_at DESC LIMIT 1) status "
+        f"FROM rule r WHERE r.analysis_id IN ({marks}) ORDER BY r.analysis_id, r.id",
+        t_ids,
+    ).fetchall():
+        rules_by.setdefault(int(r["analysis_id"]), []).append(r)
+    proj_by: Dict[int, Dict[str, List[Any]]] = {}
+    for r in conn.execute(
+        f"SELECT * FROM projection WHERE analysis_id IN ({marks}) ORDER BY analysis_id, scenario, year",
+        t_ids,
+    ).fetchall():
+        proj_by.setdefault(int(r["analysis_id"]), {}).setdefault(r["scenario"], []).append(r)
+    sig_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM signal WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        sig_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = r
+    scen_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM scenario WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        scen_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = r
+    assum_by: Dict[int, Dict[tuple, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM assumption WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        assum_by.setdefault(int(r["analysis_id"]), {})[(r["scenario"], r["variable"])] = r
+    narr_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM narrative WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        narr_by.setdefault(int(r["analysis_id"]), {})[r["part"]] = r
+    rev_by: Dict[int, Any] = {}
+    for r in conn.execute(
+        f"SELECT * FROM review WHERE analysis_id IN ({marks}) ORDER BY id DESC",
+        t_ids,
+    ).fetchall():
+        rev_by.setdefault(int(r["analysis_id"]), r)
+
+    fr_ids = sorted({int(a["fast_run_id"]) for a in a_map.values() if a["fast_run_id"] is not None})
+    sel_by: Dict[tuple, Any] = {}
+    if fr_ids:
+        fmarks = ",".join("?" for _ in fr_ids)
+        for r in conn.execute(f"SELECT * FROM deep_selection WHERE fast_run_id IN ({fmarks})", tuple(fr_ids)).fetchall():
+            sel_by[(int(r["fast_run_id"]), str(r["cik"]))] = r
+
+    # Precompute rank per fast_run_id in one query instead of per analysis
+    rank_by_fr: Dict[int, List[tuple]] = {}
+    if fr_ids:
+        fmarks = ",".join("?" for _ in fr_ids)
+        for r in conn.execute(
+            f"SELECT a.fast_run_id, a.id, a.cik, r.content FROM analysis a "
+            f"JOIN result r ON r.analysis_id=a.id AND r.name='numbers' "
+            f"WHERE a.fast_run_id IN ({fmarks}) AND a.stage='done'",
+            tuple(fr_ids),
+        ).fetchall():
+            rank_by_fr.setdefault(int(r["fast_run_id"]), []).append(r)
+
+    out: Dict[int, Dict[str, Any]] = {}
+    for aid, a in a_map.items():
+        prof = strategy_profile(a["strategy_id"]) if a["strategy_id"] else default_profile()
+        args = args_by.get(aid) or {}
+        frid = int(a["fast_run_id"]) if a["fast_run_id"] is not None else None
+        # Compute rank within cohort matching W.rank(conn, a) -> (Optional[int], int)
+        rk_rows = rank_by_fr.get(frid) or [] if frid is not None else []
+        best: Dict[str, float] = {}
+        for rr in rk_rows:
+            wr = json.loads(rr["content"]).get("weighted_return")
+            if wr is not None and (rr["cik"] != a["cik"] or rr["id"] == a["id"]):
+                best[rr["cik"]] = wr
+        own_wr = best.get(a["cik"])
+        rk = (None, len(best)) if own_wr is None else (1 + sum(v > own_wr for v in best.values()), len(best))
+
+        d = {
+            "a": a,
+            "profile": prof,
+            "args": args,
+            "res": res_by.get(aid) or {},
+            "rules": rules_by.get(aid) or [],
+            "proj": proj_by.get(aid) or {},
+            "sel": sel_by.get((frid, str(a["cik"]))) if frid is not None else None,
+            "sig": sig_by.get(aid) or {},
+            "the": json.loads(args["thesis"]["content"]) if "thesis" in args else {},
+            "anti": json.loads(args["antithesis"]["content"]) if "antithesis" in args else {},
+            "news": json.loads(args["news"]["content"]) if "news" in args else {},
+            "scen": scen_by.get(aid) or {},
+            "assum": assum_by.get(aid) or {},
+            "data": [],
+            "narrative": narr_by.get(aid) or {},
+            "review": rev_by.get(aid),
+            "rank": rk,
+        }
+        chk_rows = _checklist(d, prof)
+        tests_cfg = (prof.get("checklist") or {}).get("tests") or {}
+        d["reds"] = sum(1 for _, s in chk_rows if s and s["color"] == "red")
+        d["critical_reds"] = sum(1 for n, s in chk_rows if s and s["color"] == "red" and (tests_cfg.get(n) or {}).get("severity", "critical") == "critical")
+        d["critical_ambers"] = sum(1 for n, s in chk_rows if s and s["color"] == "amber" and (tests_cfg.get(n) or {}).get("severity", "critical") == "critical")
+        d["warning_reds"] = sum(1 for n, s in chk_rows if s and s["color"] == "red" and (tests_cfg.get(n) or {}).get("severity") == "warning")
+        d["warning_ambers"] = sum(1 for n, s in chk_rows if s and s["color"] == "amber" and (tests_cfg.get(n) or {}).get("severity") == "warning")
+        d["risk_level"] = risk_level(d["reds"], prof, chk_rows)
+        d["strengths"] = evaluate_strengths(d["sig"], prof)
+        out[aid] = d
+    return out
+
+
 def _load(conn: sqlite3.Connection, aid: int, profile: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     a = conn.execute(
         "SELECT a.id, a.cik, a.fast_run_id, a.cutoff, a.stage, a.mode, a.facts_as_of, "

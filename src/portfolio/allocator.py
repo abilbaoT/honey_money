@@ -342,6 +342,16 @@ def evaluate_new_money(
     eligible: List[Dict[str, Any]] = []
     excluded: List[Dict[str, Any]] = []
 
+    from src.deep.current import has_pending_llm_trigger, pending_llm_triggers_map
+    from src.portfolio.store import splits_for_ciks
+
+    cand_recs = [p for p in open_positions if p.get("strategy_id") not in ("EXTERNAL", "UNASSIGNED", "")] + list(wl_active)
+    cand_aids = [int(r["analysis_id"]) for r in cand_recs if r.get("analysis_id")]
+    cand_ciks = [r["cik"] for r in cand_recs if r.get("cik")]
+    alloc_bundles = tech_bridge.preload_deep_bundles(conn, cand_aids, cut)
+    alloc_splits = splits_for_ciks(conn, cand_ciks)
+    alloc_llm_triggers = pending_llm_triggers_map(conn)
+
     # Track Watchlist multi-strategy tickers (not in Portfolio) to add a transparent reminder
     wl_strats_by_cik: Dict[str, List[str]] = {}
     for w in wl_active:
@@ -426,7 +436,18 @@ def evaluate_new_money(
 
         # Check fresh DEEP context (including pending monitoring triggers & alert cause)
         aid = rec.get("analysis_id")
-        deep_ctx = tech_bridge.load_deep_context(conn, int(aid), cut) if aid else None
+        deep_ctx = (
+            tech_bridge.load_deep_context(
+                conn,
+                int(aid),
+                cut,
+                splits=alloc_splits.get(cik, []),
+                include_events=False,
+                needs_llm_override=has_pending_llm_trigger(alloc_llm_triggers, cik, sid),
+                _bundle=alloc_bundles.get(int(aid)),
+            )
+            if aid else None
+        )
         rev = (deep_ctx or {}).get("review") or {}
         thesis_state = str(rev.get("thesis_state") or rec.get("thesis_state") or "intacta").lower()
         alert_level = int(rev.get("alert_level") if rev.get("alert_level") is not None else (rec.get("alert_level") or 0))

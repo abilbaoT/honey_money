@@ -109,12 +109,30 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_STORED_CACHE: Optional[tuple] = None
+
+
+def _db_file_sig(p: Path) -> tuple:
+    st = p.stat()
+    wal = Path(f"{p}-wal")
+    if wal.is_file():
+        wst = wal.stat()
+        return (str(p), st.st_mtime_ns, st.st_size, wst.st_mtime_ns, wst.st_size)
+    return (str(p), st.st_mtime_ns, st.st_size, 0, 0)
+
+
 def stored() -> Dict[str, Any]:
     """Saved overrides {key: value}; empty when the database or the table does not exist yet.
-    Opens the database read-only so reading a config never creates or migrates it."""
+    Opens the database read-only so reading a config never creates or migrates it.
+    Memoized by `(path, mtime, size, wal_mtime, wal_size)` to avoid opening dozens of connections per request."""
+    global _STORED_CACHE
     p = db_path()
     if not p.is_file():
+        _STORED_CACHE = None
         return {}
+    sig = _db_file_sig(p)
+    if _STORED_CACHE is not None and _STORED_CACHE[0] == sig:
+        return dict(_STORED_CACHE[1])
     try:
         conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=30)
         try:
@@ -123,7 +141,9 @@ def stored() -> Dict[str, Any]:
             conn.close()
     except sqlite3.Error:
         return {}
-    return {k: json.loads(v) for k, v in rows if k in _BY_KEY}
+    data = {k: json.loads(v) for k, v in rows if k in _BY_KEY}
+    _STORED_CACHE = (sig, data)
+    return dict(data)
 
 
 def value(key: str) -> Any:
@@ -238,6 +258,8 @@ def rows() -> List[Dict[str, Any]]:
 
 def clear_caches() -> None:
     """Config loaders cache their file; drop those caches so a saved setting applies at once."""
+    global _STORED_CACHE
+    _STORED_CACHE = None
     from src.macro import config as mac
     from src.monitoring import config as mon
     from src.portfolio import config as pf

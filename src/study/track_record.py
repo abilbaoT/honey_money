@@ -439,14 +439,28 @@ def load_projection_calibration(
     pending_rows: List[Dict[str, Any]] = []
     cf_cache: Dict[str, Any] = {}
 
+    # Batch-load projections and scenario values for all selected analyses in 2 queries (instead of 2*N)
+    sel_aids = [int(a["id"]) for a in selected]
+    projs_by_aid: Dict[int, List[sqlite3.Row]] = {}
+    scens_by_aid: Dict[int, Dict[str, Any]] = {}
+    if sel_aids:
+        marks = ",".join("?" for _ in sel_aids)
+        for pr in conn.execute(
+            f"SELECT analysis_id, scenario, year, period_end, growth, revenue, fcf_margin "
+            f"FROM projection WHERE analysis_id IN ({marks}) AND scenario IN ('bear','base','bull') "
+            f"ORDER BY analysis_id, year, scenario",
+            tuple(sel_aids),
+        ).fetchall():
+            projs_by_aid.setdefault(int(pr["analysis_id"]), []).append(pr)
+        for sr in conn.execute(
+            f"SELECT analysis_id, name, value_mid FROM scenario WHERE analysis_id IN ({marks})",
+            tuple(sel_aids),
+        ).fetchall():
+            scens_by_aid.setdefault(int(sr["analysis_id"]), {})[sr["name"]] = sr["value_mid"]
+
     for a in selected:
         aid = int(a["id"])
-        projs = conn.execute(
-            "SELECT scenario, year, period_end, growth, revenue, fcf_margin "
-            "FROM projection WHERE analysis_id=? AND scenario IN ('bear','base','bull') "
-            "ORDER BY year, scenario",
-            (aid,),
-        ).fetchall()
+        projs = projs_by_aid.get(aid) or []
         by_year: Dict[int, Dict[str, sqlite3.Row]] = {}
         for pr in projs:
             by_year.setdefault(int(pr["year"]), {})[pr["scenario"]] = pr
@@ -531,10 +545,7 @@ def load_projection_calibration(
         px = a.get("price")
         if not px or px <= 0:
             continue
-        sc_rows = {
-            r["name"]: r["value_mid"]
-            for r in conn.execute("SELECT name, value_mid FROM scenario WHERE analysis_id=?", (a["id"],))
-        }
+        sc_rows = scens_by_aid.get(int(a["id"])) or {}
         b_mid, n_mid, u_mid = sc_rows.get("bear"), sc_rows.get("base"), sc_rows.get("bull")
         upside_notes.append({
             "analysis_id": int(a["id"]),

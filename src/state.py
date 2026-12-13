@@ -225,6 +225,27 @@ def fast_entry_veto(conn: sqlite3.Connection, cik: str, strategy_id: str, cutoff
     return (row["failure_reasons"] or "Veto de entrada FAST") if row else None
 
 
+def fast_entry_vetos_map(conn: sqlite3.Connection, cutoff: str) -> Dict[Tuple[str, str], str]:
+    """Batch version of `fast_entry_veto` across all strategies in one query."""
+    rows = conn.execute(
+        "SELECT r.cik, f.strategy_id, r.failure_reasons "
+        "FROM fast_company_result r "
+        "JOIN fast_run f ON f.id = r.fast_run_id "
+        "WHERE r.failure_type = 'ENTRY_VETO' "
+        "AND f.id IN ("
+        "  SELECT (SELECT id FROM fast_run f2 WHERE f2.strategy_id = f1.strategy_id "
+        "          AND f2.is_control = 0 AND f2.data_cutoff <= ? "
+        "          ORDER BY f2.data_cutoff DESC, f2.id DESC LIMIT 1) "
+        "  FROM (SELECT DISTINCT strategy_id FROM fast_run WHERE is_control = 0 AND data_cutoff <= ?) f1"
+        ")",
+        (cutoff, cutoff),
+    ).fetchall()
+    return {
+        (str(r["cik"]), str(r["strategy_id"])): (r["failure_reasons"] or "Veto de entrada FAST")
+        for r in rows
+    }
+
+
 def _resolve_current_analysis_row(
     conn: sqlite3.Connection,
     cik: str,
@@ -541,6 +562,9 @@ def enrich_state_row(
     _fcfg: Optional[Dict[str, int]] = None,
     _vers: Optional[Dict[str, Any]] = None,
     _llm_enabled: Optional[bool] = None,
+    _vetos: Optional[Dict[Tuple[str, str], str]] = None,
+    _val_avail_aids: Optional[set] = None,
+    _tech_ceilings: Optional[Dict[int, Optional[float]]] = None,
 ) -> Dict[str, Any]:
     """Computes freshness flags and the ONE primary allowed action for a state row."""
     today = _today_iso(as_of)
@@ -583,16 +607,24 @@ def enrich_state_row(
     has_valid_tech = bool(row.get("current_technical_plan_id") and not tech_expired and not tech_ver_old)
     needs_rev = bool(row.get("needs_deep_review"))
     can_rerun = bool(row.get("can_rerun_deep"))
-    veto = fast_entry_veto(conn, row["cik"], sid, today) if conn is not None else None
+    veto = (
+        _vetos.get((str(row["cik"]), sid))
+        if _vetos is not None
+        else (fast_entry_veto(conn, row["cik"], sid, today) if conn is not None else None)
+    )
     valuation_available = has_deep
     upgrade = False
     if conn is not None and has_deep:
-        valuation_available = bool(conn.execute(
-            "SELECT EXISTS(SELECT 1 FROM scenario WHERE analysis_id=? AND name='base' AND value_low>0) "
-            "OR EXISTS(SELECT 1 FROM result WHERE analysis_id=? AND name='numbers' "
-            "AND json_extract(content, '$.comparison.weighted_value')>0)",
-            (row["current_analysis_id"], row["current_analysis_id"]),
-        ).fetchone()[0])
+        cur_aid = int(row["current_analysis_id"])
+        if _val_avail_aids is not None:
+            valuation_available = cur_aid in _val_avail_aids
+        else:
+            valuation_available = bool(conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM scenario WHERE analysis_id=? AND name='base' AND value_low>0) "
+                "OR EXISTS(SELECT 1 FROM result WHERE analysis_id=? AND name='numbers' "
+                "AND json_extract(content, '$.comparison.weighted_value')>0)",
+                (cur_aid, cur_aid),
+            ).fetchone()[0])
         if row.get("deep_mode") == "mechanical" and not has_in_prog:
             if _llm_enabled is not None:
                 upgrade = _llm_enabled
@@ -609,11 +641,15 @@ def enrich_state_row(
             (row["cik"], row["technical_cutoff"], today),
         ).fetchone()
         if latest_price is not None:
-            ceiling = conn.execute(
-                "SELECT max_acceptable_price FROM technical_plan WHERE id=?", (row["current_technical_plan_id"],),
-            ).fetchone()
-            investable = bool(ceiling and ceiling["max_acceptable_price"] is not None
-                              and latest_price["price_usd"] <= ceiling["max_acceptable_price"])
+            tpid = int(row["current_technical_plan_id"])
+            if _tech_ceilings is not None and tpid in _tech_ceilings:
+                max_p = _tech_ceilings[tpid]
+            else:
+                ceiling = conn.execute(
+                    "SELECT max_acceptable_price FROM technical_plan WHERE id=?", (tpid,),
+                ).fetchone()
+                max_p = ceiling["max_acceptable_price"] if ceiling else None
+            investable = bool(max_p is not None and latest_price["price_usd"] <= max_p)
 
     if has_in_prog and not has_deep:
         allowed_action = "continue_deep"
@@ -729,11 +765,47 @@ def list_states(
     ).fetchall()
     fcfg = freshness_config()
     vers = active_versions()
+    today = _today_iso(as_of)
     from src.deep.llm import is_llm_enabled
 
     llm_on = is_llm_enabled(conn)
+    vetos = fast_entry_vetos_map(conn, today)
+
+    aids = sorted({int(r["current_analysis_id"]) for r in rows if r["current_analysis_id"] is not None})
+    val_avail_aids: set = set()
+    if aids:
+        marks = ",".join("?" for _ in aids)
+        for ar in conn.execute(
+            f"SELECT DISTINCT analysis_id FROM scenario WHERE analysis_id IN ({marks}) AND name='base' AND value_low>0 "
+            f"UNION "
+            f"SELECT DISTINCT analysis_id FROM result WHERE analysis_id IN ({marks}) AND name='numbers' "
+            f"AND json_extract(content, '$.comparison.weighted_value')>0",
+            (*aids, *aids),
+        ).fetchall():
+            val_avail_aids.add(int(ar[0]))
+
+    tpids = sorted({int(r["current_technical_plan_id"]) for r in rows if r["current_technical_plan_id"] is not None})
+    tech_ceilings: Dict[int, Optional[float]] = {}
+    if tpids:
+        marks = ",".join("?" for _ in tpids)
+        for tr in conn.execute(
+            f"SELECT id, max_acceptable_price FROM technical_plan WHERE id IN ({marks})",
+            tuple(tpids),
+        ).fetchall():
+            tech_ceilings[int(tr["id"])] = tr["max_acceptable_price"]
+
     states = [
-        enrich_state_row(dict(r), as_of=as_of, conn=conn, _fcfg=fcfg, _vers=vers, _llm_enabled=llm_on)
+        enrich_state_row(
+            dict(r),
+            as_of=as_of,
+            conn=conn,
+            _fcfg=fcfg,
+            _vers=vers,
+            _llm_enabled=llm_on,
+            _vetos=vetos,
+            _val_avail_aids=val_avail_aids,
+            _tech_ceilings=tech_ceilings,
+        )
         for r in rows
     ]
     return [state for state in states if state["is_investable"]] if investable_only else states

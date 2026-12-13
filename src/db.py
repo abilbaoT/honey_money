@@ -1414,14 +1414,38 @@ def migrate(conn: sqlite3.Connection) -> int:
     return len(MIGRATIONS)
 
 
+_MIGRATED_DBS: Dict[str, tuple] = {}
+
+
+def reset_migration_cache() -> None:
+    """Clear the per-process migration cache (e.g. after restoring a SQLite backup)."""
+    _MIGRATED_DBS.clear()
+
+
+def _db_identity(p: Path) -> Optional[tuple]:
+    try:
+        st = p.stat()
+        return (st.st_ino, st.st_ctime_ns, st.st_size > 0)
+    except OSError:
+        return None
+
+
 def connect(path: Optional[Path] = None) -> sqlite3.Connection:
     p = Path(path or db_path())
     p.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(p, timeout=120)      # another federales process may be writing
+    key = str(p.resolve())
+    ident = _db_identity(p)
+    already_migrated = bool(ident and ident[2] and _MIGRATED_DBS.get(key) == ident)
+
+    conn = sqlite3.connect(p, timeout=120)      # another honey_money process may be writing
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
-    migrate(conn)
+    if not already_migrated:
+        conn.execute("PRAGMA journal_mode = WAL")
+        migrate(conn)
+        new_ident = _db_identity(p)
+        if new_ident and new_ident[2]:
+            _MIGRATED_DBS[key] = new_ident
     return conn
 
 

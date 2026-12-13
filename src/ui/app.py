@@ -983,6 +983,8 @@ def create_app(
                 src_conn.close()
 
             # Apply any pending migrations & sync state cleanly
+            from src.db import reset_migration_cache
+            reset_migration_cache()
             with connect(db_path()) as c_new:
                 migrate(c_new)
                 user_settings.clear_caches()
