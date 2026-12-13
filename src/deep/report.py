@@ -742,18 +742,21 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
             tri = d["res"].get("growth_triangulation")
             if tri:
                 bu = tri.get("bottom_up") or {}
+                cal = tri.get("calibrated_model")
                 td = tri.get("top_down") or {}
                 h = tri.get("historical") or {}
                 disc = tri.get("discrepancy_pts")
                 hi_d = tri.get("high_discrepancy")
                 d_lbl = "discrepancia alta" if hi_d else "acuerdo razonable"
+                w2_5y = cal.get("cagr_5y_p50") if cal else td.get("cagr_5y_base")
+                w2_short = "modelo calibrado 5a" if cal else "curva S sectorial 5a"
                 short_parts.append(
                     f"contraste de crecimiento (3 vías): abajo arriba 2a {_pct(bu.get('cagr_2y'))}, "
-                    f"curva S sectorial 5a {_pct(td.get('cagr_5y_base'))}, análogos 5a {_pct(h.get('cagr_5y_p50'))} "
+                    f"{w2_short} {_pct(w2_5y)}, análogos 5a {_pct(h.get('cagr_5y_p50'))} "
                     f"(discrepancia {F.pts(disc, 1)} — {d_lbl})"
                 )
                 lines += [
-                    "", "**Contraste del crecimiento por 3 vías independientes (ciegas)**", "",
+                    "", "**Contraste del crecimiento por 3 vías independientes**", "",
                     "| Vía | Horizonte | Estimación central | Banda / referencia | Nota |",
                     "|---|---|---|---|---|",
                 ]
@@ -762,17 +765,34 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
                 bu_band = f"{_pct(bu_rng.get('low'))} a {_pct(bu_rng.get('high'))}" if bu_rng else "—"
                 bu_note = f"A1 {_pct(bu.get('y1'))}, A2 {_pct(bu.get('y2'))}" + (f"; confianza {bu_llm.get('confidence')}" if bu_llm.get("confidence") else "")
                 lines.append(f"| 1. Abajo arriba (ritmo, segmentos, cartera, guía) | Años 1–2 | {_pct(bu.get('cagr_2y'))} | {bu_band} | {bu_note} |")
-                td_py = td.get("python") or {}
-                td_c = td.get("curves") or {}
-                if td_py:
-                    td_band = (f"{_pct(td_c['bear']['cagr_5y'])} a {_pct(td_c['bull']['cagr_5y'])}" if ("bear" in td_c and "bull" in td_c) else "—")
-                    td_note = f"{td_py['sector_label']}: cuota hoy {F.pct(td_py['company_share'], 2)}, sector {F.pct(td_py['sector_growth_used'])}"
-                    lines.append(f"| 2. Arriba abajo + Curva S (sector cotizado SEC) | 5 años | {_pct(td.get('cagr_5y_base'))} | {td_band} | {td_note} |")
+                if cal:
+                    c_band = f"P25 {_pct(cal.get('cagr_5y_p25'))} a P75 {_pct(cal.get('cagr_5y_p75'))}"
+                    crv_c = " → ".join(F.pct(g, 1) for g in (cal.get("path_a1_a5") or []))
+                    hl_s = f", half-life {F.num(cal['half_life_years'], 1)} a" if cal.get("half_life_years") else ""
+                    c_note = (
+                        f"{cal.get('archetype_label', cal.get('archetype'))} ({cal.get('size_bucket', '?')}): "
+                        f"2a {_pct(cal.get('cagr_2y'))}{hl_s}; A1→A5: {crv_c or '—'}"
+                    )
+                    lines.append(f"| 2. Modelo general calibrado (PIB + pares + reinversión) | 2a / 5a | {_pct(cal.get('cagr_5y_p50'))} | {c_band} | {c_note} |")
+                else:
+                    td_py = td.get("python") or {}
+                    td_c = td.get("curves") or {}
+                    if td_py:
+                        td_band = (f"{_pct(td_c['bear']['cagr_5y'])} a {_pct(td_c['bull']['cagr_5y'])}" if ("bear" in td_c and "bull" in td_c) else "—")
+                        td_note = f"{td_py['sector_label']}: cuota hoy {F.pct(td_py['company_share'], 2)}, sector {F.pct(td_py['sector_growth_used'])}"
+                        lines.append(f"| 2. Arriba abajo + Curva S (sector cotizado SEC) | 5 años | {_pct(td.get('cagr_5y_base'))} | {td_band} | {td_note} |")
                 if h:
                     h_band = f"P25 {_pct(h.get('cagr_5y_p25'))} a P75 {_pct(h.get('cagr_5y_p75'))}"
                     crv = " → ".join(F.pct(g, 1) for g in (h.get("curve5") or []))
                     lines.append(f"| 3. Histórica (análogos sector + fase, Python) | 5 años | {_pct(h.get('cagr_5y_p50'))} | {h_band} | curva A1→A5: {crv or '—'} |")
-                lines.append(f"\n**Discrepancia entre vías:** {F.pts(disc, 1)} ({'⚠️ discrepancia alta ≥ 8 pts: mayor incertidumbre' if hi_d else 'acuerdo razonable < 8 pts'}).")
+                if "discrepancy_2y_pts" in tri or "discrepancy_5y_pts" in tri:
+                    lines.append(
+                        f"\n**Discrepancia por horizonte:** 2 años {F.pts(tri.get('discrepancy_2y_pts'), 1)} · "
+                        f"5 años {F.pts(tri.get('discrepancy_5y_pts'), 1)} "
+                        f"(máxima {F.pts(disc, 1)} — {'⚠️ discrepancia alta ≥ 8 pts: mayor incertidumbre' if hi_d else 'acuerdo razonable < 8 pts'})."
+                    )
+                else:
+                    lines.append(f"\n**Discrepancia entre vías:** {F.pts(disc, 1)} ({'⚠️ discrepancia alta ≥ 8 pts: mayor incertidumbre' if hi_d else 'acuerdo razonable < 8 pts'}).")
                 for sym in tri.get("symptoms") or []:
                     lines.append(f"- **Síntoma de posible ruptura ({sym['direction']}):** {sym['text']}")
                 gs = (the or {}).get("growth_synthesis") or {}

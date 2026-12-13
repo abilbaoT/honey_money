@@ -233,15 +233,12 @@ def mechanical_scenarios(
     b: Optional[V.Base],
     pol: V.Policy,
     run_rate_growth: Optional[float] = None,
+    calibrated: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Dict[str, Any]]]:
-    """Mechanical bear/base/bull scenarios from empirical universe base rates (P25/P50/P75 of 5y
-    revenue growth for comparable size+growth peers) with current FCF-SBC margin.
-    Returns None when base rates or market base are unavailable."""
-    if b is None or not lim:
-        return None
-    g = lim.get("growth") or {}
-    p25, p50, p75 = g.get("p25"), g.get("p50"), g.get("p75")
-    if p25 is None or p50 is None or p75 is None:
+    """Mechanical bear/base/bull scenarios using the empirically calibrated general growth model
+    (`config/growth_model.json`, P25/P50/P75 + half-life + terminal anchor) when available,
+    falling back to empirical universe base rates (`lim`). Always paired with current FCF-SBC margin."""
+    if b is None:
         return None
     v = load()["valuation"]
     g_lo, g_hi = v["assumption_bounds"]["revenue_growth"]
@@ -251,16 +248,51 @@ def mechanical_scenarios(
     def _clamp_g(val: float) -> float:
         return round(min(float(g_hi), max(float(g_lo), float(val))), 4)
 
-    g_bear, g_base, g_bull = _clamp_g(p25), _clamp_g(p50), _clamp_g(p75)
-    g_bear, g_base, g_bull = sorted((g_bear, g_base, g_bull))
-    bucket_lbl = g.get("bucket") or "comparables"
-    n_cases = g.get("n") or 0
-    note = f"Escenario mecánico por tasas base ({bucket_lbl}, {n_cases} casos) y margen FCF-SBC actual"
-    sc: Dict[str, Dict[str, Any]] = {
-        "bear": {"revenue_growth": g_bear, "fcf_margin": m_cur, "narrative": f"Percentil 25 histórico · {note}", "evidence": ["base_rates:p25"]},
-        "base": {"revenue_growth": g_base, "fcf_margin": m_cur, "narrative": f"Mediana histórica (P50) · {note}", "evidence": ["base_rates:p50"]},
-        "bull": {"revenue_growth": g_bull, "fcf_margin": m_cur, "narrative": f"Percentil 75 histórico · {note}", "evidence": ["base_rates:p75"]},
-    }
+    use_cal = bool(
+        calibrated
+        and calibrated.get("cagr_5y_p25") is not None
+        and calibrated.get("cagr_5y_p50") is not None
+        and calibrated.get("cagr_5y_p75") is not None
+    )
+    if use_cal:
+        assert calibrated is not None
+        g_bear, g_base, g_bull = sorted((
+            _clamp_g(float(calibrated["cagr_5y_p25"])),
+            _clamp_g(float(calibrated["cagr_5y_p50"])),
+            _clamp_g(float(calibrated["cagr_5y_p75"])),
+        ))
+        arch_lbl = calibrated.get("archetype_label") or calibrated.get("archetype") or "general"
+        sz_lbl = calibrated.get("size_bucket") or "?"
+        note = f"Modelo de crecimiento calibrado ({arch_lbl}, {sz_lbl}) y margen FCF-SBC actual"
+        t_mid = calibrated.get("terminal_hint")
+        t_bear = calibrated.get("terminal_bear") if calibrated.get("terminal_bear") is not None else t_mid
+        t_bull = calibrated.get("terminal_bull") if calibrated.get("terminal_bull") is not None else t_mid
+        sc: Dict[str, Dict[str, Any]] = {
+            "bear": {"revenue_growth": g_bear, "fcf_margin": m_cur, "narrative": f"Percentil 25 calibrado · {note}", "evidence": ["growth_model:p25"]},
+            "base": {"revenue_growth": g_base, "fcf_margin": m_cur, "narrative": f"Mediana calibrada (P50) · {note}", "evidence": ["growth_model:p50"]},
+            "bull": {"revenue_growth": g_bull, "fcf_margin": m_cur, "narrative": f"Percentil 75 calibrado · {note}", "evidence": ["growth_model:p75"]},
+        }
+        if t_mid is not None:
+            sc["bear"]["terminal_growth"] = round(float(t_bear), 4)
+            sc["base"]["terminal_growth"] = round(float(t_mid), 4)
+            sc["bull"]["terminal_growth"] = round(float(t_bull), 4)
+    else:
+        if not lim:
+            return None
+        g = lim.get("growth") or {}
+        p25, p50, p75 = g.get("p25"), g.get("p50"), g.get("p75")
+        if p25 is None or p50 is None or p75 is None:
+            return None
+        g_bear, g_base, g_bull = sorted((_clamp_g(p25), _clamp_g(p50), _clamp_g(p75)))
+        bucket_lbl = g.get("bucket") or "comparables"
+        n_cases = g.get("n") or 0
+        note = f"Escenario mecánico por tasas base ({bucket_lbl}, {n_cases} casos) y margen FCF-SBC actual"
+        sc = {
+            "bear": {"revenue_growth": g_bear, "fcf_margin": m_cur, "narrative": f"Percentil 25 histórico · {note}", "evidence": ["base_rates:p25"]},
+            "base": {"revenue_growth": g_base, "fcf_margin": m_cur, "narrative": f"Mediana histórica (P50) · {note}", "evidence": ["base_rates:p50"]},
+            "bull": {"revenue_growth": g_bull, "fcf_margin": m_cur, "narrative": f"Percentil 75 histórico · {note}", "evidence": ["base_rates:p75"]},
+        }
+
     if run_rate_growth is not None:
         rev_info = V.reverse_dcf_half_life(
             b, pol, run_rate_growth,

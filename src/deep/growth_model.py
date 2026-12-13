@@ -376,22 +376,23 @@ def extract_annual_history_from_usgaap(
 
 def extract_annual_history_from_facts(cf: Any, cutoff: str) -> Dict[int, AnnualRecord]:
     """Extract point-in-time `AnnualRecord` dict from a live `CompanyFacts` instance."""
-    from src.deep import signals as S
+    annual_map = getattr(cf, "annual", None) or {}
+    instants_map = getattr(cf, "instants", None) or {}
 
     def _ann_map(concept: str) -> Dict[int, Tuple[str, float]]:
         out: Dict[int, Tuple[str, float]] = {}
-        for end, val in S.annual(cf, concept):
-            if end <= cutoff:
+        for end, fact in sorted((annual_map.get(concept) or {}).items(), reverse=True):
+            if end <= cutoff and fact is not None and getattr(fact, "val", None) is not None:
                 fy = int(end[:4])
-                out.setdefault(fy, (end, float(val)))
+                out.setdefault(fy, (end, float(fact.val)))
         return out
 
     def _ins_map(concept: str) -> Dict[int, float]:
         out: Dict[int, float] = {}
-        for end, val in S.instants(cf, concept):
-            if end <= cutoff:
+        for end, fact in sorted((instants_map.get(concept) or {}).items(), reverse=True):
+            if end <= cutoff and fact is not None and getattr(fact, "val", None) is not None:
                 fy = int(end[:4])
-                out.setdefault(fy, float(val))
+                out.setdefault(fy, float(fact.val))
         return out
 
     rev = _ann_map("revenue")
@@ -1453,3 +1454,354 @@ def extract_feature_vector(evaluation: Dict[str, Any]) -> Dict[str, Any]:
         "prior_cagr_5y": tr["cagr_5y_p50"],
         "prior_half_life": tr["half_life_years"],
     }
+
+
+# ---------------------------------------------------------------------------
+# 6. Calibrated Out-of-Sample Quantile Inference & Live DEEP Entry Point
+# ---------------------------------------------------------------------------
+
+def solve_coherent_path(y1_hat: float, cagr5_hat: float, anchor: float) -> Dict[str, Any]:
+    """Build a single smooth, monotonic A1..A5 trajectory consistent with calibrated Y1 and CAGR 5y.
+
+    Never allows artificial inversions (e.g. A1 < CAGR5 when growing above anchor).
+    Solves for decay factor `r` in `g_t = anchor + (y1 - anchor) * r^t` so 5y compounded == cagr5_hat.
+    """
+    a = float(_clamp(anchor, 0.015, 0.075))
+    c5 = float(_clamp(cagr5_hat, -0.35, 0.60))
+    y1 = float(_clamp(y1_hat, -0.40, 0.80))
+
+    if c5 > a and y1 < c5:
+        y1 = c5 + 0.35 * (c5 - a)
+    elif c5 < a and y1 > c5:
+        y1 = c5 - 0.35 * (a - c5)
+
+    ex0 = y1 - a
+    if abs(ex0) < 1e-4 or abs(y1 - c5) < 1e-4:
+        path = [c5] * 5
+        hl = None
+    else:
+        target_prod = (1.0 + c5) ** 5
+
+        def _prod_for(r: float) -> float:
+            p = 1.0
+            for t in range(5):
+                p *= max(0.05, 1.0 + a + ex0 * (r ** t))
+            return p
+
+        p_lo = _prod_for(0.05)
+        p_hi = _prod_for(1.0)
+        if (ex0 > 0 and target_prod <= p_lo) or (ex0 < 0 and target_prod >= p_lo):
+            r_sol = 0.05
+        elif (ex0 > 0 and target_prod >= p_hi) or (ex0 < 0 and target_prod <= p_hi):
+            r_sol = 1.0
+        else:
+            lo, hi = 0.05, 1.0
+            for _ in range(32):
+                mid = 0.5 * (lo + hi)
+                pm = _prod_for(mid)
+                if (ex0 > 0 and pm < target_prod) or (ex0 < 0 and pm > target_prod):
+                    lo = mid
+                else:
+                    hi = mid
+            r_sol = 0.5 * (lo + hi)
+        path = [a + ex0 * (r_sol ** t) for t in range(5)]
+        hl = round(math.log(0.5) / math.log(r_sol), 2) if 0.05 <= r_sol < 0.995 else None
+
+    def _comp(xs: Sequence[float]) -> float:
+        p = 1.0
+        for v in xs:
+            p *= max(0.05, 1.0 + v)
+        return p ** (1.0 / len(xs)) - 1.0
+
+    term = _clamp(0.65 * a + 0.35 * path[-1], -0.01, 0.035)
+    return {
+        "path_a1_a5": [round(x, 4) for x in path],
+        "cagr_2y": round(_comp(path[:2]), 4),
+        "cagr_3y": round(_comp(path[:3]), 4),
+        "cagr_5y": round(_comp(path[:5]), 4),
+        "half_life_years": hl,
+        "terminal_hint": round(term, 4),
+    }
+
+
+def _size_bucket_of(rev_to_gdp: Optional[float], cfg: Dict[str, Any]) -> str:
+    ew = cfg["scale_and_decay"]["engine_weights_by_size"]
+    rtg = rev_to_gdp if rev_to_gdp is not None else 0.0001
+    if rtg <= float(ew["small_max_rev_to_gdp"]):
+        return "Small"
+    if rtg >= float(ew["large_min_rev_to_gdp"]):
+        return "Large"
+    return "Mid"
+
+
+def predict_calibrated_growth(
+    evaluation: Dict[str, Any],
+    gdp_ctx: Optional[Dict[str, Optional[float]]] = None,
+    recent_2q_yoy: Optional[float] = None,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Run the empirically calibrated excess-over-GDP quantile model on an `evaluate_company_growth()` dict.
+
+    Returns coherent `path_a1_a5`, `cagr_2y`, `cagr_3y`, `cagr_5y` (`p25`/`p50`/`p75`),
+    `half_life_years`, `terminal_hint`, `size_bucket`, `archetype`, and all economic diagnostics.
+    Falls back cleanly to the structural trajectory if calibrated coefficients are absent.
+    """
+    c = cfg or load_config()
+    cal_cfg = c.get("calibrated_quantile_model") or {}
+    horizons = cal_cfg.get("horizons") or {}
+    eco = evaluation["economic_model"]
+    peers = evaluation["peers"]
+    mom = evaluation["momentum"]
+    rei = evaluation["reinvestment"]
+    sc = evaluation["scale"]
+    tr = evaluation["trajectory"]
+    size_bucket = _size_bucket_of(sc.get("rev_to_gdp"), c)
+
+    gdp = gdp_ctx or {}
+    def_gdp = float(c["macro_anchor"]["default_nominal_gdp_growth"])
+    gdp_g1 = gdp["gdp_g1"] if gdp.get("gdp_g1") is not None else def_gdp
+    gdp_g5 = gdp["gdp_g5"] if gdp.get("gdp_g5") is not None else def_gdp
+    tw = float(cal_cfg.get("gdp_anchor_trail_weight", 0.45))
+    b_lo, b_hi = cal_cfg.get("gdp_anchor_bounds", [0.035, 0.055])
+    gdp_anchor_pit = _clamp(tw * gdp_g5 + (1.0 - tw) * def_gdp, float(b_lo), float(b_hi))
+
+    if "y1" not in horizons or "cagr5" not in horizons:
+        return {
+            "source": "structural_prior",
+            "model_version": c["version"],
+            "archetype": eco["archetype"],
+            "archetype_label": eco["label"],
+            "size_bucket": size_bucket,
+            "peer_mode": peers["mode"],
+            "peer_count": peers["peer_count"],
+            "peer_median_g5": peers.get("peer_median_g5"),
+            "sec_sector_reliable": sc["sec_sector_reliable"],
+            "sec_sector_reasons": (peers.get("sec_sector_reliability") or {}).get("reasons") or [],
+            "y1_p50": tr["y1"],
+            "cagr_2y": tr["cagr_2y"],
+            "cagr_3y": tr["cagr_3y"],
+            "cagr_5y_p25": tr["cagr_5y_p25"],
+            "cagr_5y_p50": tr["cagr_5y_p50"],
+            "cagr_5y_p75": tr["cagr_5y_p75"],
+            "path_a1_a5": tr["path_a1_a5"],
+            "half_life_years": tr["half_life_years"],
+            "terminal_hint": tr["terminal_hint"],
+            "long_run_anchor": sc["long_run_anchor"],
+            "scale_drag": sc["scale_drag"],
+            "estimated_organic_g1": mom.get("estimated_organic_g1"),
+            "recent_2q_yoy": recent_2q_yoy,
+            "fundamental_growth": rei.get("fundamental_growth"),
+            "cycle_peak": bool(rei.get("cycle_peak")),
+            "flags": list(mom.get("flags") or ()) + list(rei.get("flags") or ()),
+        }
+
+    # Build enriched non-collinear feature map matching Step 3.1 calibration
+    vec = extract_feature_vector(evaluation)
+    org_g1 = vec["estimated_organic_g1"] if vec["estimated_organic_g1"] is not None else vec["g1"]
+    org_vs_gdp = (org_g1 - gdp_g1) if org_g1 is not None else None
+    sc_drag = vec["scale_drag"] if vec["scale_drag"] is not None else 0.5
+    arch = str(vec["archetype"])
+    vec["organic_g1_vs_gdp"] = org_vs_gdp
+    vec["hi_growth_hinge"] = max(0.0, org_g1 - 0.25) if org_g1 is not None else 0.0
+    vec["ix_sw_x_org_g1"] = (org_vs_gdp or 0.0) if arch == "SOFTWARE_DIGITAL" else 0.0
+    vec["ix_ph_x_org_g1"] = (org_vs_gdp or 0.0) if arch == "IP_PHARMA_RND" else 0.0
+    vec["ix_scale_x_org_g1"] = (org_vs_gdp or 0.0) * sc_drag
+
+    def _score_horizon(hspec: Dict[str, Any]) -> Tuple[float, float, float]:
+        fnames = hspec["feature_names"]
+        nstats = hspec["num_stats"]
+        x = []
+        for fn in fnames:
+            if fn.startswith("arch:"):
+                x.append(1.0 if arch == fn.split(":", 1)[1] else 0.0)
+            else:
+                med, std = nstats[fn]
+                raw = vec.get(fn)
+                val = float(raw) if (raw is not None and math.isfinite(float(raw))) else float(med)
+                x.append(_clamp((val - float(med)) / max(float(std), 1e-6), -4.0, 4.0))
+        ms = (hspec.get("by_size") or {}).get(size_bucket) or hspec["global"]
+
+        def _dot(qspec: Dict[str, Any]) -> float:
+            return float(qspec["intercept"]) + sum(xi * float(ci) for xi, ci in zip(x, qspec["coef"])) + gdp_anchor_pit
+
+        q50 = _dot(ms["p50"])
+        q25 = min(_dot(ms["p25"]), q50)
+        q75 = max(_dot(ms["p75"]), q50)
+        return q25, q50, q75
+
+    y1_25, y1_50, y1_75 = _score_horizon(horizons["y1"])
+    c5_25, c5_50, c5_75 = _score_horizon(horizons["cagr5"])
+
+    q_w = float(cal_cfg.get("quarterly_y1_weight", 0.30))
+    if recent_2q_yoy is not None and math.isfinite(float(recent_2q_yoy)):
+        q2_clamped = _clamp(float(recent_2q_yoy), -0.35, 0.80)
+        y1_eff = (1.0 - q_w) * y1_50 + q_w * q2_clamped
+    else:
+        y1_eff = y1_50
+
+    anchor = sc["long_run_anchor"] if sc.get("long_run_anchor") is not None else gdp_anchor_pit
+    coh = solve_coherent_path(y1_eff, c5_50, anchor)
+    coh_bear = solve_coherent_path(min(y1_25, c5_25), c5_25, anchor)
+    coh_bull = solve_coherent_path(max(y1_75, c5_75), c5_75, anchor)
+
+    return {
+        "source": "calibrated_quantile_v1",
+        "model_version": c["version"],
+        "archetype": eco["archetype"],
+        "archetype_label": eco["label"],
+        "size_bucket": size_bucket,
+        "peer_mode": peers["mode"],
+        "peer_count": peers["peer_count"],
+        "peer_median_g3": peers.get("peer_median_g3"),
+        "peer_median_g5": peers.get("peer_median_g5"),
+        "peer_median_gm": peers.get("peer_median_gm"),
+        "sec_sector_reliable": sc["sec_sector_reliable"],
+        "sec_sector_reasons": (peers.get("sec_sector_reliability") or {}).get("reasons") or [],
+        "y1_p50": coh["path_a1_a5"][0],
+        "y1_model_raw": round(y1_50, 4),
+        "cagr_2y": coh["cagr_2y"],
+        "cagr_3y": coh["cagr_3y"],
+        "cagr_5y_p25": round(c5_25, 4),
+        "cagr_5y_p50": round(c5_50, 4),
+        "cagr_5y_p75": round(c5_75, 4),
+        "path_a1_a5": coh["path_a1_a5"],
+        "half_life_years": coh["half_life_years"],
+        "terminal_hint": coh["terminal_hint"],
+        "terminal_bear": coh_bear["terminal_hint"],
+        "terminal_bull": coh_bull["terminal_hint"],
+        "long_run_anchor": round(anchor, 4),
+        "gdp_anchor_pit": round(gdp_anchor_pit, 4),
+        "scale_drag": round(float(sc["scale_drag"]), 3),
+        "rev_to_gdp": sc.get("rev_to_gdp"),
+        "rev_to_peer_p90": sc.get("rev_to_peer_p90"),
+        "estimated_organic_g1": mom.get("estimated_organic_g1"),
+        "recent_2q_yoy": recent_2q_yoy,
+        "fundamental_growth": rei.get("fundamental_growth"),
+        "econ_roic": rei.get("econ_roic"),
+        "reinvestment_rate": rei.get("reinvestment_rate"),
+        "cycle_peak": bool(rei.get("cycle_peak")),
+        "flags": list(mom.get("flags") or ()) + list(rei.get("flags") or ()),
+    }
+
+
+_PEER_UNIVERSE_CACHE: Dict[str, List[PeerPoint]] = {}
+_PEER_ZIP_POOL: Dict[str, Any] = {}
+
+
+def _peer_worker(args) -> Optional[Dict[str, Any]]:
+    import zipfile
+
+    zip_path, cik, sic4, concept_tags, cutoff, min_rev = args
+    z = _PEER_ZIP_POOL.get(zip_path)
+    if z is None:
+        z = zipfile.ZipFile(zip_path)
+        _PEER_ZIP_POOL[zip_path] = z
+    try:
+        raw = json.loads(z.read(f"CIK{cik}.json"))
+    except (KeyError, ValueError, OSError):
+        return None
+    hist = extract_annual_history_from_usgaap(raw.get("facts") or {}, cutoff, concept_tags)
+    if not hist:
+        return None
+    fy = max(hist)
+    pt = make_peer_point(cik, sic4, hist, fy)
+    if pt is None or pt.revenue < min_rev:
+        return None
+    return {
+        "cik": pt.cik, "sic4": pt.sic4, "ff48": pt.ff48, "revenue": round(pt.revenue, 1),
+        "archetype": pt.archetype,
+        "gross_margin": round(pt.gross_margin, 4) if pt.gross_margin is not None else None,
+        "capex_to_rev": round(pt.capex_to_rev, 4) if pt.capex_to_rev is not None else None,
+        "rnd_to_rev": round(pt.rnd_to_rev, 4) if pt.rnd_to_rev is not None else None,
+        "asset_turnover": round(pt.asset_turnover, 4) if pt.asset_turnover is not None else None,
+        "rev_vol_5y": round(pt.rev_vol_5y, 4) if pt.rev_vol_5y is not None else None,
+        "g1": round(pt.g1, 4) if pt.g1 is not None else None,
+        "g3": round(pt.g3, 4) if pt.g3 is not None else None,
+        "g5": round(pt.g5, 4) if pt.g5 is not None else None,
+    }
+
+
+def load_economic_peer_universe(cutoff: str, workers: int = 6, min_revenue_usd: float = 50e6) -> List[PeerPoint]:
+    """Load (or build & cache per cutoff) compact point-in-time `PeerPoint` universe for live DEEP."""
+    if cutoff in _PEER_UNIVERSE_CACHE:
+        return _PEER_UNIVERSE_CACHE[cutoff]
+    from src.deep.collect import cache_dir
+    from src.screening.config.settings import settings
+
+    dest = cache_dir() / f"growth_peers_{cutoff}.json"
+    if dest.is_file():
+        try:
+            raw_list = json.loads(dest.read_text(encoding="utf-8"))
+            pts = [PeerPoint(**r) for r in raw_list]
+            _PEER_UNIVERSE_CACHE[cutoff] = pts
+            return pts
+        except Exception:
+            pass
+
+    sic_path = settings.DATA_DIR / "sec_edgar" / "sic_codes.json"
+    if not (settings.FACTS_ZIP_PATH.is_file() and sic_path.is_file()):
+        return []
+
+    from concurrent.futures import ProcessPoolExecutor
+    import zipfile
+    from src.financials.config import load_config as load_fin_cfg
+
+    fin_cfg = load_fin_cfg().concepts
+    concept_tags = {
+        k: list(spec.tags.get("us-gaap") or ()) + list(spec.tags.get("ifrs-full") or ())
+        for k, spec in fin_cfg.items()
+    }
+    sic_map = json.loads(sic_path.read_text(encoding="utf-8"))
+    zip_path = str(settings.FACTS_ZIP_PATH)
+    with zipfile.ZipFile(zip_path) as z:
+        avail = set(z.namelist())
+
+    fin_ff = {"Banks", "Insur", "Fin", "RlEst"}
+    tasks = [
+        (zip_path, cik, str(info.get("sic") or ""), concept_tags, cutoff, min_revenue_usd)
+        for cik, info in sic_map.items()
+        if f"CIK{cik}.json" in avail and ff48_of(info.get("sic")) not in fin_ff
+    ]
+    rows: List[Dict[str, Any]] = []
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        for res in ex.map(_peer_worker, tasks, chunksize=150):
+            if res is not None:
+                rows.append(res)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(json.dumps(rows, separators=(",", ":")), encoding="utf-8")
+    pts = [PeerPoint(**r) for r in rows]
+    _PEER_UNIVERSE_CACHE[cutoff] = pts
+    return pts
+
+
+def evaluate_live_company(
+    cik: str,
+    sic4: str,
+    cf: Any,
+    cutoff: str,
+    sigs: Optional[Sequence[Any]] = None,
+    online: bool = False,
+    peers: Optional[Sequence[PeerPoint]] = None,
+    gdp_map: Optional[Dict[int, float]] = None,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Single live DEEP entry point: extracts annual + quarterly data from `cf`, runs all 4 blocks
+    and returns the calibrated growth prediction (works identically with or without LLM)."""
+    hist = extract_annual_history_from_facts(cf, cutoff)
+    if not hist:
+        return None
+    fy = max(hist)
+    from src.macro.fetch import nominal_gdp_by_year, nominal_gdp_context
+
+    gmap = gdp_map if gdp_map is not None else nominal_gdp_by_year(cutoff, online=online)
+    gdp_ctx = nominal_gdp_context(fy, cutoff, gdp_by_year=gmap, online=False)
+    qmom = extract_quarterly_momentum_from_facts(cf)
+    non_us = non_us_revenue_share_from_signals(sigs or ())
+    peer_list = list(peers) if peers is not None else load_economic_peer_universe(cutoff)
+    ev = evaluate_company_growth(
+        cik, sic4, hist, fy, peer_list,
+        gdp_ctx=gdp_ctx, quarterly=qmom, non_us_revenue_share=non_us, cfg=cfg,
+    )
+    if ev is None:
+        return None
+    return predict_calibrated_growth(ev, gdp_ctx=gdp_ctx, recent_2q_yoy=qmom.get("recent_2q_yoy"), cfg=cfg)

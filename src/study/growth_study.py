@@ -809,69 +809,7 @@ def _enrich_features_and_gdp(df: pd.DataFrame, gdp_map: Optional[Dict[int, float
     return out
 
 
-def solve_coherent_path(y1_hat: float, cagr5_hat: float, anchor: float) -> Dict[str, Any]:
-    """Build a single smooth, monotonic A1..A5 trajectory consistent with calibrated Y1 and CAGR 5y.
-
-    Never allows artificial inversions (e.g. A1 < CAGR5 when growing above anchor).
-    Solves for decay factor `r` in `g_t = anchor + (y1 - anchor) * r^t` so 5y compounded == cagr5_hat.
-    """
-    a = float(max(0.015, min(0.075, anchor)))
-    c5 = float(max(-0.35, min(0.60, cagr5_hat)))
-    y1 = float(max(-0.40, min(0.80, y1_hat)))
-
-    # Enforce directional coherence between Y1 and CAGR5 relative to long-run anchor
-    if c5 > a and y1 < c5:
-        y1 = c5 + 0.35 * (c5 - a)
-    elif c5 < a and y1 > c5:
-        y1 = c5 - 0.35 * (a - c5)
-
-    ex0 = y1 - a
-    if abs(ex0) < 1e-4 or abs(y1 - c5) < 1e-4:
-        path = [c5] * 5
-        hl = None
-    else:
-        target_prod = (1.0 + c5) ** 5
-
-        def _prod_for(r: float) -> float:
-            p = 1.0
-            for t in range(5):
-                p *= max(0.05, 1.0 + a + ex0 * (r ** t))
-            return p
-
-        p_lo = _prod_for(0.05)
-        p_hi = _prod_for(1.0)
-        if (ex0 > 0 and target_prod <= p_lo) or (ex0 < 0 and target_prod >= p_lo):
-            r_sol = 0.05
-        elif (ex0 > 0 and target_prod >= p_hi) or (ex0 < 0 and target_prod <= p_hi):
-            r_sol = 1.0
-        else:
-            lo, hi = 0.05, 1.0
-            for _ in range(32):
-                mid = 0.5 * (lo + hi)
-                pm = _prod_for(mid)
-                if (ex0 > 0 and pm < target_prod) or (ex0 < 0 and pm > target_prod):
-                    lo = mid
-                else:
-                    hi = mid
-            r_sol = 0.5 * (lo + hi)
-        path = [a + ex0 * (r_sol ** t) for t in range(5)]
-        hl = round(math.log(0.5) / math.log(r_sol), 2) if 0.05 <= r_sol < 0.995 else None
-
-    def _comp(xs: Sequence[float]) -> float:
-        p = 1.0
-        for v in xs:
-            p *= max(0.05, 1.0 + v)
-        return p ** (1.0 / len(xs)) - 1.0
-
-    term = max(-0.01, min(0.035, 0.65 * a + 0.35 * path[-1]))
-    return {
-        "path_a1_a5": [round(x, 4) for x in path],
-        "cagr_2y": round(_comp(path[:2]), 4),
-        "cagr_3y": round(_comp(path[:3]), 4),
-        "cagr_5y": round(_comp(path[:5]), 4),
-        "half_life_years": hl,
-        "terminal_hint": round(term, 4),
-    }
+solve_coherent_path = gm.solve_coherent_path
 
 
 def _evaluate_horizon(df: pd.DataFrame, target_col: str, horizon: int, train_max_fy: int) -> Dict[str, Any]:

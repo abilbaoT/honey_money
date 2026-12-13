@@ -253,3 +253,27 @@ def test_scale_ceiling_and_trajectory_small_vs_mega_and_flat_vector():
     assert vec["archetype"] == "SOFTWARE_DIGITAL"
     assert vec["log_rev_to_gdp"] is not None
     assert vec["prior_cagr_5y"] == pytest.approx(ev_mega["trajectory"]["cagr_5y_p50"])
+
+
+def test_extract_annual_history_from_facts_reads_companyfacts_directly():
+    from types import SimpleNamespace
+    from src.financials.facts import Fact
+
+    cf = SimpleNamespace(
+        annual={
+            "revenue": {"2024-12-31": Fact(100e6, "2024-12-31"), "2025-12-31": Fact(120e6, "2025-12-31")},
+            "gross_profit": {"2024-12-31": Fact(75e6, "2024-12-31"), "2025-12-31": Fact(92e6, "2025-12-31")},
+            "operating_income": {"2024-12-31": Fact(20e6, "2024-12-31"), "2025-12-31": Fact(26e6, "2025-12-31")},
+            "research_and_development": {"2025-12-31": Fact(18e6, "2025-12-31")},
+        },
+        instants={
+            "total_assets": {"2024-12-31": Fact(110e6, "2024-12-31"), "2025-12-31": Fact(130e6, "2025-12-31")},
+            "cash_and_equivalents": {"2025-12-31": Fact(30e6, "2025-12-31")},
+        },
+    )
+    hist = gm.extract_annual_history_from_facts(cf, "2026-06-30")
+    assert set(hist.keys()) == {2024, 2025}
+    assert hist[2025].revenue == 120e6
+    assert hist[2025].gross_margin == pytest.approx(92.0 / 120.0)
+    assert hist[2025].rnd == 18e6
+    assert hist[2025].cash_and_st == 30e6

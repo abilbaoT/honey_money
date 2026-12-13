@@ -153,8 +153,12 @@ def values(conn: sqlite3.Connection, d: Dict[str, Any], fast_rec,
     put("R:weighted_return", F.pct(num.get("weighted_return")))
     tri = d["res"].get("growth_triangulation") or {}
     if tri:
+        cal = tri.get("calibrated_model") or {}
+        w2_5y = cal.get("cagr_5y_p50") if cal else (tri.get("top_down") or {}).get("cagr_5y_base")
         put("R:growth_bu_2y", F.pct((tri.get("bottom_up") or {}).get("cagr_2y")))
-        put("R:growth_td_5y", F.pct((tri.get("top_down") or {}).get("cagr_5y_base")))
+        put("R:growth_td_5y", F.pct(w2_5y))
+        put("R:growth_model_2y", F.pct(cal.get("cagr_2y")) if cal else None)
+        put("R:growth_model_5y", F.pct(cal.get("cagr_5y_p50")) if cal else None)
         put("R:growth_hist_5y", F.pct((tri.get("historical") or {}).get("cagr_5y_p50")))
         put("R:growth_discrepancy", F.pts(tri.get("discrepancy_pts"), 1))
     comp = num.get("comparison") or {}
@@ -391,8 +395,9 @@ def package(d, vals: Dict[str, str], answers: List[Tuple[Optional[str], str, Lis
                      + "(" + "; ".join(f"{x['label']}: {'sí' if x['met'] else 'no'}" for x in st) + ")")
         if "growth_triangulation" in blocks and d["res"].get("growth_triangulation"):
             tri = d["res"]["growth_triangulation"]
+            w2_lbl = "modelo calibrado 5a" if tri.get("calibrated_model") else "curva S sectorial 5a"
             L.append(f"- contraste 3 vías crecimiento: abajo arriba 2a {{R:growth_bu_2y}} = {vals.get('R:growth_bu_2y', 'sin dato')}, "
-                     f"curva S sectorial 5a {{R:growth_td_5y}} = {vals.get('R:growth_td_5y', 'sin dato')}, "
+                     f"{w2_lbl} {{R:growth_td_5y}} = {vals.get('R:growth_td_5y', 'sin dato')}, "
                      f"análogos históricos 5a {{R:growth_hist_5y}} = {vals.get('R:growth_hist_5y', 'sin dato')}; "
                      f"discrepancia {{R:growth_discrepancy}} = {vals.get('R:growth_discrepancy', '?')} "
                      f"({'ALTA' if tri.get('high_discrepancy') else 'acuerdo'})")

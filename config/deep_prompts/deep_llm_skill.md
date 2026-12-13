@@ -21,7 +21,7 @@ Etapas (`stage`):
 
 - `reading:` lectura de un fragmento de 10-K, 10-Q u 8-K: hechos y datos con cita literal en inglés.
 - `news:` resumen de los titulares de prensa.
-- `growth_bu:` y `growth_td:` estimaciones ciegas de crecimiento (abajo arriba y arriba abajo): respeta la ceguera de cada una.
+- `growth_bu:` estimación ciega abajo arriba (Años 1–2): respeta su ceguera sin consultar tasas base ni precio.
 - `thesis:`, `antithesis:` y `smell_test:` tesis, pre-mortem y prueba de olfato de los escenarios.
 - `write:` texto de la ficha.
 - `reconcile:` conciliación de un análisis rehecho a ciegas con el anterior.

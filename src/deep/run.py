@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from src.db import connect, resolve_path, stored_path, upsert
-from src.deep import (argue, base_rates, capital, fmt as F, growth as G, insiders, llm, news, numbers as N, read, report, segments,
+from src.deep import (argue, base_rates, capital, fmt as F, growth as G, growth_model as GM, insiders, llm, news, numbers as N, read, report, segments,
                       signals as S, stated, tracking, valuation as V, write)
 from src.deep.baseline import percentile_of
 from src.deep.collect import collect, text_of
@@ -732,17 +732,34 @@ def _analyse(
         lim_m = base_rates.limits(conn, cutoff, growth_now_m, margin_now_m, revenue_now=b.revenue if b else None)
         _result(conn, aid, "base_rates", {"limits": lim_m, "reacceleration": None,
                                           "growth_now": growth_now_m, "margin_now": margin_now_m})
+        cal_m: Optional[Dict[str, Any]] = None
+        if b is not None:
+            try:
+                sic4_m = str(comp.record.get("sic") or "")
+                cal_m = GM.evaluate_live_company(comp.cik, sic4_m, cf, cutoff, sigs=sigs, online=online)
+                if cal_m is not None:
+                    bu_py_m = G.bottom_up_summary(cf, sigs, {}, b.revenue)
+                    syms_m = G.regime_break_symptoms(cf, sigs)
+                    tri_m = G.assemble(bu_py_m, None, cal_m, None, syms_m, b.revenue)
+                    _result(conn, aid, "growth_triangulation", tri_m)
+            except Exception as exc:
+                logger.warning("  %s: fallo en modelo de crecimiento calibrado (se usa base_rates): %s", comp.ticker, exc)
+                cal_m = None
         mech_res: Optional[Dict[str, Any]] = None
-        mech_sc = N.mechanical_scenarios(lim_m, b, pol, run_rate_growth=eff_rr_growth)
+        mech_sc = N.mechanical_scenarios(lim_m, b, pol, run_rate_growth=eff_rr_growth, calibrated=cal_m)
         if b is not None and mech_sc is not None:
             probs_m, prob_basis_m = N.scenario_probabilities(sigs, profile)
             mech_res = N.compute(
                 mech_sc, b, pol, ngv_per_share=ngv_ps, run_rate_growth=eff_rr_growth,
                 probabilities=probs_m, probability_basis=prob_basis_m,
             )
-            mech_res["source"] = "base_rates"
+            mech_res["source"] = "growth_model" if cal_m is not None else "base_rates"
             mech_res["reliability"] = "low"
-            mech_res["base_rate_bucket"] = (lim_m.get("growth") or {}).get("bucket")
+            mech_res["base_rate_bucket"] = (
+                f"{cal_m.get('archetype')} / {cal_m.get('size_bucket')}"
+                if cal_m is not None
+                else (lim_m.get("growth") or {}).get("bucket")
+            )
             mech_res["base_rate_n"] = (lim_m.get("growth") or {}).get("n")
             mech_res["base"] = {
                 "revenue": b.revenue, "margin": b.margin, "reported_margin": reported, "as_of": b.as_of,
@@ -837,7 +854,7 @@ def _analyse(
         sic4 = str(comp.record.get("sic") or "")
         ff48 = ff48_of(sic4)
         bu_py = G.bottom_up_summary(cf, sigs, ag, b.revenue)
-        td_py = G.sector_top_down(comp.cik, b.revenue, growth_now or 0.0, sic4, ff48, panel, cutoff)
+        cal_py = GM.evaluate_live_company(comp.cik, sic4, cf, cutoff, sigs=sigs, online=online)
         hist = G.historical_analogs(comp.cik, b.revenue, growth_now, by.get("revenue_cagr_3y"),
                                     margins_now.get("operating_margin"), ff48, panel, cutoff)
         syms = G.regime_break_symptoms(cf, sigs)
@@ -846,14 +863,7 @@ def _analyse(
             return stage("growth_bottom_up")
         if bu_errs:
             return _stop(conn, aid, stage("growth_bottom_up"), comp.ticker, "la estimación abajo arriba", bu_errs)
-        td_llm = None
-        if td_py is not None:
-            td_llm, td_errs = G.ask_top_down(conn, comp.cik, comp.name, comp.ticker, cutoff, doc_ids, td_py, profile)
-            if td_llm is None:
-                return stage("growth_top_down")
-            if td_errs:
-                return _stop(conn, aid, stage("growth_top_down"), comp.ticker, "la estimación arriba abajo", td_errs)
-        tri = G.assemble(bu_py, bu_llm, td_py, td_llm, hist, syms, b.revenue)
+        tri = G.assemble(bu_py, bu_llm, cal_py, hist, syms, b.revenue)
         _result(conn, aid, "growth_triangulation", tri)
         tri_text = G.prompt_text(tri)
 
