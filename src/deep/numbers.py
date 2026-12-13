@@ -176,6 +176,13 @@ def scenario_recovery(s: Dict[str, Any]) -> Optional[float]:
     return None
 
 
+def scenario_margin_terminal(s: Dict[str, Any]) -> Optional[float]:
+    """Optional Year-10 steady-state (FCF − SBC) margin when growth slows to terminal_growth."""
+    if s.get("margin_terminal") is not None:
+        return float(s["margin_terminal"])
+    return None
+
+
 def scenarios(the: Dict[str, Any], anti: Optional[Dict[str, Any]], b: V.Base, pol: V.Policy,
               run_rate_growth: Optional[float] = None) -> Dict[str, Dict[str, Any]]:
     """{name: {...}} with the bear adjusted by the antithesis (the more prudent of the two)
@@ -235,18 +242,22 @@ def mechanical_scenarios(
     run_rate_growth: Optional[float] = None,
     calibrated: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Dict[str, Any]]]:
-    """Mechanical bear/base/bull scenarios using the empirically calibrated general growth model
-    (`config/growth_model.json`, P25/P50/P75 + half-life + terminal anchor) when available,
-    falling back to empirical universe base rates (`lim`). Always paired with current FCF-SBC margin."""
+    """Mechanical bear/base/bull scenarios using the empirically calibrated general growth &
+    (FCF − SBC) margin model (`config/growth_model.json`, P25/P50/P75 + growth-linked steady-state
+    terminal margin) when available, falling back to empirical universe base rates (`lim`)."""
     if b is None:
         return None
     v = load()["valuation"]
     g_lo, g_hi = v["assumption_bounds"]["revenue_growth"]
     m_lo, m_hi = v["assumption_bounds"]["fcf_margin"]
-    m_cur = min(float(m_hi), max(float(m_lo), float(b.margin)))
 
     def _clamp_g(val: float) -> float:
         return round(min(float(g_hi), max(float(g_lo), float(val))), 4)
+
+    def _clamp_m(val: float) -> float:
+        return round(min(float(m_hi), max(float(m_lo), float(val))), 4)
+
+    m_cur = _clamp_m(b.margin)
 
     use_cal = bool(
         calibrated
@@ -261,21 +272,44 @@ def mechanical_scenarios(
             _clamp_g(float(calibrated["cagr_5y_p50"])),
             _clamp_g(float(calibrated["cagr_5y_p75"])),
         ))
+        use_cal_m = bool(
+            calibrated.get("margin_5y_p25") is not None
+            and calibrated.get("margin_5y_p50") is not None
+            and calibrated.get("margin_5y_p75") is not None
+        )
+        if use_cal_m:
+            m_bear, m_base, m_bull = sorted((
+                _clamp_m(float(calibrated["margin_5y_p25"])),
+                _clamp_m(float(calibrated["margin_5y_p50"])),
+                _clamp_m(float(calibrated["margin_5y_p75"])),
+            ))
+            m_note = "margen FCF-SBC año 5 calibrado"
+        else:
+            m_bear = m_base = m_bull = m_cur
+            m_note = "margen FCF-SBC actual"
         arch_lbl = calibrated.get("archetype_label") or calibrated.get("archetype") or "general"
         sz_lbl = calibrated.get("size_bucket") or "?"
-        note = f"Modelo de crecimiento calibrado ({arch_lbl}, {sz_lbl}) y margen FCF-SBC actual"
+        note = f"Modelo calibrado ({arch_lbl}, {sz_lbl}) y {m_note}"
         t_mid = calibrated.get("terminal_hint")
         t_bear = calibrated.get("terminal_bear") if calibrated.get("terminal_bear") is not None else t_mid
         t_bull = calibrated.get("terminal_bull") if calibrated.get("terminal_bull") is not None else t_mid
         sc: Dict[str, Dict[str, Any]] = {
-            "bear": {"revenue_growth": g_bear, "fcf_margin": m_cur, "narrative": f"Percentil 25 calibrado · {note}", "evidence": ["growth_model:p25"]},
-            "base": {"revenue_growth": g_base, "fcf_margin": m_cur, "narrative": f"Mediana calibrada (P50) · {note}", "evidence": ["growth_model:p50"]},
-            "bull": {"revenue_growth": g_bull, "fcf_margin": m_cur, "narrative": f"Percentil 75 calibrado · {note}", "evidence": ["growth_model:p75"]},
+            "bear": {"revenue_growth": g_bear, "fcf_margin": m_bear, "narrative": f"Percentil 25 calibrado · {note}", "evidence": ["growth_model:p25"]},
+            "base": {"revenue_growth": g_base, "fcf_margin": m_base, "narrative": f"Mediana calibrada (P50) · {note}", "evidence": ["growth_model:p50"]},
+            "bull": {"revenue_growth": g_bull, "fcf_margin": m_bull, "narrative": f"Percentil 75 calibrado · {note}", "evidence": ["growth_model:p75"]},
         }
         if t_mid is not None:
             sc["bear"]["terminal_growth"] = round(float(t_bear), 4)
             sc["base"]["terminal_growth"] = round(float(t_mid), 4)
             sc["bull"]["terminal_growth"] = round(float(t_bull), 4)
+        mt_mid = calibrated.get("margin_terminal")
+        if mt_mid is not None:
+            mt_b = calibrated.get("margin_terminal_bear") if calibrated.get("margin_terminal_bear") is not None else mt_mid
+            mt_u = calibrated.get("margin_terminal_bull") if calibrated.get("margin_terminal_bull") is not None else mt_mid
+            mt_bear, mt_base, mt_bull = sorted((_clamp_m(mt_b), _clamp_m(mt_mid), _clamp_m(mt_u)))
+            sc["bear"]["margin_terminal"] = mt_bear
+            sc["base"]["margin_terminal"] = mt_base
+            sc["bull"]["margin_terminal"] = mt_bull
     else:
         if not lim:
             return None
@@ -323,8 +357,8 @@ def apply_smell_test(sc: Dict[str, Dict[str, Any]], smell: Optional[Dict[str, An
         if not isinstance(a, dict):
             continue
         changed = False
-        for field in ("year1_growth", "half_life_years", "revenue_growth", "fcf_margin", "terminal_growth", "recovery_growth"):
-            if a.get(field) is not None and (field in out[k] or field in ("year1_growth", "half_life_years", "fcf_margin", "terminal_growth", "recovery_growth")):
+        for field in ("year1_growth", "half_life_years", "revenue_growth", "fcf_margin", "margin_terminal", "terminal_growth", "recovery_growth"):
+            if a.get(field) is not None and (field in out[k] or field in ("year1_growth", "half_life_years", "fcf_margin", "margin_terminal", "terminal_growth", "recovery_growth")):
                 out[k][field] = float(a[field])
                 changed = True
         if changed:
@@ -486,17 +520,18 @@ def compute(sc: Dict[str, Dict[str, Any]], b: V.Base, pol: V.Policy,
         g_in, m, hl = scenario_params(s)
         rec = scenario_recovery(s)
         tg = scenario_terminal_growth(s, pol) if name != "price" else pol.terminal_growth
+        mt = scenario_margin_terminal(s) if name != "price" else None
         p_s = replace(pol, terminal_growth=tg)
-        rows = V.project(b, g_in, m, p_s, half_life=hl, recovery=rec)
+        rows = V.project(b, g_in, m, p_s, half_life=hl, recovery=rec, margin_terminal=mt)
         c5 = V.cagr_5y(rows, b.revenue, p_s.explicit_years) if hl is not None else g_in
         c25 = V.cagr_years_2_to_5(rows, p_s.explicit_years)
         g5 = rows[p_s.explicit_years - 1]["growth"] if len(rows) >= p_s.explicit_years else g_in
-        rng = V.scenario_range(b, g_in, m, p_s, step, half_life=hl, recovery=rec)
+        rng = V.scenario_range(b, g_in, m, p_s, step, half_life=hl, recovery=rec, margin_terminal=mt)
         eps1 = rows[0].get("eps")
-        spec = (g_in, m, hl, tg, rec)
+        spec = (g_in, m, hl, tg, rec, mt)
         x = {
             "revenue_growth": c5, "year1_growth": rows[0]["growth"], "half_life_years": hl, "recovery_growth": rec,
-            "year5_growth": g5, "year2_5_cagr": c25, "fcf_margin": m,
+            "year5_growth": g5, "year2_5_cagr": c25, "fcf_margin": m, "margin_terminal": mt,
             "terminal_growth": tg,
             "probability": probs.get(name), "range": rng, "rows": rows,
             "implied_return": V.implied_return(b, {name: spec}, p_s),
@@ -510,7 +545,7 @@ def compute(sc: Dict[str, Dict[str, Any]], b: V.Base, pol: V.Policy,
     for k in ("bear", "base", "bull"):
         g_in, m, hl = scenario_params(sc[k])
         tg = scenario_terminal_growth(sc[k], pol)
-        three[k] = (g_in, m, hl, tg, scenario_recovery(sc[k]))
+        three[k] = (g_in, m, hl, tg, scenario_recovery(sc[k]), scenario_margin_terminal(sc[k]))
     out["weighted_return"] = V.implied_return(b, three, pol, probs)
     if run_rate_growth is not None:
         by_hl = V.reverse_dcf_half_life_by_rate(
@@ -527,8 +562,9 @@ def compute(sc: Dict[str, Dict[str, Any]], b: V.Base, pol: V.Policy,
         out["reverse_by_rate"] = V.reverse_dcf_by_rate(b, pol, step, *v["reverse_dcf_growth_bounds"])
     base_g, base_m, base_hl = scenario_params(sc["base"])
     base_tg = scenario_terminal_growth(sc["base"], pol)
+    base_mt = scenario_margin_terminal(sc["base"])
     out["sensitivity"] = V.sensitivity(b, base_g, base_m, replace(pol, terminal_growth=base_tg), v["sensitivity_steps"], half_life=base_hl,
-                                       recovery=scenario_recovery(sc["base"]))
+                                       recovery=scenario_recovery(sc["base"]), margin_terminal=base_mt)
     out["coherence"] = coherence(b, out["scenarios"])
     comp = V.comparison({k: out["scenarios"][k]["range"]["mid"] for k in ("bear", "base", "bull")}, b.price, probs)
     out["comparison"] = comp
@@ -587,6 +623,8 @@ def store(conn: sqlite3.Connection, aid: int, sc: Dict[str, Dict[str, Any]], res
             assums.append(("recovery_growth", (2, pol.explicit_years), x["recovery_growth"]))
         if x.get("terminal_growth") is not None and abs(x["terminal_growth"] - pol.terminal_growth) > 1e-9:
             assums.append(("terminal_growth", (pol.explicit_years + pol.fade_years, pol.explicit_years + pol.fade_years), x["terminal_growth"]))
+        if x.get("margin_terminal") is not None and abs(x["margin_terminal"] - x["fcf_margin"]) > 1e-4:
+            assums.append(("margin_terminal", (pol.explicit_years + pol.fade_years, pol.explicit_years + pol.fade_years), x["margin_terminal"]))
         for var, years, val in assums:
             upsert(conn, "assumption", {"analysis_id": aid, "scenario": name, "variable": var, "year_from": years[0],
                                         "year_to": years[1], "value": val, "rationale": s.get("narrative", ""),

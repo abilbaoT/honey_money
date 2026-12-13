@@ -127,6 +127,7 @@ class AnnualRecord:
     ocf: Optional[float] = None
     capex: Optional[float] = None
     da: Optional[float] = None
+    sbc: Optional[float] = None
     acquisitions: Optional[float] = None
     dividends: Optional[float] = None
     total_assets: Optional[float] = None
@@ -156,6 +157,24 @@ class AnnualRecord:
             return None
         return self.ocf - abs(self.capex or 0.0)
 
+    @property
+    def fcf_sbc(self) -> Optional[float]:
+        if self.ocf is None:
+            return None
+        return self.ocf - abs(self.capex or 0.0) - abs(self.sbc or 0.0)
+
+    @property
+    def fcf_sbc_margin(self) -> Optional[float]:
+        return _safe_div(self.fcf_sbc, self.revenue)
+
+    @property
+    def maintenance_fcf_sbc_margin(self) -> Optional[float]:
+        if self.ocf is None or self.revenue <= 0:
+            return None
+        cap = abs(self.capex or 0.0)
+        maint_cap = min(cap, abs(self.da)) if self.da is not None else cap
+        return (self.ocf - maint_cap - abs(self.sbc or 0.0)) / self.revenue
+
 
 @dataclass
 class PeerPoint:
@@ -174,6 +193,8 @@ class PeerPoint:
     g1: Optional[float] = None
     g3: Optional[float] = None
     g5: Optional[float] = None
+    operating_margin: Optional[float] = None
+    fcf_sbc_margin: Optional[float] = None
 
 
 def extract_annual_history_from_usgaap(
@@ -286,6 +307,7 @@ def extract_annual_history_from_usgaap(
     ocf = _flow("operating_cash_flow")
     capex = _flow("capex")
     da = _flow("depreciation_and_amortization", largest_total=True)
+    sbc = _flow("stock_based_compensation")
     acq = _flow("acquisitions_net_of_cash")
     div = _flow("dividends_paid")
     pretax = _flow("pretax_income")
@@ -356,6 +378,7 @@ def extract_annual_history_from_usgaap(
             ocf=_val(ocf, fy),
             capex=abs(_val(capex, fy)) if _val(capex, fy) is not None else None,
             da=abs(_val(da, fy)) if _val(da, fy) is not None else None,
+            sbc=abs(_val(sbc, fy)) if _val(sbc, fy) is not None else None,
             acquisitions=abs(_val(acq, fy)) if _val(acq, fy) is not None else None,
             dividends=abs(_val(div, fy)) if _val(div, fy) is not None else None,
             total_assets=_val(assets, fy),
@@ -405,6 +428,7 @@ def extract_annual_history_from_facts(cf: Any, cutoff: str) -> Dict[int, AnnualR
     ocf = _ann_map("operating_cash_flow")
     capex = _ann_map("capex")
     da = _ann_map("depreciation_and_amortization")
+    sbc = _ann_map("stock_based_compensation")
     acq = _ann_map("acquisitions_net_of_cash")
     div = _ann_map("dividends_paid")
     pretax = _ann_map("pretax_income")
@@ -454,6 +478,7 @@ def extract_annual_history_from_facts(cf: Any, cutoff: str) -> Dict[int, AnnualR
             ocf=_av(ocf, fy),
             capex=abs(_av(capex, fy)) if _av(capex, fy) is not None else None,
             da=abs(_av(da, fy)) if _av(da, fy) is not None else None,
+            sbc=abs(_av(sbc, fy)) if _av(sbc, fy) is not None else None,
             acquisitions=abs(_av(acq, fy)) if _av(acq, fy) is not None else None,
             dividends=abs(_av(div, fy)) if _av(div, fy) is not None else None,
             total_assets=assets.get(fy),
@@ -783,6 +808,8 @@ def build_economic_peers(
         "peer_p90_rev": _percentile(revs, 0.90) if revs else None,
         "peer_leader_rev": max(revs) if revs else None,
         "peer_median_gm": _median([p.gross_margin for p in ranked]),
+        "peer_median_op_margin": _median([p.operating_margin for p in ranked]),
+        "peer_median_fcf_sbc_margin": _median([p.fcf_sbc_margin for p in ranked]),
         "peer_median_g1": med_g1,
         "peer_median_g3": med_g3,
         "peer_median_g5": med_g5,
@@ -1049,9 +1076,23 @@ def compute_reinvestment_features(
     om_hist = [history[y].operating_margin for y in hist_fys if history[y].operating_margin is not None]
     om_prior_med = _median([history[y].operating_margin for y in prior_fys])
     gm_prior_med = _median([history[y].gross_margin for y in prior_fys])
+    fs_hist = [history[y].fcf_sbc_margin for y in hist_fys if history[y].fcf_sbc_margin is not None]
+    fs_prior_med = _median([history[y].fcf_sbc_margin for y in prior_fys])
     om_vol_5y = _std(om_hist)
+    fs_vol_5y = _std(fs_hist)
     om_vs_5y_med = (rec.operating_margin - om_prior_med) if (rec.operating_margin is not None and om_prior_med is not None) else None
     gm_vs_5y_med = (rec.gross_margin - gm_prior_med) if (rec.gross_margin is not None and gm_prior_med is not None) else None
+    fs_cur = rec.fcf_sbc_margin
+    fs_vs_5y_med = (fs_cur - fs_prior_med) if (fs_cur is not None and fs_prior_med is not None) else None
+    maint_fs = rec.maintenance_fcf_sbc_margin
+    sbc_to_rev = _safe_div(rec.sbc, rec.revenue) if rec.sbc is not None else 0.0
+    nopat_margin = _safe_div(nopat, rec.revenue)
+    prev3_rec = history.get(fy - 3)
+    op_leverage_3y = (
+        (rec.operating_margin - prev3_rec.operating_margin)
+        if (rec.operating_margin is not None and prev3_rec and prev3_rec.operating_margin is not None)
+        else None
+    )
 
     cp = rcfg["cycle_peak"]
     cycle_peak = bool(
@@ -1074,7 +1115,15 @@ def compute_reinvestment_features(
     return {
         "gross_margin": rec.gross_margin,
         "operating_margin": rec.operating_margin,
+        "nopat_margin": nopat_margin,
         "fcf_margin": _safe_div(rec.fcf, rec.revenue),
+        "fcf_sbc_margin": fs_cur,
+        "maintenance_fcf_sbc_margin": maint_fs,
+        "sbc_to_rev": sbc_to_rev,
+        "fcf_sbc_margin_5y_med": fs_prior_med,
+        "fcf_sbc_margin_vs_5y_med": fs_vs_5y_med,
+        "fcf_sbc_margin_vol_5y": fs_vol_5y,
+        "op_leverage_3y": op_leverage_3y,
         "roic": roic,
         "econ_roic": econ_roic,
         "roa": roa,
@@ -1321,6 +1370,8 @@ def make_peer_point(
         g1=_cagr(1),
         g3=_cagr(3),
         g5=_cagr(5),
+        operating_margin=rec.operating_margin,
+        fcf_sbc_margin=rec.fcf_sbc_margin,
     )
 
 
@@ -1388,6 +1439,8 @@ def extract_feature_vector(evaluation: Dict[str, Any]) -> Dict[str, Any]:
         "peer_median_g1": peers["peer_median_g1"],
         "peer_median_g3": peers["peer_median_g3"],
         "peer_median_g5": peers["peer_median_g5"],
+        "peer_median_op_margin": peers.get("peer_median_op_margin"),
+        "peer_median_fcf_sbc_margin": peers.get("peer_median_fcf_sbc_margin"),
         "peer_rev_vol": peers["peer_rev_vol"],
         "company_vs_peer_g1": peers["company_vs_peer_g1"],
         "company_vs_peer_g3": peers["company_vs_peer_g3"],
@@ -1419,7 +1472,15 @@ def extract_feature_vector(evaluation: Dict[str, Any]) -> Dict[str, Any]:
         # Block 3: Reinvestment & cycle
         "gross_margin": rei["gross_margin"],
         "operating_margin": rei["operating_margin"],
+        "nopat_margin": rei.get("nopat_margin"),
         "fcf_margin": rei["fcf_margin"],
+        "fcf_sbc_margin": rei.get("fcf_sbc_margin"),
+        "maintenance_fcf_sbc_margin": rei.get("maintenance_fcf_sbc_margin"),
+        "sbc_to_rev": rei.get("sbc_to_rev"),
+        "fcf_sbc_margin_5y_med": rei.get("fcf_sbc_margin_5y_med"),
+        "fcf_sbc_margin_vs_5y_med": rei.get("fcf_sbc_margin_vs_5y_med"),
+        "fcf_sbc_margin_vol_5y": rei.get("fcf_sbc_margin_vol_5y"),
+        "op_leverage_3y": rei.get("op_leverage_3y"),
         "roic": rei["roic"],
         "econ_roic": rei["econ_roic"],
         "roa": rei["roa"],
@@ -1575,6 +1636,8 @@ def predict_calibrated_growth(
             "peer_mode": peers["mode"],
             "peer_count": peers["peer_count"],
             "peer_median_g5": peers.get("peer_median_g5"),
+            "peer_median_op_margin": peers.get("peer_median_op_margin"),
+            "peer_median_fcf_sbc_margin": peers.get("peer_median_fcf_sbc_margin"),
             "sec_sector_reliable": sc["sec_sector_reliable"],
             "sec_sector_reasons": (peers.get("sec_sector_reliability") or {}).get("reasons") or [],
             "y1_p50": tr["y1"],
@@ -1591,11 +1654,21 @@ def predict_calibrated_growth(
             "estimated_organic_g1": mom.get("estimated_organic_g1"),
             "recent_2q_yoy": recent_2q_yoy,
             "fundamental_growth": rei.get("fundamental_growth"),
+            "fcf_sbc_margin_now": rei.get("fcf_sbc_margin"),
+            "maintenance_fcf_sbc_margin": rei.get("maintenance_fcf_sbc_margin"),
+            "fcf_sbc_margin_5y_med": rei.get("fcf_sbc_margin_5y_med"),
+            "margin_5y_p25": None,
+            "margin_5y_p50": None,
+            "margin_5y_p75": None,
+            "margin_terminal": None,
+            "margin_terminal_bear": None,
+            "margin_terminal_bull": None,
+            "steady_state_margin": None,
             "cycle_peak": bool(rei.get("cycle_peak")),
             "flags": list(mom.get("flags") or ()) + list(rei.get("flags") or ()),
         }
 
-    # Build enriched non-collinear feature map matching Step 3.1 calibration
+    # Build enriched non-collinear feature map matching Step 3.1 / 3B.1 calibration
     vec = extract_feature_vector(evaluation)
     org_g1 = vec["estimated_organic_g1"] if vec["estimated_organic_g1"] is not None else vec["g1"]
     org_vs_gdp = (org_g1 - gdp_g1) if org_g1 is not None else None
@@ -1607,10 +1680,28 @@ def predict_calibrated_growth(
     vec["ix_ph_x_org_g1"] = (org_vs_gdp or 0.0) if arch == "IP_PHARMA_RND" else 0.0
     vec["ix_scale_x_org_g1"] = (org_vs_gdp or 0.0) * sc_drag
 
-    def _score_horizon(hspec: Dict[str, Any]) -> Tuple[float, float, float]:
+    # Margin & growth-reinvestment derived features (exact match with growth_study._enrich_features_and_gdp)
+    gm_v = vec.get("gross_margin")
+    fs_v = vec.get("fcf_sbc_margin")
+    maint_v = vec.get("maintenance_fcf_sbc_margin")
+    peer_fs = vec.get("peer_median_fcf_sbc_margin")
+    nopat_m = vec.get("nopat_margin")
+    roic_v = vec.get("econ_roic")
+    vec["ix_gm_x_org_g1"] = (gm_v * org_vs_gdp) if (gm_v is not None and org_vs_gdp is not None) else 0.0
+    vec["expansion_capex_gap"] = _clamp(maint_v - fs_v, -0.30, 0.40) if (maint_v is not None and fs_v is not None) else 0.0
+    vec["margin_vs_peer_fcf"] = _clamp(fs_v - peer_fs, -0.60, 0.60) if (fs_v is not None and peer_fs is not None) else None
+    eff_roic = _clamp(roic_v if roic_v is not None else 0.15, 0.08, 0.60)
+    # GAAP operating_income (and NOPAT) already deducts SBC -> never double-subtract SBC!
+    steady_m_ref = _clamp(nopat_m * (1.0 - 0.035 / eff_roic), -0.35, 0.55) if nopat_m is not None else None
+    vec["steady_state_margin"] = steady_m_ref
+    vec["steady_state_margin_gap"] = (
+        _clamp(steady_m_ref - fs_v, -0.50, 0.50) if (steady_m_ref is not None and fs_v is not None) else None
+    )
+
+    def _build_x(hspec: Dict[str, Any]) -> List[float]:
         fnames = hspec["feature_names"]
         nstats = hspec["num_stats"]
-        x = []
+        x: List[float] = []
         for fn in fnames:
             if fn.startswith("arch:"):
                 x.append(1.0 if arch == fn.split(":", 1)[1] else 0.0)
@@ -1619,6 +1710,10 @@ def predict_calibrated_growth(
                 raw = vec.get(fn)
                 val = float(raw) if (raw is not None and math.isfinite(float(raw))) else float(med)
                 x.append(_clamp((val - float(med)) / max(float(std), 1e-6), -4.0, 4.0))
+        return x
+
+    def _score_horizon(hspec: Dict[str, Any]) -> Tuple[float, float, float]:
+        x = _build_x(hspec)
         ms = (hspec.get("by_size") or {}).get(size_bucket) or hspec["global"]
 
         def _dot(qspec: Dict[str, Any]) -> float:
@@ -1627,6 +1722,18 @@ def predict_calibrated_growth(
         q50 = _dot(ms["p50"])
         q25 = min(_dot(ms["p25"]), q50)
         q75 = max(_dot(ms["p75"]), q50)
+        return q25, q50, q75
+
+    def _score_margin_horizon(mspec: Dict[str, Any]) -> Tuple[float, float, float]:
+        x = _build_x(mspec)
+        ms = (mspec.get("by_archetype") or {}).get(arch) or mspec["global"]
+
+        def _dot_m(qspec: Dict[str, Any]) -> float:
+            return float(qspec["intercept"]) + sum(xi * float(ci) for xi, ci in zip(x, qspec["coef"]))
+
+        q50 = _clamp(_dot_m(ms["p50"]), -0.35, 0.55)
+        q25 = _clamp(min(_dot_m(ms["p25"]), q50), -0.35, 0.55)
+        q75 = _clamp(max(_dot_m(ms["p75"]), q50), -0.35, 0.55)
         return q25, q50, q75
 
     y1_25, y1_50, y1_75 = _score_horizon(horizons["y1"])
@@ -1644,6 +1751,25 @@ def predict_calibrated_growth(
     coh_bear = solve_coherent_path(min(y1_25, c5_25), c5_25, anchor)
     coh_bull = solve_coherent_path(max(y1_75, c5_75), c5_75, anchor)
 
+    # Calibrated Year-5 (FCF - SBC) margin + growth-linked steady-state terminal margin (Year 10)
+    m5_25 = m5_50 = m5_75 = None
+    mt_bear = mt_base = mt_bull = None
+    if "margin_5y" in horizons and fs_v is not None:
+        m5_25, m5_50, m5_75 = _score_margin_horizon(horizons["margin_5y"])
+        w_ss = _clamp(float(cal_cfg.get("terminal_margin_steady_weight", 0.35)), 0.0, 1.0)
+
+        def _steady_at(g_term: float) -> Optional[float]:
+            if nopat_m is None:
+                return None
+            return _clamp(nopat_m * (1.0 - max(0.0, g_term) / eff_roic), -0.35, 0.55)
+
+        ss_base = _steady_at(coh["terminal_hint"])
+        ss_bear = _steady_at(coh_bear["terminal_hint"])
+        ss_bull = _steady_at(coh_bull["terminal_hint"])
+        mt_base = ((1.0 - w_ss) * m5_50 + w_ss * ss_base) if ss_base is not None else m5_50
+        mt_bear = min(((1.0 - w_ss) * m5_25 + w_ss * ss_bear) if ss_bear is not None else m5_25, mt_base)
+        mt_bull = max(((1.0 - w_ss) * m5_75 + w_ss * ss_bull) if ss_bull is not None else m5_75, mt_base)
+
     return {
         "source": "calibrated_quantile_v1",
         "model_version": c["version"],
@@ -1655,6 +1781,8 @@ def predict_calibrated_growth(
         "peer_median_g3": peers.get("peer_median_g3"),
         "peer_median_g5": peers.get("peer_median_g5"),
         "peer_median_gm": peers.get("peer_median_gm"),
+        "peer_median_op_margin": peers.get("peer_median_op_margin"),
+        "peer_median_fcf_sbc_margin": peers.get("peer_median_fcf_sbc_margin"),
         "sec_sector_reliable": sc["sec_sector_reliable"],
         "sec_sector_reasons": (peers.get("sec_sector_reliability") or {}).get("reasons") or [],
         "y1_p50": coh["path_a1_a5"][0],
@@ -1679,6 +1807,16 @@ def predict_calibrated_growth(
         "fundamental_growth": rei.get("fundamental_growth"),
         "econ_roic": rei.get("econ_roic"),
         "reinvestment_rate": rei.get("reinvestment_rate"),
+        "fcf_sbc_margin_now": round(fs_v, 4) if fs_v is not None else None,
+        "maintenance_fcf_sbc_margin": round(maint_v, 4) if maint_v is not None else None,
+        "fcf_sbc_margin_5y_med": rei.get("fcf_sbc_margin_5y_med"),
+        "steady_state_margin": round(steady_m_ref, 4) if steady_m_ref is not None else None,
+        "margin_5y_p25": round(m5_25, 4) if m5_25 is not None else None,
+        "margin_5y_p50": round(m5_50, 4) if m5_50 is not None else None,
+        "margin_5y_p75": round(m5_75, 4) if m5_75 is not None else None,
+        "margin_terminal_bear": round(mt_bear, 4) if mt_bear is not None else None,
+        "margin_terminal": round(mt_base, 4) if mt_base is not None else None,
+        "margin_terminal_bull": round(mt_bull, 4) if mt_bull is not None else None,
         "cycle_peak": bool(rei.get("cycle_peak")),
         "flags": list(mom.get("flags") or ()) + list(rei.get("flags") or ()),
     }
@@ -1718,6 +1856,8 @@ def _peer_worker(args) -> Optional[Dict[str, Any]]:
         "g1": round(pt.g1, 4) if pt.g1 is not None else None,
         "g3": round(pt.g3, 4) if pt.g3 is not None else None,
         "g5": round(pt.g5, 4) if pt.g5 is not None else None,
+        "operating_margin": round(pt.operating_margin, 4) if pt.operating_margin is not None else None,
+        "fcf_sbc_margin": round(pt.fcf_sbc_margin, 4) if pt.fcf_sbc_margin is not None else None,
     }
 
 
@@ -1728,7 +1868,7 @@ def load_economic_peer_universe(cutoff: str, workers: int = 6, min_revenue_usd: 
     from src.deep.collect import cache_dir
     from src.screening.config.settings import settings
 
-    dest = cache_dir() / f"growth_peers_{cutoff}.json"
+    dest = cache_dir() / f"growth_peers_v2_{cutoff}.json"
     if dest.is_file():
         try:
             raw_list = json.loads(dest.read_text(encoding="utf-8"))

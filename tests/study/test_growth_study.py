@@ -80,7 +80,7 @@ def test_evaluate_horizon_runs_end_to_end_on_synthetic_panel():
             reinv = float(rng.normal(0.08, 0.05))
             ma3 = float(abs(rng.normal(0.04, 0.05)))
             c5 = 0.03 + 0.25 * g1 + 0.20 * reinv - 0.15 * ma3 - 0.015 * np.log10(rev / 1e9) + float(rng.normal(0.0, 0.05))
-            row = {col: 0.0 for col in gs.NUMERIC_FEATURES}
+            row = {col: 0.0 for col in (*gs.NUMERIC_FEATURES, *gs.MARGIN_FEATURES)}
             row.update({
                 "cik": f"C{i:04d}", "fy": fy, "sic4": "7372", "ff48": "BusSv",
                 "archetype": arch, "revenue_usd": rev, "log10_revenue": np.log10(rev),
@@ -119,3 +119,40 @@ def test_solve_coherent_path_is_monotonic_and_matches_cagr5():
     inv = gs.solve_coherent_path(y1_hat=0.08, cagr5_hat=0.12, anchor=0.05)
     assert inv["path_a1_a5"][0] >= inv["path_a1_a5"][-1]
     assert inv["cagr_5y"] == pytest.approx(0.12, abs=0.002)
+
+
+def test_evaluate_margin_horizon_beats_frozen_margin_on_synthetic_panel():
+    rng = np.random.default_rng(19)
+    rows = []
+    archs = ["SOFTWARE_DIGITAL", "INDUSTRIAL_CYCLICAL"]
+    for fy in range(2012, 2021):
+        for i in range(90):
+            arch = archs[i % 2]
+            maint = float(rng.normal(0.24 if arch == "SOFTWARE_DIGITAL" else 0.11, 0.06))
+            exp_capex = float(abs(rng.normal(0.05, 0.05)))
+            cyc_dev = float(rng.normal(0.0, 0.05))
+            fcf_now = maint - exp_capex + cyc_dev
+            m_future = 0.70 * maint + 0.15 * fcf_now - 0.35 * cyc_dev + float(rng.normal(0.0, 0.03))
+            row = {col: 0.0 for col in (*gs.NUMERIC_FEATURES, *gs.MARGIN_FEATURES)}
+            row.update({
+                "cik": f"M{i:04d}", "fy": fy, "sic4": "7372", "ff48": "BusSv",
+                "archetype": arch, "revenue_usd": 2e9, "log10_revenue": 9.3,
+                "rev_to_gdp": 8e-5, "log_rev_to_gdp": -4.1,
+                "g1": 0.10, "g3": 0.09, "estimated_organic_g1": 0.10,
+                "gross_margin": 0.72 if arch == "SOFTWARE_DIGITAL" else 0.30,
+                "operating_margin": maint + 0.04, "nopat_margin": maint,
+                "econ_roic": 0.25 if arch == "SOFTWARE_DIGITAL" else 0.14,
+                "fcf_sbc_margin": fcf_now, "maintenance_fcf_sbc_margin": maint,
+                "fcf_sbc_margin_5y_med": maint, "fcf_sbc_margin_vs_5y_med": fcf_now - maint,
+                "op_margin_vs_5y_med": cyc_dev, "capex_to_da": 1.0 + exp_capex * 10.0,
+                "cycle_peak": 1.0 if cyc_dev > 0.04 else 0.0,
+                "peer_median_fcf_sbc_margin": 0.20 if arch == "SOFTWARE_DIGITAL" else 0.10,
+                "actual_m_avg35": m_future,
+            })
+            rows.append(row)
+    df = gs._enrich_features_and_gdp(pd.DataFrame(rows), {y: 20e12 * (1.045 ** (y - 2010)) for y in range(2005, 2027)})
+    ev = gs._evaluate_margin_horizon(df, "actual_m_avg35", train_max_fy=2016)
+    assert ev["n_train"] > 200
+    assert ev["n_test"] > 200
+    assert ev["scores"]["M2_margin_by_archetype"]["mae"] < ev["scores"]["B0_frozen_current_margin"]["mae"]
+    assert ev["scores"]["M2_margin_by_archetype"]["r2"] > ev["scores"]["B0_frozen_current_margin"]["r2"]

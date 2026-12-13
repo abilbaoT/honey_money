@@ -96,9 +96,10 @@ def test_check_bottom_up_allows_empty_evidence_when_pack_is_empty():
 
 def test_calibrated_growth_model_loads_v1_coefficients_and_feeds_mechanical_scenarios():
     cfg = GM.load_config()
-    assert cfg["version"] == "1.0.0"
+    assert cfg["version"] == "1.1.0"
     assert "y1" in cfg["calibrated_quantile_model"]["horizons"]
     assert "cagr5" in cfg["calibrated_quantile_model"]["horizons"]
+    assert "margin_5y" in cfg["calibrated_quantile_model"]["horizons"]
 
     hist = {
         fy: GM.AnnualRecord(
@@ -109,6 +110,7 @@ def test_calibrated_growth_model_loads_v1_coefficients_and_feeds_mechanical_scen
             ocf=0.32 * 1e9 * (1.18 ** (fy - 2020)),
             capex=0.05 * 1e9 * (1.18 ** (fy - 2020)),
             da=0.03 * 1e9 * (1.18 ** (fy - 2020)),
+            sbc=0.04 * 1e9 * (1.18 ** (fy - 2020)),
             total_assets=1.1e9 * (1.18 ** (fy - 2020)),
             cash_and_st=0.3e9 * (1.18 ** (fy - 2020)),
             equity=0.7e9 * (1.18 ** (fy - 2020)),
@@ -122,14 +124,69 @@ def test_calibrated_growth_model_loads_v1_coefficients_and_feeds_mechanical_scen
     cal = GM.predict_calibrated_growth(ev, gdp_ctx=gdp_ctx, recent_2q_yoy=0.19)
     assert cal["source"] == "calibrated_quantile_v1"
     assert cal["cagr_5y_p25"] < cal["cagr_5y_p50"] < cal["cagr_5y_p75"]
+    assert cal["margin_5y_p25"] < cal["margin_5y_p50"] < cal["margin_5y_p75"]
+    assert cal["margin_terminal"] is not None
+    assert cal["margin_terminal_bear"] <= cal["margin_terminal"] <= cal["margin_terminal_bull"]
     assert len(cal["path_a1_a5"]) == 5
 
-    b = V.Base(revenue=2.3e9, margin=0.25, net_debt=-2e8, shares=1e8, price=80.0, as_of="2025-12-31")
+    b = V.Base(revenue=2.3e9, margin=0.23, net_debt=-2e8, shares=1e8, price=80.0, as_of="2025-12-31")
     pol = V.Policy(discount_rate=0.10, terminal_growth=0.025, explicit_years=5, fade_years=5)
     sc = N.mechanical_scenarios(lim=None, b=b, pol=pol, calibrated=cal)
     assert sc is not None
     assert sc["bear"]["revenue_growth"] == pytest.approx(cal["cagr_5y_p25"], abs=1e-4)
     assert sc["base"]["revenue_growth"] == pytest.approx(cal["cagr_5y_p50"], abs=1e-4)
     assert sc["bull"]["revenue_growth"] == pytest.approx(cal["cagr_5y_p75"], abs=1e-4)
+    assert sc["bear"]["fcf_margin"] == pytest.approx(cal["margin_5y_p25"], abs=1e-4)
+    assert sc["base"]["fcf_margin"] == pytest.approx(cal["margin_5y_p50"], abs=1e-4)
+    assert sc["bull"]["fcf_margin"] == pytest.approx(cal["margin_5y_p75"], abs=1e-4)
+    assert sc["base"]["margin_terminal"] == pytest.approx(cal["margin_terminal"], abs=1e-4)
     assert sc["base"]["evidence"] == ["growth_model:p50"]
     assert "terminal_growth" in sc["base"]
+
+    # End-to-end compute() threads margin_terminal to Year 10 cash flow
+    res = N.compute(sc, b, pol)
+    base_rows = res["scenarios"]["base"]["rows"]
+    assert base_rows[4]["margin"] == pytest.approx(sc["base"]["fcf_margin"], abs=1e-4)
+    assert base_rows[9]["margin"] == pytest.approx(sc["base"]["margin_terminal"], abs=1e-4)
+
+
+def test_calibrated_margin_model_separates_capex_investment_from_cyclical_peak():
+    gdp_ctx = {"gdp_usd": 30e12, "gdp_g1": 0.05, "gdp_g3": 0.05, "gdp_g5": 0.05}
+    # 1. Heavy expansion CapEx compounder (like META): reported FCF-SBC depressed to ~11%, maintenance ~36%
+    capex_hist = {
+        fy: GM.AnnualRecord(
+            fy=fy, filed=f"{fy + 1}-02-20", revenue=100e9 * (1.16 ** (fy - 2020)),
+            gross_profit=0.80 * 100e9 * (1.16 ** (fy - 2020)),
+            operating_income=0.40 * 100e9 * (1.16 ** (fy - 2020)),
+            rnd=0.22 * 100e9 * (1.16 ** (fy - 2020)),
+            ocf=0.52 * 100e9 * (1.16 ** (fy - 2020)),
+            capex=(0.33 if fy == 2025 else 0.18) * 100e9 * (1.16 ** (fy - 2020)),
+            da=0.08 * 100e9 * (1.16 ** (fy - 2020)),
+            sbc=0.08 * 100e9 * (1.16 ** (fy - 2020)),
+            total_assets=1.4 * 100e9 * (1.16 ** (fy - 2020)),
+            cash_and_st=0.3 * 100e9 * (1.16 ** (fy - 2020)),
+            equity=0.9 * 100e9 * (1.16 ** (fy - 2020)),
+            total_debt=0.15 * 100e9 * (1.16 ** (fy - 2020)),
+        )
+        for fy in range(2020, 2026)
+    }
+    ev_cap = GM.evaluate_company_growth("CAP1", "7370", capex_hist, 2025, [], gdp_ctx=gdp_ctx)
+    cal_cap = GM.predict_calibrated_growth(ev_cap, gdp_ctx=gdp_ctx)
+    # Year-5 calibrated margin recovers well above today's CapEx-depressed 11%
+    assert cal_cap["fcf_sbc_margin_now"] == pytest.approx(0.11, abs=0.01)
+    assert cal_cap["margin_5y_p50"] > cal_cap["fcf_sbc_margin_now"] + 0.10
+
+    # 2. Cyclical industrial at margin peak (like MLI): current 18% vs 5y median 7%
+    cyc_hist = {}
+    for fy, om, fm in [(2020, 0.08, 0.06), (2021, 0.10, 0.07), (2022, 0.11, 0.08), (2023, 0.09, 0.06), (2024, 0.10, 0.07), (2025, 0.24, 0.18)]:
+        r = 3e9 * (1.05 ** (fy - 2020))
+        cyc_hist[fy] = GM.AnnualRecord(
+            fy=fy, filed=f"{fy + 1}-02-20", revenue=r, gross_profit=(om + 0.10) * r,
+            operating_income=om * r, ocf=(fm + 0.04) * r, capex=0.03 * r, da=0.03 * r, sbc=0.01 * r,
+            total_assets=0.9 * r, cash_and_st=0.1 * r, equity=0.5 * r, total_debt=0.1 * r,
+        )
+    ev_cyc = GM.evaluate_company_growth("CYC1", "3351", cyc_hist, 2025, [], gdp_ctx=gdp_ctx)
+    cal_cyc = GM.predict_calibrated_growth(ev_cyc, gdp_ctx=gdp_ctx)
+    # Year-5 calibrated margin reverts meaningfully below the cyclical peak
+    assert cal_cyc["cycle_peak"] is True
+    assert cal_cyc["margin_5y_p50"] < cal_cyc["fcf_sbc_margin_now"] - 0.03

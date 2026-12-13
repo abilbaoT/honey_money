@@ -62,8 +62,11 @@ def year_end(as_of: Optional[str], t: int) -> Optional[str]:
 
 
 def project(base: Base, growth: float, margin_end: float, p: Policy,
-            half_life: Optional[float] = None, recovery: Optional[float] = None) -> List[Dict[str, float]]:
-    """Year by year: date, revenue, margin, cash flow and, when the base has the gap, earnings per share."""
+            half_life: Optional[float] = None, recovery: Optional[float] = None,
+            margin_terminal: Optional[float] = None) -> List[Dict[str, float]]:
+    """Year by year: date, revenue, margin, cash flow and, when the base has the gap, earnings per share.
+    When `margin_terminal` is given, the fade years (6..10) linearly transition the (FCF − SBC) margin
+    from `margin_end` (year 5) to `margin_terminal` (year 10); otherwise margin stays at `margin_end`."""
     rows, rev = [], base.revenue
     n = p.explicit_years + p.fade_years
     g_explicit_end = growth
@@ -81,7 +84,7 @@ def project(base: Base, growth: float, margin_end: float, p: Policy,
         else:
             k = t - p.explicit_years
             g = g_explicit_end + (p.terminal_growth - g_explicit_end) * k / p.fade_years
-            m = margin_end
+            m = margin_end if margin_terminal is None else margin_end + (margin_terminal - margin_end) * k / p.fade_years
         rev *= 1 + g
         row = {"year": t, "period_end": year_end(base.as_of, t), "growth": g, "revenue": rev, "margin": m, "cash_flow": rev * m}
         if base.net_margin_gap is not None:
@@ -108,10 +111,11 @@ def cagr_years_2_to_5(rows: List[Dict[str, float]], explicit_years: int = 5) -> 
 
 
 def enterprise_value(base: Base, growth: float, margin_end: float, p: Policy,
-                     half_life: Optional[float] = None, recovery: Optional[float] = None) -> float:
+                     half_life: Optional[float] = None, recovery: Optional[float] = None,
+                     margin_terminal: Optional[float] = None) -> float:
     if p.discount_rate <= p.terminal_growth:
         raise ValueError("the discount rate must exceed the terminal growth")
-    rows = project(base, growth, margin_end, p, half_life=half_life, recovery=recovery)
+    rows = project(base, growth, margin_end, p, half_life=half_life, recovery=recovery, margin_terminal=margin_terminal)
     pv = sum(r["cash_flow"] / (1 + p.discount_rate) ** r["year"] for r in rows)
     last = rows[-1]
     terminal = last["cash_flow"] * (1 + p.terminal_growth) / (p.discount_rate - p.terminal_growth)
@@ -119,8 +123,9 @@ def enterprise_value(base: Base, growth: float, margin_end: float, p: Policy,
 
 
 def value_per_share(base: Base, growth: float, margin_end: float, p: Policy,
-                    half_life: Optional[float] = None, recovery: Optional[float] = None) -> float:
-    return (enterprise_value(base, growth, margin_end, p, half_life=half_life, recovery=recovery) - base.net_debt) / base.shares
+                    half_life: Optional[float] = None, recovery: Optional[float] = None,
+                    margin_terminal: Optional[float] = None) -> float:
+    return (enterprise_value(base, growth, margin_end, p, half_life=half_life, recovery=recovery, margin_terminal=margin_terminal) - base.net_debt) / base.shares
 
 
 def _bisect_inc(f: Callable[[float], float], lo: float, hi: float) -> Optional[float]:
@@ -240,11 +245,12 @@ def margin_of_safety(value: Optional[float], price: Optional[float]) -> Optional
 
 
 def scenario_range(base: Base, growth: float, margin_end: float, p: Policy, step: float,
-                   half_life: Optional[float] = None, recovery: Optional[float] = None) -> Dict[str, float]:
+                   half_life: Optional[float] = None, recovery: Optional[float] = None,
+                   margin_terminal: Optional[float] = None) -> Dict[str, float]:
     """Value per share at the policy discount rate and at ± step (ordered low <= high even for negative FCF)."""
     def at(r: float) -> float:
         return value_per_share(base, growth, margin_end, Policy(r, p.terminal_growth, p.explicit_years, p.fade_years),
-                               half_life=half_life, recovery=recovery)
+                               half_life=half_life, recovery=recovery, margin_terminal=margin_terminal)
     lo_r, hi_r = at(p.discount_rate + step), at(p.discount_rate - step)
     return {"low": min(lo_r, hi_r), "mid": at(p.discount_rate), "high": max(lo_r, hi_r)}
 
@@ -273,16 +279,19 @@ def implied_return(base: Base, scenarios: Dict[str, tuple], p: Policy, weights: 
     """Annual return implied by today's price: the discount rate at which the scenario (or the
     probability-weighted cash flows of several scenarios) is worth the price.
     scenarios: {name: (growth, margin) | (growth, margin, half_life) | (growth, margin, half_life, terminal_growth)
-                | (growth, margin, half_life, terminal_growth, recovery)}."""
+                | (growth, margin, half_life, terminal_growth, recovery)
+                | (growth, margin, half_life, terminal_growth, recovery, margin_terminal)}."""
     weights = weights or {k: 1.0 for k in scenarios}
     max_tg = max((spec[3] if len(spec) >= 4 and spec[3] is not None else p.terminal_growth) for spec in scenarios.values())
 
     def _one(spec: tuple, q: Policy) -> float:
         tg = spec[3] if len(spec) >= 4 and spec[3] is not None else q.terminal_growth
         qs = replace(q, terminal_growth=tg)
+        mt = spec[5] if len(spec) >= 6 else None
         if len(spec) >= 3:
-            return value_per_share(base, spec[0], spec[1], qs, half_life=spec[2], recovery=spec[4] if len(spec) >= 5 else None)
-        return value_per_share(base, spec[0], spec[1], qs)
+            return value_per_share(base, spec[0], spec[1], qs, half_life=spec[2],
+                                   recovery=spec[4] if len(spec) >= 5 else None, margin_terminal=mt)
+        return value_per_share(base, spec[0], spec[1], qs, margin_terminal=mt)
 
     def value(r: float) -> float:
         q = replace(p, discount_rate=r)
@@ -298,21 +307,27 @@ def reverse_dcf_by_rate(base: Base, p: Policy, step: float, lo: float = -0.5, hi
 
 
 def sensitivity(base: Base, growth: float, margin_end: float, p: Policy, steps: Dict[str, float],
-                half_life: Optional[float] = None, recovery: Optional[float] = None) -> List[Dict[str, float]]:
+                half_life: Optional[float] = None, recovery: Optional[float] = None,
+                margin_terminal: Optional[float] = None) -> List[Dict[str, float]]:
     """Value per share when each assumption moves ± its step, the others fixed; largest effect first.
     steps: {revenue_growth, fcf_margin, discount_rate, terminal_growth[, half_life_years]} (with a recovery, the
-    growth step moves year 1 and the recovery together)."""
+    growth step moves year 1 and the recovery together; with margin_terminal, fcf_margin shifts both together)."""
     rec = recovery
-    mid = value_per_share(base, growth, margin_end, p, half_life=half_life, recovery=rec)
+    mt = margin_terminal
+    mid = value_per_share(base, growth, margin_end, p, half_life=half_life, recovery=rec, margin_terminal=mt)
     moves = {
         "revenue_growth": lambda d: value_per_share(base, growth + d, margin_end, p, half_life=half_life,
-                                                    recovery=None if rec is None else rec + d),
-        "fcf_margin": lambda d: value_per_share(base, growth, margin_end + d, p, half_life=half_life, recovery=rec),
-        "discount_rate": lambda d: value_per_share(base, growth, margin_end, replace(p, discount_rate=p.discount_rate + d), half_life=half_life, recovery=rec),
-        "terminal_growth": lambda d: value_per_share(base, growth, margin_end, replace(p, terminal_growth=p.terminal_growth + d), half_life=half_life, recovery=rec),
+                                                    recovery=None if rec is None else rec + d, margin_terminal=mt),
+        "fcf_margin": lambda d: value_per_share(base, growth, margin_end + d, p, half_life=half_life, recovery=rec,
+                                                margin_terminal=None if mt is None else mt + d),
+        "discount_rate": lambda d: value_per_share(base, growth, margin_end, replace(p, discount_rate=p.discount_rate + d),
+                                                   half_life=half_life, recovery=rec, margin_terminal=mt),
+        "terminal_growth": lambda d: value_per_share(base, growth, margin_end, replace(p, terminal_growth=p.terminal_growth + d),
+                                                     half_life=half_life, recovery=rec, margin_terminal=mt),
     }
     if half_life is not None:
-        moves["half_life_years"] = lambda d: value_per_share(base, growth, margin_end, p, half_life=max(0.5, half_life + d), recovery=rec)
+        moves["half_life_years"] = lambda d: value_per_share(base, growth, margin_end, p, half_life=max(0.5, half_life + d),
+                                                             recovery=rec, margin_terminal=mt)
     out = []
     for name, step in steps.items():
         if name not in moves:

@@ -85,6 +85,22 @@ MODEL_FEATURES: Tuple[str, ...] = (
     "peer_median_g3", "peer_median_g5", "company_vs_peer_g3",
 )
 
+# Curated fundamental predictors for Year-5 (FCF - SBC) margin & growth-reinvestment link
+MARGIN_FEATURES: Tuple[str, ...] = (
+    # Starting & normalized cash/operating margins
+    "fcf_sbc_margin", "maintenance_fcf_sbc_margin", "fcf_sbc_margin_5y_med",
+    "fcf_sbc_margin_vs_5y_med", "fcf_sbc_margin_vol_5y",
+    "gross_margin", "operating_margin", "sbc_to_rev",
+    "op_margin_vs_5y_med", "op_margin_vol_5y", "op_leverage_3y", "cycle_peak",
+    # Economic peer margin anchors
+    "peer_median_fcf_sbc_margin", "peer_median_op_margin", "margin_vs_peer_fcf",
+    # Growth <-> reinvestment link (operating leverage vs expansion CapEx absorption)
+    "organic_g1_vs_gdp", "ix_gm_x_org_g1", "expansion_capex_gap",
+    "capex_to_da", "net_capex_to_rev", "rnd_to_rev",
+    "econ_roic", "reinvestment_rate", "ma_intensity_3y",
+    "log_rev_to_gdp", "scale_drag", "steady_state_margin_gap",
+)
+
 _ZIP_POOL: Dict[str, zipfile.ZipFile] = {}
 
 
@@ -107,7 +123,7 @@ def _worker_extract_company(args) -> Optional[Tuple[str, str, str, Dict[int, gm.
 def _cache_panel_path() -> Path:
     d = settings.CACHE_DIR / "study"
     d.mkdir(parents=True, exist_ok=True)
-    return d / "growth_model_panel.parquet"
+    return d / "growth_model_panel_v2.parquet"
 
 
 def _out_dir() -> Path:
@@ -139,6 +155,8 @@ def _build_year_peer_index(peers: List[gm.PeerPoint], cfg: Dict[str, Any]) -> Di
     g3s = np.full(n, np.nan, dtype=np.float64)
     g5s = np.full(n, np.nan, dtype=np.float64)
     gms = np.full(n, np.nan, dtype=np.float64)
+    oms = np.full(n, np.nan, dtype=np.float64)
+    fsms = np.full(n, np.nan, dtype=np.float64)
     rvols = np.full(n, np.nan, dtype=np.float64)
     ciks: List[str] = []
     sic4s: List[str] = []
@@ -174,6 +192,10 @@ def _build_year_peer_index(peers: List[gm.PeerPoint], cfg: Dict[str, Any]) -> Di
             g3s[i] = p.g3
         if p.g5 is not None:
             g5s[i] = p.g5
+        if p.operating_margin is not None:
+            oms[i] = p.operating_margin
+        if p.fcf_sbc_margin is not None:
+            fsms[i] = p.fcf_sbc_margin
         if p.sic4:
             by_sic.setdefault(p.sic4, []).append(i)
         by_ff.setdefault(p.ff48, []).append(i)
@@ -182,7 +204,7 @@ def _build_year_peer_index(peers: List[gm.PeerPoint], cfg: Dict[str, Any]) -> Di
 
     return {
         "n": n, "peers": peers, "feat": feat, "revs": revs,
-        "g1s": g1s, "g3s": g3s, "g5s": g5s, "gms": gms, "rvols": rvols,
+        "g1s": g1s, "g3s": g3s, "g5s": g5s, "gms": gms, "oms": oms, "fsms": fsms, "rvols": rvols,
         "ciks": ciks, "sic4s": sic4s, "ff48s": ff48s, "archs": archs,
         "by_sic": {k: np.array(v, dtype=np.int32) for k, v in by_sic.items()},
         "by_ff": {k: np.array(v, dtype=np.int32) for k, v in by_ff.items()},
@@ -295,6 +317,8 @@ def _fast_economic_peers(idx_i: int, pindex: Dict[str, Any], cfg: Dict[str, Any]
         "peer_p90_rev": float(np.percentile(sel_revs, 90)) if len(sel_revs) else None,
         "peer_leader_rev": float(np.max(sel_revs)) if len(sel_revs) else None,
         "peer_median_gm": _med_arr(pindex["gms"]),
+        "peer_median_op_margin": _med_arr(pindex["oms"]),
+        "peer_median_fcf_sbc_margin": _med_arr(pindex["fsms"]),
         "peer_median_g1": med_g1,
         "peer_median_g3": med_g3,
         "peer_median_g5": med_g5,
@@ -452,11 +476,25 @@ def build_panel(
                 else:
                     vec[f"actual_step_{step}"] = np.nan
 
-            r1, r2, r3, r5 = full_hist.get(fy + 1), full_hist.get(fy + 2), full_hist.get(fy + 3), full_hist.get(fy + 5)
+            r1, r2, r3, r4, r5 = (
+                full_hist.get(fy + 1), full_hist.get(fy + 2), full_hist.get(fy + 3),
+                full_hist.get(fy + 4), full_hist.get(fy + 5),
+            )
             vec["actual_y1"] = max(-0.50, min(1.50, r1.revenue / r0 - 1.0)) if (r1 and r1.revenue > 0) else np.nan
             vec["actual_cagr2"] = max(-0.45, min(1.20, (r2.revenue / r0) ** 0.5 - 1.0)) if (r2 and r2.revenue > 0) else np.nan
             vec["actual_cagr3"] = max(-0.45, min(1.00, (r3.revenue / r0) ** (1.0 / 3.0) - 1.0)) if (r3 and r3.revenue > 0) else np.nan
             vec["actual_cagr5"] = max(-0.40, min(0.80, (r5.revenue / r0) ** 0.2 - 1.0)) if (r5 and r5.revenue > 0) else np.nan
+
+            def _clip_m(rec_f: Optional[gm.AnnualRecord]) -> float:
+                if rec_f is None or rec_f.fcf_sbc_margin is None:
+                    return float("nan")
+                return max(-0.50, min(0.65, float(rec_f.fcf_sbc_margin)))
+
+            vec["actual_m1"] = _clip_m(r1)
+            vec["actual_m3"] = _clip_m(r3)
+            vec["actual_m5"] = _clip_m(r5)
+            m345 = [m for m in (_clip_m(r3), _clip_m(r4), _clip_m(r5)) if math.isfinite(m)]
+            vec["actual_m_avg35"] = (sum(m345) / len(m345)) if len(m345) >= 2 else np.nan
             vec["stopped_1y"] = int((fy + 1 <= max_obs_fy) and (last_fy_company < fy + 1))
             vec["stopped_3y"] = int((fy + 3 <= max_obs_fy) and (last_fy_company < fy + 3))
             vec["stopped_5y"] = int((fy + 5 <= max_obs_fy) and (last_fy_company < fy + 5))
@@ -806,6 +844,25 @@ def _enrich_features_and_gdp(df: pd.DataFrame, gdp_map: Optional[Dict[int, float
     out["ix_sw_x_org_g1"] = np.where(arch == "SOFTWARE_DIGITAL", np.where(np.isfinite(org_vs_gdp), org_vs_gdp, 0.0), 0.0)
     out["ix_ph_x_org_g1"] = np.where(arch == "IP_PHARMA_RND", np.where(np.isfinite(org_vs_gdp), org_vs_gdp, 0.0), 0.0)
     out["ix_scale_x_org_g1"] = np.where(np.isfinite(org_vs_gdp), org_vs_gdp, 0.0) * sc_drag
+
+    # Margin & growth-reinvestment interaction features
+    gm_v = pd.to_numeric(out["gross_margin"], errors="coerce").to_numpy(dtype=np.float64) if "gross_margin" in out.columns else np.full(len(out), np.nan)
+    fs_v = pd.to_numeric(out["fcf_sbc_margin"], errors="coerce").to_numpy(dtype=np.float64) if "fcf_sbc_margin" in out.columns else np.full(len(out), np.nan)
+    maint_v = pd.to_numeric(out["maintenance_fcf_sbc_margin"], errors="coerce").to_numpy(dtype=np.float64) if "maintenance_fcf_sbc_margin" in out.columns else np.full(len(out), np.nan)
+    peer_fs = pd.to_numeric(out["peer_median_fcf_sbc_margin"], errors="coerce").to_numpy(dtype=np.float64) if "peer_median_fcf_sbc_margin" in out.columns else np.full(len(out), np.nan)
+    nopat_m = pd.to_numeric(out["nopat_margin"], errors="coerce").to_numpy(dtype=np.float64) if "nopat_margin" in out.columns else np.full(len(out), np.nan)
+    roic_v = pd.to_numeric(out["econ_roic"], errors="coerce").to_numpy(dtype=np.float64) if "econ_roic" in out.columns else np.full(len(out), np.nan)
+    sbc_v = pd.to_numeric(out["sbc_to_rev"], errors="coerce").fillna(0.0).to_numpy(dtype=np.float64) if "sbc_to_rev" in out.columns else np.zeros(len(out))
+
+    out["ix_gm_x_org_g1"] = np.where(np.isfinite(gm_v) & np.isfinite(org_vs_gdp), gm_v * org_vs_gdp, 0.0)
+    out["expansion_capex_gap"] = np.where(np.isfinite(maint_v) & np.isfinite(fs_v), np.clip(maint_v - fs_v, -0.30, 0.40), 0.0)
+    out["margin_vs_peer_fcf"] = np.where(np.isfinite(fs_v) & np.isfinite(peer_fs), np.clip(fs_v - peer_fs, -0.60, 0.60), np.nan)
+    # Theoretical steady-state terminal (FCF - SBC) margin when growth slows to 3.5%:
+    # GAAP operating_income (and NOPAT) ALREADY deducts SBC, so never subtract SBC twice!
+    eff_roic = np.clip(np.where(np.isfinite(roic_v), roic_v, 0.15), 0.08, 0.60)
+    steady_m = np.where(np.isfinite(nopat_m), nopat_m * (1.0 - 0.035 / eff_roic), np.nan)
+    out["steady_state_margin"] = np.clip(steady_m, -0.35, 0.55)
+    out["steady_state_margin_gap"] = np.where(np.isfinite(steady_m) & np.isfinite(fs_v), np.clip(steady_m - fs_v, -0.50, 0.50), np.nan)
     return out
 
 
@@ -1140,6 +1197,8 @@ def _preview_live_deep_companies(
             g1=float(r["g1"]) if pd.notna(r["g1"]) else None,
             g3=float(r["g3"]) if pd.notna(r["g3"]) else None,
             g5=float(r["g5"]) if pd.notna(r["g5"]) else None,
+            operating_margin=float(r["operating_margin"]) if ("operating_margin" in r and pd.notna(r["operating_margin"])) else None,
+            fcf_sbc_margin=float(r["fcf_sbc_margin"]) if ("fcf_sbc_margin" in r and pd.notna(r["fcf_sbc_margin"])) else None,
         )
         for _, r in sub_latest.iterrows()
         if pd.notna(r["revenue_usd"]) and float(r["revenue_usd"]) > 0
@@ -1176,6 +1235,9 @@ def _preview_live_deep_companies(
     live_df = _enrich_features_and_gdp(pd.DataFrame(live_rows), gdp_map)
     _, y1_mod, _ = _score_exported_model(live_df, calibrated["y1"])
     c5_25, c5_50, c5_75 = _score_exported_model(live_df, calibrated["cagr5"])
+    m5_25 = m5_50 = m5_75 = None
+    if "margin_5y" in calibrated:
+        m5_25, m5_50, m5_75 = _score_exported_margin_model(live_df, calibrated["margin_5y"])
 
     out = []
     for i, row in live_df.iterrows():
@@ -1200,8 +1262,228 @@ def _preview_live_deep_companies(
             "cal_cagr5_p75": round(float(c5_75[i]), 4),
             "half_life_years": coh["half_life_years"],
             "terminal_hint": coh["terminal_hint"],
+            "fcf_sbc_margin_now": round(float(row["fcf_sbc_margin"]), 4) if pd.notna(row.get("fcf_sbc_margin")) else None,
+            "maint_fcf_sbc_now": round(float(row["maintenance_fcf_sbc_margin"]), 4) if pd.notna(row.get("maintenance_fcf_sbc_margin")) else None,
+            "fcf_sbc_5y_med": round(float(row["fcf_sbc_margin_5y_med"]), 4) if pd.notna(row.get("fcf_sbc_margin_5y_med")) else None,
+            "steady_state_margin": round(float(row["steady_state_margin"]), 4) if pd.notna(row.get("steady_state_margin")) else None,
+            "cal_m5_p25": round(float(m5_25[i]), 4) if m5_25 is not None else None,
+            "cal_m5_p50": round(float(m5_50[i]), 4) if m5_50 is not None else None,
+            "cal_m5_p75": round(float(m5_75[i]), 4) if m5_75 is not None else None,
         })
     return out
+
+
+# ---------------------------------------------------------------------------
+# 2B. Empirical Out-of-Sample (FCF - SBC) Margin Study (Year-5 & Avg Y3-5)
+# ---------------------------------------------------------------------------
+
+def _benchmark_margin_base_rates(train_df: pd.DataFrame, test_df: pd.DataFrame, target_col: str) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Current `src/deep/base_rates.py` margin benchmark: `m0 + median(m_future - m0)` by starting margin bucket."""
+    edges = [-1e9, -0.10, 0.0, 0.05, 0.12, 0.20, 0.30, 1e9]
+    tr_m0 = train_df["fcf_sbc_margin"].to_numpy(dtype=np.float64)
+    te_m0 = test_df["fcf_sbc_margin"].to_numpy(dtype=np.float64)
+    tr_dm = train_df[target_col].to_numpy(dtype=np.float64) - tr_m0
+    tr_b = np.digitize(tr_m0, edges) - 1
+    te_b = np.digitize(te_m0, edges) - 1
+    glob = (float(np.percentile(tr_dm, 25)), float(np.median(tr_dm)), float(np.percentile(tr_dm, 75)))
+    by_b: Dict[int, Tuple[float, float, float]] = {}
+    for b in np.unique(tr_b):
+        ds = tr_dm[tr_b == b]
+        if len(ds) >= 20:
+            by_b[int(b)] = (float(np.percentile(ds, 25)), float(np.median(ds)), float(np.percentile(ds, 75)))
+    p25 = np.empty(len(test_df), dtype=np.float64)
+    p50 = np.empty(len(test_df), dtype=np.float64)
+    p75 = np.empty(len(test_df), dtype=np.float64)
+    for i in range(len(test_df)):
+        d25, d50, d75 = by_b.get(int(te_b[i]), glob)
+        p25[i], p50[i], p75[i] = te_m0[i] + d25, te_m0[i] + d50, te_m0[i] + d75
+    return p25, p50, p75
+
+
+def _evaluate_margin_horizon(df: pd.DataFrame, target_col: str, train_max_fy: int = 2016) -> Dict[str, Any]:
+    """Strict temporal OOS evaluation for future (FCF - SBC) margin (`actual_m5` or `actual_m_avg35`)."""
+    sub = df[df[target_col].notna() & df["fcf_sbc_margin"].notna()].copy()
+    sub = sub[(sub["fcf_sbc_margin"] >= -0.60) & (sub["fcf_sbc_margin"] <= 0.70)].copy()
+    train_df = sub[sub["fy"] <= train_max_fy].reset_index(drop=True)
+    test_df = sub[sub["fy"] > train_max_fy].reset_index(drop=True)
+    y_tr = train_df[target_col].to_numpy(dtype=np.float64)
+    y_te = test_df[target_col].to_numpy(dtype=np.float64)
+
+    # Baselines: B0 frozen current margin (current mechanical DEEP), B1 base_rates margin bucket, B2 own 5y median
+    b0_pred = test_df["fcf_sbc_margin"].to_numpy(dtype=np.float64)
+    b1_25, b1_50, b1_75 = _benchmark_margin_base_rates(train_df, test_df, target_col)
+    b2_pred = test_df["fcf_sbc_margin_5y_med"].fillna(test_df["fcf_sbc_margin"]).to_numpy(dtype=np.float64)
+
+    scores: Dict[str, Any] = {
+        "B0_frozen_current_margin": _metrics(y_te, b0_pred),
+        "B1_current_base_rates_margin": _metrics(y_te, b1_50, b1_25, b1_75),
+        "B2_own_5y_median_margin": _metrics(y_te, b2_pred),
+    }
+
+    # M1: Global Quantile Margin Model
+    X_tr, X_te, feat_names, _ = _prep_design_matrix(train_df, test_df, MARGIN_FEATURES, include_archetype_dummies=True)
+    b50_g, c50_g = fit_quantile_irls(X_tr, y_tr, tau=0.50, l2=80.0)
+    b25_g, c25_g = fit_quantile_irls(X_tr, y_tr, tau=0.25, l2=80.0)
+    b75_g, c75_g = fit_quantile_irls(X_tr, y_tr, tau=0.75, l2=80.0)
+    m1_50 = _predict_linear(X_te, b50_g, c50_g)
+    m1_25 = np.minimum(_predict_linear(X_te, b25_g, c25_g), m1_50)
+    m1_75 = np.maximum(_predict_linear(X_te, b75_g, c75_g), m1_50)
+    scores["M1_margin_quantile_global"] = _metrics(y_te, m1_50, m1_25, m1_75)
+
+    # M2: Archetype-Shrunk Quantile Margin Model (Empirical-Bayes toward M1)
+    tr_a = train_df["archetype"].astype(str).to_numpy()
+    te_a = test_df["archetype"].astype(str).to_numpy()
+    m2_50 = np.empty_like(m1_50)
+    m2_25 = np.empty_like(m1_25)
+    m2_75 = np.empty_like(m1_75)
+    for a in sorted(test_df["archetype"].unique()):
+        mt = tr_a == a
+        me = te_a == a
+        if int(np.sum(mt)) >= 150:
+            b50_a, c50_a = fit_quantile_irls(X_tr[mt], y_tr[mt], tau=0.50, l2=20.0, prior_coef=c50_g, prior_l2=120.0)
+            b25_a, c25_a = fit_quantile_irls(X_tr[mt], y_tr[mt], tau=0.25, l2=20.0, prior_coef=c25_g, prior_l2=120.0)
+            b75_a, c75_a = fit_quantile_irls(X_tr[mt], y_tr[mt], tau=0.75, l2=20.0, prior_coef=c75_g, prior_l2=120.0)
+        else:
+            b50_a, c50_a, b25_a, c25_a, b75_a, c75_a = b50_g, c50_g, b25_g, c25_g, b75_g, c75_g
+        if np.any(me):
+            p50 = _predict_linear(X_te[me], b50_a, c50_a)
+            m2_50[me] = p50
+            m2_25[me] = np.minimum(_predict_linear(X_te[me], b25_a, c25_a), p50)
+            m2_75[me] = np.maximum(_predict_linear(X_te[me], b75_a, c75_a), p50)
+    scores["M2_margin_by_archetype"] = _metrics(y_te, m2_50, m2_25, m2_75)
+
+    # Top predictors
+    feat_imp = []
+    y_tr_s = pd.Series(y_tr, index=train_df.index)
+    for j, fname in enumerate(feat_names):
+        spearman = None
+        if fname in train_df.columns:
+            s_v = pd.to_numeric(train_df[fname], errors="coerce")
+            valid = s_v.notna()
+            if int(valid.sum()) >= 50 and s_v[valid].nunique() >= 2:
+                sp_val = s_v[valid].rank().corr(y_tr_s[valid].rank())
+                if pd.notna(sp_val):
+                    spearman = round(float(sp_val), 4)
+        feat_imp.append({
+            "feature": fname,
+            "coef_std": round(float(c50_g[j]), 5),
+            "abs_coef": round(abs(float(c50_g[j])), 5),
+            "spearman_train": spearman,
+        })
+    feat_imp.sort(key=lambda x: -x["abs_coef"])
+
+    by_arch: Dict[str, Any] = {}
+    for a in sorted(test_df["archetype"].unique()):
+        m = te_a == a
+        by_arch[a] = {
+            "n": int(np.sum(m)),
+            "B0_frozen_mae": _metrics(y_te[m], b0_pred[m])["mae"],
+            "B1_base_rates_mae": _metrics(y_te[m], b1_50[m])["mae"],
+            "M1_global_mae": _metrics(y_te[m], m1_50[m])["mae"],
+            "M2_arch_mae": _metrics(y_te[m], m2_50[m])["mae"],
+        }
+
+    # Special diagnostic: heavy expansion CapEx (capex/DA > 1.5) & cyclical peak margins!
+    cap_da = pd.to_numeric(test_df["capex_to_da"], errors="coerce").to_numpy(dtype=np.float64)
+    heavy_cap = np.isfinite(cap_da) & (cap_da > 1.5)
+    cyc_pk = test_df["cycle_peak"].fillna(0).to_numpy() == 1
+    regimes = {
+        "heavy_expansion_capex": {
+            "n": int(np.sum(heavy_cap)),
+            "B0_frozen_mae": _metrics(y_te[heavy_cap], b0_pred[heavy_cap])["mae"],
+            "B0_frozen_bias": _metrics(y_te[heavy_cap], b0_pred[heavy_cap])["bias"],
+            "M2_arch_mae": _metrics(y_te[heavy_cap], m2_50[heavy_cap])["mae"],
+            "M2_arch_bias": _metrics(y_te[heavy_cap], m2_50[heavy_cap])["bias"],
+        },
+        "cyclical_margin_peak": {
+            "n": int(np.sum(cyc_pk)),
+            "B0_frozen_mae": _metrics(y_te[cyc_pk], b0_pred[cyc_pk])["mae"],
+            "B0_frozen_bias": _metrics(y_te[cyc_pk], b0_pred[cyc_pk])["bias"],
+            "M2_arch_mae": _metrics(y_te[cyc_pk], m2_50[cyc_pk])["mae"],
+            "M2_arch_bias": _metrics(y_te[cyc_pk], m2_50[cyc_pk])["bias"],
+        },
+    }
+
+    return {
+        "target": target_col,
+        "train_years": f"{int(train_df['fy'].min())}..{int(train_df['fy'].max())}",
+        "test_years": f"{int(test_df['fy'].min())}..{int(test_df['fy'].max())}",
+        "n_train": int(len(train_df)),
+        "n_test": int(len(test_df)),
+        "scores": scores,
+        "top_features": feat_imp[:14],
+        "by_archetype": by_arch,
+        "stress_regimes": regimes,
+    }
+
+
+def _fit_final_margin_model(df: pd.DataFrame, target_col: str = "actual_m_avg35") -> Dict[str, Any]:
+    """Fit final archetype-shrunk quantile (FCF - SBC) margin model on ALL closed historical data."""
+    sub = df[df[target_col].notna() & df["fcf_sbc_margin"].notna()].copy()
+    sub = sub[(sub["fcf_sbc_margin"] >= -0.60) & (sub["fcf_sbc_margin"] <= 0.70)].reset_index(drop=True)
+    y = sub[target_col].to_numpy(dtype=np.float64)
+    X, _, feat_names, scaler = _prep_design_matrix(sub, sub.iloc[:1], MARGIN_FEATURES, include_archetype_dummies=True)
+    b50_g, c50_g = fit_quantile_irls(X, y, tau=0.50, l2=80.0)
+    b25_g, c25_g = fit_quantile_irls(X, y, tau=0.25, l2=80.0)
+    b75_g, c75_g = fit_quantile_irls(X, y, tau=0.75, l2=80.0)
+
+    a_arr = sub["archetype"].astype(str).to_numpy()
+    by_arch: Dict[str, Any] = {}
+    for a in sorted(sub["archetype"].unique()):
+        m = a_arr == a
+        if int(np.sum(m)) >= 150:
+            b50, c50 = fit_quantile_irls(X[m], y[m], tau=0.50, l2=20.0, prior_coef=c50_g, prior_l2=120.0)
+            b25, c25 = fit_quantile_irls(X[m], y[m], tau=0.25, l2=20.0, prior_coef=c25_g, prior_l2=120.0)
+            b75, c75 = fit_quantile_irls(X[m], y[m], tau=0.75, l2=20.0, prior_coef=c75_g, prior_l2=120.0)
+        else:
+            b50, c50, b25, c25, b75, c75 = b50_g, c50_g, b25_g, c25_g, b75_g, c75_g
+        by_arch[a] = {
+            "n_train": int(np.sum(m)),
+            "p25": {"intercept": round(b25, 6), "coef": [round(float(x), 6) for x in c25]},
+            "p50": {"intercept": round(b50, 6), "coef": [round(float(x), 6) for x in c50]},
+            "p75": {"intercept": round(b75, 6), "coef": [round(float(x), 6) for x in c75]},
+        }
+
+    return {
+        "target": target_col,
+        "n_train": int(len(sub)),
+        "train_years": f"{int(sub['fy'].min())}..{int(sub['fy'].max())}",
+        "feature_names": feat_names,
+        "num_stats": {k: [round(v[0], 6), round(v[1], 6)] for k, v in scaler["num_stats"].items()},
+        "global": {
+            "p25": {"intercept": round(b25_g, 6), "coef": [round(float(x), 6) for x in c25_g]},
+            "p50": {"intercept": round(b50_g, 6), "coef": [round(float(x), 6) for x in c50_g]},
+            "p75": {"intercept": round(b75_g, 6), "coef": [round(float(x), 6) for x in c75_g]},
+        },
+        "by_archetype": by_arch,
+    }
+
+
+def _score_exported_margin_model(row_df: pd.DataFrame, model_spec: Dict[str, Any]) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    feat_names = model_spec["feature_names"]
+    num_stats = model_spec["num_stats"]
+    n = len(row_df)
+    X = np.zeros((n, len(feat_names)), dtype=np.float64)
+    for j, fname in enumerate(feat_names):
+        if fname.startswith("arch:"):
+            arch_name = fname.split(":", 1)[1]
+            X[:, j] = (row_df["archetype"].astype(str).to_numpy() == arch_name).astype(np.float64)
+        else:
+            med, std = num_stats[fname]
+            v = pd.to_numeric(row_df[fname], errors="coerce").to_numpy(dtype=np.float64) if fname in row_df.columns else np.full(n, np.nan)
+            X[:, j] = np.clip((np.where(np.isfinite(v), v, med) - med) / max(std, 1e-6), -4.0, 4.0)
+
+    a_arr = row_df["archetype"].astype(str).to_numpy()
+    p25 = np.empty(n, dtype=np.float64)
+    p50 = np.empty(n, dtype=np.float64)
+    p75 = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        ms = model_spec["by_archetype"].get(str(a_arr[i]), model_spec["global"])
+        q50 = float(ms["p50"]["intercept"] + np.dot(X[i], ms["p50"]["coef"]))
+        q25 = min(float(ms["p25"]["intercept"] + np.dot(X[i], ms["p25"]["coef"])), q50)
+        q75 = max(float(ms["p75"]["intercept"] + np.dot(X[i], ms["p75"]["coef"])), q50)
+        p25[i], p50[i], p75[i] = q25, q50, q75
+    return p25, p50, p75
 
 
 # ---------------------------------------------------------------------------
@@ -1316,18 +1598,76 @@ def _render_report(res: Dict[str, Any]) -> str:
         L.append(f"| **{b}** | {d['n']:,} | {_pct(d['start_g1_med'])} | {ps} | {_pct(d['cagr5_med'])} | {_pct(d['cagr5_iqr'])} | {hl} |")
     L.append("")
 
+    if res.get("margin_study"):
+        L.append("## 7. Estudio empírico del margen `FCF − SBC` a 5 años (OOS estricto)")
+        L.append("")
+        for mk, title in (("m5", "Margen `FCF − SBC` año 5 puntual (`actual_m5`)"), ("m_avg35", "Margen `FCF − SBC` medio años 3–5 (`actual_m_avg35`, suavizado)")):
+            mr = res["margin_study"].get(mk)
+            if not mr:
+                continue
+            L.append(f"### {title} — Entreno `{mr['train_years']}` (n={mr['n_train']:,}) → Test OOS `{mr['test_years']}` (n={mr['n_test']:,})")
+            L.append("")
+            L.append("| Modelo | MAE | MedAE | RMSE | Sesgo | R² | Cobertura P25–P75 |")
+            L.append("|---|---:|---:|---:|---:|---:|---:|")
+            for mname, sc in mr["scores"].items():
+                L.append(
+                    f"| `{mname}` | {_pct(sc['mae'], 2)} | {_pct(sc['medae'], 2)} | {_pct(sc['rmse'], 2)} | "
+                    f"{_pct(sc['bias'], 2)} | {sc['r2']:.3f} | {_pct(sc['cov_iqr'], 1)} |"
+                )
+            L.append("")
+            reg = mr.get("stress_regimes") or {}
+            hc = reg.get("heavy_expansion_capex") or {}
+            cp = reg.get("cyclical_margin_peak") or {}
+            if hc.get("n") or cp.get("n"):
+                L.append("**Regímenes críticos (donde congelar el margen actual falla más):**")
+                if hc.get("n"):
+                    L.append(
+                        f"- CapEx de expansión fuerte (`CapEx/D&A > 1,5`, n={hc['n']:,}): "
+                        f"margen congelado MAE {_pct(hc['B0_frozen_mae'], 2)} (sesgo {_pct(hc['B0_frozen_bias'], 2)}) → "
+                        f"**M2 calibrado MAE {_pct(hc['M2_arch_mae'], 2)}** (sesgo {_pct(hc['M2_arch_bias'], 2)})."
+                    )
+                if cp.get("n"):
+                    L.append(
+                        f"- Pico cíclico de margen (`cycle_peak=1`, n={cp['n']:,}): "
+                        f"margen congelado MAE {_pct(cp['B0_frozen_mae'], 2)} (sesgo {_pct(cp['B0_frozen_bias'], 2)}) → "
+                        f"**M2 calibrado MAE {_pct(cp['M2_arch_mae'], 2)}** (sesgo {_pct(cp['M2_arch_bias'], 2)})."
+                    )
+                L.append("")
+
+        m_ref = res["margin_study"].get("m_avg35") or res["margin_study"].get("m5")
+        if m_ref:
+            L.append("### Top predictores del margen `FCF − SBC` futuro (M1 y Spearman)")
+            L.append("")
+            L.append("| Variable | Coef. estandarizado (M1) | Spearman (entreno) |")
+            L.append("|---|---:|---:|")
+            for f in m_ref["top_features"][:12]:
+                sp = f"{f['spearman_train']:+.3f}" if f["spearman_train"] is not None else "—"
+                L.append(f"| `{f['feature']}` | {f['coef_std']:+.4f} | {sp} |")
+            L.append("")
+            L.append("### Desglose de error de margen por arquetipo económico (OOS — MAE)")
+            L.append("")
+            L.append("| Arquetipo | n | Congelado actual | Base rates margen | M1 Global | M2 Arquetipo |")
+            L.append("|---|---:|---:|---:|---:|---:|")
+            for a, d in m_ref["by_archetype"].items():
+                L.append(
+                    f"| `{a}` | {d['n']:,} | {_pct(d['B0_frozen_mae'], 2)} | {_pct(d['B1_base_rates_mae'], 2)} | "
+                    f"{_pct(d['M1_global_mae'], 2)} | **{_pct(d['M2_arch_mae'], 2)}** |"
+                )
+            L.append("")
+
     if res.get("live_preview"):
         L.append("## 6. Vista previa calibrada en nuestras 7 empresas DEEP vivas (FY2025/2026 + 2T YoY, sin LLM)")
         L.append("")
-        L.append("| Empresa | FY | Arquetipo | `g1` / `2T YoY` | Curva coherente `A1 → A5` | CAGR 2a | CAGR 5a (`P25 / P50 / P75`) | Half-life | Terminal |")
+        L.append("| Empresa | FY | Arquetipo | `g1` / `2T YoY` | Curva coherente `A1 → A5` | CAGR 5a (`P25 / P50 / P75`) | Margen `FCF-SBC` hoy / mant. / 5a med. | Margen 5a calibrado (`P25 / P50 / P75`) | Terminal teórico |")
         L.append("|---|---:|---|---:|---|---:|---:|---:|---:|")
         for r in res["live_preview"]:
             path_s = " → ".join(_pct(x, 1) for x in r["cal_a1_a5"])
-            hl = f"{r['half_life_years']:.1f} a" if r["half_life_years"] is not None else "—"
+            m_now = f"{_pct(r.get('fcf_sbc_margin_now'))} / {_pct(r.get('maint_fcf_sbc_now'))} / {_pct(r.get('fcf_sbc_5y_med'))}"
+            m_cal = f"{_pct(r.get('cal_m5_p25'))} / **{_pct(r.get('cal_m5_p50'))}** / {_pct(r.get('cal_m5_p75'))}"
             L.append(
                 f"| **{r['ticker']}** | {r['fy']} | `{r['archetype']}` | {_pct(r['g1'])} / {_pct(r['recent_2q_yoy'])} | "
-                f"`{path_s}` | {_pct(r['cal_cagr2'])} | "
-                f"{_pct(r['cal_cagr5_p25'])} / **{_pct(r['cal_cagr5_p50'])}** / {_pct(r['cal_cagr5_p75'])} | {hl} | {_pct(r['terminal_hint'])} |"
+                f"`{path_s}` | {_pct(r['cal_cagr5_p25'])} / **{_pct(r['cal_cagr5_p50'])}** / {_pct(r['cal_cagr5_p75'])} | "
+                f"{m_now} | {m_cal} | {_pct(r.get('steady_state_margin'))} |"
             )
         L.append("")
 
@@ -1335,7 +1675,7 @@ def _render_report(res: Dict[str, Any]) -> str:
 
 
 def run(*, rebuild: bool = False, workers: int = 6, online: bool = True) -> Tuple[Path, Path]:
-    """Execute the full empirical growth-model study and write report.md + results.json."""
+    """Execute the full empirical growth + FCF-SBC margin study and write report.md + results.json."""
     df_raw = build_panel(rebuild=rebuild, workers=workers, online=online)
     gdp_map = nominal_gdp_by_year("2026-12-31", online=online)
     df = _enrich_features_and_gdp(df_raw, gdp_map)
@@ -1352,7 +1692,14 @@ def run(*, rebuild: bool = False, workers: int = 6, online: bool = True) -> Tupl
         ev.pop("_m1_fit", None)
         horizons[hk] = ev
 
+    margin_study = {
+        "m5": _evaluate_margin_horizon(df, "actual_m5", train_max_fy=2016),
+        "m_avg35": _evaluate_margin_horizon(df, "actual_m_avg35", train_max_fy=2016),
+    }
+
     calibrated = _fit_final_calibrated_models(df)
+    calibrated["margin_5y"] = _fit_final_margin_model(df, "actual_m_avg35")
+
     res = {
         "panel": {
             "rows": int(len(df)),
@@ -1361,6 +1708,7 @@ def run(*, rebuild: bool = False, workers: int = 6, online: bool = True) -> Tupl
         },
         "survivorship": _survivorship_summary(df),
         "horizons": horizons,
+        "margin_study": margin_study,
         "decay_curves": _empirical_decay_curves(df),
         "live_preview": _preview_live_deep_companies(df, calibrated, gdp_map),
         "calibrated_model": calibrated,

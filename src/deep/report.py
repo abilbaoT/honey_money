@@ -26,6 +26,7 @@ RESOLUTION = {"bajista": "al escenario bajista", "riesgo": "riesgo que vigilar",
 MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 VAR = {"revenue_growth": "crecimiento años 1-5", "year1_growth": "crecimiento año 1",
        "half_life_years": "vida media de la frenada", "fcf_margin": "margen del año 5",
+       "margin_terminal": "margen terminal (año 10)",
        "discount_rate": "tasa de descuento", "terminal_growth": "crecimiento terminal"}
 _MS_STATUS = {"PENDING": "pendiente", "MET": "cumplido", "MISSED": "vencido"}
 _DATA_LABELS = {
@@ -774,6 +775,14 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
                         f"2a {_pct(cal.get('cagr_2y'))}{hl_s}; A1→A5: {crv_c or '—'}"
                     )
                     lines.append(f"| 2. Modelo general calibrado (PIB + pares + reinversión) | 2a / 5a | {_pct(cal.get('cagr_5y_p50'))} | {c_band} | {c_note} |")
+                    if cal.get("margin_5y_p50") is not None:
+                        m_band = f"P25 {_pct(cal.get('margin_5y_p25'))} a P75 {_pct(cal.get('margin_5y_p75'))}"
+                        m_bits = [f"hoy {_pct(cal.get('fcf_sbc_margin_now'))}"]
+                        if cal.get("maintenance_fcf_sbc_margin") is not None:
+                            m_bits.append(f"mantenimiento {_pct(cal.get('maintenance_fcf_sbc_margin'))}")
+                        if cal.get("margin_terminal") is not None:
+                            m_bits.append(f"terminal A10 {_pct(cal.get('margin_terminal'))}")
+                        lines.append(f"| 2b. Margen FCF−SBC calibrado (arquetipo + mantenimiento) | Año 5 / A10 | {_pct(cal.get('margin_5y_p50'))} | {m_band} | {' · '.join(m_bits)} |")
                 else:
                     td_py = td.get("python") or {}
                     td_c = td.get("curves") or {}

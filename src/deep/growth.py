@@ -651,6 +651,14 @@ def prompt_text(tri: Dict[str, Any]) -> str:
             f"Curva coherente A1→A5: {crv_c}. "
             f"Pares económicos: {cal.get('peer_mode', '?')} (n={cal.get('peer_count', 0)}), presión de escala {F.num(cal.get('scale_drag'), 2)}{flags_txt}."
         )
+        if cal.get("margin_5y_p50") is not None:
+            maint_s = f", mantenimiento {F.pct(cal['maintenance_fcf_sbc_margin'])}" if cal.get("maintenance_fcf_sbc_margin") is not None else ""
+            term_m_s = f"; margen terminal año 10 (crecimiento↔reinversión): **{F.pct(cal['margin_terminal'])}**" if cal.get("margin_terminal") is not None else ""
+            L.append(
+                f"   - **Referencia calibrada de margen FCF−SBC año 5 (Python puro):** mediana **{F.pct(cal['margin_5y_p50'])}** "
+                f"(banda P25–P75: {F.pct(cal.get('margin_5y_p25'))} a {F.pct(cal.get('margin_5y_p75'))}; "
+                f"hoy {F.pct(cal.get('fcf_sbc_margin_now'))}{maint_s}){term_m_s}."
+            )
     else:
         L.append("2. **Vía 2 — Modelo general calibrado:** sin datos suficientes para calcular el perfil económico.")
 
