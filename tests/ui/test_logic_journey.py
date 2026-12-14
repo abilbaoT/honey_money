@@ -207,7 +207,7 @@ def test_synthetic_portfolio_logic(tmp_path, monkeypatch):
         insert_macro(conn, dates[1], 2, tense)
         assert "Aviso Macro «Tensión»" in client.get("/macro").text
         assert "cambió el nivel de alerta Macro" in client.get("/").text
-        assert "25 / 37,5 / 37,5" in client.get("/allocate?amount=1000").text
+        assert "34 / 33 / 33" in client.get("/allocate?amount=1000").text
         insert_macro(conn, dates[2], 2, stable)
 
         def suggested():

@@ -35,6 +35,40 @@ def exit_sma_weeks(cfg: Dict[str, Any], strategy_id: str) -> int:
     return int(rules["default_sma_weeks"])
 
 
+def exit_step1_sma_weeks(cfg: Dict[str, Any], strategy_id: str) -> int:
+    """Step-1 preventive overextension weekly SMA (e.g. 20w Small Caps, 30w Compounders)."""
+    from src.labels import strategy_cli_key
+    from src.strategy import load as load_strategy
+
+    rules = (cfg.get("rules") or {}).get("trend_exit") or load()["rules"]["trend_exit"]
+    if strategy_id:
+        try:
+            strategy = load_strategy(strategy_cli_key(strategy_id))
+        except (ValueError, FileNotFoundError):
+            strategy = {}
+        weeks = (strategy.get("exit_monitoring") or {}).get("overextension_step1_sma_weeks")
+        if weeks:
+            return int(weeks)
+    return int(rules.get("default_step1_sma_weeks", 20))
+
+
+def entry_tranche_expiry_weeks(cfg: Dict[str, Any], strategy_id: str) -> int:
+    """Default waiting expiry in weeks for pending entry tranches (e.g. 4w Compounders, 8w Value/Small)."""
+    from src.labels import strategy_cli_key
+    from src.strategy import load as load_strategy
+
+    pcfg = (cfg.get("planning") or {}) if cfg else load()["planning"]
+    if strategy_id:
+        try:
+            strategy = load_strategy(strategy_cli_key(strategy_id))
+        except (ValueError, FileNotFoundError):
+            strategy = {}
+        weeks = (strategy.get("exit_monitoring") or {}).get("entry_tranche_expiry_weeks")
+        if weeks:
+            return int(weeks)
+    return int(pcfg.get("default_tranche_expiry_weeks", 8))
+
+
 def exit_split_base(cfg: Dict[str, Any], strategy_id: str) -> tuple:
     """Base 2-step overextension exit split (step1, step2) from strategy config or technical.json."""
     from src.labels import strategy_cli_key

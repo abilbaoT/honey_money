@@ -43,7 +43,9 @@ KEYS = {
     "exit_monitoring": {
         "description", "deterioration_mode", "combined_below",
         "deterioration_persist_runs", "quality_drop_from_entry", "agile_deterioration",
-        "overextension_vprof_below", "overextension_sma_weeks", "overextension_exit_split",
+        "overextension_vprof_below", "overextension_sma_weeks",
+        "overextension_step1_sma_weeks", "overextension_exit_split",
+        "entry_tranche_expiry_weeks",
     },
 }
 SCORE_KEYS = {"absolute": {"normalization", "curve"}, "peer": {"normalization", "higher_is_better"},

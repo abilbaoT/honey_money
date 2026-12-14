@@ -159,7 +159,7 @@
     <div class="card h-100">
       <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
         <h3 class="card-title m-0">Zonas de interés del plan inicial</h3>
-        <span class="text-secondary small">Referencias orientativas · alertas al tocar zona</span>
+        <span class="text-secondary small">Referencias orientativas · alertas al tocar zona o al vencer plazo</span>
       </div>
       <div class="card-body">
         {% if pl.tranches %}
@@ -183,6 +183,12 @@
                 {% endif %}
                 {% if tr.zone %}
                   <span class="text-secondary small ms-2 num">Zona: {{ tr.zone.lower_bound|usd(2) }} – {{ tr.zone.upper_bound|usd(2) }}{% if tr.zone.strength %} ({{ tr.zone.strength|term_es }}){% endif %}</span>
+                {% endif %}
+                {% if tr.get('expiry_date') and tr.status in ('AVAILABLE', 'PENDING') %}
+                  {% set tr_expired = (tech.get('today_iso') and tr.expiry_date <= tech.today_iso) %}
+                  <span class="fed-pill {% if tr_expired %}fed-pill-amber{% else %}fed-pill-none{% endif %} ms-1 num" style="font-size:0.72rem;">
+                    {% if tr_expired %}Plazo vencido: {{ tr.expiry_date }}{% else %}Caduca: {{ tr.expiry_date }}{% if tr.get('expiry_weeks') %} ({{ tr.expiry_weeks }}s){% endif %}{% endif %}
+                  </span>
                 {% endif %}
               </div>
               <span class="fed-pill {% if in_zone %}fed-pill-green{% elif tr.status == 'FILLED' %}fed-pill-none{% elif tr.status == 'AVAILABLE' %}fed-pill-green{% elif tr.status == 'PENDING' %}fed-pill-amber{% else %}fed-pill-red{% endif %}">{% if in_zone %}Zona activa{% elif tr.status == 'AVAILABLE' and tr.filled_pct_of_target and tr.filled_pct_of_target > 0 %}Parcial{% else %}{{ tr.status|term_es }}{% endif %}</span>
@@ -280,8 +286,13 @@
     </div>
     {% endif %}
     <div class="small text-secondary">
-      Soporte estructural <strong class="text-body num">{{ exit_plan.structural_support_level|usd(2) }}</strong>
-      · Media de {{ exit_plan.strategy_sma_weeks }} semanas <strong class="text-body num">{{ exit_plan.strategy_sma_level|usd(2) }}</strong>
+      {% if exit_plan.get('step1_sma_weeks') and exit_plan.get('step1_sma_level') is not none %}
+        Escalón 1 · SMA {{ exit_plan.step1_sma_weeks }}s <strong class="text-body num">{{ exit_plan.step1_sma_level|usd(2) }}</strong>
+        · Escalón 2 · SMA {{ exit_plan.strategy_sma_weeks }}s <strong class="text-body num">{{ exit_plan.strategy_sma_level|usd(2) }}</strong>
+      {% else %}
+        Soporte estructural <strong class="text-body num">{{ exit_plan.structural_support_level|usd(2) }}</strong>
+        · Media de {{ exit_plan.strategy_sma_weeks }} semanas <strong class="text-body num">{{ exit_plan.strategy_sma_level|usd(2) }}</strong>
+      {% endif %}
       {% if exit_plan.respected_trend_signal and exit_plan.respected_trend_signal.respected_share is not none %}
         · Respetada durante el {{ (exit_plan.respected_trend_signal.respected_share * 100)|round(0)|int }} % de la tendencia ({{ exit_plan.respected_trend_signal.label }})
       {% endif %}

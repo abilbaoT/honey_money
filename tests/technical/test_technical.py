@@ -176,27 +176,27 @@ def test_valuation_ceiling_and_stressed_macro_25pct_tranche_and_pyramiding_gates
         if t.get("zone"):
             assert t["zone"]["upper_bound"] <= ctx_expensive["valuation"]["maximum_acceptable_price"]
 
-    # Case 2: Macro alert «Tensión» + intact thesis -> prudent tranches (first one 25 %)
+    # Case 2: Macro alert «Tensión» + intact thesis -> prudent 3-tranche 34/33/33 (first one 34 %)
     ctx_cheap = _deep_ctx(price=price, bear_mid=price * 0.75, base_low=price * 1.30, weighted=price * 1.40,
                           thesis_state="intacta", alert_level=0)
     plan_stress = planner.build_position_plan(ctx_cheap, prof, _macro(vix=31.0, vix_state="panico", alert_level=2), cfg=cfg)
     assert plan_stress["plan_status"] == "ENTER_INITIAL"
     assert plan_stress["stressed_regime"] is True
-    assert plan_stress["tranches"][0]["allocation_pct_of_target"] == 0.25
+    assert plan_stress["tranches"][0]["allocation_pct_of_target"] == 0.34
     assert plan_stress["allow_average_down"] is True
     # Pyramiding MUST still be blocked because thesis is only 'intacta', not 'reforzada'
     assert plan_stress["allow_pyramiding"] is False
     assert plan_stress["pyramiding_plan"]["gates"]["fundamental_confirmed"] is False
 
-    # Case 3: Reinforced thesis + uptrend + resistance below max_price -> pyramiding UNLOCKED!
+    # Case 3: Reinforced thesis + uptrend + resistance below max_price -> pyramiding UNLOCKED + 2-tranche 50/50
     ctx_reinf = _deep_ctx(price=price, bear_mid=price * 0.75, base_low=price * 1.30, weighted=price * 1.40,
                           thesis_state="reforzada", alert_level=0)
     plan_calm = planner.build_position_plan(ctx_reinf, prof, _macro(vix=17.0, vix_state="normal", alert_level=0), cfg=cfg)
     assert plan_calm["stressed_regime"] is False
-    # «Vigilancia» (level 1) is only a soft notice: tranches stay the usual ones
+    # «Vigilancia» (level 1) is only a soft notice: tranches stay the usual ones (50/50)
     plan_watch = planner.build_position_plan(ctx_reinf, prof, _macro(vix=24.0, vix_state="cautela", alert_level=1), cfg=cfg)
     assert plan_watch["stressed_regime"] is False
-    assert plan_calm["tranches"][0]["allocation_pct_of_target"] == 0.40
+    assert plan_calm["tranches"][0]["allocation_pct_of_target"] == 0.50
     assert plan_calm["allow_pyramiding"] is True
     assert plan_calm["pyramiding_plan"]["status"] == "PENDING"
     assert plan_calm["pyramiding_plan"]["level"] <= ctx_reinf["valuation"]["maximum_acceptable_price"]
@@ -500,3 +500,96 @@ def test_an_entry_veto_is_not_a_failure_of_the_command(monkeypatch):
     monkeypatch.setattr(tech_engine, "run", lambda **kw: [{"status": "vetoed", "ticker": "HRMY",
                                                           "error": "Veto de entrada FAST: margen bruto cayendo"}])
     assert cli.main(["technical", "--offline"]) == 0
+
+
+def test_calibrated_two_tranche_expiry_extension_gate_and_falling_knife():
+    cfg = tech_cfg.load()
+    spy = _synth_ohlcv(n=350, seed=11)
+    stock = _synth_ohlcv(n=350, start_price=90.0, drift=0.0004, seed=12, vol_scale=0.01)
+    prof = tech_profile.build_technical_profile("TEST", stock, spy, "2026-11-27", cfg=cfg)
+    price = prof["current_price"]["close"]
+    prof["regime"]["value"] = "UPTREND"
+    prof["drawdowns"]["drawdown_from_52w_high"] = -0.10
+    prof["volatility"]["atr14_pct"] = 0.015
+    prof["nearest_support_zones"] = [
+        {"lower_bound": round(price * 0.90, 2), "upper_bound": round(price * 0.93, 2), "strength": "STRONG", "pivot_count": 3, "confirmed_reactions": 2},
+        {"lower_bound": round(price * 0.80, 2), "upper_bound": round(price * 0.84, 2), "strength": "MEDIUM", "pivot_count": 2, "confirmed_reactions": 1},
+    ]
+
+    # 1. Strategy-specific expiry: Compounders = 4w (28d), Value & Small Caps = 8w (56d)
+    prof["extension"]["extension_status"] = "NORMAL"
+    ctx_ml = _deep_ctx(price=price, bear_mid=price * 0.75, base_low=price * 1.30, weighted=price * 1.40)
+    ctx_ml["strategy_id"] = "MID_LARGE_COMPOUNDER"
+    plan_ml = planner.build_position_plan(ctx_ml, prof, _macro(), cfg=cfg)
+    assert len(plan_ml["tranches"]) == 2
+    assert [t["allocation_pct_of_target"] for t in plan_ml["tranches"]] == [0.5, 0.5]
+    assert plan_ml["tranches"][0]["expiry_date"] is None
+    assert plan_ml["tranches"][1]["expiry_weeks"] == 4
+    assert plan_ml["tranches"][1]["expiry_date"] == "2026-12-25"
+
+    ctx_val = _deep_ctx(price=price, bear_mid=price * 0.75, base_low=price * 1.30, weighted=price * 1.40)
+    ctx_val["strategy_id"] = "VALUE_INVESTING"
+    plan_val = planner.build_position_plan(ctx_val, prof, _macro(), cfg=cfg)
+    assert plan_val["tranches"][1]["expiry_weeks"] == 8
+    assert plan_val["tranches"][1]["expiry_date"] == "2027-01-22"
+
+    # 2. Extension gate: EXTENDED enters Tranche 1 with caution; HIGHLY_EXTENDED waits for pullback
+    prof["extension"]["extension_status"] = "EXTENDED"
+    plan_ext = planner.build_position_plan(ctx_ml, prof, _macro(), cfg=cfg)
+    assert plan_ext["plan_status"] == "ENTER_INITIAL"
+    assert any("extendida" in w.lower() for w in plan_ext["material_warnings"])
+
+    prof["extension"]["extension_status"] = "HIGHLY_EXTENDED"
+    plan_hi = planner.build_position_plan(ctx_ml, prof, _macro(), cfg=cfg)
+    assert plan_hi["plan_status"] == "WAIT_FOR_PULLBACK"
+    assert plan_hi["tranches"][0]["expiry_date"] == "2026-12-25"
+
+    # 3. Falling knife (dd_52w <= -30% & ATR >= 2.7%) -> 3 prudent tranches 34/33/33 (4w & 8w), never blocks
+    prof["extension"]["extension_status"] = "NORMAL"
+    prof["drawdowns"]["drawdown_from_52w_high"] = -0.35
+    prof["volatility"]["atr14_pct"] = 0.032
+    plan_knife = planner.build_position_plan(ctx_val, prof, _macro(), cfg=cfg)
+    assert plan_knife["plan_status"] == "ENTER_INITIAL"
+    assert plan_knife["falling_knife_risk"] is True
+    assert plan_knife["stressed_regime"] is True
+    assert [t["allocation_pct_of_target"] for t in plan_knife["tranches"]] == [0.34, 0.33, 0.33]
+    assert plan_knife["tranches"][1]["expiry_weeks"] == 4
+    assert plan_knife["tranches"][2]["expiry_weeks"] == 8
+    assert any("caída acumulada" in w.lower() for w in plan_knife["material_warnings"])
+
+
+def test_two_step_weekly_sma_overextension_exit_small_cap_and_compounder():
+    from src.technical.profile import calculate_trend_exit
+
+    c = tech_cfg.load()
+    assert tech_cfg.exit_step1_sma_weeks(c, "SMALL_CAP_ASYMMETRY") == 20
+    assert tech_cfg.exit_sma_weeks(c, "SMALL_CAP_ASYMMETRY") == 40
+    assert tech_cfg.exit_step1_sma_weeks(c, "MID_LARGE_COMPOUNDER") == 30
+    assert tech_cfg.exit_sma_weeks(c, "MID_LARGE_COMPOUNDER") == 50
+
+    # Construct 55 weekly closes: steady uptrend from 50 -> 103, then mild pullback to 88.5
+    # (below SMA 20w ~ 93.8 and below SMA 30w ~ 89.0, but STILL above SMA 40w ~ 84.1 and SMA 50w ~ 79.2)
+    wk_closes = [50.0 + i for i in range(54)] + [88.5]
+    weekly = pd.DataFrame({"close": wk_closes})
+    feat = pd.DataFrame([{"close": 88.5, "sma50": 98.0, "sma50_slope_20d_ann": -0.05, "adx14": 22.0,
+                          "adx14_plus_di": 18.0, "adx14_minus_di": 21.0, "up_down_volume_ratio_20d": 0.9}])
+
+    te_sc = calculate_trend_exit(feat, weekly, [], [], [], 2.0, c["rules"], sma_weeks=40, step1_sma_weeks=20)
+    assert te_sc["step1_sma_weeks"] == 20
+    assert te_sc["below_step1_sma"] is True
+    assert te_sc["below_strategy_sma"] is False
+    assert te_sc["step1_triggered"] is True
+    assert te_sc["step2_triggered"] is False
+    assert te_sc["status"] == "EARLY_WARNING"
+
+    te_ml = calculate_trend_exit(feat, weekly, [], [], [], 2.0, c["rules"], sma_weeks=50, step1_sma_weeks=30)
+    assert te_ml["step1_sma_weeks"] == 30
+    assert te_ml["below_step1_sma"] is True
+    assert te_ml["below_strategy_sma"] is False
+    assert te_ml["status"] == "EARLY_WARNING"
+
+    # Now drop weekly close to 80 (below SMA 40w and SMA 50w too) -> Step 2 TREND_BROKEN
+    wk_broken = [50.0 + i for i in range(54)] + [80.0]
+    te_sc_b = calculate_trend_exit(feat, pd.DataFrame({"close": wk_broken}), [], [], [], 2.0, c["rules"], sma_weeks=40, step1_sma_weeks=20)
+    assert te_sc_b["step2_triggered"] is True
+    assert te_sc_b["status"] == "TREND_BROKEN"

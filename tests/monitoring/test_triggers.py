@@ -492,3 +492,75 @@ def test_small_cap_option_a_agile_cross_confirmation_and_survival_guard():
     assert r_surv["status"] == "exit"
     assert r_surv["color"] == "red"
     assert "solvencia" in (r_surv["reason"] or "")
+
+
+def test_technical_tranche_expiry_alert_fires_beyond_14d_and_respects_gates(tmp_path):
+    from src.monitoring.triggers import _check_technical_entry_levels
+
+    conn = connect(tmp_path / "exp.db")
+    conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('0000910521','DECK','Deckers')")
+    run_id = conn.execute(
+        "INSERT INTO fast_run (run_dir, strategy_id, strategy_version, data_cutoff) "
+        "VALUES ('r1','MID_LARGE_COMPOUNDER','4.2.2','2026-06-01')"
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO analysis (id, cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, inputs_key, price) "
+        "VALUES (1,'0000910521',?,'MID_LARGE_COMPOUNDER','2026-06-01','2026-03-31','done','llm','k1',100.0)",
+        (run_id,),
+    )
+    conn.execute(
+        "INSERT INTO review (analysis_id, cutoff, reviewed_at, thesis_state, alert_level, alert_cause, mode) "
+        "VALUES (1,'2026-06-01','2026-06-01T10:00:00Z','intacta',0,NULL,'llm')"
+    )
+    plan_json = json.dumps({
+        "plan_status": "ENTER_INITIAL",
+        "price_valuation_alignment": {"attractive_range": {"low": 80.0, "high": 95.0}},
+        "tranches": [
+            {"id": "TRAMO_1_INICIAL", "type": "INITIAL", "status": "AVAILABLE", "allocation_pct_of_target": 0.50,
+             "zone": {"lower_bound": 98.0, "upper_bound": 102.0}, "expiry_weeks": None, "expiry_date": None},
+            {"id": "TRAMO_2_SOPORTE", "type": "PULLBACK", "status": "PENDING", "allocation_pct_of_target": 0.50,
+             "zone": {"lower_bound": 88.0, "upper_bound": 92.0}, "expiry_weeks": 4, "expiry_date": "2026-06-29"},
+        ],
+    })
+    conn.execute(
+        "INSERT INTO technical_plan (id, cik, strategy_id, analysis_id, ticker, cutoff, plan_status, max_acceptable_price, plan_json) "
+        "VALUES (10,'0000910521','MID_LARGE_COMPOUNDER',1,'DECK','2026-06-01','ENTER_INITIAL',120.0,?)",
+        (plan_json,),
+    )
+    # User already holds an open position (Tranche 1 filled)
+    conn.execute(
+        "INSERT INTO portfolio_position (cik, ticker, name, strategy_id, status, opened_at) "
+        "VALUES ('0000910521','DECK','Deckers','MID_LARGE_COMPOUNDER','open','2026-06-02')"
+    )
+    conn.commit()
+
+    # 1. Before expiry (day 20, > technical_max_days=14!) and price outside support -> no expiry alert yet
+    evs_before = _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 108.0, "2026-06-21")
+    assert evs_before == []
+
+    # 2. Before expiry (day 20) and price hits Support 1 -> zone alert still works past 14d with expiry note!
+    evs_zone = _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 90.0, "2026-06-21")
+    assert len(evs_zone) == 1
+    assert evs_zone[0]["event_type"] == "technical_entry_level_hit"
+    assert "2026-06-29" in evs_zone[0]["detail"]
+
+    # 3. On expiry date (day 28, well past technical_max_days=14) with price 108 (< max 120) -> expiry alert fires!
+    evs_exp = _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 108.0, "2026-06-29")
+    assert len(evs_exp) == 1
+    assert evs_exp[0]["event_type"] == "technical_tranche_expired"
+    assert evs_exp[0]["dedup_key"] == "tech_exp:0000910521:MID_LARGE_COMPOUNDER:10:TRAMO_2_SOPORTE"
+    assert evs_exp[0]["payload"]["expiry_date"] == "2026-06-29"
+
+    # 4. On expiry date but price is ABOVE DEEP ceiling (125 > 120) -> suppressed
+    assert _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 125.0, "2026-06-29") == []
+
+    # 5. After 14-day grace window (2026-07-15 > 2026-06-29 + 14d) -> suppressed
+    assert _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 108.0, "2026-07-15") == []
+
+    # 6. Thesis deterioration (alert_level=2) -> suppressed even on expiry date
+    conn.execute(
+        "INSERT INTO review (analysis_id, cutoff, reviewed_at, thesis_state, alert_level, alert_cause, mode) "
+        "VALUES (1,'2026-06-28','2026-06-28T10:00:00Z','debilitada',2,'fundamental','llm')"
+    )
+    conn.commit()
+    assert _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 108.0, "2026-06-29") == []

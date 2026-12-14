@@ -12,10 +12,11 @@ Hard rules (never overridden by any LLM):
      fundamental caution or high stock volatility switches to the prudent tranches (smaller first one)
      so dry powder is kept for deeper supports.
 """
+from datetime import date, timedelta
 from typing import Any, Dict, List, Optional
 
 from src.deep import fmt as F
-from src.technical.config import exit_sma_weeks, exit_split_base, load
+from src.technical.config import entry_tranche_expiry_weeks, exit_sma_weeks, exit_split_base, exit_step1_sma_weeks, load
 
 
 def evaluate_thesis_entry_gate(
@@ -237,12 +238,23 @@ def build_position_plan(
             f"No hay nivel de ruptura por debajo del precio máximo aceptable ({max_p:.2f} $)."
         )
 
-    # 3. Volatility / macro regime -> tranche sizing (40/30/30 normal vs 25/37.5/37.5 convulsed)
+    # 3. Volatility / falling-knife / macro regime -> tranche sizing & expiry schedule
+    #    Normal: 2 tranches (50/50) with strategy expiry (4w Compounders, 8w Value/Small).
+    #    Stressed / extreme falling knife (dd_52w <= -30% & ATR >= 2.7%): 3 prudent tranches (34/33/33) with 4w & 8w expiry.
+    dd_52w = (profile.get("drawdowns") or {}).get("drawdown_from_52w_high")
+    fk_dd = float(pcfg.get("falling_knife_dd_52w_below", -0.30))
+    fk_atr = float(pcfg.get("falling_knife_atr_pct_min", 0.027))
+    falling_knife_risk = bool(dd_52w is not None and float(dd_52w) <= fk_dd and atr_pct >= fk_atr)
+
     stressed_reasons: List[str] = []
     if macro_stressed:
         stressed_reasons.append(f"aviso Macro «{macro_contract.get('alert_label')}»")
     if atr_pct >= float(pcfg["high_atr_pct_warning"]):
         stressed_reasons.append(f"volatilidad diaria alta de la acción (ATR {atr_pct:.1%})")
+    if falling_knife_risk:
+        stressed_reasons.append(
+            f"caída acumulada fuerte desde máximos ({float(dd_52w):.0%}, ATR {atr_pct:.1%}): mayor riesgo de caída adicional en 6 meses"
+        )
     if fundamental_caution:
         stressed_reasons.append(f"alerta fundamental nivel {alert_level} ({rev.get('alert_label')})")
 
@@ -250,6 +262,23 @@ def build_position_plan(
     raw_weights = list(pcfg["stressed_tranches_pct"] if is_stressed else pcfg["default_tranches_pct"])
     # Scale to remaining position capacity
     tranche_weights = [round(w * rem_cap, 4) for w in raw_weights]
+
+    # Compute explicit expiry dates for pending tranches (calibrated 2012-2026: avoids leaving capital idle on winners)
+    strat_id_plan = deep_ctx.get("strategy_id") or ""
+    base_exp_w = entry_tranche_expiry_weeks(c, strat_id_plan)
+    st_exp_raw = list(pcfg.get("stressed_tranche_expiry_weeks") or [4, 8])
+    try:
+        ref_plan_dt = date.fromisoformat(str(profile.get("analysis_date") or "")[:10])
+    except ValueError:
+        ref_plan_dt = date.today()
+
+    def _expiry_meta(tail_idx: int) -> Dict[str, Any]:
+        """Expiry weeks/date for pending tranche `tail_idx` (0 = first pending tranche, 1 = second)."""
+        if is_stressed:
+            ew = int(st_exp_raw[min(tail_idx, len(st_exp_raw) - 1)])
+        else:
+            ew = base_exp_w if tail_idx == 0 else max(base_exp_w, int(st_exp_raw[-1]))
+        return {"expiry_weeks": ew, "expiry_date": (ref_plan_dt + timedelta(weeks=ew)).isoformat()}
 
     # 4. Event risk check (upcoming SEC/earnings dates)
     pause_days = int(pcfg["event_pause_sessions"]) + 2  # ~5 trading sessions ≈ 7 calendar days
@@ -356,46 +385,57 @@ def build_position_plan(
             ],
             "status": "PENDING",
         })
-    elif ext_status in ("EXTENDED", "HIGHLY_EXTENDED") or (vix_state == "complacencia" and ext_status == "EXTENDED"):
+    elif (
+        ext_status == "HIGHLY_EXTENDED"
+        or (not pcfg.get("wait_pullback_only_highly_extended", True) and ext_status == "EXTENDED")
+    ):
         plan_status = "WAIT_FOR_PULLBACK"
         preferred_strategy = "PULLBACK_ACCUMULATION"
         warnings.append(
-            f"Acción técnicamente extendida ({ext_status}, RSI {(profile.get('momentum') or {}).get('rsi14')}): "
-            "evitar perseguir subidas y esperar apoyo en soporte o enfriamiento."
+            f"Acción muy extendida ({ext_status}, RSI {(profile.get('momentum') or {}).get('rsi14')}): "
+            "evitar perseguir subidas y esperar apoyo en soporte o enfriamiento dentro del plazo fijado."
         )
         for idx, sup in enumerate(valid_supports[:len(tranche_weights)], start=1):
+            em = _expiry_meta(idx - 1)
             tranches.append({
                 "id": f"TRAMO_SOPORTE_{idx}",
                 "type": "PULLBACK",
                 "allocation_pct_of_target": tranche_weights[idx - 1],
                 "zone": {"lower_bound": sup["lower_bound"], "upper_bound": sup["upper_bound"], "strength": sup.get("strength")},
+                "expiry_weeks": em["expiry_weeks"],
+                "expiry_date": em["expiry_date"],
                 "conditions": [
                     f"Apoyo en soporte {sup['lower_bound']:.2f}–{sup['upper_bound']:.2f} $",
-                    f"Precio <= {max_p:.2f} $ y tesis intacta",
+                    f"Precio <= {max_p:.2f} $ y tesis intacta (si no toca antes del {em['expiry_date']}, revisar o completar)",
                 ],
                 "status": "PENDING",
             })
         allocated = sum(t["allocation_pct_of_target"] for t in tranches)
         unallocated = round(max(0.0, rem_cap - allocated), 4)
         if unallocated >= pcfg["min_unallocated_tranche"]:
+            em_r = _expiry_meta(len(tranches))
             tranches.append({
                 "id": "TRAMO_RESERVA",
                 "type": "PULLBACK",
                 "allocation_pct_of_target": unallocated,
                 "zone": None,
+                "expiry_weeks": em_r["expiry_weeks"],
+                "expiry_date": em_r["expiry_date"],
                 "conditions": [
-                    f"Reserva para apoyo más profundo o confirmación bajo techo {max_p:.2f} $",
-                    "Tesis intacta (alerta 0 en deep check)",
+                    f"Completar si enfría o vence el plazo del {em_r['expiry_date']} bajo techo {max_p:.2f} $",
+                    "Tesis intacta (alerta < 2 en seguimiento DEEP)",
                 ],
                 "status": "PENDING",
             })
     else:
         # Valid entry window below maximum_acceptable_price!
-        first_target_w = raw_weights[0] if raw_weights else 0.40
-        # Consider initial tranche filled once the open position covers >= 80% of Tramo 1 (handles whole-share rounding)
-        # Once any initial entry exists in portfolio (`pos_pct > 0`), "Tramo adicional disponible"
-        # (`ENTER_PARTIAL`) is shown ONLY when price reaches a recommended support level to average down;
-        # otherwise the plan advises waiting for a pullback (`WAIT_FOR_PULLBACK`).
+        if ext_status == "EXTENDED":
+            warnings.append(
+                f"Acción moderadamente extendida (RSI {(profile.get('momentum') or {}).get('rsi14')}): "
+                "se mantiene el tramo inicial para no quedarse fuera de tendencias fuertes, reservando el siguiente tramo con fecha de caducidad."
+            )
+        first_target_w = raw_weights[0] if raw_weights else 0.50
+        n_tail_tranches = max(1, len(raw_weights) - 1)
         tranche1_filled = pos_pct > 0.0
         distinct_supports = [
             sup for sup in valid_supports
@@ -418,6 +458,8 @@ def build_position_plan(
                 "conditions": [
                     f"Ejecutado en cartera ({pos_pct:.0%} del objetivo cubierto; pendiente {rem_cap:.0%}).",
                 ],
+                "expiry_weeks": None,
+                "expiry_date": None,
                 "status": "FILLED",
             })
 
@@ -428,7 +470,7 @@ def build_position_plan(
 
             cum_filled = first_target_w
             any_support_hit = False
-            for idx, sup in enumerate(distinct_supports[:2], start=1):
+            for idx, sup in enumerate(distinct_supports[:n_tail_tranches], start=1):
                 w_raw_step = raw_weights[idx] if idx < len(raw_weights) else 0.0
                 cum_next = cum_filled + w_raw_step
                 lo_s, hi_s = float(sup["lower_bound"]), float(sup["upper_bound"])
@@ -451,15 +493,18 @@ def build_position_plan(
                     is_avail = bool(allow_average_down and in_sup)
                     if is_avail:
                         any_support_hit = True
+                    em = _expiry_meta(idx - 1)
                     tranches.append({
                         "id": f"TRAMO_{idx + 1}_SOPORTE",
                         "type": "AVERAGE_DOWN",
                         "allocation_pct_of_target": w_t if allow_average_down else 0.0,
                         "zone": {"lower_bound": lo_s, "upper_bound": hi_s, "strength": sup.get("strength")},
+                        "expiry_weeks": em["expiry_weeks"] if allow_average_down else None,
+                        "expiry_date": em["expiry_date"] if allow_average_down else None,
                         "conditions": (
                             [
                                 f"Llegada a zona de soporte {lo_s:.2f}–{hi_s:.2f} $ ({sup.get('strength')})",
-                                "Confirmar en el seguimiento DEEP que la tesis sigue intacta (alerta < 2)",
+                                f"Si no toca antes del {em['expiry_date']} ({em['expiry_weeks']} sem) y la tesis sigue intacta (alerta < 2), completar bajo techo {max_p:.2f} $; cancelar si hay deterioro",
                             ]
                             if allow_average_down
                             else ["Promediación bloqueada mientras persista alerta fundamental"]
@@ -471,6 +516,7 @@ def build_position_plan(
             allocated = sum(t["allocation_pct_of_target"] for t in tranches if t["status"] in ("AVAILABLE", "PENDING"))
             unallocated = round(max(0.0, rem_cap - allocated), 4)
             if unallocated >= pcfg["min_unallocated_tranche"]:
+                em_r = _expiry_meta(max(0, len(tranches) - 1))
                 tranches.append({
                     "id": "TRAMO_RESERVA",
                     "type": "PYRAMID" if allow_pyramiding else "PULLBACK",
@@ -479,8 +525,10 @@ def build_position_plan(
                         {"lower_bound": valid_resistances[0]["lower_bound"], "upper_bound": valid_resistances[0]["upper_bound"]}
                         if (allow_pyramiding and valid_resistances) else None
                     ),
+                    "expiry_weeks": em_r["expiry_weeks"] if allow_average_down else None,
+                    "expiry_date": em_r["expiry_date"] if allow_average_down else None,
                     "conditions": [
-                        "Reserva de capital para apoyo en nueva estructura de soporte o futura piramidación con tesis reforzada",
+                        f"Completar en retroceso o al vencer el plazo del {em_r['expiry_date']} ({em_r['expiry_weeks']} sem) si la tesis sigue intacta",
                         f"Siempre por debajo del techo de valoración ({max_p:.2f} $)",
                     ],
                     "status": "PENDING",
@@ -494,7 +542,7 @@ def build_position_plan(
                 preferred_strategy = "WAIT_NEXT_SUPPORT_TRANCHE"
                 warnings.append(
                     f"Tramo inicial ya ejecutado en cartera ({pos_pct:.0%} del objetivo): "
-                    "esperar retroceso a un soporte inferior para añadir los siguientes tramos."
+                    "esperar retroceso a soporte o vencimiento del plazo del siguiente tramo."
                 )
         else:
             plan_status = "ENTER_INITIAL" if pos_pct == 0.0 else "ENTER_PARTIAL"
@@ -503,7 +551,7 @@ def build_position_plan(
             if macro_level and align["status"] in ("IN_ATTRACTIVE_RANGE", "BELOW_ATTRACTIVE_RANGE"):
                 warnings.append(
                     "Oportunidad en vigilancia: clima macro tenso con precio en rango atractivo y tesis intacta; "
-                    "se propone entrada escalonada empezando con tramo prudente."
+                    "se propone entrada escalonada con fecha de caducidad."
                 )
 
             t1_alloc = tranche_weights[0] if pos_pct == 0.0 else round(max(0.0, first_target_w - pos_pct), 4)
@@ -527,21 +575,26 @@ def build_position_plan(
                     if inside_zones else None
                 ),
                 "conditions": init_conds,
+                "expiry_weeks": None,
+                "expiry_date": None,
                 "status": "AVAILABLE",
             })
 
-            # Remaining 2 tranches: distinct support pullbacks at least 0.35 ATR below current price
-            for idx, sup in enumerate(distinct_supports[:2], start=1):
+            # Remaining 1 (normal 50/50) or 2 (stressed 34/33/33) tranches with explicit expiry dates
+            for idx, sup in enumerate(distinct_supports[:n_tail_tranches], start=1):
                 w_t = tranche_weights[idx] if idx < len(tranche_weights) else 0.0
+                em = _expiry_meta(idx - 1)
                 tranches.append({
                     "id": f"TRAMO_{idx + 1}_SOPORTE",
                     "type": "AVERAGE_DOWN" if pos_pct > 0 else "PULLBACK",
                     "allocation_pct_of_target": w_t if allow_average_down else 0.0,
                     "zone": {"lower_bound": sup["lower_bound"], "upper_bound": sup["upper_bound"], "strength": sup.get("strength")},
+                    "expiry_weeks": em["expiry_weeks"] if allow_average_down else None,
+                    "expiry_date": em["expiry_date"] if allow_average_down else None,
                     "conditions": (
                         [
                             f"Llegada a zona de soporte {sup['lower_bound']:.2f}–{sup['upper_bound']:.2f} $ ({sup.get('strength')})",
-                            "Confirmar en el seguimiento DEEP que la tesis sigue intacta (alerta < 2)",
+                            f"Si no toca antes del {em['expiry_date']} ({em['expiry_weeks']} sem) y la tesis sigue intacta (alerta < 2), completar bajo techo {max_p:.2f} $; cancelar si hay deterioro",
                         ]
                         if allow_average_down
                         else ["Promediación bloqueada mientras persista alerta fundamental"]
@@ -549,10 +602,11 @@ def build_position_plan(
                     "status": "PENDING" if allow_average_down else "BLOCKED",
                 })
 
-            # If fewer than 2 supports exist below price, keep remaining capacity reserved for pullback or pyramiding
+            # If fewer distinct supports exist than tail tranches, keep remaining capacity as timed reserve tranche
             allocated = sum(t["allocation_pct_of_target"] for t in tranches)
             unallocated = round(max(0.0, rem_cap - allocated), 4)
             if unallocated >= pcfg["min_unallocated_tranche"]:
+                em_r = _expiry_meta(max(0, len(tranches) - 1))
                 tranches.append({
                     "id": "TRAMO_RESERVA",
                     "type": "PYRAMID" if allow_pyramiding else "PULLBACK",
@@ -561,8 +615,10 @@ def build_position_plan(
                         {"lower_bound": valid_resistances[0]["lower_bound"], "upper_bound": valid_resistances[0]["upper_bound"]}
                         if (allow_pyramiding and valid_resistances) else None
                     ),
+                    "expiry_weeks": em_r["expiry_weeks"] if allow_average_down else None,
+                    "expiry_date": em_r["expiry_date"] if allow_average_down else None,
                     "conditions": [
-                        "Reserva de capital para apoyo en nueva estructura de soporte o futura piramidación con tesis reforzada",
+                        f"Completar en retroceso o al vencer el plazo del {em_r['expiry_date']} ({em_r['expiry_weeks']} sem) si la tesis sigue intacta",
                         f"Siempre por debajo del techo de valoración ({max_p:.2f} $)",
                     ],
                     "status": "PENDING",
@@ -667,6 +723,8 @@ def build_position_plan(
         "structural_support_level": te_raw.get("structural_support_level"),
         "structural_support_source": te_raw.get("structural_support_source"),
         "respected_trend_signal": te_raw.get("respected_trend_signal"),
+        "step1_sma_weeks": te_raw.get("step1_sma_weeks") or exit_step1_sma_weeks(c, strat_id_cur),
+        "step1_sma_level": te_raw.get("step1_sma_level"),
         "strategy_sma_weeks": strat_sma_w,
         "strategy_sma_level": strat_sma_lvl,
         "weekly_close": wk_c,
@@ -717,7 +775,10 @@ def build_position_plan(
         "pending_deep_review": pending_review,
         "pending_review_triggers": pending_triggers,
         "stressed_regime": is_stressed,
+        "falling_knife_risk": falling_knife_risk,
         "stressed_reasons": stressed_reasons,
+        "tranche_scheme_pct": raw_weights,
+        "tranche_expiry_weeks": base_exp_w,
         "allow_average_down": allow_average_down,
         "allow_pyramiding": allow_pyramiding,
         "price_valuation_alignment": align,

@@ -153,20 +153,23 @@ def render_markdown(profile: Dict[str, Any], plan: Dict[str, Any],
             refs = ", ".join(f"{r['reference']} ({_usd(r['level'])})" for r in cf["references"])
             L.append(f"- Zona {_usd(cf['lower_bound'])}–{_usd(cf['upper_bound'])} coincide con {refs}.")
 
+    scheme = plan.get("tranche_scheme_pct") or ([0.34, 0.33, 0.33] if plan["stressed_regime"] else [0.50, 0.50])
+    scheme_lbl = " / ".join(f"{w * 100:.0f} %" for w in scheme)
     L += [
         "",
         "## 4. Plan escalonado de tramos y piramidación",
         "",
-        f"Reparto calculado en modo **{'convulso / prudente (25 % inicial)' if plan['stressed_regime'] else 'estándar (40 % inicial)'}** "
+        f"Reparto calculado en modo **{'prudente / riesgo elevado' if plan['stressed_regime'] else 'estándar'} ({scheme_lbl})** "
         f"(posición actual: {_pct(plan['current_position_pct'], 0)}, capacidad restante: {_pct(plan['remaining_capacity_pct'], 0)}).",
         "",
-        "| Tramo | Tipo | % posición objetivo | Zona | Estado | Condiciones |",
-        "|---|---|---:|---|---|---|",
+        "| Tramo | Tipo | % posición objetivo | Zona | Caducidad | Estado | Condiciones |",
+        "|---|---|---:|---|---|---|---|",
     ]
     for t in plan["tranches"]:
         ztxt = f"{_usd(t['zone']['lower_bound'])}–{_usd(t['zone']['upper_bound'])}" if t.get("zone") else "Precio actual / libre"
+        etxt = f"{t['expiry_date']} ({t['expiry_weeks']} sem)" if t.get("expiry_date") else "—"
         L.append(
-            f"| `{t['id']}` | `{t['type']}` | {_pct(t['allocation_pct_of_target'], 1)} | {ztxt} | **{t['status']}** | "
+            f"| `{t['id']}` | `{t['type']}` | {_pct(t['allocation_pct_of_target'], 1)} | {ztxt} | {etxt} | **{t['status']}** | "
             + "; ".join(t["conditions"]) + " |"
         )
 

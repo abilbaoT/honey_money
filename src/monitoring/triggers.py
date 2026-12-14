@@ -518,17 +518,17 @@ def _check_technical_entry_levels(
     analysis_id: int,
     cur_price: Optional[float],
     cutoff: str,
-) -> Optional[Dict[str, Any]]:
-    """Checks automatically whether `cur_price` reached any proposed entry level or attractive range
-    in the current Technical plan (without needing to recompute Technical)."""
+) -> List[Dict[str, Any]]:
+    """Checks automatically whether `cur_price` reached any proposed entry level/attractive range
+    OR whether a pending entry tranche reached its expiry date while thesis and DEEP ceiling hold."""
     if cur_price is None or cur_price <= 0:
-        return None
+        return []
     from src.state import fast_entry_veto, freshness_config
     from src.technical.config import load as load_technical_config
     from src.technical.planner import evaluate_thesis_entry_gate
 
     if fast_entry_veto(conn, cik, strategy_id, cutoff):
-        return None
+        return []
     tcfg = load_technical_config()
     rev = conn.execute(
         "SELECT thesis_state, alert_level, alert_cause FROM review WHERE analysis_id=? AND cutoff<=? "
@@ -539,24 +539,23 @@ def _check_technical_entry_levels(
             rev["thesis_state"], rev["alert_level"], rev["alert_cause"], pending_review=False, cfg=tcfg
         )
         if gate["fundamental_blocked"]:
-            return None
+            return []
     tp = conn.execute(
         "SELECT id, cutoff, max_acceptable_price, plan_status, plan_json FROM technical_plan "
         "WHERE cik = ? AND strategy_id = ? AND analysis_id = ? AND cutoff <= ? ORDER BY cutoff DESC, id DESC LIMIT 1",
         (cik, strategy_id, analysis_id, cutoff),
     ).fetchone()
     if tp is None or not tp["plan_json"]:
-        return None
-    if ((date.fromisoformat(cutoff) - date.fromisoformat(tp["cutoff"])).days > freshness_config()["technical_max_days"]
-        or tp["plan_status"] in ("REQUIRE_FUNDAMENTAL_REVIEW", "NO_VALID_ENTRY", "MONITOR_ONLY", "PAUSE_FOR_EVENT")):
-        return None
+        return []
+    if tp["plan_status"] in ("REQUIRE_FUNDAMENTAL_REVIEW", "NO_VALID_ENTRY", "MONITOR_ONLY", "PAUSE_FOR_EVENT"):
+        return []
     max_p = tp["max_acceptable_price"]
     if max_p is not None and cur_price > float(max_p):
-        return None
+        return []
     try:
         plan = json.loads(tp["plan_json"])
     except Exception:
-        return None
+        return []
 
     # Check if the user ALREADY holds an open position for this CIK so we don't keep alerting on Tramo 1 / initial range
     open_pos = conn.execute(
@@ -566,7 +565,36 @@ def _check_technical_entry_levels(
     has_open_position = open_pos is not None
     # Avoid firing duplicate initial-entry alert for a Watchlist copy of a CIK already held under another strategy
     if open_pos is not None and open_pos["strategy_id"] and open_pos["strategy_id"] != strategy_id:
-        return None
+        return []
+
+    cutoff_d = date.fromisoformat(cutoff)
+    plan_age = (cutoff_d - date.fromisoformat(tp["cutoff"])).days
+    max_tech_days = int(freshness_config()["technical_max_days"])
+    grace_days = int(tcfg["planning"].get("tranche_expiry_grace_days", 14))
+
+    tranches = list(plan.get("tranches") or [])
+
+    def _parse_iso(raw: Any) -> Optional[date]:
+        if not raw:
+            return None
+        try:
+            return date.fromisoformat(str(raw)[:10])
+        except ValueError:
+            return None
+
+    has_active_expiry = False
+    for tr in tranches:
+        if tr.get("status") not in ("AVAILABLE", "PENDING"):
+            continue
+        if has_open_position and tr.get("type") == "INITIAL":
+            continue
+        exp_d = _parse_iso(tr.get("expiry_date"))
+        if exp_d is not None and cutoff_d <= exp_d + timedelta(days=grace_days):
+            has_active_expiry = True
+            break
+
+    if plan_age > max_tech_days and not has_active_expiry:
+        return []
 
     _TRANCHE_LABELS = {
         "TRAMO_1_INICIAL": "Zona inicial",
@@ -577,50 +605,99 @@ def _check_technical_entry_levels(
     }
     tol = float(tcfg["planning"]["zone_hit_tolerance_pct"])
     hits: List[str] = []
-    for tr in plan.get("tranches") or []:
+    hit_tranche_ids: set = set()
+    expired_tranches: List[Tuple[str, str, Dict[str, Any], date]] = []
+
+    for tr in tranches:
         if tr.get("status") not in ("AVAILABLE", "PENDING"):
             continue
         if has_open_position and tr.get("type") == "INITIAL":
             continue
+        tid = str(tr.get("id") or "zona")
+        tlbl = _TRANCHE_LABELS.get(tid, tid.replace("TRAMO_SOPORTE_", "Soporte "))
+        exp_d = _parse_iso(tr.get("expiry_date"))
+        is_expired = exp_d is not None and exp_d <= cutoff_d <= exp_d + timedelta(days=grace_days)
+        zone_eligible = (plan_age <= max_tech_days) or (exp_d is not None and cutoff_d <= exp_d + timedelta(days=grace_days))
+
         z = tr.get("zone")
-        if z and z.get("lower_bound") is not None and z.get("upper_bound") is not None:
+        in_zone = False
+        if zone_eligible and z and z.get("lower_bound") is not None and z.get("upper_bound") is not None:
             lo, hi = float(z["lower_bound"]), float(z["upper_bound"])
             if lo * (1.0 - tol) <= cur_price <= hi * (1.0 + tol):
-                tid = str(tr.get("id") or "zona")
-                tlbl = _TRANCHE_LABELS.get(tid, tid.replace("TRAMO_SOPORTE_", "Soporte "))
-                hits.append(f"{tlbl} ({F.price(lo)}–{F.price(hi)})")
+                in_zone = True
+                hit_tranche_ids.add(tid)
+                exp_note = f", plazo {exp_d.isoformat()}" if exp_d is not None else ""
+                hits.append(f"{tlbl} ({F.price(lo)}–{F.price(hi)}{exp_note})")
+        if is_expired and not in_zone:
+            expired_tranches.append((tid, tlbl, tr, exp_d))
 
     align = plan.get("price_valuation_alignment") or {}
     att = align.get("attractive_range") or {}
-    if not hits and not has_open_position and att.get("low") is not None and att.get("high") is not None:
+    if not hits and plan_age <= max_tech_days and not has_open_position and att.get("low") is not None and att.get("high") is not None:
         if float(att["low"]) <= cur_price <= float(att["high"]):
             hits.append(f"rango atractivo ({F.price(att['low'])}–{F.price(att['high'])})")
 
-    if not hits:
-        return None
-    return {
-        "cik": cik,
-        "strategy_id": strategy_id,
-        "ticker": ticker,
-        "event_type": "technical_entry_level_hit",
-        "severity": "positive",
-        "source": "market",
-        "event_date": cutoff,
-        "dedup_key": f"tech_lvl:{cik}:{strategy_id}:{tp['id']}:{cutoff[:7]}",
-        "title": f"{ticker}: precio ({F.price(cur_price)}) en zona de interés del plan técnico",
-        "detail": (
-            f"Ajuste automático de precio sin cambios fundamentales: ha alcanzado {', '.join(hits[:2])} "
-            f"(bajo el techo DEEP de {F.price(max_p)}). Referencia del plan inicial del {tp['cutoff']}."
-        ),
-        "payload": {
-            "price_usd": round(cur_price, 2),
-            "max_acceptable_price": max_p,
-            "technical_plan_id": int(tp["id"]),
-            "hits": hits,
-        },
-        "url": f"/company/{ticker}?strategy={strategy_id}&tab=tecnico",
-        "recommends_deep": False,
-    }
+    events: List[Dict[str, Any]] = []
+    if hits:
+        events.append({
+            "cik": cik,
+            "strategy_id": strategy_id,
+            "ticker": ticker,
+            "event_type": "technical_entry_level_hit",
+            "severity": "positive",
+            "source": "market",
+            "event_date": cutoff,
+            "dedup_key": f"tech_lvl:{cik}:{strategy_id}:{tp['id']}:{cutoff[:7]}",
+            "title": f"{ticker}: precio ({F.price(cur_price)}) en zona de interés del plan técnico",
+            "detail": (
+                f"Ajuste automático de precio sin cambios fundamentales: ha alcanzado {', '.join(hits[:2])} "
+                f"(bajo el techo DEEP de {F.price(max_p)}). Referencia del plan inicial del {tp['cutoff']}."
+            ),
+            "payload": {
+                "price_usd": round(cur_price, 2),
+                "max_acceptable_price": max_p,
+                "technical_plan_id": int(tp["id"]),
+                "hits": hits,
+            },
+            "url": f"/company/{ticker}?strategy={strategy_id}&tab=tecnico",
+            "recommends_deep": False,
+        })
+
+    for tid, tlbl, tr, exp_d in expired_tranches:
+        tr_pct_val = tr.get("allocation_pct_of_target")
+        tr_pct_txt = f"{float(tr_pct_val) * 100:.0f} %" if tr_pct_val is not None else "tramo pendiente"
+        ceil_txt = f" ({F.price(max_p)})" if max_p is not None else ""
+        events.append({
+            "cik": cik,
+            "strategy_id": strategy_id,
+            "ticker": ticker,
+            "event_type": "technical_tranche_expired",
+            "severity": "positive",
+            "source": "market",
+            "event_date": cutoff,
+            "dedup_key": f"tech_exp:{cik}:{strategy_id}:{tp['id']}:{tid}",
+            "title": f"{ticker}: venció el plazo de {tlbl} ({exp_d.isoformat()}) — precio {F.price(cur_price)}",
+            "detail": (
+                f"El tramo pendiente «{tlbl}» ({tr_pct_txt} del objetivo) del plan del {tp['cutoff']} "
+                f"alcanzó su fecha de caducidad ({exp_d.isoformat()}) sin tocar soporte. "
+                f"La tesis sigue vigente y el precio actual ({F.price(cur_price)}) permanece por debajo del máximo "
+                f"aceptable DEEP{ceil_txt}: el tramo queda habilitado si decides completar la exposición."
+            ),
+            "payload": {
+                "price_usd": round(cur_price, 2),
+                "max_acceptable_price": max_p,
+                "technical_plan_id": int(tp["id"]),
+                "tranche_id": tid,
+                "tranche_label": tlbl,
+                "expiry_date": exp_d.isoformat(),
+                "expiry_weeks": tr.get("expiry_weeks"),
+                "allocation_pct_of_target": tr_pct_val,
+            },
+            "url": f"/company/{ticker}?strategy={strategy_id}&tab=tecnico",
+            "recommends_deep": False,
+        })
+
+    return events
 
 
 def _weekly_sma_check(
@@ -1954,8 +2031,7 @@ def evaluate_triggers(
                 (cik, sid),
             ).fetchone()[0]
             if open_trig_pair == 0:
-                lvl_ev = _check_technical_entry_levels(conn, cik, ticker, sid, aid, cur_price, cutoff)
-                if lvl_ev is not None:
+                for lvl_ev in _check_technical_entry_levels(conn, cik, ticker, sid, aid, cur_price, cutoff):
                     new_events += int(record_event(conn, lvl_ev))
 
     # Classify each tracked target into review_run_item (point 27 & point 51 separation)
@@ -1980,7 +2056,8 @@ def evaluate_triggers(
             ).fetchone()[0])
         hit_row = conn.execute(
             "SELECT title FROM monitoring_event WHERE cik = ? AND strategy_id = ? "
-            "AND event_type = 'technical_entry_level_hit' AND event_date = ? AND status IN ('unread', 'read') LIMIT 1",
+            "AND event_type IN ('technical_entry_level_hit', 'technical_tranche_expired') "
+            "AND event_date = ? AND status IN ('unread', 'read') LIMIT 1",
             (ck, sid, cutoff),
         ).fetchone()
         if open_trig > 0:

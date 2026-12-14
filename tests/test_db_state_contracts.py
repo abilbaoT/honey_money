@@ -378,17 +378,17 @@ def test_point_51_automatic_technical_entry_level_detection(tmp_path):
         )
         conn.commit()
 
-        # Price above zone -> None
-        assert _check_technical_entry_levels(conn, "0000910521", "DECK", "VALUE_INVESTING", aid, 115.0, "2026-12-06") is None
+        # Price above zone -> no events
+        assert _check_technical_entry_levels(conn, "0000910521", "DECK", "VALUE_INVESTING", aid, 115.0, "2026-12-06") == []
         # Price enters tranche 1 zone (96-102) -> detected automatically!
-        hit_t = _check_technical_entry_levels(conn, "0000910521", "DECK", "VALUE_INVESTING", aid, 99.0, "2026-12-06")
-        assert hit_t is not None
-        assert hit_t["event_type"] == "technical_entry_level_hit"
-        assert "Tramo 1" in hit_t["detail"]
+        hits_t = _check_technical_entry_levels(conn, "0000910521", "DECK", "VALUE_INVESTING", aid, 99.0, "2026-12-06")
+        assert len(hits_t) == 1
+        assert hits_t[0]["event_type"] == "technical_entry_level_hit"
+        assert "Tramo 1" in hits_t[0]["detail"]
         # Price enters attractive range (90-100) outside tranche 1 -> also detected!
-        hit_a = _check_technical_entry_levels(conn, "0000910521", "DECK", "VALUE_INVESTING", aid, 92.0, "2026-12-06")
-        assert hit_a is not None
-        assert "rango atractivo" in hit_a["detail"]
+        hits_a = _check_technical_entry_levels(conn, "0000910521", "DECK", "VALUE_INVESTING", aid, 92.0, "2026-12-06")
+        assert len(hits_a) == 1
+        assert "rango atractivo" in hits_a[0]["detail"]
     finally:
         conn.close()
 

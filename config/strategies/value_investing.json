@@ -1,6 +1,6 @@
 {
   "strategy_id": "VALUE_INVESTING",
-  "strategy_version": "2.2.0",
+  "strategy_version": "2.2.1",
   "schema_version": "3",
   "metadata": {
     "display_name": "Value Investing",
@@ -944,6 +944,7 @@
   "exit_monitoring": {
     "description": "Referencia principal de salida validada en el estudio histórico 2012-2026 (aviso no mecánico en cartera): combined < 75 agrupa deterioro operativo y pérdida de atractivo por precio.",
     "deterioration_mode": "combined_below",
-    "combined_below": 75.0
+    "combined_below": 75.0,
+    "entry_tranche_expiry_weeks": 8
   }
 }

@@ -1071,6 +1071,7 @@ def _build_technical_panel_payload(
         "explain": explain,
         "chart": chart,
         "labels": labels,
+        "today_iso": date.today().isoformat(),
     }
 
 
@@ -2015,14 +2016,18 @@ def _build_company_tracking(
                 struct_sup = (te_info or {}).get("structural_support_level")
                 if struct_sup is None and exit_plan:
                     struct_sup = exit_plan.get("structural_support_level")
+                step1_w = (te_info or {}).get("step1_sma_weeks") or (exit_plan.get("step1_sma_weeks") if exit_plan else None)
+                step1_lvl = (te_info or {}).get("step1_sma_level") or (exit_plan.get("step1_sma_level") if exit_plan else None)
                 below_sma = bool(sma_info and sma_info.get("below_sma"))
 
                 parts_cur: List[str] = []
                 parts_cur.append(f"vProf {F.num(float(vprof), 1)}" if vprof is not None else "vProf —")
+                if step1_w and step1_lvl is not None:
+                    parts_cur.append(f"SMA {int(step1_w)}s {F.price(float(step1_lvl))}")
                 if sma_info:
                     rel_s = "bajo" if below_sma else "sobre"
                     parts_cur.append(f"precio {rel_s} SMA {sma_wks}s ({F.price(sma_info['sma'])})")
-                if struct_sup is not None:
+                elif struct_sup is not None:
                     parts_cur.append(f"soporte estruc. {F.price(float(struct_sup))}")
                 exit_criteria.append({
                     "key": "overextension",

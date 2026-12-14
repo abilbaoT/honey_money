@@ -39,7 +39,7 @@ def test_saved_values_override_config_until_reset(db):
     assert set(changed) == {"new_money.default_target_position_weight", "planning.stressed_tranches_pct", "cash_eur"}
     assert pf_cfg.load()["new_money"]["default_target_position_weight"] == 0.08
     assert tech_cfg.load()["planning"]["stressed_tranches_pct"] == [0.2, 0.4, 0.4]
-    assert tech_cfg.load()["planning"]["default_tranches_pct"] == [0.40, 0.30, 0.30]   # untouched
+    assert tech_cfg.load()["planning"]["default_tranches_pct"] == [0.50, 0.50]   # untouched
     assert user_settings.value("cash_eur") == 5000.0
 
     user_settings.save(db, {"new_money.default_target_position_weight": 0.12})      # back to the default

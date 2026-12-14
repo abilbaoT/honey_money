@@ -283,7 +283,7 @@ def test_new_money_assistant_edge_cases_multistrategy_and_stressed_macro(tmp_pat
         "technical_contract": {"vix": 25.0, "vix_state": "cautela", "vix_backwardation": False, "spy_above_sma200": True, "spy_drawdown_52w": -0.11, "credit_state": "normal", "hy_sharp_widening": True, "alert_level": 2, "alert_label": "Tensión", "stressed_tranches": True},
     }
 
-    # Case 1: Empty portfolio + stressed macro -> 25/37.5/37.5 tranches, ordered by expected return, ANF excluded above ceiling
+    # Case 1: Empty portfolio + stressed macro -> 34/33/33 tranches, ordered by expected return, ANF excluded above ceiling
     pf0 = metrics.evaluate_portfolio(conn, mkt, fx, mkt["SPY"], "2026-06-01")
     wl0 = metrics.evaluate_watchlist(conn, mkt, fx, "2026-06-01")
     res0 = allocator.evaluate_new_money(conn, 2000.0, "EUR", pf0, wl0, mkt, stressed_macro, as_of="2026-06-01")
@@ -291,13 +291,13 @@ def test_new_money_assistant_edge_cases_multistrategy_and_stressed_macro(tmp_pat
     assert res0["portfolio_context"]["is_empty"] is True
     assert res0["macro"]["is_stressed"] is True
     assert "porcentaje óptimo de liquidez" in res0["macro"]["cash_honesty_note"]
-    assert res0["macro"]["tranche_scheme_pct"] == [0.25, 0.375, 0.375]
+    assert res0["macro"]["tranche_scheme_pct"] == [0.34, 0.33, 0.33]
     assert len(res0["eligible"]) == 3  # DECK (2 strats) + FHI
     # Ordered strictly by expected annual return descending
     rets = [e["expected_return"] for e in res0["eligible"]]
     assert rets == sorted(rets, reverse=True)
-    # Stressed tranche 1 = 25% of 2,000 EUR = 500 EUR
-    assert res0["eligible"][0]["immediate_tranche_eur"] == pytest.approx(500.0, abs=1.0)
+    # Stressed tranche 1 = 34% of 2,000 EUR = 680 EUR
+    assert res0["eligible"][0]["immediate_tranche_eur"] == pytest.approx(680.0, abs=1.0)
     # ANF excluded cleanly for being above ceiling
     assert any(ex["ticker"] == "ANF" and "encima del techo" in ex["reason"] for ex in res0["excluded"])
 

@@ -217,6 +217,7 @@ def calculate_trend_exit(
     cur_atr: float,
     rules: Dict[str, Any],
     sma_weeks: Optional[int] = None,
+    step1_sma_weeks: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Deterministic end-of-trend detector combining 3 independent pillars:
       1. Structural support breakdown or Lower-High + Lower-Low swing sequence.
@@ -236,6 +237,7 @@ def calculate_trend_exit(
     adx_min = float(te["adx_min_trend"])
     slope_neg = float(te["slope_negative_below"])
     active_w = int(sma_weeks or te["default_sma_weeks"])
+    s1_w = int(step1_sma_weeks or te.get("default_step1_sma_weeks", 20))
 
     last = df_feat.iloc[-1]
     c = float(last["close"])
@@ -260,9 +262,11 @@ def calculate_trend_exit(
             if len(wc) >= 50:
                 sma_50w = round(float(wc.tail(50).mean()), 2)
 
-    # the window the strategy asks for (any number of weeks, not only 40 or 50)
+    # the windows the strategy asks for (Step 1 preventive weekly SMA + Step 2 definitive weekly SMA)
     active_sma = round(float(wc.tail(active_w).mean()), 2) if len(wc) >= active_w else None
     below_active_sma = bool(wk_close is not None and active_sma is not None and wk_close < active_sma)
+    step1_sma = round(float(wc.tail(s1_w).mean()), 2) if (s1_w < active_w and len(wc) >= s1_w) else None
+    below_step1_sma = bool(wk_close is not None and step1_sma is not None and wk_close < step1_sma)
 
     # Identify the moving average empirically respected during the uptrend (definitive exit signal)
     cand_ws = sorted({int(w) for w in (te.get("candidate_sma_weeks") or [10, 20, 30, 40, 50])} | {active_w})
@@ -385,38 +389,61 @@ def calculate_trend_exit(
     else:
         status = "INTACT"
 
-    # 2-step technical exit levels:
-    # Step 1 (earlier technical signal above the definitive level): faster respected weekly MA, nearest structural support, or SMA 50d
-    step2_level = definitive_level if definitive_level is not None else struct_sup_lvl
+    # 2-step calibrated technical exit levels:
+    # Step 1 (preventive partial reduction): strategy weekly SMA (e.g. 20w Small Caps, 30w Compounders),
+    #   falling back to faster respected MA / structural support only when weekly history is too short.
+    # Step 2 (definitive trend break): strategy weekly SMA (e.g. 40w Small Caps, 50w Compounders),
+    #   falling back to respected MA / structural support if weekly history is short.
+    step2_level = active_sma if active_sma is not None else (definitive_level if definitive_level is not None else struct_sup_lvl)
     step2_ref = (
-        f"{definitive_label}" + (f" (respetada {definitive_ref['respected_share']:.0%} del tramo alcista)" if definitive_ref and definitive_ref.get("respected_share") else "")
-        if definitive_level is not None else (struct_sup_src or "soporte estructural")
+        f"SMA {active_w} semanas (cierre semanal)"
+        if active_sma is not None else (
+            f"{definitive_label}" if definitive_level is not None else (struct_sup_src or "soporte estructural")
+        )
     )
-    faster_respected = [
-        x for x in respected_candidates
-        if definitive_ref and x["weeks"] < definitive_ref["weeks"] and (step2_level is None or x["level"] > step2_level * 1.01)
-    ]
     step1_level = None
     step1_ref = None
-    if faster_respected:
-        fr0 = faster_respected[0]
-        step1_level = fr0["level"]
-        step1_ref = f"{fr0['label']} (señal previa respetada {fr0['respected_share']:.0%})"
-    elif struct_sup_lvl is not None and (step2_level is None or struct_sup_lvl > step2_level * 1.01):
-        step1_level = struct_sup_lvl
-        step1_ref = struct_sup_src
-    elif s50 is not None and (step2_level is None or s50 > step2_level * 1.01):
-        step1_level = round(s50, 2)
-        step1_ref = "SMA 50 sesiones (tendencia intermedia)"
-    elif struct_sup_lvl is not None:
-        step1_level = struct_sup_lvl
-        step1_ref = struct_sup_src
+    if step1_sma is not None:
+        step1_level = step1_sma
+        step1_ref = f"SMA {s1_w} semanas (cierre semanal)"
+    else:
+        faster_respected = [
+            x for x in respected_candidates
+            if definitive_ref and x["weeks"] < definitive_ref["weeks"] and (step2_level is None or x["level"] > step2_level * 1.01)
+        ]
+        if faster_respected:
+            fr0 = faster_respected[0]
+            step1_level = fr0["level"]
+            step1_ref = f"{fr0['label']} (señal previa respetada {fr0['respected_share']:.0%})"
+        elif struct_sup_lvl is not None and (step2_level is None or struct_sup_lvl > step2_level * 1.01):
+            step1_level = struct_sup_lvl
+            step1_ref = struct_sup_src
+        elif s50 is not None and (step2_level is None or s50 > step2_level * 1.01):
+            step1_level = round(s50, 2)
+            step1_ref = "SMA 50 sesiones (tendencia intermedia)"
+        elif struct_sup_lvl is not None:
+            step1_level = struct_sup_lvl
+            step1_ref = struct_sup_src
 
-    step1_triggered = bool(
-        status in ("EARLY_WARNING", "TREND_BROKEN")
-        or (step1_level is not None and c < step1_level)
-    )
-    step2_triggered = bool(status == "TREND_BROKEN" or below_definitive)
+    if step1_sma is not None:
+        step1_triggered = bool(below_step1_sma or below_active_sma)
+        if below_step1_sma and not below_active_sma:
+            signals.append(
+                f"Cierre semanal ({wk_close:.2f} $) por debajo de la SMA {s1_w} semanas ({step1_sma:.2f} $) — escalón 1"
+            )
+    else:
+        step1_triggered = bool(
+            status in ("EARLY_WARNING", "TREND_BROKEN")
+            or (step1_level is not None and c < step1_level)
+        )
+    if active_sma is not None:
+        step2_triggered = bool(below_active_sma)
+    else:
+        step2_triggered = bool(status == "TREND_BROKEN" or below_definitive)
+
+    # Keep overall trend-exit status aligned with calibrated 2-step weekly SMA rules when history is available
+    if step1_sma is not None and active_sma is not None:
+        status = "TREND_BROKEN" if step2_triggered else ("EARLY_WARNING" if step1_triggered else "INTACT")
 
     return {
         "status": status,
@@ -426,6 +453,9 @@ def calculate_trend_exit(
         "weekly_close": wk_close,
         "sma_40w": sma_40w,
         "sma_50w": sma_50w,
+        "step1_sma_weeks": s1_w,
+        "step1_sma_level": step1_sma,
+        "below_step1_sma": below_step1_sma,
         "strategy_sma_weeks": active_w,
         "strategy_sma_level": active_sma,
         "below_sma_40w": bool(wk_close is not None and sma_40w is not None and wk_close < sma_40w),
@@ -511,10 +541,12 @@ def build_technical_profile(
         reverse=True,
     )[:int(s_rules["max_broken"])]
     confluences = find_confluences(valid_zones, last, dd_info, cur_atr, s_rules)
-    from src.technical.config import exit_sma_weeks
+    from src.technical.config import exit_sma_weeks, exit_step1_sma_weeks
 
     trend_exit = calculate_trend_exit(
-        df_feat, df_weekly, pivots, supports, broken, cur_atr, rules, sma_weeks=exit_sma_weeks(c, strategy_id)
+        df_feat, df_weekly, pivots, supports, broken, cur_atr, rules,
+        sma_weeks=exit_sma_weeks(c, strategy_id),
+        step1_sma_weeks=exit_step1_sma_weeks(c, strategy_id),
     )
 
     # All 6 previously-empty sections now populated cleanly!

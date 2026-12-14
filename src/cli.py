@@ -135,8 +135,8 @@ def main(argv=None) -> int:
     p_demo.add_argument("--no-auto-shutdown", action="store_true", help="Keep server running after all browser tabs close.")
     p_demo.add_argument("--keep-temp", action="store_true", help="Keep the temporary demo directory after exiting.")
 
-    p_study = sub.add_parser("study", help="Historical study of a config/studies/*.json (or `compare` / `growth-model` / `exit-deterioration`).")
-    p_study.add_argument("study", help="Study id, path (e.g. growth-persistence), `compare`, `growth-model`, or `exit-deterioration`.")
+    p_study = sub.add_parser("study", help="Historical study of a config/studies/*.json (or `compare` / `growth-model` / `exit-deterioration` / `technical`).")
+    p_study.add_argument("study", help="Study id, path (e.g. growth-persistence), `compare`, `growth-model`, `exit-deterioration`, or `technical`.")
     p_study.add_argument("--config", default="strategy_comparison", help="Config id or path for `study compare`.")
     p_study.add_argument("--rebuild", action="store_true", help="Rebuild cached panel/snapshots (else reused).")
     p_study.add_argument("--start", help="Optional start date YYYY-MM-DD for `study compare`.")
@@ -273,6 +273,13 @@ def _study(args) -> None:
             workers=args.workers,
         )
         print(f"Exit deterioration study complete:\n  Markdown: {md_p}\n  JSON:     {json_p}")
+        return
+    if args.study == "technical":
+        from src.study import technical_study
+
+        res = technical_study.run(offline=args.offline, rebuild=args.rebuild)
+        out_d = technical_study._out_dir()
+        print(f"Technical study complete ({res['n_episodes']} episodes, {res['n_tickers']} tickers):\n  Markdown: {out_d / 'report.md'}\n  JSON:     {out_d / 'results.json'}")
         return
     from src.study import analysis, panel
 
