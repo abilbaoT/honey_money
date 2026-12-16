@@ -18,11 +18,19 @@ from src.deep.argue import fmt
 from src.deep.config import default_profile, load, strategy_profile
 from src.deep.read import reading_version
 from src.deep.signals import evaluate_strengths, risk_level
+from src.labels import thesis_state_word
 from src.screening.config.settings import settings
 
 ICON = {"red": "🔴", "amber": "🟠", "green": "🟢", None: "⚪"}
 SCEN = {"price": "Lo que descuenta el precio", "bear": "Bajista", "base": "Normal", "bull": "Alcista"}
-RESOLUTION = {"bajista": "al escenario bajista", "riesgo": "riesgo que vigilar", "respondida": "respondida"}
+RESOLUTION = {
+    "bear": "al escenario bajista",
+    "risk": "riesgo que vigilar",
+    "rebutted": "respondida",
+    "bajista": "al escenario bajista",
+    "riesgo": "riesgo que vigilar",
+    "respondida": "respondida",
+}
 MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 VAR = {"revenue_growth": "crecimiento años 1-5", "year1_growth": "crecimiento año 1",
        "half_life_years": "vida media de la frenada", "fcf_margin": "margen del año 5",
@@ -343,8 +351,9 @@ def _eval_color(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile: Di
         pen = [p.get("name") or p.get("id") for p in (fast_rec.penalties if fast_rec else [])]
         return "amber" if pen else "green"
     if rule == "verdict_or_market_test":
+        from src.contracts import normalize_slowdown_verdict
         the = d["the"]
-        verdict = (the.get("verdict") or {}).get("answer")
+        verdict = normalize_slowdown_verdict((the.get("verdict") or {}).get("answer"))
         color = load()["thesis"]["verdicts"].get(verdict)
         if color is not None:
             return color
@@ -1109,7 +1118,7 @@ def _tracking_lines(d) -> List[str]:
         crit_txt = f" · nuevas críticas en rojo: **{', '.join(sc['new_critical_reds'])}**"
     L = [
         "", "## Seguimiento", "",
-        f"Última revisión ({rev['cutoff']}" + (f", {mode_txt}" if mode_txt else "") + f"): estado **{rev['thesis_state']}** · "
+        f"Última revisión ({rev['cutoff']}" + (f", {mode_txt}" if mode_txt else "") + f"): estado **{thesis_state_word(rev['thesis_state'])}** · "
         f"alerta **nivel {rev['alert_level']} ({rev['alert_label']})** (causa: {rev['alert_cause']}).  ",
         f"Precio {F.price(rev['price'])} (a {rev['price_as_of'] or rev['cutoff']}) · "
         f"rentabilidad implícita recalculada **{F.pct(rev['implied_return']) if rev['implied_return'] is not None else 'sin dato'}** · "

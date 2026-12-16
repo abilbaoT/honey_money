@@ -15,6 +15,14 @@ from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from src.contracts import (
+    OBJECTION_RESOLUTIONS,
+    match_allowed_enum,
+    normalize_moat_strength,
+    normalize_moat_type,
+    normalize_resolution,
+    normalize_slowdown_verdict,
+)
 from src.deep import numbers as N, valuation as V
 from src.deep.config import load
 
@@ -351,19 +359,31 @@ def check_thesis(t: Dict[str, Any], pack: Pack, flagged: List[str], available: D
             errors.append(f"signal_explanations: falta explicar la señal {s}")
     th = cfg["thesis"]
     verdict = t.get("verdict") or {}
-    ans = verdict.get("answer")
+    ans_raw = verdict.get("answer")
+    ans = normalize_slowdown_verdict(ans_raw) if ans_raw is not None else None
     if has_slowdown:
         if ans not in th["verdicts"]:
             errors.append(f"verdict.answer: debe ser uno de {list(th['verdicts'])}")
-    elif ans is not None and ans not in th["verdicts"]:
-        errors.append(f"verdict.answer: debe ser null o uno de {list(th['verdicts'])}")
+        else:
+            verdict["answer"] = ans
+    elif ans_raw is not None:
+        if ans not in th["verdicts"]:
+            errors.append(f"verdict.answer: debe ser null o uno de {list(th['verdicts'])}")
+        else:
+            verdict["answer"] = ans
     if not str(verdict.get("headline") or "").strip():
         errors.append("verdict.headline: falta la tesis en una frase")
     moat = t.get("moat") or {}
-    if moat.get("type") not in th["moat_types"]:
+    m_type = normalize_moat_type(moat.get("type"))
+    if m_type not in th["moat_types"]:
         errors.append(f"moat.type: debe ser uno de {th['moat_types']}")
-    if moat.get("strength") not in th["moat_strengths"]:
+    else:
+        moat["type"] = m_type
+    m_str = normalize_moat_strength(moat.get("strength"))
+    if m_str not in th["moat_strengths"]:
         errors.append(f"moat.strength: debe ser uno de {th['moat_strengths']}")
+    else:
+        moat["strength"] = m_str
     for spec in required_fields or []:
         key = spec["key"]
         obj = t.get(key) or {}
@@ -371,10 +391,12 @@ def check_thesis(t: Dict[str, Any], pack: Pack, flagged: List[str], available: D
             errors.append(f"{key}: falta el bloque obligatorio en esta estrategia")
             continue
         ef = spec.get("enum_field")
-        if ef and obj.get(ef) not in (spec.get("enum_values") or []):
-            errors.append(f"{key}.{ef}: debe ser uno de {spec.get('enum_values')}")
+        if ef:
+            matched_ef = match_allowed_enum(obj.get(ef), spec.get("enum_values") or [])
+            if matched_ef is None:
+                errors.append(f"{key}.{ef}: debe ser uno de {spec.get('enum_values')}")
         for sf, allowed_vals in (spec.get("subfields") or {}).items():
-            if obj.get(sf) not in allowed_vals:
+            if match_allowed_enum(obj.get(sf), allowed_vals) is None:
                 errors.append(f"{key}.{sf}: debe ser uno de {allowed_vals}")
         tf = spec.get("text_field")
         if tf and not str(obj.get(tf) or "").strip():
@@ -462,8 +484,12 @@ def check_antithesis(a: Dict[str, Any], thesis: Dict[str, Any], pack: Pack, avai
     p = pol or _default_policy()
     errors = check_claims(a, pack) + check_forbidden(a)
     for i, o in enumerate(a.get("objections", [])):
-        if o.get("material") and o.get("resolution") not in ("respondida", "riesgo", "bajista"):
-            errors.append(f"objections[{i}]: objeción material sin resolución válida")
+        if o.get("material"):
+            res_norm = normalize_resolution(o.get("resolution"))
+            if res_norm not in OBJECTION_RESOLUTIONS:
+                errors.append(f"objections[{i}]: objeción material sin resolución válida")
+            else:
+                o["resolution"] = res_norm
     if not a.get("objections"):
         errors.append("objections: el pre-mortem no plantea ninguna objeción")
     adj, bear = a.get("bear_adjustment") or {}, (thesis.get("scenarios") or {}).get("bear") or {}

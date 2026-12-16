@@ -17,6 +17,12 @@ import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.contracts import (
+    RECONCILE_AREAS,
+    RECONCILE_VERDICTS,
+    normalize_reconcile_area,
+    normalize_reconcile_verdict,
+)
 from src.db import upsert
 from src.deep import fmt as F
 from src.deep import report as R
@@ -25,8 +31,8 @@ from src.deep.config import default_profile, load as load_deep_cfg, prompt, stra
 from src.monitoring.config import load as load_mon_cfg
 
 SCENARIOS = ("bear", "base", "bull")
-VALID_VERDICTS = ("mejora", "sin_cambios_materiales", "deterioro", "cambio_de_criterio")
-VALID_AREAS = ("valoracion", "supuestos", "peligros", "fortalezas", "hitos", "preguntas")
+VALID_VERDICTS = RECONCILE_VERDICTS
+VALID_AREAS = RECONCILE_AREAS
 
 
 def _now() -> str:
@@ -385,9 +391,11 @@ def _check_reconcile_answer(ans: Dict[str, Any], valid_ids: set) -> List[str]:
     hs = ans.get("headline_shift")
     if not isinstance(hs, str) or not hs.strip():
         errors.append("headline_shift: falta el resumen de cambio")
-    verdict = ans.get("verdict")
+    verdict = normalize_reconcile_verdict(ans.get("verdict"))
     if verdict not in VALID_VERDICTS:
         errors.append(f"verdict: debe ser uno de {', '.join(VALID_VERDICTS)}")
+    else:
+        ans["verdict"] = verdict
     changes = ans.get("changes")
     if not isinstance(changes, list):
         errors.append("changes: debe ser una lista")
@@ -396,8 +404,11 @@ def _check_reconcile_answer(ans: Dict[str, Any], valid_ids: set) -> List[str]:
             if not isinstance(ch, dict):
                 errors.append(f"changes[{i}]: debe ser un objeto")
                 continue
-            if ch.get("area") not in VALID_AREAS:
+            area = normalize_reconcile_area(ch.get("area"))
+            if area not in VALID_AREAS:
                 errors.append(f"changes[{i}].area: valor no válido ({ch.get('area')})")
+            else:
+                ch["area"] = area
             if not ch.get("change") or not ch.get("cause"):
                 errors.append(f"changes[{i}]: faltan 'change' o 'cause'")
             evs = ch.get("evidence") or []
@@ -572,6 +583,16 @@ def load_reconciliation(conn: sqlite3.Connection, new_analysis_id: int) -> Optio
         (new_analysis_id,),
     ).fetchone()
     if row:
+        summary = json.loads(row["summary_json"]) if row["summary_json"] else None
+        if isinstance(summary, dict):
+            vd = normalize_reconcile_verdict(summary.get("verdict"))
+            if vd:
+                summary["verdict"] = vd
+            for ch in summary.get("changes") or []:
+                if isinstance(ch, dict):
+                    ar = normalize_reconcile_area(ch.get("area"))
+                    if ar:
+                        ch["area"] = ar
         return {
             "id": row["id"],
             "prev_analysis_id": row["prev_analysis_id"],
@@ -580,7 +601,7 @@ def load_reconciliation(conn: sqlite3.Connection, new_analysis_id: int) -> Optio
             "status": row["status"],
             "llm_key": row["llm_key"],
             "diff": json.loads(row["diff_json"]) if row["diff_json"] else {},
-            "summary": json.loads(row["summary_json"]) if row["summary_json"] else None,
+            "summary": summary,
             "updated_at": row["updated_at"],
         }
     a = conn.execute(

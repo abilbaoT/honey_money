@@ -435,15 +435,21 @@ def _alert_color(level: Optional[int]) -> str:
 
 
 def _state_color(state: Optional[str]) -> str:
-    return {"reforzada": "green", "intacta": "green", "debilitada": "amber", "rota": "red"}.get(state or "", "none")
+    from src.contracts import normalize_thesis_state
+
+    return {"strengthened": "green", "intact": "green", "weakened": "amber", "broken": "red"}.get(
+        normalize_thesis_state(state, default="") or "", "none"
+    )
 
 
 def _tracking_html(d: Dict[str, Any]) -> str:
+    from src.labels import thesis_state_label
+
     rev = d.get("review")
     if not rev:
         return "<section class='card'><h2 style='margin-top:0'>Seguimiento</h2><p style='color:var(--muted)'>Sin revisiones todavía (<code>honey_money deep check</code>).</p></section>"
     pd = json.loads(rev["path_detail"]) if rev["path_detail"] else {}
-    state_pill = f"<span class='pill pill-{_state_color(rev['thesis_state'])}'>Estado: {_esc(rev['thesis_state'])}</span>"
+    state_pill = f"<span class='pill pill-{_state_color(rev['thesis_state'])}'>{_esc(thesis_state_label(rev['thesis_state']))}</span>"
     alert_pill = (f"<span class='pill pill-{_alert_color(rev['alert_level'])}'>Nivel {rev['alert_level']} · "
                   f"{_esc(rev['alert_label'])} (causa: {_esc(rev['alert_cause'])})</span>")
     ret_txt = F.pct(rev["implied_return"]) if rev["implied_return"] is not None else "sin dato"

@@ -385,7 +385,7 @@
       {% if ps %}<span class="fed-pill fed-pill-{{ ps.stage_color }}">{{ ps.stage_label }}</span>{% endif %}
       {% if dl.has_deep %}
         <span class="fed-pill fed-pill-{{ 'red' if (dl.alert_level or 0) >= 2 else ('amber' if (dl.alert_level or 0) == 1 else 'green') }}">
-          Tesis {{ dl.thesis_state or 'intacta' }} · Alerta {{ dl.alert_level or 0 }}
+          {{ (dl.thesis_state or 'intact')|thesis_state_label }} · Alerta {{ dl.alert_level or 0 }}
         </span>
       {% endif %}
     </div>

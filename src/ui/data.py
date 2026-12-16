@@ -2032,16 +2032,16 @@ def _build_company_tracking(
     # Load cross-group invalidation mapping from config/deep.json
     deep_cfg = load_deep_cfg()
     cross_groups = (deep_cfg.get("tracking") or {}).get("invalidation_cross_groups") or {}
-    dem_metrics = set(cross_groups.get("demanda") or ("revenue_yoy", "revenue_ttm_yoy", "gross_profit_yoy", "forward_book_yoy"))
-    prof_metrics = set(cross_groups.get("rentabilidad_caja") or ("gross_margin", "operating_margin", "fcf_after_sbc_margin_ttm"))
+    dem_metrics = set(cross_groups.get("demand") or cross_groups.get("demanda") or ("revenue_yoy", "revenue_ttm_yoy", "gross_profit_yoy", "forward_book_yoy"))
+    prof_metrics = set(cross_groups.get("profitability_cash") or cross_groups.get("rentabilidad_caja") or ("gross_margin", "operating_margin", "fcf_after_sbc_margin_ttm"))
 
     def _inv_group(metric: Optional[str]) -> Tuple[str, str]:
         m = str(metric or "").strip()
         if m in dem_metrics or m.startswith("segment:"):
-            return "demanda", "Demanda"
+            return "demand", "Demanda"
         if m in prof_metrics:
-            return "rentabilidad_caja", "Rentabilidad y caja"
-        return "balance_otros", "Balance / otros"
+            return "profitability_cash", "Rentabilidad y caja"
+        return "balance_other", "Balance / otros"
 
     # 1. Company-specific DEEP rules: ONLY invalidation + confirm (drop bear/base/bull scenario descriptors)
     invalidation_rules: List[Dict[str, Any]] = []
@@ -2095,7 +2095,7 @@ def _build_company_tracking(
                     "last_checked": r["last_checked"],
                 })
 
-    cross_confirmed = ("demanda" in triggered_groups) and ("rentabilidad_caja" in triggered_groups)
+    cross_confirmed = ("demand" in triggered_groups) and ("profitability_cash" in triggered_groups)
 
     # 2. FAST runs history for this (cik, strategy_id)
     fast_history: List[Dict[str, Any]] = []

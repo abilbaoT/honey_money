@@ -27,7 +27,7 @@ from src.deep import report as deep_report
 from src.deep import tracking as deep_tracking
 from src.deep import valuation as deep_val
 from src.deep.config import load as load_deep_cfg
-from src.labels import strategy_label
+from src.labels import strategy_label, thesis_state_word
 from src.portfolio.config import load as load_portfolio_cfg
 from src.portfolio.market import fx_on_date, latest_close, sector_label, split_factor_between
 from src.portfolio.store import splits_for_cik, splits_for_ciks
@@ -815,7 +815,7 @@ def evaluate_watchlist(
                     "ticker": tk,
                     "strategy_id": sid,
                     "title": f"{tk} (Watchlist) — Alerta DEEP nivel {deep['alert_level']} ({deep['alert_label']})",
-                    "detail": f"Estado de tesis: {deep['thesis_state']}.",
+                    "detail": f"Estado de tesis: {thesis_state_word(deep['thesis_state'])}.",
                     "url": f"/company/{tk}?strategy={sid}&tab=deep",
                 })
         else:
@@ -1134,7 +1134,7 @@ def evaluate_portfolio(
                 "severity": "red" if p["alert_level"] >= 3 else "amber",
                 "ticker": p["ticker"],
                 "title": f"{p['ticker']} — Alerta de tesis nivel {p['alert_level']} ({p['alert_label']})",
-                "detail": f"Estado de tesis: {p['thesis_state']}.",
+                "detail": f"Estado de tesis: {thesis_state_word(p['thesis_state'])}.",
                 "url": f"/company/{p['ticker']}?strategy={p['strategy_id']}&tab=deep",
             })
         for notice in splits_reg.portfolio_notices(p["cik"], after=p["opened_at"], up_to=as_of):

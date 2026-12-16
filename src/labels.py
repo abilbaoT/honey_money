@@ -8,6 +8,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.contracts import (
+    normalize_bias,
+    normalize_confidence,
+    normalize_reconcile_verdict,
+    normalize_resolution,
+    normalize_slowdown_verdict,
+    normalize_thesis_state,
+)
 from src.strategy_registry import (
     EXTERNAL_STRATEGY_ID,
     all_strategies,
@@ -72,11 +80,55 @@ REVIEW_KIND_LABELS: Dict[str, str] = {
     "deep_required": "Requiere revisar DEEP",
 }
 
+THESIS_STATE_WORDS: Dict[str, str] = {
+    "intact": "intacta",
+    "strengthened": "reforzada",
+    "weakened": "debilitada",
+    "broken": "rota",
+}
+
+SUCCESSION_KIND_LABELS: Dict[str, str] = {
+    "orderly": "ordenada",
+    "mixed": "mixta",
+    "abrupt": "brusca",
+}
+
 THESIS_STATE_LABELS: Dict[str, str] = {
-    "intacta": "Tesis intacta",
-    "reforzada": "Tesis reforzada",
-    "debilitada": "Tesis debilitada",
-    "rota": "Tesis rota",
+    "intact": "Tesis intacta",
+    "strengthened": "Tesis reforzada",
+    "weakened": "Tesis debilitada",
+    "broken": "Tesis rota",
+}
+
+CONFIDENCE_LABELS: Dict[str, str] = {
+    "high": "Alta",
+    "medium": "Media",
+    "low": "Baja",
+}
+
+RECONCILE_VERDICT_LABELS: Dict[str, str] = {
+    "improved": "Mejora",
+    "no_material_change": "Sin cambios materiales",
+    "deteriorated": "Deterioro",
+    "criteria_change": "Cambio de criterio",
+}
+
+PROJECTION_BIAS_LABELS: Dict[str, str] = {
+    "optimistic": "optimista",
+    "conservative": "prudente",
+    "in_line": "en línea",
+}
+
+OBJECTION_RESOLUTION_LABELS: Dict[str, str] = {
+    "rebutted": "respondida",
+    "risk": "riesgo que vigilar",
+    "bear": "al escenario bajista",
+}
+
+SLOWDOWN_VERDICT_LABELS: Dict[str, str] = {
+    "temporary": "temporal",
+    "uncertain": "incierto",
+    "structural": "estructural",
 }
 
 TASK_STATUS_LABELS: Dict[str, str] = {
@@ -123,27 +175,79 @@ def review_kind_label(kind: Optional[str]) -> str:
     return REVIEW_KIND_LABELS.get(str(kind or ""), str(kind or "—"))
 
 
+def thesis_state_label(state: Optional[str]) -> str:
+    code = normalize_thesis_state(state, default="")
+    return THESIS_STATE_LABELS.get(code or "", str(state or "—"))
+
+
+def thesis_state_word(state: Optional[str]) -> str:
+    code = normalize_thesis_state(state, default="")
+    return THESIS_STATE_WORDS.get(code or "", str(state or "—"))
+
+
+def succession_kind_label(kind: Optional[str]) -> str:
+    from src.contracts import normalize_succession_kind
+    code = normalize_succession_kind(kind, default="")
+    return SUCCESSION_KIND_LABELS.get(code or "", str(kind or "—"))
+
+
+def confidence_label(level: Optional[str]) -> str:
+    code = normalize_confidence(level, default="")
+    return CONFIDENCE_LABELS.get(code or "", str(level or "—"))
+
+
+def reconcile_verdict_label(verdict: Optional[str]) -> str:
+    code = normalize_reconcile_verdict(verdict, default="")
+    return RECONCILE_VERDICT_LABELS.get(code or "", str(verdict or "—"))
+
+
+def projection_bias_label(bias: Optional[str]) -> str:
+    code = normalize_bias(bias, default="")
+    return PROJECTION_BIAS_LABELS.get(code or "", str(bias or "—"))
+
+
+def objection_resolution_label(resolution: Optional[str]) -> str:
+    code = normalize_resolution(resolution, default="")
+    return OBJECTION_RESOLUTION_LABELS.get(code or "", str(resolution or "—"))
+
+
+def slowdown_verdict_label(verdict: Optional[str]) -> str:
+    code = normalize_slowdown_verdict(verdict, default="")
+    return SLOWDOWN_VERDICT_LABELS.get(code or "", str(verdict or "—"))
+
+
 __all__ = [
     "ACTION_LABELS",
+    "CONFIDENCE_LABELS",
     "DEEP_STAGE_LABELS",
     "EXTERNAL_STRATEGY_ID",
+    "OBJECTION_RESOLUTION_LABELS",
+    "PROJECTION_BIAS_LABELS",
+    "RECONCILE_VERDICT_LABELS",
     "REVIEW_KIND_LABELS",
+    "SLOWDOWN_VERDICT_LABELS",
     "STAGE_COLORS",
     "STAGE_LABELS",
     "TASK_STATUS_LABELS",
     "THESIS_STATE_LABELS",
     "action_label",
     "all_strategies",
+    "confidence_label",
     "default_cli_key",
     "default_strategy_id",
     "known_strategy_ids",
     "normalize_strategy_id",
+    "objection_resolution_label",
+    "projection_bias_label",
+    "reconcile_verdict_label",
     "review_kind_label",
+    "slowdown_verdict_label",
     "stage_color",
     "stage_label",
     "strategy_choices",
     "strategy_cli_key",
     "strategy_label",
     "strategy_specs",
+    "thesis_state_label",
     "valid_strategy_ids",
 ]

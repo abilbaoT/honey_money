@@ -55,13 +55,14 @@ def _dedup_evidence_rows(
     kept: List[Any] = []
     meta: List[Tuple[str, set[str], set[str], set[str], Any]] = []
     for r in items:
+        from src.contracts import normalize_fact_topic
         if (
             drop_superseded_guide
             and r["form"] == "8-K"
             and r["section"] == "GUIDE"
             and latest_10k
             and r["filed_at"] <= latest_10k
-            and r["topic"] != "guia"
+            and normalize_fact_topic(r["topic"]) != "guidance"
         ):
             continue
         nq = _norm_text(r["quote"])

@@ -78,10 +78,19 @@ def headlines(ticker: str, cutoff: str, online: bool) -> Optional[List[Dict[str,
 
 
 def check(answer: Dict[str, Any], ids: set) -> List[str]:
+    from src.contracts import NEWS_TONES, normalize_tone
+
     errors = []
+    if "overall" in answer:
+        ov = normalize_tone(answer.get("overall"))
+        if ov:
+            answer["overall"] = ov
     for i, t in enumerate(answer.get("themes") or []):
-        if t.get("tone") not in ("positivo", "negativo", "neutro"):
+        tn = normalize_tone(t.get("tone"))
+        if tn not in NEWS_TONES:
             errors.append(f"themes[{i}]: tono no válido")
+        else:
+            t["tone"] = tn
         bad = [h for h in t.get("headlines") or [] if h not in ids]
         if not t.get("headlines") or bad:
             errors.append(f"themes[{i}]: titulares inexistentes o vacíos {bad}")

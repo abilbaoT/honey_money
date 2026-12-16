@@ -272,12 +272,17 @@ def create_app(
     app = FastAPI(title="Honey Money", docs_url=None, redoc_url=None, lifespan=_lifespan)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+    from src.labels import projection_bias_label, reconcile_verdict_label, thesis_state_label
+
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.filters["pct"] = _fmt_pct
     templates.env.filters["clean_text"] = F.clean_text
     templates.env.filters["sector"] = sector_label
     templates.env.filters["industry"] = industry_label
     templates.env.filters["strategy"] = D.strategy_label
+    templates.env.filters["thesis_state_label"] = thesis_state_label
+    templates.env.filters["reconcile_verdict_label"] = reconcile_verdict_label
+    templates.env.filters["projection_bias_label"] = projection_bias_label
     templates.env.filters["state"] = _fmt_state
     templates.env.filters["term_es"] = _fmt_term_es
     from src.user_settings import NO_LLM_BLIND_SPOTS

@@ -359,7 +359,7 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
                 ("base", "operating_margin", ">=", 0.23, 1, "Consolidar margen operativo por encima del 23 % con el nuevo módulo analítico.", "MET", -10),
                 ("base", "revenue_yoy", ">=", 0.13, 1, "Mantener crecimiento orgánico ≥ 13 % en clientes empresariales.", "PENDING", 11),
             ],
-            "thesis_state": "reforzada",
+            "thesis_state": "strengthened",
             "alert_level": 0,
             "alert_label": "Sin alertas",
             "alert_cause": "",
@@ -783,7 +783,7 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
 
             # Thesis & antithesis JSON arguments
             thesis_json = {
-                "verdict": {"headline": spec["headline"], "conviction": "alta" if spec["alert_level"] == 0 else "media"},
+                "verdict": {"headline": spec["headline"], "conviction": "high" if spec["alert_level"] == 0 else "medium"},
                 "business": {"summary": spec["intro"], "moat_type": "costes de cambio / nicho especializado"},
                 "market_belief": "El mercado extrapola debilidad temporal de corto plazo frente a la generación de caja a 5 años.",
             }

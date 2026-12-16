@@ -292,21 +292,21 @@ def readable(label: str) -> str:
 
 def segments(d) -> List[Dict[str, Any]]:
     """Segments, products, channels and regions of at least writing.min_segment_share of total revenue."""
+    from src.contracts import parse_segment_detail
+
     min_share = load()["writing"]["min_segment_share"]
-    rx = re.compile(r"ingresos de \d+ meses ([\d.,]+) M\$ \((\d+)\s?% (?:de los ingresos totales|del total del eje)(?:, parte de ([^)]+))?\)")
     out = []
     for name, s in sorted(d["sig"].items()):
         if not name.startswith("segment:"):
             continue
-        m = rx.search(s["detail"] or "")
-        if not m or int(m.group(2)) / 100 < min_share:
+        parsed = parse_segment_detail(s["detail"])
+        if not parsed or parsed["share"] < min_share:
             continue
         _, axis, label = name.split(":", 2)
-        rev_m = float(re.sub(r"[.,]", "", m.group(1)))
         out.append({"axis": {"StatementBusinessSegments": "segmento", "ProductOrService": "producto",
                              "ContractWithCustomerSalesChannel": "canal", "StatementGeographical": "región"}.get(axis, axis),
-                    "name": readable(label), "share": int(m.group(2)) / 100, "revenue": rev_m * 1e6,
-                    "growth": s["value"], "as_of": s["as_of"], "parent": m.group(3)})
+                    "name": readable(label), "share": parsed["share"], "revenue": parsed["rev_m"] * 1e6,
+                    "growth": s["value"], "as_of": s["as_of"], "parent": parsed["parent"]})
     return out
 
 
@@ -535,19 +535,29 @@ def check(answer: Dict[str, Any], vals: Dict[str, str], cites: set, colors: Dict
         errors.append("headline: la cabecera es la tesis en una frase, no el diagnóstico del frenazo")
     slow_pos = next((i for i, q in enumerate(q_specs, start=1) if q.get("slowdown_question")), None)
     if slow_pos and slow_pos >= 2:
+        from src.contracts import normalize_slowdown_verdict
+        from src.labels import slowdown_verdict_label
+
         qs_text = str((qs.get(str(slow_pos)) or {}).get("text") or "").lower()
         if slowdown and verdict:
-            if verdict.lower() not in qs_text:
-                errors.append(f"q{slow_pos}: hay señal de frenazo; incluye el diagnóstico ({verdict}) en la pregunta {slow_pos}")
+            v_norm = normalize_slowdown_verdict(verdict) or verdict.lower()
+            v_lbl = slowdown_verdict_label(v_norm).lower()
+            if v_norm not in qs_text and v_lbl not in qs_text and verdict.lower() not in qs_text:
+                errors.append(f"q{slow_pos}: hay señal de frenazo; incluye el diagnóstico ({v_lbl}) en la pregunta {slow_pos}")
         elif not slowdown and "diagnóstico del frenazo" in qs_text:
             errors.append(f"q{slow_pos}: no hay señal de frenazo; no menciones «diagnóstico del frenazo»")
+    from src.contracts import normalize_tone
+
     for i in range(2, n_qs + 1):
         q = qs.get(str(i)) or {}
         colored = q_specs[i - 1].get("colored", True)
         color = colors.get(i) if colored else None
         key = color if color in ("red", "amber", "green") else "none"
-        if q.get("tone") not in cfg["tones"][key]:
+        tone_norm = normalize_tone(q.get("tone"))
+        if tone_norm not in cfg["tones"][key]:
             errors.append(f"q{i}.tone: con el color {ICON[color]} de Python el tono debe ser uno de {cfg['tones'][key]}")
+        else:
+            q["tone"] = tone_norm
         if color == "red":
             low = str(q.get("text", "")).lower()
             for ph in cfg["reassuring_phrases"]:
@@ -580,8 +590,10 @@ def store(conn: sqlite3.Connection, aid: int, answer: Dict[str, Any], key: str, 
     prof = _resolve_profile(None, profile)
     n_qs = len(prof["questions"])
     qs = answer.get("questions") or {}
+    from src.contracts import normalize_tone
+
     parts = [("headline", answer.get("headline"), None), ("intro", answer.get("intro"), None)]
-    parts += [(f"q{i}", (qs.get(str(i)) or {}).get("text"), (qs.get(str(i)) or {}).get("tone")) for i in range(2, n_qs + 1)]
+    parts += [(f"q{i}", (qs.get(str(i)) or {}).get("text"), normalize_tone((qs.get(str(i)) or {}).get("tone"))) for i in range(2, n_qs + 1)]
     conn.execute("DELETE FROM narrative WHERE analysis_id=?", (aid,))
     for part, text, tone in parts:
         upsert(conn, "narrative", {"analysis_id": aid, "part": part, "template": text or "", "text": None, "tone": tone,

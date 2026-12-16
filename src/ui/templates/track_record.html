@@ -979,9 +979,9 @@
                   </div>
                 </td>
                 <td>
-                  {% if r.bias == 'optimista' %}<span class="fed-pill fed-pill-red">optimista</span>
-                  {% elif r.bias == 'prudente' %}<span class="fed-pill fed-pill-green">prudente</span>
-                  {% else %}<span class="fed-pill fed-pill-blue">en línea</span>{% endif %}
+                  {% if r.bias in ('optimistic', 'optimista') %}<span class="fed-pill fed-pill-red">{{ r.bias|projection_bias_label }}</span>
+                  {% elif r.bias in ('conservative', 'prudente') %}<span class="fed-pill fed-pill-green">{{ r.bias|projection_bias_label }}</span>
+                  {% else %}<span class="fed-pill fed-pill-blue">{{ r.bias|projection_bias_label }}</span>{% endif %}
                 </td>
               </tr>
               {% endfor %}

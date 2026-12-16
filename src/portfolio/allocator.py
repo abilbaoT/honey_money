@@ -448,10 +448,12 @@ def evaluate_new_money(
             )
             if aid else None
         )
+        from src.contracts import normalize_alert_cause, normalize_thesis_state
+
         rev = (deep_ctx or {}).get("review") or {}
-        thesis_state = str(rev.get("thesis_state") or rec.get("thesis_state") or "intacta").lower()
+        thesis_state = normalize_thesis_state(rev.get("thesis_state") or rec.get("thesis_state"), default="intact") or "intact"
         alert_level = int(rev.get("alert_level") if rev.get("alert_level") is not None else (rec.get("alert_level") or 0))
-        alert_cause = str(rev.get("alert_cause") or "").lower()
+        alert_cause = normalize_alert_cause(rev.get("alert_cause"), default=str(rev.get("alert_cause") or "").lower()) or ""
         pending_rev = bool(rev.get("pending_deep_review"))
         pending_trigs = list(rev.get("pending_review_triggers") or [])
 
@@ -468,7 +470,8 @@ def evaluate_new_money(
             cfg=tcfg,
         )
         if gate["thesis_alert_blocked"]:
-            _reject(f"Tesis en estado «{thesis_state}» (alerta nivel {alert_level}): no cumple criterios de entrada/ampliación.")
+            from src.labels import thesis_state_word
+            _reject(f"Tesis en estado «{thesis_state_word(thesis_state)}» (alerta nivel {alert_level}): no cumple criterios de entrada/ampliación.")
             return
 
         if eff_ceil is not None and px > eff_ceil:

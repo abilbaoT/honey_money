@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from src.contracts import normalize_thesis_state
 from src.deep import report as deep_report
 from src.deep import tracking as deep_tracking
 from src.deep import valuation as deep_val
@@ -246,7 +247,7 @@ def freeze_buy_snapshot(
                 "discount_rate": disc,
                 "risk_level": str(d_loaded.get("risk_level") or ""),
                 "strengths_summary": strengths_summary,
-                "thesis_state_at_entry": str(rev.get("thesis_state") or "intacta"),
+                "thesis_state_at_entry": normalize_thesis_state(rev.get("thesis_state"), default="intact") or "intact",
                 "alert_level_at_entry": int(rev.get("alert_level") or 0),
                 "alert_label_at_entry": str(rev.get("alert_label") or ""),
                 "milestones_json": json.dumps(frozen_rules, ensure_ascii=False),

@@ -100,44 +100,44 @@ def test_exit_alert_levels_from_price_and_thesis():
     no_q = {"new_quarters": 0, "closest": None, "below_bear_quarters": 0}
     # Level 0: clean
     a0 = T.assess_alert(100, 200, 0.14, 0.09, 0, 0, 0, no_q, None, False)
-    assert a0["alert_level"] == 0 and a0["thesis_state"] == "intacta"
+    assert a0["alert_level"] == 0 and a0["thesis_state"] == "intact"
     # Level 1: amber/red signal present
     a1 = T.assess_alert(100, 200, 0.14, 0.09, 0, 0, 0, no_q, None, True)
-    assert a1["alert_level"] == 1 and a1["alert_cause"] == "tesis"
+    assert a1["alert_level"] == 1 and a1["alert_cause"] == "thesis"
     # Round 7 C: Level 2 by price is removed (return >= rate stays level 0); Level 3 when return < rate
     a_ok = T.assess_alert(140, 200, 0.10, 0.09, 0, 0, 0, no_q, None, False)
-    assert a_ok["alert_level"] == 0 and a_ok["alert_cause"] == "ninguna"
+    assert a_ok["alert_level"] == 0 and a_ok["alert_cause"] == "none"
     a3p = T.assess_alert(160, 200, 0.08, 0.09, 0, 0, 0, no_q, None, False)
-    assert a3p["alert_level"] == 3 and a3p["alert_cause"] == "precio"
+    assert a3p["alert_level"] == 3 and a3p["alert_cause"] == "price"
     # Level 3 by thesis (2 missed milestones)
     a3 = T.assess_alert(100, 200, 0.14, 0.09, 0, 2, 0, no_q, None, False)
-    assert a3["alert_level"] == 3 and a3["thesis_state"] == "debilitada"
+    assert a3["alert_level"] == 3 and a3["thesis_state"] == "weakened"
     # Level 4 by price (reaches bull value)
     a4p = T.assess_alert(205, 200, 0.05, 0.09, 0, 0, 0, no_q, None, False)
-    assert a4p["alert_level"] == 4 and a4p["alert_cause"] == "precio"
+    assert a4p["alert_level"] == 4 and a4p["alert_cause"] == "price"
     # Cross-group invalidation rule:
-    # - 1 single rule in 1 group (e.g. revenue dip alone like ANET) -> Level 1 monitoring warning (debilitada)
+    # - 1 single rule in 1 group (e.g. revenue dip alone like ANET) -> Level 1 monitoring warning (weakened)
     a1_inv = T.assess_alert(100, 200, 0.14, 0.09, 1, 0, 0, no_q, None, False, inv_triggered_metrics=["revenue_yoy"])
-    assert a1_inv["alert_level"] == 1 and a1_inv["thesis_state"] == "debilitada"
+    assert a1_inv["alert_level"] == 1 and a1_inv["thesis_state"] == "weakened"
     # - 2 rules inside the SAME group (e.g. gross+operating margin alone like META 2018) -> Level 2 monitoring warning (NOT Level 3/4!)
     a2_same = T.assess_alert(
         100, 200, 0.14, 0.09, 2, 0, 0, no_q, None, False,
         inv_triggered_metrics=["gross_margin", "operating_margin"],
     )
-    assert a2_same["alert_level"] == 2 and a2_same["thesis_state"] == "debilitada"
-    # - Cross-group break (Demand + Profitability/Cash simultaneously, e.g. MED/ENTA/EXTR) -> Level 3 strong alert (rota)
+    assert a2_same["alert_level"] == 2 and a2_same["thesis_state"] == "weakened"
+    # - Cross-group break (Demand + Profitability/Cash simultaneously, e.g. MED/ENTA/EXTR) -> Level 3 strong alert (broken)
     a3_cross = T.assess_alert(
         100, 200, 0.14, 0.09, 2, 0, 0, no_q, None, False,
         inv_triggered_metrics=["revenue_yoy", "gross_margin"],
     )
-    assert a3_cross["alert_level"] == 3 and a3_cross["thesis_state"] == "rota"
+    assert a3_cross["alert_level"] == 3 and a3_cross["thesis_state"] == "broken"
     assert "doble confirmación cruzada" in a3_cross["reason"]
-    # - Cross-group break PLUS 2 quarters below bear path -> Level 4 high alert (rota)
+    # - Cross-group break PLUS 2 quarters below bear path -> Level 4 high alert (broken)
     a4_cross = T.assess_alert(
         100, 200, 0.14, 0.09, 2, 0, 0, {"new_quarters": 2, "closest": "bear", "below_bear_quarters": 2},
         None, False, inv_triggered_metrics=["revenue_yoy", "operating_margin"],
     )
-    assert a4_cross["alert_level"] == 4 and a4_cross["thesis_state"] == "rota"
+    assert a4_cross["alert_level"] == 4 and a4_cross["thesis_state"] == "broken"
 
 
 def test_review_text_validator_blocks_hand_numbers_and_sell_words():
@@ -194,22 +194,22 @@ def test_two_layer_alert_escalation_from_new_strategy_critical_reds():
                         path_info=path_ok, heading="base", has_amber_or_red=True,
                         new_critical_reds=1, new_critical_red_labels=["Deuda neta elevada"])
     assert a2["alert_level"] == 2
-    assert a2["thesis_state"] == "debilitada"
+    assert a2["thesis_state"] == "weakened"
     assert "Deuda neta elevada" in a2["reason"]
 
-    # 2 new strategy critical reds -> Level 3 debilitada
+    # 2 new strategy critical reds -> Level 3 weakened
     a3 = T.assess_alert(100.0, 200.0, 0.13, 0.09, inv_triggered=0, missed=0, met=0,
                         path_info=path_ok, heading="base", has_amber_or_red=True,
                         new_critical_reds=2, new_critical_red_labels=["Deuda neta elevada", "ROIC bajo"])
     assert a3["alert_level"] == 3
-    assert a3["thesis_state"] == "debilitada"
+    assert a3["thesis_state"] == "weakened"
 
-    # 0 new critical reds + met milestone + base path -> reforzada
+    # 0 new critical reds + met milestone + base path -> strengthened
     a0 = T.assess_alert(100.0, 200.0, 0.13, 0.09, inv_triggered=0, missed=0, met=1,
                         path_info=path_ok, heading="base", has_amber_or_red=False,
                         new_critical_reds=0, new_critical_red_labels=[])
     assert a0["alert_level"] == 0
-    assert a0["thesis_state"] == "reforzada"
+    assert a0["thesis_state"] == "strengthened"
 
 
 def test_deep_check_two_layers_recomputes_strategy_critical_signals_on_new_filings(tmp_path, monkeypatch):

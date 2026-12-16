@@ -534,11 +534,10 @@ def extract_quarterly_momentum_from_facts(cf: Any) -> Dict[str, Optional[float]]
 
 def non_us_revenue_share_from_signals(sigs: Sequence[Any]) -> Optional[float]:
     """Infer non-US revenue share from XBRL `StatementGeographical` segment signals when reported."""
-    import re
+    from src.contracts import parse_geo_share
 
     us_tokens = ("united states", "u.s.", "us ", "estados unidos", "north america", "domestic", "americas")
     non_us_strict = ("latin america", "brazil", "mexico", "argentina", "europe", "emea", "asia", "china", "international", "rest of")
-    geo_re = re.compile(r"\((\d+)\s?% de los ingresos totales\)")
     us_share = 0.0
     non_us_share = 0.0
     found = False
@@ -546,11 +545,9 @@ def non_us_revenue_share_from_signals(sigs: Sequence[Any]) -> Optional[float]:
         name = getattr(s, "name", "") or ""
         if not name.startswith("segment:StatementGeographical:"):
             continue
-        detail = getattr(s, "detail", "") or ""
-        m = geo_re.search(detail)
-        if not m:
+        pct = parse_geo_share(getattr(s, "detail", "") or "")
+        if pct is None:
             continue
-        pct = int(m.group(1)) / 100.0
         lbl = name.split(":", 2)[2].lower() + " "
         found = True
         if any(tok in lbl for tok in non_us_strict):

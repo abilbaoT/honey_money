@@ -114,12 +114,16 @@ def read_document(conn: sqlite3.Connection, doc_id: str, company: str,
 
 
 def _store_facts(conn: sqlite3.Connection, doc_id: str, version: str, chunk_no: int, chunk: str, answer: Dict) -> None:
+    from src.contracts import normalize_fact_topic, normalize_fact_type
+
     cfg = load()["reading"]
     conn.execute("DELETE FROM fact WHERE document_id=? AND questionnaire_version=? AND chunk=?", (doc_id, version, chunk_no))
     for f in answer.get("facts", []):
         quote = str(f.get("quote", ""))
-        ftype = f.get("type") if f.get("type") in cfg["fact_types"] else "inferencia"
-        topic = f.get("topic") if f.get("topic") in cfg["topics"] else "otro"
+        ft_norm = normalize_fact_type(f.get("type"), default="inference")
+        ftype = ft_norm if ft_norm in cfg["fact_types"] else "inference"
+        tp_norm = normalize_fact_topic(f.get("topic"), default="other")
+        topic = tp_norm if tp_norm in cfg["topics"] else "other"
         conn.execute("INSERT INTO fact (document_id, questionnaire_version, chunk, topic, type, statement, quote, verified) "
                      "VALUES (?,?,?,?,?,?,?,?)",
                      (doc_id, version, chunk_no, topic, ftype, str(f.get("statement", "")), quote, int(D.quote_in(quote, chunk))))

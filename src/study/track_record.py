@@ -915,9 +915,9 @@ def load_projection_calibration(
                         else None
                     )
                     bias = (
-                        "optimista" if (rev_err is not None and rev_err < -bias_band)
-                        else "prudente" if (rev_err is not None and rev_err > bias_band)
-                        else "en_linea"
+                        "optimistic" if (rev_err is not None and rev_err < -bias_band)
+                        else "conservative" if (rev_err is not None and rev_err > bias_band)
+                        else "in_line"
                     )
                     actual_cagr = (
                         ((act_rev / start_rev) ** (1.0 / yr) - 1.0)

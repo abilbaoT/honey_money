@@ -204,7 +204,7 @@ def test_non_december_fiscal_close_interim_then_closed(tmp_path: Path, monkeypat
         assert row["actual_end"] == "2027-09-30"
         assert row["actual_rev"] == pytest.approx(1130e6)
         assert row["actual_margin"] == pytest.approx((300e6 - 40e6 - 20e6) / 1130e6)
-        assert row["bias"] == "prudente"
+        assert row["bias"] == "conservative"
 
 
 def test_52_53_week_calendar_matching_and_tight_tolerance(tmp_path: Path, monkeypatch):

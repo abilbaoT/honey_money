@@ -29,6 +29,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src.contracts import (
+    CONFIDENCE_LEVELS,
+    normalize_confidence,
+    normalize_fact_topic,
+    parse_segment_detail,
+)
 from src.deep import fmt as F
 from src.deep import growth_model as GM
 from src.deep import signals as S
@@ -44,9 +50,6 @@ logger = logging.getLogger(__name__)
 
 def _tri_cfg() -> Dict[str, float]:
     return load()["growth_triangulation"]
-
-
-_SEG_RE = re.compile(r"ingresos de (\d+) meses ([\d.,]+) M\$ \((\d+)\s?% (de los ingresos totales|del total del eje)(?:, parte de ([^)]+))?\)")
 
 
 # ---------------------------------------------------------------------------
@@ -180,16 +183,12 @@ def segment_sum_of_parts(sigs: List[S.Signal], rev_ttm: Optional[float] = None,
         _, axis, label = parts
         if axis not in ("StatementBusinessSegments", "ProductOrService"):
             continue
-        m = _SEG_RE.search(s.detail or "")
-        if not m or m.group(5):   # skip hierarchical children ("parte de ...")
+        parsed = parse_segment_detail(s.detail)
+        if not parsed or parsed["parent"]:   # skip hierarchical children ("parte de ..." / "part of ...")
             continue
-        months = int(m.group(1))
-        rev_m = float(m.group(2).replace(",", ""))
-        share = int(m.group(3)) / 100.0
-        basis = m.group(4)
         axes.setdefault(axis, []).append({
-            "name": label, "rev_m": rev_m, "share": share, "growth": float(s.value),
-            "months": months, "basis": basis,
+            "name": label, "rev_m": parsed["rev_m"], "share": parsed["share"], "growth": float(s.value),
+            "months": parsed["months"], "is_total_basis": parsed["is_total_basis"],
         })
 
     best: Optional[Dict[str, Any]] = None
@@ -200,8 +199,8 @@ def segment_sum_of_parts(sigs: List[S.Signal], rev_ttm: Optional[float] = None,
         tot0 = sum(r["rev_m"] for r in rows)
         if tot0 <= 0:
             continue
-        # Reject partial axes ("del total del eje") unless verified against actual rev_ttm
-        is_total_basis = all(r["basis"] == "de los ingresos totales" for r in rows)
+        # Reject partial axes ("of axis total") unless verified against actual rev_ttm
+        is_total_basis = all(r["is_total_basis"] for r in rows)
         months = rows[0]["months"]
         if rev_ttm and rev_ttm > 0:
             ann_ratio = (tot0 * 1e6 * (12.0 / max(months, 1))) / rev_ttm
@@ -389,24 +388,24 @@ def regime_break_symptoms(cf: CompanyFacts, sigs: List[S.Signal]) -> List[Dict[s
     if (gw_jump is not None and gw_jump > 0.25) or (gw_a is not None and gw_a > 0.35):
         detail = (f"salto del fondo de comercio en 3 años de {F.pct(gw_jump)} sobre ingresos" if gw_jump and gw_jump > 0.25
                   else f"fondo de comercio del {F.pct(gw_a)} sobre activos")
-        out.append({"id": "ma_distortion", "direction": "baja",
+        out.append({"id": "ma_distortion", "direction": "down",
                     "text": f"Crecimiento reciente apoyado en adquisiciones ({detail}): el crecimiento orgánico puede quedar por debajo del histórico."})
 
     # 2. Losing market share inside its own sector
     rel_sec = by.get("revenue_growth_vs_industry")
     if rel_sec is not None and rel_sec < -0.05:
-        out.append({"id": "losing_share", "direction": "baja",
+        out.append({"id": "losing_share", "direction": "down",
                     "text": f"Pierde cuota frente a su industria ({F.pts(rel_sec, 1, True)}): riesgo de que el crecimiento no revierta al ritmo del sector."})
 
     # 3. Weak reinvestment fuel (heavy debt + weak ROIC or underinvestment)
     nd_fcf, roic, cap_da = by.get("net_debt_to_fcf"), by.get("roic_ttm"), by.get("capex_to_da")
     if (nd_fcf is not None and nd_fcf > 3.0) and ((roic is not None and roic < 0.12) or (cap_da is not None and cap_da < 0.90)):
-        out.append({"id": "low_fuel", "direction": "baja",
+        out.append({"id": "low_fuel", "direction": "down",
                     "text": f"Poco margen para reinvertir (deuda neta/FCF {F.num(nd_fcf, 1)}×, ROIC {F.pct(roic) if roic is not None else 'sin dato'}): las empresas grandes con este perfil tendieron históricamente a contraerse."})
 
     # 4. High reinvestment + gaining share (upside break watch)
     if (rel_sec is not None and rel_sec > 0.08) and (roic is not None and roic > 0.18) and (nd_fcf is None or nd_fcf < 1.0):
-        out.append({"id": "upside_momentum", "direction": "alza",
+        out.append({"id": "upside_momentum", "direction": "up",
                     "text": f"Gana cuota claramente frente a su industria ({F.pts(rel_sec, 1, True)}) con ROIC alto ({F.pct(roic)}) y balance limpio: vigilar si el crecimiento supera al de los análogos maduros."})
 
     return out
@@ -433,7 +432,7 @@ def _filter_facts(conn, cik: str, cutoff: str, doc_ids: List[str], topics: set,
     ).fetchall()
     lines, fdict = [], {}
     for r in rows:
-        if r["topic"] not in topics:
+        if normalize_fact_topic(r["topic"]) not in topics:
             continue
         k = f"F{r['id']}"
         lines.append(f"- {k} [{r['form']} {r['filed_at']}, {r['topic']}]: {r['statement']} — «{r['quote']}»")
@@ -514,8 +513,11 @@ def check_bottom_up(ans: Dict[str, Any], pack: Pack) -> List[str]:
     rng = ans.get("range_y1_y2") or {}
     if not (isinstance(rng.get("low"), (int, float)) and isinstance(rng.get("high"), (int, float)) and rng["low"] <= rng["high"]):
         errors.append("range_y1_y2: falta rango numérico low <= high")
-    if ans.get("confidence") not in ("alta", "media", "baja"):
-        errors.append("confidence: debe ser alta, media o baja")
+    conf = normalize_confidence(ans.get("confidence"))
+    if conf not in CONFIDENCE_LEVELS:
+        errors.append("confidence: debe ser high, medium o low")
+    else:
+        ans["confidence"] = conf
     if not str(ans.get("rationale") or "").strip():
         errors.append("rationale: falta explicación")
     return errors
@@ -524,7 +526,7 @@ def check_bottom_up(ans: Dict[str, Any], pack: Pack) -> List[str]:
 def ask_bottom_up(conn, cik: str, name: str, ticker: str, cutoff: str, doc_ids: List[str],
                   sigs: List[S.Signal], bu: Dict[str, Any], profile: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], List[str]]:
     """Blind LLM call: Bottom-Up Y1-Y2 using ONLY recent YoY trend, XBRL segments (>=85%), RPO, guidance & contract facts."""
-    facts_txt, fdict = _filter_facts(conn, cik, cutoff, doc_ids, {"negocio", "resultados", "guia", "clientes"}, profile=profile)
+    facts_txt, fdict = _filter_facts(conn, cik, cutoff, doc_ids, {"business", "results", "guidance", "customers"}, profile=profile)
     data_txt, ddict = _filter_data(conn, doc_ids, {"guidance", "price_volume", "acquired_revenue"}, profile=profile)
     bu_sigs = {f"S:{s.name}": s.value for s in sigs if s.name in (
         "revenue_ttm", "revenue_ttm_yoy", "organic_revenue_growth", "revenue_run_rate",

@@ -119,7 +119,8 @@ def test_reconcile_python_diff_and_skill_queue(tmp_path: Path, monkeypatch):
     # 4. Second reconcile() call picks up and validates the response -> status='done'
     r2 = REC.reconcile(conn, 2, run_llm=True)
     assert r2["status"] == "done"
-    assert r2["summary"]["verdict"] == "deterioro"
+    assert r2["summary"]["verdict"] == "deteriorated"
+    assert r2["summary"]["changes"][0]["area"] == "assumptions"
     assert deep_llm.pending() == 0
 
     # 5. Previous analysis row was never overwritten

@@ -1341,8 +1341,93 @@ CREATE TABLE IF NOT EXISTS strategy_registry (
 );
 """
 
+SCHEMA_18 = """
+-- 18: Language-neutral canonical internal codes across persisted SQLite state columns
+--     (idempotent migration from legacy Spanish values to canonical English tokens).
+UPDATE fact
+SET type = CASE lower(trim(type))
+    WHEN 'hecho' THEN 'fact'
+    WHEN 'declaracion' THEN 'statement'
+    WHEN 'declaración' THEN 'statement'
+    WHEN 'inferencia' THEN 'inference'
+    ELSE type
+END
+WHERE lower(trim(COALESCE(type, ''))) IN ('hecho', 'declaracion', 'declaración', 'inferencia');
+
+UPDATE fact
+SET topic = CASE lower(trim(topic))
+    WHEN 'negocio' THEN 'business'
+    WHEN 'competencia' THEN 'competition'
+    WHEN 'clientes' THEN 'customers'
+    WHEN 'riesgo' THEN 'risk'
+    WHEN 'resultados' THEN 'results'
+    WHEN 'guia' THEN 'guidance'
+    WHEN 'guía' THEN 'guidance'
+    WHEN 'inversion' THEN 'investment'
+    WHEN 'inversión' THEN 'investment'
+    WHEN 'evento' THEN 'event'
+    WHEN 'otro' THEN 'other'
+    ELSE topic
+END
+WHERE lower(trim(COALESCE(topic, ''))) IN (
+    'negocio', 'competencia', 'clientes', 'riesgo', 'resultados',
+    'guia', 'guía', 'inversion', 'inversión', 'evento', 'otro'
+);
+
+UPDATE review
+SET thesis_state = CASE lower(trim(thesis_state))
+    WHEN 'intacta' THEN 'intact'
+    WHEN 'reforzada' THEN 'strengthened'
+    WHEN 'debilitada' THEN 'weakened'
+    WHEN 'rota' THEN 'broken'
+    ELSE thesis_state
+END
+WHERE lower(trim(COALESCE(thesis_state, ''))) IN ('intacta', 'reforzada', 'debilitada', 'rota');
+
+UPDATE review
+SET alert_cause = CASE lower(trim(alert_cause))
+    WHEN 'ninguna' THEN 'none'
+    WHEN 'precio' THEN 'price'
+    WHEN 'tesis' THEN 'thesis'
+    WHEN 'ambos' THEN 'both'
+    WHEN 'ambas' THEN 'both'
+    ELSE alert_cause
+END
+WHERE lower(trim(COALESCE(alert_cause, ''))) IN ('ninguna', 'precio', 'tesis', 'ambos', 'ambas');
+
+UPDATE technical_plan
+SET thesis_state = CASE lower(trim(thesis_state))
+    WHEN 'intacta' THEN 'intact'
+    WHEN 'reforzada' THEN 'strengthened'
+    WHEN 'debilitada' THEN 'weakened'
+    WHEN 'rota' THEN 'broken'
+    ELSE thesis_state
+END
+WHERE lower(trim(COALESCE(thesis_state, ''))) IN ('intacta', 'reforzada', 'debilitada', 'rota');
+
+UPDATE tracking_snapshot
+SET thesis_state = CASE lower(trim(thesis_state))
+    WHEN 'intacta' THEN 'intact'
+    WHEN 'reforzada' THEN 'strengthened'
+    WHEN 'debilitada' THEN 'weakened'
+    WHEN 'rota' THEN 'broken'
+    ELSE thesis_state
+END
+WHERE lower(trim(COALESCE(thesis_state, ''))) IN ('intacta', 'reforzada', 'debilitada', 'rota');
+
+UPDATE journal_trade_snapshot
+SET thesis_state_at_entry = CASE lower(trim(thesis_state_at_entry))
+    WHEN 'intacta' THEN 'intact'
+    WHEN 'reforzada' THEN 'strengthened'
+    WHEN 'debilitada' THEN 'weakened'
+    WHEN 'rota' THEN 'broken'
+    ELSE thesis_state_at_entry
+END
+WHERE lower(trim(COALESCE(thesis_state_at_entry, ''))) IN ('intacta', 'reforzada', 'debilitada', 'rota');
+"""
+
 MIGRATIONS = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10,
-              SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17]     # applied in order; an applied migration is never edited
+              SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18]     # applied in order; an applied migration is never edited
 
 
 def db_path() -> Path:

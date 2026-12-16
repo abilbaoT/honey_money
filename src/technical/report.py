@@ -1,6 +1,8 @@
 """Plain-Spanish Markdown report for `federales technical` (strict non-advice wording)."""
 from typing import Any, Dict, List, Optional
 
+from src.labels import thesis_state_word
+
 STATUS_ES = {
     "ENTER_INITIAL": "Entrada inicial disponible (escalonada)",
     "ENTER_PARTIAL": "Tramo adicional disponible",
@@ -98,7 +100,7 @@ def render_markdown(profile: Dict[str, Any], plan: Dict[str, Any],
         f"| Rango atractivo (DEEP) | {_usd(align['attractive_range']['low'])} – {_usd(align['attractive_range']['high'])} | De bajista a 80 % del valor ponderado |",
         f"| Precio máximo aceptable | **{_usd(align['maximum_acceptable_price'])}** | Distancia actual: {_pct(align['distance_to_max_pct'], 1, True)} |",
         f"| Rango de valor normal (DEEP) | {_usd(align['fair_value_range']['low'])} – {_usd(align['fair_value_range']['high'])} | Valor ponderado: {_usd(fc.get('weighted_value'))} (rent. implícita {_pct(fc.get('weighted_return'), 1)}) |",
-        f"| Estado de la tesis (`deep check`) | **{fc['thesis_state']}** (alerta {fc['alert_level']}) | {fc.get('alert_label') or '—'} |",
+        f"| Estado de la tesis (`deep check`) | **{thesis_state_word(fc['thesis_state'])}** (alerta {fc['alert_level']}) | {fc.get('alert_label') or '—'} |",
         f"| Clima macro (`src/macro`) | VIX {_num(mc.get('vix'), 1)} ({mc.get('vix_state')}) | Crédito: {mc.get('credit_state')} · aviso Macro nivel {mc.get('alert_level') or 0} de 3 |",
         f"| Permisos de gestión | Promediar: `{'sí' if plan['allow_average_down'] else 'NO'}` | Piramidar: `{'sí' if plan['allow_pyramiding'] else 'NO'}` |",
         "",

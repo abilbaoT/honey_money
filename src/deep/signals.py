@@ -560,7 +560,7 @@ def succession_event(text: str) -> Optional[Dict[str, Any]]:
     body = " ".join(_sentences(text))
     orderly = bool(re.search(cfg["orderly_pattern"], body, re.I))
     abrupt = bool(re.search(cfg["abrupt_pattern"], body, re.I))
-    kind = "mixta" if orderly == abrupt else "ordenada" if orderly else "brusca"
+    kind = "mixed" if orderly == abrupt else "orderly" if orderly else "abrupt"
     return {"roles": sorted(roles), "kind": kind}
 
 
@@ -569,7 +569,7 @@ def leadership_auditor(events: List[Dict[str, Any]]) -> Signal:
     (the 8-Ks about the same role within group_days are one succession, with its worst kind) and each
     change of auditor (8-K 4.01); one more if both the CEO and the CFO changed. Other 5.02 do not count."""
     cfg = load()["signals"]["succession"]
-    pts, rank = cfg["points"], {"ordenada": 0, "mixta": 1, "brusca": 2}
+    pts, rank = cfg["points"], {"orderly": 0, "mixed": 1, "abrupt": 2}
     auditor = [e for e in events if "4.01" in e["items"]]
     found = []
     for e in sorted((e for e in events if "5.02" in e["items"]), key=lambda e: e["filed_at"]):
@@ -589,7 +589,8 @@ def leadership_auditor(events: List[Dict[str, Any]]) -> Signal:
     value = sum(pts[g["kind"]] for g in groups) + pts["auditor"] * len(auditor)
     both = {r for g in groups for r in g["roles"]} >= {"CEO", "CFO"}
     value += pts["ceo_and_cfo"] if both else 0
-    parts = [f"{'/'.join(g['roles'])} {g['kind']} ({', '.join(g['dates'])}): {pts[g['kind']]}" for g in groups]
+    from src.labels import succession_kind_label
+    parts = [f"{'/'.join(g['roles'])} {succession_kind_label(g['kind'])} ({', '.join(g['dates'])}): {pts[g['kind']]}" for g in groups]
     parts += [f"cambio de auditor ({e['filed_at']}): {pts['auditor']}" for e in auditor]
     if both:
         parts.append(f"CEO y CFO en el mismo año: +{pts['ceo_and_cfo']}")

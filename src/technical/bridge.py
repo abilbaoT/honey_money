@@ -243,15 +243,17 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
     triggered_inv = sum(1 for r in invalidation_rules if r.get("status") == "TRIGGERED")
     met_milestones = sum(1 for r in milestones if r.get("status") == "MET")
 
+    from src.contracts import normalize_alert_cause, normalize_thesis_state
+
     if rev_row is not None:
-        thesis_state = rev_row["thesis_state"] or "intacta"
+        thesis_state = normalize_thesis_state(rev_row["thesis_state"], default="intact")
         alert_level = int(rev_row["alert_level"] or 0)
         alert_label = rev_row["alert_label"] or "Tesis intacta"
-        alert_cause = rev_row["alert_cause"] or ""
+        alert_cause = normalize_alert_cause(rev_row["alert_cause"], default=str(rev_row["alert_cause"] or "")) or ""
         review_cutoff = rev_row["cutoff"]
         path_closest = rev_row["path_closest"]
     else:
-        thesis_state = "debilitada" if triggered_inv > 0 else "intacta"
+        thesis_state = "weakened" if triggered_inv > 0 else "intact"
         alert_level = 2 if triggered_inv > 0 else 0
         alert_label = "Regla de invalidación activada" if triggered_inv > 0 else "Tesis intacta (sin revisión posterior)"
         alert_cause = "invalidation_rule" if triggered_inv > 0 else "initial_deep"

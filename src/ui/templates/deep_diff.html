@@ -57,8 +57,8 @@
       <div>
         {% if view.needs_llm and rec.status == 'done' and rec.summary %}
           {% set vd = rec.summary.verdict %}
-          <span class="fed-pill {% if vd == 'mejora' %}fed-pill-green{% elif vd == 'deterioro' %}fed-pill-red{% elif vd == 'cambio_de_criterio' %}fed-pill-amber{% else %}fed-pill-none{% endif %}">
-            Veredicto: {{ vd|replace('_', ' ') }}
+          <span class="fed-pill {% if vd in ('improved', 'mejora') %}fed-pill-green{% elif vd in ('deteriorated', 'deterioro') %}fed-pill-red{% elif vd in ('criteria_change', 'cambio_de_criterio') %}fed-pill-amber{% else %}fed-pill-none{% endif %}">
+            Veredicto: {{ vd|reconcile_verdict_label }}
           </span>
         {% elif view.needs_llm and rec.status == 'waiting' %}
           <span class="fed-pill fed-pill-amber">Explicación con LLM pendiente</span>

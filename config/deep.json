@@ -1,5 +1,5 @@
 {
-  "version": "3.6.3",
+  "version": "3.6.4",
   "description": "DEEP common engine configuration: documents, reading base, LLM backends, common signal parameters, news, valuation bounds, invalidation metrics, common variable catalog (unit and role), capital, guidance, base rates, thesis catalogs, return color thresholds, writing rules, coherence, milestones and tracking. Strategy-specific questions, danger checklists, framing, scenario mode/discount rate, primary metrics and control cases live in config/deep_strategies/<strategy>.json.",
   "documents": {
     "10-K": {
@@ -44,21 +44,21 @@
       "8-K": "read_8k_event.md"
     },
     "fact_types": [
-      "hecho",
-      "declaracion",
-      "inferencia"
+      "fact",
+      "statement",
+      "inference"
     ],
     "topics": [
-      "negocio",
-      "competencia",
-      "clientes",
-      "riesgo",
-      "resultados",
-      "guia",
-      "inversion",
-      "evento",
+      "business",
+      "competition",
+      "customers",
+      "risk",
+      "results",
+      "guidance",
+      "investment",
+      "event",
       "capital",
-      "otro"
+      "other"
     ],
     "data_kinds": {
       "guidance": "guía de ingresos o de BPA oficial (GAAP) de un periodo",
@@ -100,9 +100,9 @@
     },
     "succession": {
       "points": {
-        "ordenada": 1,
-        "mixta": 2,
-        "brusca": 3,
+        "orderly": 1,
+        "mixed": 2,
+        "abrupt": 3,
         "auditor": 3,
         "ceo_and_cfo": 1
       },
@@ -307,7 +307,7 @@
     "thesis_max_rules": 4,
     "max_rules": 5,
     "groups": {
-      "márgenes": {
+      "margins": {
         "metrics": [
           "gross_margin",
           "operating_margin",
@@ -747,26 +747,26 @@
   },
   "thesis": {
     "moat_types": [
-      "efectos de red",
-      "costes de cambio",
-      "intangibles (marca, patentes, licencias)",
-      "ventaja de costes",
-      "escala eficiente",
-      "ninguna"
+      "network_effects",
+      "switching_costs",
+      "intangibles",
+      "cost_advantage",
+      "efficient_scale",
+      "none"
     ],
     "moat_strengths": [
-      "fuerte",
-      "media",
-      "débil"
+      "strong",
+      "moderate",
+      "weak"
     ],
     "signposts_per_scenario": [
       2,
       3
     ],
     "verdicts": {
-      "temporal": "green",
-      "incierto": "amber",
-      "estructural": "red"
+      "temporary": "green",
+      "uncertain": "amber",
+      "structural": "red"
     }
   },
   "question_colors": {
@@ -795,23 +795,23 @@
     "min_segment_share": 0.05,
     "tones": {
       "red": [
-        "negativo",
-        "mixto"
+        "negative",
+        "mixed"
       ],
       "amber": [
-        "negativo",
-        "mixto",
-        "positivo"
+        "negative",
+        "mixed",
+        "positive"
       ],
       "green": [
-        "positivo",
-        "mixto"
+        "positive",
+        "mixed"
       ],
       "none": [
-        "neutro",
-        "positivo",
-        "mixto",
-        "negativo"
+        "neutral",
+        "positive",
+        "mixed",
+        "negative"
       ]
     },
     "reassuring_phrases": [
@@ -890,13 +890,13 @@
     "path_margin_scale_min": 0.02,
     "use_generic_checklist_in_reviews": false,
     "invalidation_cross_groups": {
-      "demanda": [
+      "demand": [
         "revenue_yoy",
         "revenue_ttm_yoy",
         "gross_profit_yoy",
         "forward_book_yoy"
       ],
-      "rentabilidad_caja": [
+      "profitability_cash": [
         "gross_margin",
         "operating_margin",
         "fcf_after_sbc_margin_ttm"
@@ -908,10 +908,10 @@
     "new_critical_reds_level_2": 1,
     "new_critical_reds_level_3": 2,
     "thesis_states": [
-      "intacta",
-      "reforzada",
-      "debilitada",
-      "rota"
+      "intact",
+      "strengthened",
+      "weakened",
+      "broken"
     ],
     "alert_levels": {
       "0": "Tesis intacta",

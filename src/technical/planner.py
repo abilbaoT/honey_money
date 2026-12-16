@@ -34,17 +34,20 @@ def evaluate_thesis_entry_gate(
       - Intact/reinforced thesis with Level 1 alert -> CAUTION (prudent tranches allowed).
       - Intact/reinforced thesis with Level 0 (or price-only alert) -> NORMAL (governed by ceiling).
     """
+    from src.contracts import normalize_alert_cause, normalize_thesis_state
+    from src.labels import thesis_state_word
+
     c = cfg or load()
     pcfg = c["planning"]
-    ts = str(thesis_state or "intacta").strip().lower()
+    ts = normalize_thesis_state(thesis_state, default="intact") or "intact"
     lvl = int(alert_level or 0)
-    cause = str(alert_cause or "").strip().lower()
+    cause = normalize_alert_cause(alert_cause, default=str(alert_cause or "").strip().lower()) or ""
     block_from = int(pcfg["block_entry_alert_level_from"])
     caution_lvl = int(pcfg["caution_alert_level"])
 
-    thesis_alert_blocked = (ts in ("debilitada", "rota")) or (lvl >= block_from and cause != "precio")
+    thesis_alert_blocked = (ts in ("weakened", "broken")) or (lvl >= block_from and cause != "price")
     blocked = bool(pending_review or thesis_alert_blocked)
-    caution = bool((lvl == caution_lvl) and not blocked and ts in ("intacta", "reforzada"))
+    caution = bool((lvl == caution_lvl) and not blocked and ts in ("intact", "strengthened"))
     return {
         "thesis_state": ts,
         "alert_level": lvl,
@@ -157,10 +160,13 @@ def build_position_plan(
     max_p = float(val["maximum_acceptable_price"])
     align = _alignment(price, val)
 
+    from src.contracts import normalize_alert_cause, normalize_thesis_state
+    from src.labels import thesis_state_word
+
     rev = deep_ctx["review"]
-    thesis_state = str(rev.get("thesis_state") or "intacta").lower()
+    thesis_state = normalize_thesis_state(rev.get("thesis_state"), default="intact") or "intact"
     alert_level = int(rev.get("alert_level") or 0)
-    alert_cause = str(rev.get("alert_cause") or "").lower()
+    alert_cause = normalize_alert_cause(rev.get("alert_cause"), default=str(rev.get("alert_cause") or "").lower()) or ""
     pending_review = bool(rev.get("pending_deep_review"))
     pending_triggers = list(rev.get("pending_review_triggers") or [])
     block_from = int(pcfg["block_entry_alert_level_from"])
@@ -210,12 +216,13 @@ def build_position_plan(
     # and NEVER allow averaging down when price > max_p with no valid support zone below max_p (point 36).
     allow_average_down = (
         (not fundamental_blocked)
-        and (thesis_state in ("intacta", "reforzada"))
+        and (thesis_state in ("intact", "strengthened"))
         and (price <= max_p or bool(valid_supports))
     )
 
     # 2. Check all 3 pyramiding conditions explicitly — NEVER allowed above max_acceptable_price!
-    py_fund_ok = (thesis_state in pcfg["pyramid_requires_thesis_states"]) and (alert_level == 0) and (not fundamental_blocked)
+    py_allowed_states = {normalize_thesis_state(x, default=str(x)) for x in (pcfg["pyramid_requires_thesis_states"] or ())}
+    py_fund_ok = (thesis_state in py_allowed_states) and (alert_level == 0) and (not fundamental_blocked)
     py_tech_ok = (regime in pcfg["pyramid_allowed_regimes"]) and (ext_status != "HIGHLY_EXTENDED")
     valid_resistances = [
         z for z in (profile.get("nearest_resistance_zones") or [])
@@ -227,7 +234,7 @@ def build_position_plan(
     pyramid_unmet: List[str] = []
     if not py_fund_ok:
         pyramid_unmet.append(
-            f"Falta confirmación fundamental (estado actual: '{thesis_state}', alerta {alert_level}; se exige tesis 'reforzada' con alerta 0)."
+            f"Falta confirmación fundamental (estado actual: '{thesis_state_word(thesis_state)}', alerta {alert_level}; se exige tesis 'reforzada' con alerta 0)."
         )
     if not py_tech_ok:
         pyramid_unmet.append(
@@ -318,7 +325,7 @@ def build_position_plan(
             )
         if thesis_alert_blocked:
             required_reviews.append(
-                f"Tesis en estado '{thesis_state}' con alerta nivel {alert_level} ({rev.get('alert_label')}): "
+                f"Tesis en estado '{thesis_state_word(thesis_state)}' con alerta nivel {alert_level} ({rev.get('alert_label')}): "
                 "prohibido abrir tramos nuevos o promediar a la baja hasta revisar en DEEP."
             )
         tranches.append({
