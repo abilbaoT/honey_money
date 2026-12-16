@@ -1,6 +1,7 @@
 <script>
 (function() {
   var CHARTS = {{ deep.charts|tojson_safe|safe }};
+  var LIVE_PRICE = {{ (live_price_usd if live_price_usd is defined else None)|tojson_safe|safe }};
   var instances = [];
 
   function tc() {
@@ -37,12 +38,24 @@
           {
             name: "Valor medio", type: "scatter", symbolSize: 10, z: 5,
             data: sc.items.map(function(x) { return { value: x.mid, itemStyle: { color: x.color } }; }),
-            markLine: sc.price ? {
-              symbol: "none", silent: true,
-              lineStyle: { color: c.price, type: "dashed", width: 2 },
-              label: { formatter: "Precio " + sc.price + " $", color: c.price, position: "start", distance: 8, fontWeight: 600 },
-              data: [{ xAxis: sc.price }]
-            } : undefined
+            markLine: (function() {
+              var mlData = [];
+              if (sc.price) {
+                mlData.push({
+                  xAxis: sc.price,
+                  lineStyle: { color: c.price, type: "dashed", width: 2 },
+                  label: { formatter: "Corte " + sc.price + " $", color: c.price, position: "start", distance: 8, fontWeight: 600 }
+                });
+              }
+              if (LIVE_PRICE && (!sc.price || Math.abs(LIVE_PRICE - sc.price) / sc.price >= 0.01)) {
+                mlData.push({
+                  xAxis: LIVE_PRICE,
+                  lineStyle: { color: "#0284c7", type: "solid", width: 2 },
+                  label: { formatter: "Hoy " + LIVE_PRICE + " $", color: "#0284c7", position: "end", distance: 6, fontWeight: 700 }
+                });
+              }
+              return mlData.length ? { symbol: "none", silent: true, data: mlData } : undefined;
+            })()
           }
         ]
       });
@@ -102,6 +115,42 @@
         series: sers
       });
       instances.push(ch3);
+    }
+
+    var el4 = document.getElementById("chart-deep-fcf-margin");
+    if (el4 && pr && pr.years && pr.years.length) {
+      var ch4 = echarts.init(el4);
+      var pal4 = { bear: "#dc2626", base: "#2563eb", bull: "#16a34a" };
+      var nm4 = { bear: "FCF Bajista", base: "FCF Normal", bull: "FCF Alcista" };
+      var sers4 = [];
+      ["bear", "base", "bull"].forEach(function(k) {
+        if (pr.fcf_m && pr.fcf_m[k]) {
+          sers4.push({
+            name: nm4[k], type: "line", smooth: false, yAxisIndex: 0,
+            data: pr.fcf_m[k], itemStyle: { color: pal4[k] }, lineStyle: { width: 2.2, color: pal4[k] }
+          });
+        }
+      });
+      var hasMargin = pr.fcf_margin_pct && pr.fcf_margin_pct.base && pr.fcf_margin_pct.base.some(function(v) { return v !== null; });
+      if (hasMargin) {
+        sers4.push({
+          name: "Margen Normal (%)", type: "bar", yAxisIndex: 1, barMaxWidth: 22,
+          data: pr.fcf_margin_pct.base,
+          itemStyle: { color: "#0ea5e9", opacity: 0.25, borderRadius: [4, 4, 0, 0] }
+        });
+      }
+      ch4.setOption({
+        tooltip: { trigger: "axis" },
+        legend: { top: 0, textStyle: { color: c.text, fontSize: 11 } },
+        grid: { left: 12, right: hasMargin ? 16 : 20, top: 38, bottom: 26, containLabel: true },
+        xAxis: { type: "category", data: pr.years, axisLabel: { color: c.text } },
+        yAxis: hasMargin ? [
+          { type: "value", scale: true, splitNumber: 4, axisLabel: { color: c.text, formatter: "{value} M$" }, splitLine: { lineStyle: { color: c.grid } } },
+          { type: "value", scale: true, splitNumber: 4, axisLabel: { color: "#0284c7", formatter: "{value} %" }, splitLine: { show: false } }
+        ] : { type: "value", scale: true, splitNumber: 4, axisLabel: { color: c.text, formatter: "{value} M$" }, splitLine: { lineStyle: { color: c.grid } } },
+        series: sers4
+      });
+      instances.push(ch4);
     }
   }
 

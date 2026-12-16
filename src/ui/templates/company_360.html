@@ -93,39 +93,45 @@
 
 <div id="c360-job-banner" class="mb-2"></div>
 
-<!-- 6 Short Clean Tabs (never clip Diario at 1024px or 1440px) -->
-<nav class="hm-tabs" role="tablist" aria-label="Secciones de {{ view.ticker }}">
+<!-- 7 Short Clean Navigation Tabs (single-row scrollable; aria-current="page" for page navigation) -->
+<nav class="hm-tabs" aria-label="Secciones de {{ view.ticker }}">
   <a class="hm-tab {% if view.active_tab == 'resumen' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=resumen{{ orig_q }}"
-     role="tab" aria-selected="{{ 'true' if view.active_tab == 'resumen' else 'false' }}">
+     {% if view.active_tab == 'resumen' %}aria-current="page"{% endif %}>
     Resumen
   </a>
   <a class="hm-tab {% if view.active_tab == 'deep' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=deep{{ orig_q }}"
-     role="tab" aria-selected="{{ 'true' if view.active_tab == 'deep' else 'false' }}">
+     {% if view.active_tab == 'deep' %}aria-current="page"{% endif %}>
     DEEP
     {% if view.deep_view %}<span class="hm-tab-count">#{{ view.deep_view.id }}</span>{% endif %}
   </a>
+  <a class="hm-tab {% if view.active_tab == 'escenarios' %}active{% endif %}"
+     href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=escenarios{{ orig_q }}"
+     {% if view.active_tab == 'escenarios' %}aria-current="page"{% endif %}>
+    Escenarios
+    {% if dl.has_deep and dl.expected_return is not none %}<span class="hm-tab-count num">{{ dl.expected_return|pct(1) }}</span>{% endif %}
+  </a>
   <a class="hm-tab {% if view.active_tab == 'seguimiento' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=seguimiento{{ orig_q }}"
-     role="tab" aria-selected="{{ 'true' if view.active_tab == 'seguimiento' else 'false' }}">
+     {% if view.active_tab == 'seguimiento' %}aria-current="page"{% endif %}>
     Seguimiento
     {% if view.tracking.specific_rules %}<span class="hm-tab-count">{{ view.tracking.specific_rules|length }}</span>{% endif %}
   </a>
   <a class="hm-tab {% if view.active_tab == 'tecnico' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=tecnico{{ orig_q }}"
-     role="tab" aria-selected="{{ 'true' if view.active_tab == 'tecnico' else 'false' }}">
+     {% if view.active_tab == 'tecnico' %}aria-current="page"{% endif %}>
     Técnico
   </a>
   <a class="hm-tab {% if view.active_tab == 'novedades' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=novedades{{ orig_q }}"
-     role="tab" aria-selected="{{ 'true' if view.active_tab == 'novedades' else 'false' }}">
+     {% if view.active_tab == 'novedades' %}aria-current="page"{% endif %}>
     Novedades
     {% if view.pending_triggers %}<span class="hm-tab-count" style="background:var(--fed-red-bg);color:var(--fed-red);">{{ view.pending_triggers|length }}</span>{% endif %}
   </a>
   <a class="hm-tab {% if view.active_tab == 'diario' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=diario{{ orig_q }}"
-     role="tab" aria-selected="{{ 'true' if view.active_tab == 'diario' else 'false' }}">
+     {% if view.active_tab == 'diario' %}aria-current="page"{% endif %}>
     Diario
     {% if view.timeline %}<span class="hm-tab-count">{{ view.timeline|length }}</span>{% endif %}
   </a>
@@ -299,7 +305,10 @@
     <div class="card mb-3">
       <div class="card-header d-flex justify-content-between align-items-center">
         <h3 class="card-title m-0">Tesis DEEP activa</h3>
-        <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=deep" class="small">Abrir 10 preguntas →</a>
+        <div class="d-flex gap-3 small">
+          <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=escenarios{{ orig_q }}">Escenarios →</a>
+          <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=deep{{ orig_q }}">10 preguntas →</a>
+        </div>
       </div>
       <div class="card-body small">
         <p class="mb-2">{{ view.deep_view.headline_html|safe }}</p>
@@ -642,6 +651,42 @@
     </div></div>
   {% endif %}
 
+<!-- TAB 3: ESCENARIOS, SENSIBILIDAD Y PROYECCIÓN 5 AÑOS -->
+{% elif view.active_tab == 'escenarios' %}
+  {% if view.deep_view %}
+    {% if view.strat_analyses|length > 1 %}
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+      <div class="d-flex align-items-center gap-2">
+        <label for="c360-scen-version" class="small text-secondary">Versión DEEP ({{ view.selected_strategy_label }}):</label>
+        <select id="c360-scen-version" class="form-select form-select-sm" style="width: auto;"
+                onchange="window.location='/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=escenarios&analysis_id=' + this.value + '{{ orig_q }}'">
+          {% for sa in view.strat_analyses %}
+            <option value="{{ sa.id }}" {% if sa.id == view.selected_analysis_id %}selected{% endif %}>
+              Análisis #{{ sa.id }} ({{ sa.cutoff }} · {{ 'Mecánico' if sa.mode == 'mechanical' else 'Con LLM' }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+      <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=deep&analysis_id={{ view.selected_analysis_id }}{{ orig_q }}" class="btn btn-sm btn-outline-secondary">
+        Ver 10 preguntas y evidencia →
+      </a>
+    </div>
+    {% endif %}
+    {% set deep = view.deep_view %}
+    {% set show_scenarios_kpi_strip = True %}
+    {% set live_price_usd = view.price_usd %}
+    {% include "partials/deep_scenarios_panel.html" %}
+  {% elif dl.basic %}
+    {% set deep = {'is_mechanical': True, 'basic': dl.basic} %}
+    {% set show_scenarios_kpi_strip = True %}
+    {% set live_price_usd = view.price_usd %}
+    {% include "partials/deep_scenarios_panel.html" %}
+  {% else %}
+    <div class="card"><div class="card-body text-secondary">
+      No hay escenarios DEEP calculados para <strong>{{ view.ticker }}</strong> en <strong>{{ view.selected_strategy_label }}</strong>.
+    </div></div>
+  {% endif %}
+
 <!-- TAB 4: TÉCNICO Y PLAN DE ENTRADA -->
 {% elif view.active_tab == 'tecnico' %}
   {% set pair_busy = active_scopes.get('pair:' ~ view.cik ~ ':' ~ view.selected_strategy) %}
@@ -690,8 +735,9 @@
 {% endblock %}
 
 {% block scripts %}
-{% if view.active_tab == 'deep' and view.deep_view and not view.deep_view.is_mechanical %}
+{% if view.active_tab == 'escenarios' and view.deep_view and not view.deep_view.is_mechanical %}
   {% set deep = view.deep_view %}
+  {% set live_price_usd = view.price_usd %}
   {% include "partials/deep_charts_js.html" %}
 {% elif view.active_tab == 'tecnico' and view.tech_panel.available %}
   {% set tech = view.tech_panel %}

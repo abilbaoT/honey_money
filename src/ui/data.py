@@ -676,10 +676,11 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
                 "detail_html": HR._lines_to_html(full_lines),
             })
 
-        # Structured chart payloads for Apache ECharts
+        # Structured chart payloads for Apache ECharts + Scenarios tab detail
         scenarios_chart = _build_deep_scenarios_chart(d)
         sensitivity_chart = _build_deep_sensitivity_chart(d)
         projection_chart = _build_deep_projection_chart(d)
+        scenarios_detail = _build_deep_scenarios_detail(d)
 
         # Extra details: one-offs & evidence
         offs = d["res"].get("one_offs") or {}
@@ -794,6 +795,7 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
             "strengths_color": "green" if s_met >= 3 else "amber" if s_met >= 2 else "red",
             "questions": questions_view,
             "scenario_table_html": scenario_table_html,
+            "scenarios_detail": scenarios_detail,
             "one_offs_html": one_offs_html,
             "evidence_html": evidence_html,
             "reviews": reviews,
@@ -861,14 +863,177 @@ def _build_deep_projection_chart(d: Dict[str, Any]) -> Dict[str, Any]:
     years: List[str] = []
     series: Dict[str, List[Optional[float]]] = {}
     fcf_series: Dict[str, List[Optional[float]]] = {}
+    margin_series: Dict[str, List[Optional[float]]] = {}
     for k in ("bear", "base", "bull"):
-        rows = d["proj"].get(k) or []
+        rows = [dict(r) for r in (d["proj"].get(k) or [])]
         if rows and not years:
             years = [f"Año {r['year']}" for r in rows]
         if rows:
-            series[k] = [round(r["revenue"] / 1e6, 1) if r["revenue"] is not None else None for r in rows]
-            fcf_series[k] = [round(r["cash_flow"] / 1e6, 1) if r["cash_flow"] is not None else None for r in rows]
-    return {"years": years, "revenue_m": series, "fcf_m": fcf_series}
+            series[k] = [round(r["revenue"] / 1e6, 1) if r.get("revenue") is not None else None for r in rows]
+            fcf_series[k] = [round(r["cash_flow"] / 1e6, 1) if r.get("cash_flow") is not None else None for r in rows]
+            margin_series[k] = [round(float(r["fcf_margin"]) * 100, 1) if r.get("fcf_margin") is not None else None for r in rows]
+    return {"years": years, "revenue_m": series, "fcf_m": fcf_series, "fcf_margin_pct": margin_series}
+
+
+def _build_deep_scenarios_detail(d: Dict[str, Any]) -> Dict[str, Any]:
+    """Structured quantitative breakdown for the Vista 360° «Escenarios» tab & `/deep/<id>`."""
+    num = d["res"].get("numbers") or {}
+    sc_map = num.get("scenarios") or {}
+    pol = num.get("policy") or {}
+    comp = num.get("comparison") or {}
+    mos = num.get("margin_of_safety") or {}
+    base_num = num.get("base") or {}
+    scen_rows = d.get("scen") or {}
+    proj = d.get("proj") or {}
+    gt = d["res"].get("growth_triangulation") or {}
+
+    base_sc = dict(scen_rows["base"]) if "base" in scen_rows and scen_rows["base"] is not None else {}
+    max_acceptable = base_sc.get("value_low")
+    ngv_raw = (d.get("sig") or {}).get("no_growth_value_per_share")
+    ngv_sig = dict(ngv_raw) if ngv_raw is not None else {}
+    no_growth_val = ngv_sig.get("value") if ngv_sig.get("value") is not None else base_num.get("no_growth_value")
+
+    rev_by_rate: List[Dict[str, Any]] = []
+    for rk, gv in sorted((num.get("reverse_by_rate") or {}).items(), key=lambda kv: float(kv[0])):
+        rev_by_rate.append({"rate": float(rk), "growth": gv})
+
+    # Annual A1..A5 curve across scenarios (bear / base / bull)
+    annual_curve: List[Dict[str, Any]] = []
+    max_yrs = max((len(proj.get(k) or []) for k in ("bear", "base", "bull")), default=0)
+    for idx in range(max_yrs):
+        row_out: Dict[str, Any] = {"year": idx + 1, "period_end": None, "scenarios": {}}
+        for k in ("bear", "base", "bull"):
+            rows_k = proj.get(k) or []
+            if idx < len(rows_k):
+                rk = dict(rows_k[idx])
+                if row_out["period_end"] is None and rk.get("period_end"):
+                    row_out["period_end"] = rk["period_end"]
+                row_out["scenarios"][k] = {
+                    "revenue_m": round(rk["revenue"] / 1e6, 1) if rk.get("revenue") is not None else None,
+                    "growth": rk.get("growth"),
+                    "fcf_margin": rk.get("fcf_margin"),
+                    "cash_flow_m": round(rk["cash_flow"] / 1e6, 1) if rk.get("cash_flow") is not None else None,
+                    "eps": rk.get("eps"),
+                }
+        annual_curve.append(row_out)
+
+    terminal_margins: Dict[str, Any] = {}
+    for k in ("bear", "base", "bull"):
+        sk = sc_map.get(k) or {}
+        if sk.get("margin_terminal") is not None or sk.get("terminal_growth") is not None:
+            terminal_margins[k] = {
+                "label": R.SCEN.get(k, k),
+                "fcf_margin_y5": sk.get("fcf_margin"),
+                "margin_terminal": sk.get("margin_terminal"),
+                "terminal_growth": sk.get("terminal_growth"),
+                "half_life_years": sk.get("half_life_years"),
+            }
+
+    # Growth & margin pathways contrast (purely from stored growth_triangulation, omitting legacy top_down)
+    growth_ways: List[Dict[str, Any]] = []
+    bu = gt.get("bottom_up") or {}
+    if bu.get("y1") is not None or bu.get("y2") is not None or bu.get("cagr_2y") is not None:
+        bu_llm = bu.get("llm") or {}
+        bu_py = bu.get("python") or {}
+        segs = (bu_py.get("segments_sop") or {}).get("segments") or []
+        note = f"{len(segs)} segmentos analizados" if segs else (bu_py.get("run_rate_detail") or "segmentos y ritmo reciente")
+        if bu_llm.get("confidence"):
+            note += f" · confianza {bu_llm['confidence']}"
+        growth_ways.append({
+            "key": "bottom_up",
+            "label": "Vía 1 · Abajo-arriba (segmentos y pedidos)",
+            "y1": bu.get("y1"),
+            "y2_cagr": bu.get("cagr_2y"),
+            "cagr_5y": None,
+            "range_5y": None,
+            "margin_ref": None,
+            "note": note,
+        })
+
+    cal = gt.get("calibrated_model") or {}
+    if cal:
+        m_proj = cal.get("margin_projection") or {}
+        m_p50 = cal.get("margin_5y_p50") if cal.get("margin_5y_p50") is not None else m_proj.get("margin_p50")
+        m_p25 = cal.get("margin_5y_p25") if cal.get("margin_5y_p25") is not None else m_proj.get("margin_p25")
+        m_p75 = cal.get("margin_5y_p75") if cal.get("margin_5y_p75") is not None else m_proj.get("margin_p75")
+        arch = cal.get("archetype_label") or cal.get("archetype") or ""
+        hl = cal.get("half_life_years")
+        bits = [b for b in (arch, f"semivida {F.num(hl, 1)} a" if hl else "") if b]
+        growth_ways.append({
+            "key": "calibrated",
+            "label": "Vía 2 · Modelo general calibrado (sin LLM)",
+            "y1": (cal.get("path_a1_a5") or [None])[0],
+            "y2_cagr": cal.get("cagr_2y"),
+            "cagr_5y": cal.get("cagr_5y_p50"),
+            "range_5y": (cal.get("cagr_5y_p25"), cal.get("cagr_5y_p75")),
+            "margin_ref": m_p50,
+            "margin_range": (m_p25, m_p75) if (m_p25 is not None and m_p75 is not None) else None,
+            "note": " · ".join(bits) or "modelo empírico por arquetipo y escala",
+        })
+
+    hist = gt.get("historical") or {}
+    if hist and (hist.get("cagr_5y_p50") is not None or hist.get("y2_p50") is not None):
+        k_n = hist.get("k")
+        growth_ways.append({
+            "key": "historical",
+            "label": "Vía 3 · Análogos históricos",
+            "y1": hist.get("y1_p50"),
+            "y2_cagr": hist.get("y2_p50"),
+            "cagr_5y": hist.get("cagr_5y_p50"),
+            "range_5y": (hist.get("cagr_5y_p25"), hist.get("cagr_5y_p75")),
+            "margin_ref": None,
+            "note": f"{k_n} comparables históricos similares" if k_n else "comparables históricos",
+        })
+
+    base_num_sc = sc_map.get("base") or {}
+    if base_num_sc.get("revenue_growth") is not None:
+        bear_g = (sc_map.get("bear") or {}).get("revenue_growth")
+        bull_g = (sc_map.get("bull") or {}).get("revenue_growth")
+        bear_m = (sc_map.get("bear") or {}).get("fcf_margin")
+        bull_m = (sc_map.get("bull") or {}).get("fcf_margin")
+        growth_ways.append({
+            "key": "deep_base",
+            "label": "Escenario Normal DEEP (adoptado)",
+            "y1": base_num_sc.get("year1_growth"),
+            "y2_cagr": None,
+            "cagr_5y": base_num_sc.get("revenue_growth"),
+            "range_5y": (bear_g, bull_g) if (bear_g is not None and bull_g is not None) else None,
+            "margin_ref": base_num_sc.get("fcf_margin"),
+            "margin_range": (bear_m, bull_m) if (bear_m is not None and bull_m is not None) else None,
+            "note": f"crec. terminal {F.pct(base_num_sc['terminal_growth'])}" if base_num_sc.get("terminal_growth") is not None else "escenario central valorado",
+            "is_adopted": True,
+        })
+
+    return {
+        "has_scenarios": bool(sc_map),
+        "summary": {
+            "price_cutoff": d["a"]["price"],
+            "cutoff": d["a"]["cutoff"],
+            "weighted_value": comp.get("weighted_value"),
+            "weighted_change": comp.get("weighted_change"),
+            "weighted_return": num.get("weighted_return"),
+            "max_acceptable_price": max_acceptable,
+            "mos_weighted": mos.get("weighted"),
+            "mos_no_growth": mos.get("no_growth"),
+            "no_growth_value": no_growth_val,
+            "discount_rate": pol.get("discount_rate"),
+            "terminal_growth": pol.get("terminal_growth"),
+            "probability_basis": num.get("probability_basis"),
+            "reverse_by_rate": rev_by_rate,
+            "base_revenue_usd": base_num.get("revenue"),
+            "base_margin_fcf_sbc": base_num.get("margin"),
+            "base_as_of": base_num.get("as_of"),
+        },
+        "annual_curve": annual_curve,
+        "terminal_margins": terminal_margins,
+        "growth_ways": growth_ways,
+        "discrepancy": {
+            "pts_2y": gt.get("discrepancy_2y_pts"),
+            "pts_5y": gt.get("discrepancy_5y_pts"),
+            "pts_legacy": gt.get("discrepancy_pts"),
+            "high": bool(gt.get("high_discrepancy")),
+        },
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1776,7 +1941,7 @@ def load_company_360_view(
             ticker=ticker,
         )
 
-        valid_tabs = ("resumen", "seguimiento", "deep", "tecnico", "novedades", "diario")
+        valid_tabs = ("resumen", "seguimiento", "deep", "escenarios", "tecnico", "novedades", "diario")
         tab = active_tab if active_tab in valid_tabs else "resumen"
 
         return {

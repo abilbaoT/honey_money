@@ -501,19 +501,20 @@ h2, h3, h4, .hm-section-title {
   background-color: var(--hm-surface-hover);
 }
 .hm-tab.active,
-.hm-tab[aria-selected="true"] {
+.hm-tab[aria-selected="true"],
+.hm-tab[aria-current="page"] {
   color: var(--hm-brand);
   font-weight: 650;
 }
 .hm-tab.active::after,
-.hm-tab[aria-selected="true"]::after {
+.hm-tab[aria-selected="true"]::after,
+.hm-tab[aria-current="page"]::after {
   content: "";
   position: absolute;
   inset-inline: 0.5rem;
   inset-block-end: -1px;
-  height: 2.5px;
+  border-block-end: 2.5px solid var(--hm-brand);
   border-radius: 2px 2px 0 0;
-  background-color: var(--hm-brand);
 }
 .hm-tab-count {
   font-size: 0.7rem;

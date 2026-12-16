@@ -261,7 +261,7 @@ def test_real_local_data_screens_render_completely(tmp_path, monkeypatch):
     assert row is not None
     r_detail = client.get(f"/deep/{row['id']}")
     assert r_detail.status_code == 200
-    assert "chart-deep-scenarios" in r_detail.text
+    assert "Abrir pestaña Escenarios" in r_detail.text
     assert "No es asesoramiento financiero" in r_detail.text
 
     r_tech = client.get("/technical?ticker=DECK")
@@ -309,7 +309,10 @@ def test_real_local_data_screens_render_completely(tmp_path, monkeypatch):
         ("/journal?tab=diario", "Evaluación de posiciones cerradas"),
         ("/allocate?amount=2500&currency=EUR", "porcentaje óptimo de liquidez"),
         ("/company/DECK", "Vista 360°"),
-        ("/company/DECK?tab=deep", "chart-deep-scenarios"),
+        ("/company/DECK?tab=deep", "Abrir pestaña Escenarios"),
+        ("/company/DECK?tab=escenarios", "chart-deep-scenarios"),
+        ("/company/DECK?tab=escenarios", "chart-deep-fcf-margin"),
+        ("/company/DECK?tab=escenarios", "Curva anual proyectada"),
         (f"/company/DECK?tab=tecnico{deck_tech_q}", "tv-chart"),
         ("/company/DECK?tab=seguimiento", "Semáforo de hitos"),
         ("/company/DECK?tab=novedades", "Solo contexto · nunca disparan revisión"),
@@ -597,4 +600,99 @@ def test_track_record_tabs_and_calibration_math(tmp_path: Path, monkeypatch):
 
     home2 = client.get("/").text
     assert "DECK: nuevo 10-K" not in home2
+
+
+def test_company_360_escenarios_tab_renders_charts_curve_and_growth_ways(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+
+    conn = connect(tmp_path / "federales.db")
+    conn.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000910521','DECK','Deckers Outdoor','3140','NoDur')")
+    conn.execute("INSERT INTO fast_run (id, run_dir, strategy_id, strategy_version, data_cutoff) VALUES (1,'r1','VALUE_INVESTING','2.2.1','2026-06-01')")
+    conn.execute(
+        "INSERT INTO analysis (id, cik, strategy_id, fast_run_id, cutoff, facts_as_of, stage, mode, deep_config_version, inputs_key, price) "
+        "VALUES (1,'0000910521','VALUE_INVESTING',1,'2026-06-01','2026-03-31','done','llm','3.6.3','k1',100.0)"
+    )
+    conn.execute(
+        "INSERT INTO scenario (analysis_id, name, probability, value_low, value_mid, value_high, implied_return) VALUES "
+        "(1,'bear',0.25,85.0,95.0,105.0,0.08),"
+        "(1,'base',0.50,120.0,135.0,150.0,0.16),"
+        "(1,'bull',0.25,160.0,180.0,200.0,0.23)"
+    )
+    for yr in range(1, 6):
+        conn.execute(
+            "INSERT INTO projection (analysis_id, scenario, year, period_end, growth, revenue, fcf_margin, cash_flow, eps) VALUES "
+            "(1,'bear',?, ?,0.04, ?,0.14, ?,4.0),"
+            "(1,'base',?, ?,0.10, ?,0.18, ?,6.0),"
+            "(1,'bull',?, ?,0.16, ?,0.22, ?,8.0)",
+            (
+                yr, f"{2026+yr}-03-31", 4000e6 * (1.04 ** yr), 560e6 * (1.04 ** yr),
+                yr, f"{2026+yr}-03-31", 4000e6 * (1.10 ** yr), 720e6 * (1.10 ** yr),
+                yr, f"{2026+yr}-03-31", 4000e6 * (1.16 ** yr), 880e6 * (1.16 ** yr),
+            ),
+        )
+    numbers_payload = {
+        "policy": {"discount_rate": 0.09, "terminal_growth": 0.025},
+        "base": {"revenue": 4000e6, "margin": 0.175, "as_of": "2026-03-31", "no_growth_value": 112.0},
+        "comparison": {"weighted_value": 136.25, "weighted_change": 0.3625},
+        "weighted_return": 0.158,
+        "margin_of_safety": {"weighted": 0.266, "no_growth": 0.107},
+        "probability_basis": "por empresa desde 25/50/25: sin alertas",
+        "reverse_by_rate": {"0.08": 0.03, "0.09": 0.045, "0.10": 0.06},
+        "scenarios": {
+            "price": {"fcf_margin": 0.175},
+            "bear": {"probability": 0.25, "revenue_growth": 0.04, "year1_growth": 0.05, "fcf_margin": 0.14, "margin_terminal": 0.13, "terminal_growth": 0.02, "implied_return": 0.08, "pe_today": 18.0, "pe_justified": 16.0},
+            "base": {"probability": 0.50, "revenue_growth": 0.10, "year1_growth": 0.12, "fcf_margin": 0.18, "margin_terminal": 0.17, "terminal_growth": 0.025, "half_life_years": 4.5, "implied_return": 0.16, "pe_today": 18.0, "pe_justified": 22.0},
+            "bull": {"probability": 0.25, "revenue_growth": 0.16, "year1_growth": 0.18, "fcf_margin": 0.22, "margin_terminal": 0.20, "terminal_growth": 0.03, "implied_return": 0.23, "pe_today": 18.0, "pe_justified": 27.0},
+        },
+        "sensitivity": [
+            {"variable": "revenue_growth", "mid": 135.0, "down": 115.0, "up": 158.0, "effect": 0.16, "step": 0.02},
+            {"variable": "fcf_margin", "mid": 135.0, "down": 122.0, "up": 148.0, "effect": 0.10, "step": 0.02},
+        ],
+    }
+    gt_payload = {
+        "bottom_up": {"y1": 0.12, "y2": 0.11, "cagr_2y": 0.115, "python": {}, "llm": {"confidence": "alta"}},
+        "calibrated_model": {
+            "archetype_label": "Consumo / Marca",
+            "cagr_2y": 0.105,
+            "cagr_5y_p25": 0.05, "cagr_5y_p50": 0.095, "cagr_5y_p75": 0.14,
+            "path_a1_a5": [0.11, 0.10, 0.095, 0.09, 0.08],
+            "half_life_years": 4.2,
+            "margin_5y_p25": 0.14, "margin_5y_p50": 0.18, "margin_5y_p75": 0.21,
+        },
+        "historical": {"k": 40, "y1_p50": 0.10, "y2_p50": 0.09, "cagr_5y_p25": 0.04, "cagr_5y_p50": 0.09, "cagr_5y_p75": 0.15},
+        "discrepancy_2y_pts": 2.5,
+        "discrepancy_5y_pts": 0.5,
+        "high_discrepancy": False,
+    }
+    conn.execute("INSERT INTO result VALUES (1,'numbers',?), (1,'growth_triangulation',?)",
+                 (json.dumps(numbers_payload), json.dumps(gt_payload)))
+    conn.commit()
+    conn.close()
+
+    client = _client()
+    r_sc = client.get("/company/DECK?strategy=VALUE_INVESTING&tab=escenarios")
+    assert r_sc.status_code == 200
+    body = r_sc.text
+    assert 'aria-current="page"' in body
+    assert "chart-deep-scenarios" in body
+    assert "chart-deep-sensitivity" in body
+    assert "chart-deep-projection" in body
+    assert "chart-deep-fcf-margin" in body
+    assert "Curva anual proyectada (Año 1 a Año 5)" in body
+    assert "Contraste de vías de crecimiento y margen" in body
+    assert "Vía 2 · Modelo general calibrado" in body
+    assert "Tramo terminal (Años 6–10)" in body
+
+    # Vista 360° DEEP tab shows compact link to Escenarios instead of duplicating charts
+    r_dp = client.get("/company/DECK?strategy=VALUE_INVESTING&tab=deep")
+    assert r_dp.status_code == 200
+    assert "Abrir pestaña Escenarios" in r_dp.text
+    assert 'id="chart-deep-scenarios"' not in r_dp.text
+
+    # /deep/1 renders inside Vista 360° DEEP tab (with link to Escenarios)
+    r_st = client.get("/deep/1")
+    assert r_st.status_code == 200
+    assert "Abrir pestaña Escenarios" in r_st.text
+
 

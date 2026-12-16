@@ -95,38 +95,26 @@
   </div>
 </div>
 
-<!-- Scenarios Table + ECharts -->
+{% if embedded_in_360|default(False) %}
+<!-- Shortcut to dedicated Escenarios tab inside Vista 360° (avoids duplicating heavy charts) -->
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">Escenarios, sensibilidad y proyección a 5 años</h3></div>
-  <div class="card-body">
-    <div class="table-responsive mb-3">
-      {{ deep.scenario_table_html|safe }}
-    </div>
-    <div class="row row-cards">
-      <div class="col-lg-6">
-        <div class="border rounded p-3 h-100">
-          <div class="fw-bold small mb-1">Escenarios frente al precio</div>
-          <div class="text-secondary small mb-2">Rango por tasa ±1 punto y valor medio</div>
-          <div id="chart-deep-scenarios" class="echart-box"></div>
-        </div>
-      </div>
-      <div class="col-lg-6">
-        <div class="border rounded p-3 h-100">
-          <div class="fw-bold small mb-1">Sensibilidad del escenario normal</div>
-          <div class="text-secondary small mb-2">Impacto en valor al mover cada supuesto</div>
-          <div id="chart-deep-sensitivity" class="echart-box"></div>
-        </div>
-      </div>
-      <div class="col-12">
-        <div class="border rounded p-3">
-          <div class="fw-bold small mb-1">Proyección de ingresos a 5 años</div>
-          <div class="text-secondary small mb-2">Evolución en millones de dólares (M$) por escenario</div>
-          <div id="chart-deep-projection" class="echart-box-sm"></div>
-        </div>
+  <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <div>
+      <div class="fw-semibold">Escenarios DCF, sensibilidad, curva A1–A5 y contraste de vías</div>
+      <div class="text-secondary small">
+        Valor ponderado <strong class="num text-body">{{ deep.weighted_value|usd(2) }}</strong>
+        {% if deep.weighted_return is not none %} · rent. implícita al corte <strong class="num text-body">{{ deep.weighted_return|pct(1) }}</strong>{% endif %}
+        · gráficos interactivos de valoración, sensibilidad, ingresos y caja libre FCF − SBC.
       </div>
     </div>
+    <a href="/company/{{ deep.ticker }}?strategy={{ deep.strategy_id }}&tab=escenarios&analysis_id={{ deep.id }}" class="btn btn-sm btn-outline-primary">
+      Abrir pestaña Escenarios →
+    </a>
   </div>
 </div>
+{% else %}
+{% include "partials/deep_scenarios_panel.html" %}
+{% endif %}
 
 <!-- Tracking / Reviews History -->
 <div class="card mb-3">
