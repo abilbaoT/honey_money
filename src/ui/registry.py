@@ -71,6 +71,17 @@ MODULES: Tuple[NavModule, ...] = (
         summary="Ranking de empresas analizadas, ficha de 10 preguntas antes de invertir, escenarios DCF, sensibilidad, evidencia citada y seguimiento.",
     ),
     NavModule(
+        slug="lab",
+        title="Laboratorio de estrategias",
+        short_title="Laboratorio",
+        block="Análisis",
+        url="/lab",
+        icon="flask",
+        status="ready",
+        phase="v1.2",
+        summary="Crea, clona, calibra y valida estrategias fundamentales propias (FAST, DEEP y salidas) con evaluación en vivo y backtest histórico 2012–2026.",
+    ),
+    NavModule(
         slug="technical",
         title="Análisis técnico y entrada",
         short_title="Técnico",

@@ -1687,4 +1687,377 @@ def create_app(
             {"request": request, "jobs": job_manager.list_jobs(), "has_running": job_manager.running_count() > 0},
         )
 
+    # --- Strategy Laboratory (/lab) ---
+    @app.get("/lab", response_class=HTMLResponse)
+    def lab_page(
+        request: Request,
+        slug: Optional[str] = None,
+        tab: str = "estrategias",
+        inspect: str = "",
+    ):
+        from src import lab as LAB
+
+        workspace = LAB.list_workspace()
+        catalog = LAB.metric_catalog()
+        drafts = workspace["drafts"]
+        sel_slug = (slug or "").strip()
+        if not sel_slug and drafts and tab != "estrategias":
+            sel_slug = drafts[0]["slug"]
+
+        draft = None
+        validation = None
+        flat_rules: List[Dict[str, Any]] = []
+        has_complex_rules = False
+        inspected = None
+        if sel_slug:
+            try:
+                draft = LAB.load_draft(sel_slug)
+            except ValueError:
+                draft = None
+        if draft is not None:
+            validation = LAB.validate_draft(draft)
+            flat_rules, has_complex_rules = LAB.extract_flat_mandate_rules(draft["strategy"])
+            if inspect.strip():
+                inspected = LAB.inspect_company(sel_slug, inspect.strip())
+
+        valid_tabs = ("estrategias", "filtro", "puntuacion", "deep", "probar", "historico")
+        active_tab = tab if tab in valid_tabs else "estrategias"
+        if draft is None and active_tab != "estrategias":
+            active_tab = "estrategias"
+
+        return templates.TemplateResponse(
+            request,
+            "lab.html",
+            _ctx(
+                request,
+                "lab",
+                "Laboratorio de estrategias",
+                workspace=workspace,
+                catalog=catalog,
+                draft=draft,
+                selected_slug=draft["slug"] if draft else "",
+                active_tab=active_tab,
+                validation=validation,
+                flat_rules=flat_rules,
+                has_complex_rules=has_complex_rules,
+                inspect_query=inspect.strip(),
+                inspected=inspected,
+                latest_cutoff=LAB.latest_local_cutoff(),
+            ),
+        )
+
+    @app.post("/lab/new")
+    def lab_new(
+        source_key: str = Form("value-investing"),
+        display_name: str = Form(""),
+        color: str = Form("#7c3aed"),
+    ):
+        from src import lab as LAB
+
+        name = display_name.strip() or f"Copia de {source_key}"
+        try:
+            d = LAB.create_draft(source_key=source_key, display_name=name, color=color)
+        except Exception as exc:
+            return _redirect_msg("/lab", err=f"No se pudo crear el borrador: {exc}")
+        return _redirect_msg(
+            f"/lab?slug={quote(d['slug'])}&tab=filtro",
+            msg=f"Borrador «{name}» creado. Ajusta el filtro y pulsa «Probar hoy» para ver el embudo real.",
+        )
+
+    @app.post("/lab/{slug}/save-filter")
+    async def lab_save_filter(request: Request, slug: str):
+        from src import lab as LAB
+
+        draft = LAB.load_draft(slug)
+        if draft is None:
+            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+        form = await request.form()
+        display_name = str(form.get("display_name") or "")
+        mcap_min_m = _opt_float(str(form.get("mcap_min_m") or ""))
+        mcap_max_m = _opt_float(str(form.get("mcap_max_m") or ""))
+        exclude_profiles = [str(x) for x in form.getlist("exclude_profiles")]
+        exclude_foreign = str(form.get("exclude_foreign") or "") == "1"
+        keep_complex = str(form.get("keep_complex_rules") or "1") == "1"
+
+        metrics_l = [str(x) for x in form.getlist("rule_metric")]
+        ops_l = [str(x) for x in form.getlist("rule_op")]
+        vals_l = [str(x) for x in form.getlist("rule_value")]
+        reasons_l = [str(x) for x in form.getlist("rule_reason")]
+        miss_l = [str(x) for x in form.getlist("rule_if_missing")]
+        flat_rules: List[Dict[str, Any]] = []
+        for idx, m in enumerate(metrics_l):
+            m_clean = m.strip()
+            if not m_clean:
+                continue
+            v_num = _opt_float(vals_l[idx] if idx < len(vals_l) else "0")
+            flat_rules.append({
+                "metric": m_clean,
+                "op": (ops_l[idx] if idx < len(ops_l) else "GTE"),
+                "value": 0.0 if v_num is None else v_num,
+                "reason": (reasons_l[idx] if idx < len(reasons_l) else ""),
+                "if_missing": (miss_l[idx] if idx < len(miss_l) else "insufficient"),
+            })
+
+        try:
+            LAB.apply_filter_edits(
+                draft,
+                display_name=display_name,
+                mcap_min_m=mcap_min_m,
+                mcap_max_m=mcap_max_m,
+                exclude_profiles=exclude_profiles,
+                exclude_foreign=exclude_foreign,
+                flat_rules=flat_rules,
+                keep_complex_rules=keep_complex,
+            )
+            LAB.save_draft(slug, draft)
+            v = LAB.validate_draft(draft)
+            if not v["valid"]:
+                return _redirect_msg(f"/lab?slug={quote(slug)}&tab=filtro", err="Guardado con avisos de validación: " + " | ".join(v["errors"]))
+        except Exception as exc:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=filtro", err=str(exc))
+        return _redirect_msg(f"/lab?slug={quote(slug)}&tab=filtro", msg="Filtro (higiene y mandato) guardado en el borrador.")
+
+    @app.post("/lab/{slug}/save-scoring")
+    async def lab_save_scoring(request: Request, slug: str):
+        from src import lab as LAB
+
+        draft = LAB.load_draft(slug)
+        if draft is None:
+            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+        form = await request.form()
+        try:
+            pillars_payload = json.loads(str(form.get("pillars_json") or "[]"))
+            val_yields = json.loads(str(form.get("valuation_yields_json") or "[]"))
+            peer_group_by = str(form.get("peer_group_by") or "industry")
+            min_quality = float(form.get("min_quality") or 55.0)
+            quality_exponent = float(form.get("quality_exponent") or 0.70)
+            auto_threshold = float(form.get("auto_threshold") or 85.0)
+            manual_threshold = float(form.get("manual_threshold") or 75.0)
+            max_auto_companies = int(form.get("max_auto_companies") or 10)
+            penalty_floor = float(form.get("penalty_floor") or 0.5)
+            active_signals = [str(x) for x in form.getlist("active_signals")]
+
+            LAB.apply_scoring_edits(
+                draft,
+                pillars_payload=pillars_payload,
+                peer_group_by=peer_group_by,
+                valuation_yields=val_yields,
+                min_quality=min_quality,
+                quality_exponent=quality_exponent,
+                auto_threshold=auto_threshold,
+                manual_threshold=manual_threshold,
+                max_auto_companies=max_auto_companies,
+                penalty_floor=penalty_floor,
+                active_signals=active_signals,
+            )
+            LAB.save_draft(slug, draft)
+            v = LAB.validate_draft(draft)
+            if not v["valid"]:
+                return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", err="Guardado con errores: " + " | ".join(v["errors"]))
+        except Exception as exc:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", err=f"Error al guardar puntuación: {exc}")
+        return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", msg="Pilares, valoración y puertas guardados en el borrador.")
+
+    @app.post("/lab/{slug}/auto-calibrate")
+    def lab_auto_calibrate(slug: str, metric_id: str = Form("")):
+        from src import lab as LAB
+
+        try:
+            res = LAB.auto_calibrate_curves(slug, metric_id=metric_id.strip() or None)
+        except Exception as exc:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", err=f"No se pudo auto-calibrar: {exc}")
+        if res["count"] == 0:
+            return _redirect_msg(
+                f"/lab?slug={quote(slug)}&tab=puntuacion",
+                msg="No había métricas con curva absoluta o mixta para calibrar (las métricas por percentil se calibran solas).",
+            )
+        return _redirect_msg(
+            f"/lab?slug={quote(slug)}&tab=puntuacion",
+            msg=f"Auto-calibradas {res['count']} curva(s) con percentiles reales (P10→P98) del universo.",
+        )
+
+    @app.post("/lab/{slug}/save-deep")
+    async def lab_save_deep(request: Request, slug: str):
+        from src import lab as LAB
+
+        draft = LAB.load_draft(slug)
+        if draft is None:
+            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+        form = await request.form()
+        try:
+            LAB.apply_deep_and_exit_edits(
+                draft,
+                deep_template_key=str(form.get("deep_template_key") or "").strip() or None,
+                discount_rate=float(form.get("discount_rate_pct") or 10.0) / 100.0,
+                terminal_growth=float(form.get("terminal_growth_pct") or 2.5) / 100.0,
+                show_no_growth_bar=str(form.get("show_no_growth_bar") or "") == "1",
+                strategy_focus=str(form.get("strategy_focus") or ""),
+                danger_short_label=str(form.get("danger_short_label") or ""),
+                use_deep_entry_veto=str(form.get("use_deep_entry_veto") or "") == "1",
+                macro_profile=str(form.get("macro_profile") or "quality_growth"),
+                benchmark=str(form.get("benchmark") or "SPY"),
+                deterioration_mode=str(form.get("deterioration_mode") or "quality_or_mandate"),
+                combined_below=_opt_float(str(form.get("combined_below") or "75")),
+                deterioration_persist_runs=int(form.get("deterioration_persist_runs") or 2),
+                quality_drop_from_entry=_opt_float(str(form.get("quality_drop_from_entry") or "")),
+                enable_overextension=str(form.get("enable_overextension") or "") == "1",
+                overextension_vprof_below=_opt_float(str(form.get("overextension_vprof_below") or "35")),
+                overextension_step1_sma_weeks=int(form.get("overextension_step1_sma_weeks") or 30),
+                overextension_sma_weeks=int(form.get("overextension_sma_weeks") or 50),
+                overextension_split_first=float(form.get("overextension_split_first_pct") or 50.0) / 100.0,
+                entry_tranche_expiry_weeks=int(form.get("entry_tranche_expiry_weeks") or 8),
+            )
+            LAB.save_draft(slug, draft)
+            v = LAB.validate_draft(draft)
+            if not v["valid"]:
+                return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err="Guardado con errores: " + " | ".join(v["errors"]))
+        except Exception as exc:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err=str(exc))
+        return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", msg="Perfil DEEP, reglas de salida y perfil Macro guardados.")
+
+    @app.post("/lab/{slug}/save-json")
+    def lab_save_json(slug: str, strategy_json: str = Form(...), deep_json: str = Form(...)):
+        from src import lab as LAB
+
+        draft = LAB.load_draft(slug)
+        if draft is None:
+            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+        try:
+            draft["strategy"] = json.loads(strategy_json)
+            draft["deep_profile"] = json.loads(deep_json)
+            LAB.save_draft(slug, draft)
+            v = LAB.validate_draft(draft)
+            if not v["valid"]:
+                return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err="JSON guardado con errores: " + " | ".join(v["errors"]))
+        except Exception as exc:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err=f"JSON inválido: {exc}")
+        return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", msg="JSON avanzado (FAST + DEEP) validado y guardado.")
+
+    @app.post("/lab/{slug}/evaluate")
+    def lab_evaluate(request: Request, slug: str, sync: int = Form(0), force: int = Form(0), return_tab: str = Form("probar")):
+        from src import lab as LAB
+
+        draft = LAB.load_draft(slug)
+        if draft is None:
+            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+        v = LAB.validate_draft(draft)
+        if not v["valid"]:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err="Corrige primero: " + " | ".join(v["errors"]))
+
+        cut = LAB.latest_local_cutoff()
+        if not cut:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err="Sin corte local de universo SEC en data/universe/.")
+
+        cache_file = LAB.lab_cache_dir() / f"screen_{cut}_{LAB._eval_cache_key(draft['strategy'], cut, 0)}.pkl"
+        if sync or (cache_file.is_file() and not force):
+            try:
+                res = LAB.evaluate_draft_today(slug, cutoff=cut, force=bool(force))
+                fn = res["funnel"]
+                return _redirect_msg(
+                    f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
+                    msg=f"Evaluación completada en {res['elapsed_s']} s: {fn['passed_mandate']} pasan mandato ({fn['auto_selected']} auto / {fn['manual_eligible']} manual).",
+                )
+            except Exception as exc:
+                return _redirect_msg(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err=str(exc))
+
+        # Launch background extraction job so UI remains responsive while reading companyfacts.zip
+        cli_args = ["lab", "eval", "--slug", slug, "--cutoff", cut]
+        if force:
+            cli_args.append("--force")
+        try:
+            job = job_manager.start(
+                action="lab_eval",
+                label=f"Laboratorio · evaluar «{slug}» hoy",
+                cli_args=cli_args,
+                scope_key=f"lab:eval:{slug}",
+                result_url=f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
+            )
+        except TaskConflictError as exc:
+            if request.headers.get("HX-Request"):
+                return templates.TemplateResponse(request, "partials/update_banner.html", {"request": request, "conflict_msg": str(exc)})
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err=str(exc))
+        if request.headers.get("HX-Request"):
+            return templates.TemplateResponse(request, "partials/update_banner.html", {"request": request, "job": job.to_dict()})
+        return _redirect_msg(
+            f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
+            msg="Evaluación iniciada en segundo plano (extrayendo métricas SEC de companyfacts.zip). Recarga al finalizar.",
+        )
+
+    @app.get("/lab/{slug}/inspect", response_class=HTMLResponse)
+    def lab_inspect(request: Request, slug: str, q: str = ""):
+        from src import lab as LAB
+
+        item = LAB.inspect_company(slug, q) if q.strip() else None
+        return templates.TemplateResponse(
+            request,
+            "partials/lab_inspect.html",
+            {"request": request, "slug": slug, "query": q.strip(), "item": item},
+        )
+
+    @app.post("/lab/{slug}/backtest")
+    def lab_backtest(request: Request, slug: str, mode: str = Form("quick"), rebuild: int = Form(0)):
+        from src import lab as LAB
+
+        draft = LAB.load_draft(slug)
+        if draft is None:
+            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+        v = LAB.validate_draft(draft)
+        if not v["valid"]:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=historico", err="Corrige primero: " + " | ".join(v["errors"]))
+
+        clean_mode = "full" if mode == "full" else "quick"
+        cli_args = ["lab", "backtest", "--slug", slug, "--mode", clean_mode]
+        if rebuild:
+            cli_args.append("--rebuild")
+        lbl = f"Laboratorio · {'estudio completo' if clean_mode == 'full' else 'backtest rápido'} «{slug}»"
+        try:
+            job = job_manager.start(
+                action="lab_backtest",
+                label=lbl,
+                cli_args=cli_args,
+                scope_key=f"lab:backtest:{slug}",
+                result_url=f"/lab?slug={quote(slug)}&tab=historico",
+            )
+        except TaskConflictError as exc:
+            if request.headers.get("HX-Request"):
+                return templates.TemplateResponse(request, "partials/update_banner.html", {"request": request, "conflict_msg": str(exc)})
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=historico", err=str(exc))
+        if request.headers.get("HX-Request"):
+            return templates.TemplateResponse(request, "partials/update_banner.html", {"request": request, "job": job.to_dict()})
+        return _redirect_msg(
+            f"/lab?slug={quote(slug)}&tab=historico",
+            msg=f"Tarea iniciada en segundo plano: {lbl}. Puedes seguir su avance en Centro de tareas.",
+        )
+
+    @app.post("/lab/{slug}/activate")
+    def lab_activate(slug: str):
+        from src import lab as LAB
+
+        try:
+            res = LAB.activate_draft(slug)
+        except Exception as exc:
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=estrategias", err=str(exc))
+        return _redirect_msg(
+            f"/lab?slug={quote(slug)}&tab=estrategias",
+            msg=f"Estrategia «{res['strategy_id']}» activada en la aplicación (FAST, DEEP, Macro, Cartera y Watchlist).",
+        )
+
+    @app.post("/lab/{slug}/delete")
+    def lab_delete(slug: str):
+        from src import lab as LAB
+
+        LAB.delete_draft(slug)
+        return _redirect_msg("/lab", msg=f"Borrador «{slug}» eliminado.")
+
+    @app.post("/lab/strategy/{slug_or_id}/toggle")
+    def lab_toggle_strategy(slug_or_id: str, active: int = Form(1)):
+        from src import lab as LAB
+
+        try:
+            res = LAB.set_strategy_active(slug_or_id, bool(active))
+        except Exception as exc:
+            return _redirect_msg("/lab", err=str(exc))
+        state_txt = "reactivada" if res["active"] else "archivada (su historial se conserva en SQLite)"
+        return _redirect_msg("/lab", msg=f"Estrategia «{res['strategy_id']}» {state_txt}.")
+
     return app

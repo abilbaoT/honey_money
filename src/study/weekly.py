@@ -37,8 +37,14 @@ _EV_RATIO_METRICS = {
     "normalized_operating_income_rnd_to_ev",
     "economic_fcf_after_sbc_rnd_to_ev",
     "pre_rnd_maintenance_fcf_to_ev",
+    "ebitda_to_ev",
+    "fcf_after_sbc_to_ev",
+    "gross_profit_to_ev",
+    "growth_adjusted_sales_to_ev",
+    "operating_income_to_ev",
 }
-_DIRECT_MARKET_METRICS = {"market_cap", "enterprise_value"}
+_INV_EV_RATIO_METRICS = {"ev_to_gross_profit"}
+_DIRECT_MARKET_METRICS = {"market_cap", "enterprise_value", "price"}
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +91,7 @@ def _scoring_fingerprint(strat: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _cache_tag(cfg: Dict[str, Any], strategies: Dict[str, Dict[str, Any]], start: str, end: str) -> str:
+def _cache_tag(cfg: Dict[str, Any], strategies: Dict[str, Dict[str, Any]], start: str, end: str, annual_only: bool = False) -> str:
     from src.financials.config import load_config as fin_config
 
     zp = settings.FACTS_ZIP_PATH
@@ -100,6 +106,8 @@ def _cache_tag(cfg: Dict[str, Any], strategies: Dict[str, Dict[str, Any]], start
         "strats": {k: _scoring_fingerprint(s) for k, s in sorted(strategies.items())},
         "schema": 2,
     }
+    if annual_only:
+        payload["annual_only"] = True
     raw = json.dumps(payload, sort_keys=True).encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:12]
 
@@ -193,10 +201,14 @@ def _classify_strategy_inputs(strat: Dict[str, Any]) -> Tuple[Dict[str, Dict[str
             price_kinds[k] = "mc_ratio"
         elif m in _EV_RATIO_METRICS:
             price_kinds[k] = "ev_ratio"
+        elif m in _INV_EV_RATIO_METRICS:
+            price_kinds[k] = "inv_ev_ratio"
         elif m == "market_cap":
             price_kinds[k] = "mc"
         elif m == "enterprise_value":
             price_kinds[k] = "ev"
+        elif m == "price":
+            price_kinds[k] = "price"
         elif m in cat and cat[m].window == "MARKET":
             raise ValueError(f"Unsupported MARKET metric {m!r} in strategy {strat.get('strategy_id')}; add to weekly.py")
     return sp, price_kinds
@@ -339,6 +351,9 @@ def _snapshot_at(
                 price_nums[ik] = (float(val) * mc_probe if val is not None else None, st)
             elif kind == "ev_ratio":
                 price_nums[ik] = (float(val) * ev_probe if (val is not None and ev_probe is not None) else None, st)
+            elif kind == "inv_ev_ratio":
+                # val = ev_probe / denom -> store denom = ev_probe / val
+                price_nums[ik] = (ev_probe / float(val) if (val is not None and float(val) != 0 and ev_probe is not None) else None, st)
         strats_out[skey] = {
             "passed": bool(d["passed"]),
             "soft": d.get("soft") or [],
@@ -381,6 +396,8 @@ def materialize_inputs(snap: Dict[str, Any], skey: str, price: float,
             out[ik] = (mc, OK, "") if mc > 0 else (None, NOT_COMPUTABLE, "")
         elif kind == "ev":
             out[ik] = (ev, OK, "") if ev is not None else (None, snap["nd_st"], "")
+        elif kind == "price":
+            out[ik] = (float(price), OK, "") if price > 0 else (None, NOT_COMPUTABLE, "")
         elif kind == "mc_ratio":
             num, st = nums.get(ik, (None, NOT_COMPUTABLE))
             out[ik] = (num / mc, OK, "") if (num is not None and mc > 0) else (None, st, "")
@@ -394,14 +411,28 @@ def materialize_inputs(snap: Dict[str, Any], skey: str, price: float,
                 out[ik] = (None, NOT_COMPUTABLE, "enterprise value <= 0")
             else:
                 out[ik] = (num / ev, OK, "")
+        elif kind == "inv_ev_ratio":
+            denom, st = nums.get(ik, (None, NOT_COMPUTABLE))
+            if denom is None or denom <= 0:
+                out[ik] = (None, st, "")
+            elif ev is None:
+                out[ik] = (None, snap["nd_st"], "")
+            elif ev <= 0:
+                out[ik] = (None, NOT_COMPUTABLE, "enterprise value <= 0")
+            else:
+                out[ik] = (ev / denom, OK, "")
     return mc, out
 
 
 def _extract_listed_chunk(args) -> List[Dict[str, Any]]:
     from src.financials.config import param
 
-    chunk, strat_specs, price_kinds, start, end = args
-    forms = set(param("annual_report_forms")) | set(param("interim_report_forms"))
+    if len(args) == 6:
+        chunk, strat_specs, price_kinds, start, end, annual_only = args
+    else:
+        chunk, strat_specs, price_kinds, start, end = args
+        annual_only = False
+    forms = set(param("annual_report_forms")) if annual_only else (set(param("annual_report_forms")) | set(param("interim_report_forms")))
     max_fb_age = int(param("fallback_market_cap_max_age_days"))
     out: List[Dict[str, Any]] = []
     for t in chunk:
@@ -820,6 +851,11 @@ def prepare_dataset(
     rebuild: bool = False,
     offline: bool = False,
     workers: int = 6,
+    strategies_override: Optional[Dict[str, Dict[str, Any]]] = None,
+    profiles_override: Optional[Dict[str, Dict[str, Any]]] = None,
+    skip_delisted: bool = False,
+    skip_deep: bool = False,
+    annual_only: bool = False,
 ) -> Dict[str, Any]:
     """Load/build prices, weekly SPY-deflated scales, per-company filing snapshots, weekly score matrices
     for all configured strategies, and delisted candidate lists."""
@@ -843,9 +879,13 @@ def prepare_dataset(
     max_filing_age = int(per["max_filing_age_days"])
     max_float_age = int(per["max_float_age_days"])
 
-    strategies = {s["key"]: load_strategy(s["key"]) for s in cfg["strategies"]}
+    strategies = (
+        dict(strategies_override)
+        if strategies_override is not None
+        else {s["key"]: load_strategy(s["key"]) for s in cfg["strategies"]}
+    )
     strat_meta = {s["key"]: s for s in cfg["strategies"]}
-    tag = _cache_tag(cfg, strategies, s_date, e_date)
+    tag = _cache_tag(cfg, strategies, s_date, e_date, annual_only=annual_only)
     cache_dir = settings.CACHE_DIR / "study"
     cache_dir.mkdir(parents=True, exist_ok=True)
 
@@ -950,12 +990,24 @@ def prepare_dataset(
         with snaps_path.open("rb") as fh:
             listed_snaps: List[Dict[str, Any]] = pickle.load(fh)
     else:
-        logger.info(f"Extracting point-in-time filing snapshots for {len(with_px_tasks)} listed companies...")
+        from src.screening.sectors import profile_of
+
+        # Skip companies whose sector profile is excluded by ALL strategies (zero change to results!)
+        ex_sets = [set((s.get("hygiene") or {}).get("exclude_profiles") or []) for s in strategies.values()]
+        common_excluded = set.intersection(*ex_sets) if ex_sets else set()
+        if common_excluded:
+            extract_tasks = [c for c in with_px_tasks if profile_of(c.get("sic", "")) not in common_excluded]
+        else:
+            extract_tasks = with_px_tasks
+        logger.info(
+            f"Extracting point-in-time filing snapshots for {len(extract_tasks)}/{len(with_px_tasks)} listed companies"
+            + (" (annual 10-K fast mode)..." if annual_only else "...")
+        )
         listed_snaps = []
-        chunks = chunked(with_px_tasks, max_chunk=25)
+        chunks = chunked(extract_tasks, max_chunk=25)
         for ci_idx, res in enumerate(parallel_map(
             _extract_listed_chunk,
-            [(ch, strat_specs, price_kinds, study_fridays[0], study_fridays[-1]) for ch in chunks],
+            [(ch, strat_specs, price_kinds, study_fridays[0], study_fridays[-1], annual_only) for ch in chunks],
             initializer=P._init,
             initargs=(str(settings.FACTS_ZIP_PATH),),
         ), 1):
@@ -968,10 +1020,12 @@ def prepare_dataset(
 
     # 4. Extract/load 10-K snapshots for delisted/no-price companies (Choice A3)
     delist_path = cache_dir / f"weekly_delisted_{tag}.pkl"
-    if delist_path.is_file() and not rebuild:
+    if skip_delisted:
+        delisted_snaps: List[Dict[str, Any]] = []
+    elif delist_path.is_file() and not rebuild:
         logger.info(f"Loading cached delisted snapshots: {delist_path.name}")
         with delist_path.open("rb") as fh:
-            delisted_snaps: List[Dict[str, Any]] = pickle.load(fh)
+            delisted_snaps = pickle.load(fh)
     else:
         logger.info(f"Extracting 10-K EntityPublicFloat snapshots for {len(delisted_cands)} delisted/no-price companies...")
         scales_items = list(zip(study_fridays, study_scales))
@@ -991,13 +1045,17 @@ def prepare_dataset(
         logger.info(f"Saved {len(delisted_snaps)} delisted company timelines -> {delist_path.name}")
 
     # 5. Point-in-time DEEP growth base rates
-    pit_br = load_pit_base_rates(study_fridays, rebuild=rebuild, workers=workers)
-    deep_eval = DeepNoLlmEvaluator(
-        settings.FACTS_ZIP_PATH, pit_br, cache_dir / f"deep_no_llm_{tag}.json"
-    )
+    if skip_deep and skip_delisted:
+        deep_eval = None
+    else:
+        pit_br = load_pit_base_rates(study_fridays, rebuild=rebuild, workers=workers)
+        deep_eval = DeepNoLlmEvaluator(
+            settings.FACTS_ZIP_PATH, pit_br, cache_dir / f"deep_no_llm_{tag}.json"
+        )
 
     # 6. Build or load compact weekly score matrices + delisted candidate registry
-    scores_path = cache_dir / f"weekly_scores_{tag}.pkl"
+    scores_suffix = "_fast" if (skip_delisted and skip_deep) else ""
+    scores_path = cache_dir / f"weekly_scores_{tag}{scores_suffix}.pkl"
     if scores_path.is_file() and not rebuild:
         logger.info(f"Loading cached weekly FAST scores: {scores_path.name}")
         with scores_path.open("rb") as fh:
@@ -1006,10 +1064,12 @@ def prepare_dataset(
         scored = _build_weekly_scores(
             cfg, strategies, strat_meta, price_kinds, listed_snaps, delisted_snaps,
             px_weekly, study_fridays, study_scales, warmup_w, max_filing_age, deep_eval,
+            profiles_override=profiles_override,
         )
         with scores_path.open("wb") as fh:
             pickle.dump(scored, fh, protocol=pickle.HIGHEST_PROTOCOL)
-        deep_eval.save()
+        if deep_eval is not None:
+            deep_eval.save()
         logger.info(f"Saved weekly FAST score matrices -> {scores_path.name}")
 
     # Build fast industry_row lookup function per (strategy, week) on demand from listed_snaps
@@ -1021,7 +1081,10 @@ def prepare_dataset(
         )
         for comp in listed_snaps
     }
-    profiles = {k: strategy_profile(strategies[k]["strategy_id"]) for k in strategies}
+    profiles = {
+        k: ((profiles_override or {}).get(k) or strategy_profile(strategies[k]["strategy_id"]))
+        for k in strategies
+    }
 
     return {
         "tag": tag,
@@ -1060,7 +1123,8 @@ def _build_weekly_scores(
     study_scales: List[float],
     sma_w: int,
     max_filing_age: int,
-    deep_eval: DeepNoLlmEvaluator,
+    deep_eval: Optional[DeepNoLlmEvaluator],
+    profiles_override: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     from src.deep.config import strategy_profile
     from src.deep import signals as S
@@ -1111,7 +1175,7 @@ def _build_weekly_scores(
         auto_th = float(strat["selection"]["auto_threshold"])
         manual_th = float(strat["selection"]["manual_threshold"])
         pk = price_kinds[skey]
-        prof = strategy_profile(strat["strategy_id"])
+        prof = (profiles_override or {}).get(skey) or strategy_profile(strat["strategy_id"])
 
         q_mat = np.full((n_t, n_w), np.nan, dtype=np.float32)
         v_mat = np.full((n_t, n_w), np.nan, dtype=np.float32)

@@ -19,11 +19,12 @@ def _client() -> TestClient:
 def test_registry_blocks_and_planned_modules():
     blocks = nav_blocks()
     assert [b["name"] for b in blocks] == list(BLOCK_ORDER)
-    assert len(MODULES) == 10
+    assert len(MODULES) == 11
+    assert any(m.slug == "lab" and m.block == "Análisis" for m in MODULES)
     ready = [m for m in MODULES if m.status == "ready"]
     planned = [m for m in MODULES if m.status == "planned"]
     assert {m.slug for m in ready} == {
-        "dashboard", "macro", "fast", "deep", "technical",
+        "dashboard", "macro", "fast", "deep", "lab", "technical",
         "watchlist", "portfolio", "journal", "track-record", "settings",
     }
     assert planned == []

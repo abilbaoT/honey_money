@@ -185,6 +185,21 @@ def main(argv=None) -> int:
     p_stm = fetch_sub.add_parser("statements", help="10-K statements of the companies a scored run sends to DEEP.")
     p_stm.add_argument("--run-dir", required=True)
 
+    p_lab = sub.add_parser("lab", help="Strategy Laboratory: evaluate draft today or run historical backtest.")
+    lab_sub = p_lab.add_subparsers(dest="lab_cmd", required=True)
+    p_le = lab_sub.add_parser("eval", help="Evaluate a Lab draft against the latest local SEC universe.")
+    p_le.add_argument("--slug", required=True)
+    p_le.add_argument("--cutoff", default=None)
+    p_le.add_argument("--limit", type=int, default=0)
+    p_le.add_argument("--force", action="store_true")
+    p_lb = lab_sub.add_parser("backtest", help="Run weekly point-in-time historical backtest for a Lab draft.")
+    p_lb.add_argument("--slug", required=True)
+    p_lb.add_argument("--mode", choices=["quick", "full"], default="quick")
+    p_lb.add_argument("--start", default=None)
+    p_lb.add_argument("--end", default=None)
+    p_lb.add_argument("--rebuild", action="store_true")
+    p_lb.add_argument("--workers", type=int, default=6)
+
     args = parser.parse_args(argv)
     if getattr(args, "facts_zip", None):
         if args.command == "run" and not args.offline:
@@ -212,6 +227,8 @@ def main(argv=None) -> int:
         _update(args)
     elif args.command == "study":
         _study(args)
+    elif args.command == "lab":
+        _lab(args)
     elif args.command == "screen":
         pipeline.screen(args.strategy, args.cutoff, args.run_dir, limit=args.limit)
     elif args.command == "score":
@@ -294,6 +311,32 @@ def _study(args) -> None:
     out = panel.out_dir(cfg)
     analysis.run(cfg, df, out)
     print(f"Study {cfg['study_id']}: {len(df)} universe observations; report: {out / 'report.md'}")
+
+
+def _lab(args) -> None:
+    from src import lab as LAB
+
+    if args.lab_cmd == "eval":
+        res = LAB.evaluate_draft_today(args.slug, cutoff=args.cutoff, limit=args.limit, force=args.force)
+        fn = res["funnel"]
+        print(
+            f"Lab eval '{args.slug}' ({res['cutoff']}, {res['elapsed_s']}s, cache={res['used_cache']}): "
+            f"SEC {fn['total_sec']} -> Higiene {fn['passed_hygiene']} -> Mandato {fn['passed_mandate']} "
+            f"(auto {fn['auto_selected']}, manual {fn['manual_eligible']})"
+        )
+        return
+    if args.lab_cmd == "backtest":
+        res = LAB.run_backtest(
+            args.slug, mode=args.mode, start=args.start, end=args.end,
+            rebuild=args.rebuild, workers=args.workers,
+        )
+        a1 = res["escalones"]["e1_fast"]["a1"]
+        print(
+            f"Lab backtest '{args.slug}' ({res['mode']}, {res['period']['start']}->{res['period']['end']}, {res['elapsed_s']}s): "
+            f"CAGR A1 {a1['cagr']*100:.1f}%, MaxDD {a1['max_drawdown']*100:.1f}%, Sharpe {a1['sharpe']:.2f}, "
+            f"Alpha vs SPY {(a1['alpha_spy'] or 0)*100:+.1f}%"
+        )
+        return
 
 
 def _use_facts_zip(path: str) -> None:
