@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.db import db_path
+from src.paths import config_dir
 from src.strategy_registry import all_strategies, valid_strategy_ids
 
 
@@ -35,7 +36,7 @@ LLM_MODES = {
 }
 
 # The assistants of the user's subscription that can answer the DEEP queue (config/llm_agent.json).
-_AGENT_CFG = json.loads((Path(__file__).resolve().parents[1] / "config" / "llm_agent.json").read_text(encoding="utf-8"))
+_AGENT_CFG = json.loads((config_dir() / "llm_agent.json").read_text(encoding="utf-8"))
 LLM_AGENTS = {k: v["label"] for k, v in _AGENT_CFG["agents"].items()}
 
 # What only the reading of the documents by an LLM finds: shown wherever the mode without LLM is

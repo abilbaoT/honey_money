@@ -22,7 +22,9 @@ from src.screening import rules
 from src.screening.sectors import profile_names
 from src import strategy_registry as _reg
 
-STRATEGIES_DIR = Path(__file__).resolve().parents[1] / "config" / "strategies"
+from src.paths import config_dir
+
+STRATEGIES_DIR = config_dir() / "strategies"
 SCHEMA_VERSION = "3"
 TOP_KEYS = {"strategy_id", "strategy_version", "schema_version", "description", "metadata", "hygiene", "mandate",
             "quality", "penalties", "valuation", "selection", "exit_monitoring", "use_deep_entry_veto"}

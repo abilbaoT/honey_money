@@ -34,9 +34,10 @@ from pathlib import Path
 import statistics
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-ROOT = Path(__file__).resolve().parents[2]
-CONFIG_PATH = ROOT / "config" / "growth_model.json"
-FF48_PATH = ROOT / "config" / "industries_ff48.json"
+from src.paths import config_dir
+
+CONFIG_PATH = config_dir() / "growth_model.json"
+FF48_PATH = config_dir() / "industries_ff48.json"
 
 _CFG_CACHE: Optional[Dict[str, Any]] = None
 _FF48_CACHE: Optional[Dict[str, Any]] = None

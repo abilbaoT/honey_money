@@ -20,12 +20,12 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.fetch.sec_http import fetch_sec_bytes
+from src.paths import config_dir
 from src.screening.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-UNIVERSE_CONFIG = REPO_ROOT / "config" / "universe.json"
+UNIVERSE_CONFIG = config_dir() / "universe.json"
 
 
 def universe_dir() -> Path:

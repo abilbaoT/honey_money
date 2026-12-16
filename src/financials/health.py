@@ -28,8 +28,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.db import stored_path
+from src.paths import config_dir
 
-CONFIG_FILE = Path(__file__).resolve().parents[2] / "config" / "data_health.json"
+CONFIG_FILE = config_dir() / "data_health.json"
 REASON = re.compile(r"^(?P<metric>[a-z0-9_]+) missing \((?P<status>[A-Z_]+)(?::\s*(?P<note>.*))?\)?$")
 FINANCIAL_DATA = CONFIG_FILE.parent / "financial_data.json"
 

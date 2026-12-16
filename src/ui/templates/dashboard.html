@@ -212,6 +212,33 @@
 </div>
 {% endif %}
 
+{% set fr = summary.get('fast_refresh') %}
+{% if fr and fr.recommended %}
+<div class="card mb-4" style="border-left:4px solid var(--fed-blue);">
+  <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+    <div>
+      <span class="hm-eyebrow d-block" style="color:var(--fed-blue);">Actualización FAST sugerida</span>
+      <strong>Conviene reejecutar el filtro FAST</strong>
+      <div class="text-secondary mt-1">{{ fr.reasons|join(' · ') }}</div>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      {% for st in fr.strategies %}
+        {% set st_busy = active_scopes.get('fast:' ~ st.strategy_id) %}
+        <form hx-post="/jobs/run" hx-target="#home-update-banner" hx-swap="innerHTML" class="d-inline">
+          <input type="hidden" name="action" value="run_fast" />
+          <input type="hidden" name="strategy" value="{{ st.cli_key }}" />
+          <input type="hidden" name="inline_banner" value="1" />
+          <button type="submit" class="btn btn-sm btn-outline-primary" {% if st_busy %}disabled{% endif %}
+                  title="Último corte FAST: {{ st.last_cutoff }}">
+            {% if st_busy %}Actualizando {{ st.short }}…{% else %}Lanzar FAST · {{ st.short }}{% endif %}
+          </button>
+        </form>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% set dp = summary.deep_progress %}
 {% if dp.ready_to_read %}
 <div class="card mb-4" style="border-left:4px solid var(--fed-green);">

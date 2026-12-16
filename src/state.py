@@ -38,10 +38,11 @@ from src.labels import (
     strategy_label,
     valid_strategy_ids,
 )
+from src.paths import config_dir
 from src.strategy_registry import sync_strategy_registry
 from src.screening.config.settings import settings
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+CONFIG_DIR = config_dir()
 
 
 def _now() -> str:
@@ -100,11 +101,14 @@ def freshness_config() -> Dict[str, int]:
 def _version_files() -> Tuple[Tuple[str, int], ...]:
     from src import strategy_registry as _reg
 
-    files = (
-        sorted(_reg.STRATEGIES_DIR.glob("*.json"))
-        + sorted(_reg.DEEP_STRATEGIES_DIR.glob("*.json"))
-        + [REPO_ROOT / "config" / n for n in ("deep.json", "technical.json", "macro.json")]
-    )
+    files: List[Path] = []
+    for d in _reg.strategy_dirs():
+        if d.is_dir():
+            files.extend(sorted(d.glob("*.json")))
+    for d in _reg.deep_strategy_dirs():
+        if d.is_dir():
+            files.extend(sorted(d.glob("*.json")))
+    files.extend(CONFIG_DIR / n for n in ("deep.json", "technical.json", "macro.json"))
     return tuple((str(f), f.stat().st_mtime_ns) for f in files if f.is_file())
 
 
@@ -119,44 +123,44 @@ def _active_versions(_files_key: Tuple[Tuple[str, int], ...]) -> Dict[str, Any]:
     from src import strategy_registry as _reg
 
     fast_v: Dict[str, str] = {}
-    strat_dir = _reg.STRATEGIES_DIR
-    if strat_dir.is_dir():
-        for p in sorted(strat_dir.glob("*.json")):
-            try:
-                raw = json.loads(p.read_text(encoding="utf-8"))
-                sid = str(raw.get("strategy_id") or "").upper()
-                if sid:
-                    fast_v[sid] = str(raw.get("strategy_version") or "")
-            except Exception:
-                continue
+    for strat_dir in _reg.strategy_dirs():
+        if strat_dir.is_dir():
+            for p in sorted(strat_dir.glob("*.json")):
+                try:
+                    raw = json.loads(p.read_text(encoding="utf-8"))
+                    sid = str(raw.get("strategy_id") or "").upper()
+                    if sid:
+                        fast_v[sid] = str(raw.get("strategy_version") or "")
+                except Exception:
+                    continue
 
     deep_cfg_v = ""
     try:
-        deep_cfg_v = str(json.loads((REPO_ROOT / "config" / "deep.json").read_text(encoding="utf-8")).get("version") or "")
+        deep_cfg_v = str(json.loads((CONFIG_DIR / "deep.json").read_text(encoding="utf-8")).get("version") or "")
     except Exception:
         pass
 
     deep_prof_v: Dict[str, str] = {}
-    deep_prof_dir = _reg.DEEP_STRATEGIES_DIR
-    if deep_prof_dir.is_dir():
-        for p in sorted(deep_prof_dir.glob("*.json")):
-            try:
-                raw = json.loads(p.read_text(encoding="utf-8"))
-                sid = str(raw.get("strategy_id") or "").upper()
-                if sid:
-                    deep_prof_v[sid] = str(raw.get("version") or "")
-            except Exception:
-                continue
+    for deep_prof_dir in _reg.deep_strategy_dirs():
+        if deep_prof_dir.is_dir():
+            for p in sorted(deep_prof_dir.glob("*.json")):
+                try:
+                    raw = json.loads(p.read_text(encoding="utf-8"))
+                    sid = str(raw.get("strategy_id") or "").upper()
+                    if sid:
+                        deep_prof_v[sid] = str(raw.get("version") or "")
+                except Exception:
+                    continue
 
     tech_cfg_v = ""
     try:
-        tech_cfg_v = str(json.loads((REPO_ROOT / "config" / "technical.json").read_text(encoding="utf-8")).get("version") or "")
+        tech_cfg_v = str(json.loads((CONFIG_DIR / "technical.json").read_text(encoding="utf-8")).get("version") or "")
     except Exception:
         pass
 
     macro_cfg_v = ""
     try:
-        macro_cfg_v = str(json.loads((REPO_ROOT / "config" / "macro.json").read_text(encoding="utf-8")).get("version") or "")
+        macro_cfg_v = str(json.loads((CONFIG_DIR / "macro.json").read_text(encoding="utf-8")).get("version") or "")
     except Exception:
         pass
 

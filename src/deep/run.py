@@ -75,7 +75,9 @@ def _register(conn: sqlite3.Connection, fast: FastRun, companies: List[FastCompa
 
 @lru_cache(maxsize=1)
 def _ff48() -> Dict[str, Any]:
-    return json.loads((ROOT / "config" / "industries_ff48.json").read_text(encoding="utf-8"))
+    from src.paths import config_dir
+
+    return json.loads((config_dir() / "industries_ff48.json").read_text(encoding="utf-8"))
 
 
 def ff48_of(sic: Optional[str]) -> str:
@@ -387,9 +389,11 @@ def _inputs_key(conn, run_id: int, cutoff: str, doc_ids: List[str], profile: Dic
     Changes to non-economic sections (llm backend, tracking, milestones, writing rules, review/reconcile
     prompts, or in mechanical mode any prompt file / filing prose) never invalidate or duplicate an analysis.
     """
+    from src.paths import config_dir
+
     h = hashlib.sha256()
     cfg = load()
-    ff48 = (ROOT / "config" / "industries_ff48.json").read_bytes()
+    ff48 = (config_dir() / "industries_ff48.json").read_bytes()
     if no_llm:
         h.update(b"mechanical|")
         econ_cfg = {k: cfg.get(k) for k in _MECH_CFG_SECTIONS}

@@ -1,0 +1,109 @@
+"""Tests for automatic disk cache pruning (7.2) and smart FAST refresh proposals (7.3)."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import time
+
+from src.db import connect
+from src.monitoring.maintenance import fast_refresh_recommendation, prune_disk_caches
+from src.screening.config.settings import settings
+
+
+def test_prune_disk_caches_respects_age_protects_tracked_and_preserves_truth(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+
+    # Sacred files that MUST NEVER be deleted
+    db_file = tmp_path / "federales.db"
+    conn = connect(db_file)
+    conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('0000910521','DECK','Deckers')")
+    conn.execute(
+        "INSERT INTO portfolio_position (cik, ticker, name, strategy_id, status, opened_at) "
+        "VALUES ('0000910521','DECK','Deckers','VALUE_INVESTING','open','2026-01-10')"
+    )
+    conn.commit()
+    sec_zip = tmp_path / "sec_edgar" / "companyfacts.zip"
+    sec_zip.parent.mkdir(parents=True, exist_ok=True)
+    sec_zip.write_bytes(b"X" * 500_000)
+    lab_draft = tmp_path / "lab" / "mi_borrador.json"
+    lab_draft.parent.mkdir(parents=True, exist_ok=True)
+    lab_draft.write_text("{}", encoding="utf-8")
+
+    # Seed recomputable cache files in `sec_facts`: 3 files of 0.6 MB each (limit = 1.0 MB)
+    sf_dir = tmp_path / "cache" / "sec_facts"
+    sf_dir.mkdir(parents=True, exist_ok=True)
+    old_untracked = sf_dir / "CIK0000000111.json"
+    old_protected = sf_dir / "CIK0000910521.json"   # DECK in Portfolio -> protected!
+    fresh_untracked = sf_dir / "CIK0000000222.json"
+    for p in (old_untracked, old_protected, fresh_untracked):
+        p.write_bytes(b"0" * 600_000)
+
+    old_ts = time.time() - 20 * 86400
+    os.utime(old_untracked, (old_ts, old_ts))
+    os.utime(old_protected, (old_ts - 100, old_ts - 100))  # even older, yet protected!
+
+    # Seed `data/runs/` with 2 old Value runs + 1 recent Value run -> oldest deleted, latest always kept
+    runs = tmp_path / "runs"
+    for nm in ("2026-01-01_value-investing", "2026-03-01_value-investing", "2026-12-01_value-investing", "2026-02-01_small"):
+        d = runs / nm
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "run.json").write_text("{}", encoding="utf-8")
+
+    cfg = {
+        "cache_maintenance": {
+            "enabled": True,
+            "interval_days": 7,
+            "min_age_days": 7,
+            "max_total_cache_mb": 2.0,
+            "subdir_limits_mb": {"sec_facts": 1.25},
+            "runs_retention_days": 45,
+            "keep_latest_runs_per_strategy": 1,
+        }
+    }
+    res = prune_disk_caches(conn=conn, as_of="2026-12-16", force=False, cfg=cfg)
+    assert res["ran"] is True
+    assert not old_untracked.exists()       # evicted first
+    assert old_protected.exists()           # protected because DECK is open in Portfolio!
+    assert fresh_untracked.exists()         # too fresh (< 7 days)
+    assert db_file.is_file() and sec_zip.is_file() and lab_draft.is_file()
+    # Runs: 2 old value-investing runs pruned, latest value-investing kept, AND only small run kept even though >45d!
+    assert res["runs_deleted"] == 2
+    assert (runs / "2026-12-01_value-investing").is_dir()
+    assert (runs / "2026-02-01_small").is_dir()
+
+    # Running again 2 days later skips automatically due to 7-day cadence
+    res2 = prune_disk_caches(conn=conn, as_of="2026-12-18", force=False, cfg=cfg)
+    assert res2["ran"] is False
+    assert res2["skipped_reason"] == "interval_not_elapsed"
+    conn.close()
+
+
+def test_fast_refresh_recommendation_on_macro_change_and_earnings_season(tmp_path: Path):
+    conn = connect(tmp_path / "fr.db")
+    # Seed latest FAST runs on 2026-05-10 for all 3 active strategies
+    for sid in ("VALUE_INVESTING", "MID_LARGE_COMPOUNDER", "SMALL_CAP_ASYMMETRY"):
+        conn.execute(
+            "INSERT INTO fast_run (run_dir, strategy_id, strategy_version, data_cutoff) VALUES (?,?,?,?)",
+            (f"r_{sid}", sid, "1.0.0", "2026-05-10"),
+        )
+    conn.execute("INSERT INTO macro_snapshot (cutoff, alert_level, alert_label, payload_json, created_at) VALUES ('2026-05-10', 0, 'Normal', '{}', '2026-05-10')")
+    conn.commit()
+
+    # 1. Fresh (2026-05-20): before Q1 season close (05-31) and Macro unchanged -> NOT recommended
+    r_ok = fast_refresh_recommendation(conn, as_of="2026-05-20")
+    assert r_ok["recommended"] is False
+
+    # 2. Macro changes to alert_level=2 («Tensión») on 2026-05-22 -> RECOMMENDED immediately!
+    conn.execute("INSERT INTO macro_snapshot (cutoff, alert_level, alert_label, payload_json, created_at) VALUES ('2026-05-22', 2, 'Tensión', '{}', '2026-05-22')")
+    conn.commit()
+    r_mac = fast_refresh_recommendation(conn, as_of="2026-05-22")
+    assert r_mac["recommended"] is True
+    assert any("Macro" in x and "Tensión" in x for x in r_mac["reasons"])
+    assert len(r_mac["strategies"]) == 3
+
+    # 3. After Q1 earnings season closes (2026-06-05 > 2026-05-31) -> ALSO flags earnings season!
+    r_sea = fast_refresh_recommendation(conn, as_of="2026-06-05")
+    assert r_sea["recommended"] is True
+    assert any("temporada trimestral Q1" in x for x in r_sea["reasons"])
+    conn.close()

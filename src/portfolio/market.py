@@ -20,7 +20,7 @@ import httpx
 import pandas as pd
 
 from src.db import upsert
-from src.portfolio.config import REPO_ROOT, load
+from src.portfolio.config import load
 from src.screening.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -48,12 +48,16 @@ def _is_fresh(path: Path, max_age_hours: float) -> bool:
 
 @lru_cache(maxsize=1)
 def _ff12_cfg() -> Dict[str, Any]:
-    return json.loads((REPO_ROOT / "config" / "industries.json").read_text(encoding="utf-8"))
+    from src.paths import config_dir
+
+    return json.loads((config_dir() / "industries.json").read_text(encoding="utf-8"))
 
 
 @lru_cache(maxsize=1)
 def _ff48_cfg() -> Dict[str, Any]:
-    return json.loads((REPO_ROOT / "config" / "industries_ff48.json").read_text(encoding="utf-8"))
+    from src.paths import config_dir
+
+    return json.loads((config_dir() / "industries_ff48.json").read_text(encoding="utf-8"))
 
 
 FF12_LABELS = {

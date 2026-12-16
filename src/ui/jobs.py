@@ -23,9 +23,10 @@ from typing import Any, Deque, Dict, List, Optional
 import uuid
 
 from src.db import connect, db_path
+from src.paths import app_home_dir
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = app_home_dir()
 
 
 class TaskConflictError(RuntimeError):

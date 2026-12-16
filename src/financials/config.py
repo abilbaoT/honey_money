@@ -5,7 +5,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-CONFIG_FILE = Path(__file__).resolve().parents[2] / "config" / "financial_data.json"
+from src.paths import config_dir
+
+CONFIG_FILE = config_dir() / "financial_data.json"
 TAXONOMIES = ("us-gaap", "ifrs-full", "dei")
 KINDS = ("flow", "instant", "shares_avg", "shares_instant", "per_share", "per_share_instant")
 

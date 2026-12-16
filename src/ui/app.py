@@ -234,6 +234,15 @@ def create_app(
                 if db_path().is_file():
                     with connect() as _c:
                         _deep_llm.prune_orphan_queue_files(_c)
+                    # Weekly background disk cache pruning (non-blocking, respects 7-day cadence)
+                    def _bg_prune():
+                        try:
+                            from src.monitoring.maintenance import prune_disk_caches
+                            with connect() as _cm:
+                                prune_disk_caches(conn=_cm)
+                        except Exception:
+                            pass
+                    threading.Thread(target=_bg_prune, daemon=True, name="hm-cache-prune").start()
                 if "global:update" not in job_manager.active_scopes():
                     job_manager.start(
                         action="update_full",
@@ -608,6 +617,21 @@ def create_app(
             conn.close()
 
     # --- Portfolio (3 tabs: Posiciones, Rentabilidad y análisis, Dinero nuevo) ---
+    @app.get("/portfolio/export.csv")
+    def portfolio_export_csv(format: str = "excel"):
+        from src.portfolio.export import export_portfolio_csv
+
+        conn = connect()
+        try:
+            fname, content = export_portfolio_csv(conn, fmt=format)
+        finally:
+            conn.close()
+        return Response(
+            content=content.encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+
     @app.get("/portfolio", response_class=HTMLResponse)
     def portfolio_page(
         request: Request,

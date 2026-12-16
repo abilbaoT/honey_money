@@ -18,10 +18,11 @@ from tempfile import TemporaryDirectory
 from typing import Any, Callable, Dict, List, Optional
 
 from src.deep import llm
-from src.deep.config import ROOT
+from src.paths import app_home_dir, config_dir
 
-CONFIG_PATH = ROOT / "config" / "llm_agent.json"
-SKILL = "config/deep_prompts/deep_llm_skill.md"
+CONFIG_PATH = config_dir() / "llm_agent.json"
+SKILL_PATH = config_dir() / "deep_prompts" / "deep_llm_skill.md"
+ROOT = app_home_dir()
 
 
 @lru_cache(maxsize=1)
@@ -86,7 +87,7 @@ def _no_window_flags() -> int:
 def prompt(files: List[Path]) -> str:
     names = "\n".join(f"- {p.name}" for p in files)
     return (f"Ejecución automática de cola (NO leas PROJECT_MEMORY.md ni ROADMAP.md ni otros documentos del repositorio). "
-            f"Sigue SOLO el archivo `{ROOT / SKILL}` y contesta estas peticiones de `{llm.queue_dir()}` "
+            f"Sigue SOLO el archivo `{SKILL_PATH}` y contesta estas peticiones de `{llm.queue_dir()}` "
             f"escribiendo en disco cada <clave>.response.json y comprobando que el fichero existe:\n{names}\n"
             "No toques nada más: ni el código, ni la base de datos, ni las peticiones. No ejecutes `honey_money`.")
 
@@ -160,7 +161,7 @@ def answer_queue(echo: Callable[[str], None] = print) -> int:
         model = spec["models"][level]
         echo(f"{spec['label']} ({model}) contesta {len(files)} petición(es)…")
         if "{output}" in spec["args"]:
-            skill = (ROOT / SKILL).read_text(encoding="utf-8")
+            skill = SKILL_PATH.read_text(encoding="utf-8")
             with ThreadPoolExecutor(max_workers=spec["parallel_requests"]) as executor:
                 errors = executor.map(lambda req: _answer_request(name, exe, model, req, skill, env, log_dir,
                                                                   cfg["timeout_seconds"]), files)

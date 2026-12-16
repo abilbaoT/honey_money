@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 from typing import Any, Dict
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_FILE = REPO_ROOT / "config" / "portfolio.json"
+from src.paths import config_dir
+
+CONFIG_FILE = config_dir() / "portfolio.json"
 
 
 @lru_cache(maxsize=1)

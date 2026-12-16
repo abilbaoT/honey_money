@@ -595,9 +595,11 @@ def build_episodes(
     bil_df: pd.DataFrame,
 ) -> pd.DataFrame:
     """Build signal-level episode panel with day-0 features + forward outcomes (2012-2026)."""
+    from src.paths import config_dir
+
     deep_idx = _build_deep_lookup(deep_cache)
     deep_rules = json.loads(
-        (Path(__file__).resolve().parents[2] / "config" / "studies" / "strategy_comparison.json").read_text(encoding="utf-8")
+        (config_dir() / "studies" / "strategy_comparison.json").read_text(encoding="utf-8")
     )["entry"]["deep_no_llm_rules"]
 
     tickers = ws["tickers"]
@@ -1967,9 +1969,11 @@ def run_block6_portfolio(
     spy_df: pd.DataFrame,
     bil_df: pd.DataFrame,
 ) -> Dict[str, Any]:
+    from src.paths import config_dir
+
     deep_idx = _build_deep_lookup(deep_cache)
     deep_rules = json.loads(
-        (Path(__file__).resolve().parents[2] / "config" / "studies" / "strategy_comparison.json").read_text(encoding="utf-8")
+        (config_dir() / "studies" / "strategy_comparison.json").read_text(encoding="utf-8")
     )["entry"]["deep_no_llm_rules"]
     fri_idx = pd.to_datetime(fridays)
     spy_w = spy_df["adj"].reindex(fri_idx, method="ffill").to_numpy(dtype=float)

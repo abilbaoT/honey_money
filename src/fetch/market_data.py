@@ -389,8 +389,9 @@ def _massive_api_key() -> str:
         return key
     try:
         from dotenv import load_dotenv
+        from src.paths import env_file
 
-        env_path = Path(__file__).resolve().parents[2] / ".env"
+        env_path = env_file()
         if env_path.is_file():
             load_dotenv(env_path, override=False)
             key = os.getenv("MASSIVE_API_KEY", "").strip()

@@ -73,6 +73,9 @@ def run_full_update(
         cal_res = sync_calendar(db, cut, market_data=market_data, online=online, cfg=mon_cfg)
 
         cleanup_res = _state.cleanup_retention(db, as_of=cut)
+        from src.monitoring.maintenance import prune_disk_caches
+
+        cache_res = prune_disk_caches(conn=db, as_of=cut, cfg=mon_cfg)
 
         return {
             **fast_res,
@@ -81,6 +84,7 @@ def run_full_update(
             "news": news_res,
             "calendar": cal_res,
             "cleanup": cleanup_res,
+            "cache_maintenance": cache_res,
             "new_events": trig_res["new_events"],
             "triggers_active": trig_res["triggers_active"],
             "news_added": news_res["articles_added"],

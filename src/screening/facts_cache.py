@@ -25,6 +25,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
+from src.paths import config_dir
 from src.screening.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -74,9 +75,15 @@ def extraction_sources() -> List[Path]:
 def code_signature() -> str:
     """sha256 of the sources of the extraction, the pinned requirements and the tag list (cache key)."""
     h = hashlib.sha256()
-    files = extraction_sources() + [REPO_ROOT / "requirements.txt", REPO_ROOT / "config" / "financial_data.json"]
+    files = extraction_sources() + [REPO_ROOT / "requirements.txt", config_dir() / "financial_data.json"]
     for f in files:
-        h.update(str(f.relative_to(REPO_ROOT)).encode())
+        if not f.is_file():
+            continue
+        try:
+            rel = str(f.relative_to(REPO_ROOT))
+        except ValueError:
+            rel = f.name
+        h.update(rel.encode())
         h.update(f.read_bytes())
     return h.hexdigest()
 

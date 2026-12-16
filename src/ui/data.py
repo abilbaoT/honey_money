@@ -3133,10 +3133,21 @@ def load_dashboard_summary() -> Dict[str, Any]:
     context_items.sort(key=lambda x: (sev_ord.get(x.get("severity", "none"), 9), x.get("title", "")))
     attention = needs_review + context_items
 
+    from src.monitoring.maintenance import fast_refresh_recommendation
+
+    fast_refresh = {"recommended": False, "reasons": [], "strategies": []}
+    conn_fr = _connect_if_exists()
+    if conn_fr is not None:
+        try:
+            fast_refresh = fast_refresh_recommendation(conn_fr, as_of=today_iso)
+        finally:
+            conn_fr.close()
+
     return {
         "macro": macro,
         "last_review_run": macro.get("last_review_run"),
         "last_update": last_update,
+        "fast_refresh": fast_refresh,
         "recommended_tasks": recommended_tasks,
         "attention": attention,
         "needs_review": needs_review,

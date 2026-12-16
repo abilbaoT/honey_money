@@ -34,7 +34,7 @@ from src.deep import growth_model as GM
 from src.deep import signals as S
 from src.deep.argue import ask_valid
 from src.deep.collect import cache_dir
-from src.deep.config import ROOT, load, prompt
+from src.deep.config import CONFIG_DIR, load, prompt
 from src.deep.validate import Pack, check_claims
 from src.financials.config import load_config
 from src.financials.facts import CompanyFacts
@@ -54,7 +54,7 @@ _SEG_RE = re.compile(r"ingresos de (\d+) meses ([\d.,]+) M\$ \((\d+)\s?% (de los
 # ---------------------------------------------------------------------------
 
 def _ff48_cfg() -> Dict[str, Any]:
-    return json.loads((ROOT / "config" / "industries_ff48.json").read_text(encoding="utf-8"))
+    return json.loads((CONFIG_DIR / "industries_ff48.json").read_text(encoding="utf-8"))
 
 
 def _ff48_of(sic: str, cfg: Dict[str, Any]) -> str:

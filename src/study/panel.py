@@ -24,11 +24,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from src.paths import config_dir
 from src.screening.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "config" / "studies"
+CONFIG_DIR = config_dir() / "studies"
 
 
 def load_config(study: str) -> Dict[str, Any]:

@@ -131,13 +131,13 @@ def lab_cache_dir() -> Path:
 
 
 def strategies_dir() -> Path:
-    from src import strategy as S
-    return S.STRATEGIES_DIR
+    from src.paths import user_strategies_dir
+    return user_strategies_dir()
 
 
 def deep_strategies_dir() -> Path:
-    from src.deep import config as DC
-    return DC.STRATEGIES_DIR
+    from src.paths import user_deep_strategies_dir
+    return user_deep_strategies_dir()
 
 
 def slugify(raw: str) -> str:
@@ -1460,7 +1460,8 @@ def run_backtest(
     if not v["valid"]:
         raise ValueError("Estrategia inválida: " + " | ".join(v["errors"]))
 
-    base_cfg_path = Path(__file__).resolve().parents[1] / "config" / "studies" / "strategy_comparison.json"
+    from src.paths import config_dir
+    base_cfg_path = config_dir() / "studies" / "strategy_comparison.json"
     cfg = copy.deepcopy(json.loads(base_cfg_path.read_text(encoding="utf-8")))
 
     strat = draft["strategy"]

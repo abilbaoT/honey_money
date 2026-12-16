@@ -16,10 +16,10 @@ import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.db import db_path
+from src.paths import config_dir, user_deep_strategies_dir, user_strategies_dir
 
-ROOT = Path(__file__).resolve().parents[1]
-STRATEGIES_DIR = ROOT / "config" / "strategies"
-DEEP_STRATEGIES_DIR = ROOT / "config" / "deep_strategies"
+STRATEGIES_DIR = config_dir() / "strategies"
+DEEP_STRATEGIES_DIR = config_dir() / "deep_strategies"
 
 EXTERNAL_STRATEGY_ID = "EXTERNAL"
 EXTERNAL_LABEL = "Externa (sin análisis)"
@@ -99,65 +99,83 @@ def _default_short(cli_key: str) -> str:
     return cli_key.lower().replace("-", "_")
 
 
-def _scan_deep_profiles(deep_dir: Path) -> Dict[str, str]:
+def strategy_dirs() -> Tuple[Path, ...]:
+    """Bundled strategy dir plus writable user dir when running from a packaged install."""
+    user_dir = user_strategies_dir()
+    if user_dir != config_dir() / "strategies" and user_dir != STRATEGIES_DIR:
+        return (STRATEGIES_DIR, user_dir)
+    return (STRATEGIES_DIR,)
+
+
+def deep_strategy_dirs() -> Tuple[Path, ...]:
+    """Bundled DEEP profile dir plus writable user dir when running from a packaged install."""
+    user_dir = user_deep_strategies_dir()
+    if user_dir != config_dir() / "deep_strategies" and user_dir != DEEP_STRATEGIES_DIR:
+        return (DEEP_STRATEGIES_DIR, user_dir)
+    return (DEEP_STRATEGIES_DIR,)
+
+
+def _scan_deep_profiles(deep_dirs: Tuple[Path, ...]) -> Dict[str, str]:
     out: Dict[str, str] = {}
-    if not deep_dir.is_dir():
-        return out
-    for p in sorted(deep_dir.glob("*.json")):
-        try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+    for deep_dir in deep_dirs:
+        if not deep_dir.is_dir():
             continue
-        sid = str(raw.get("strategy_id") or "").strip().upper()
-        if sid:
-            out[sid] = str(raw.get("version") or "")
+        for p in sorted(deep_dir.glob("*.json")):
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            sid = str(raw.get("strategy_id") or "").strip().upper()
+            if sid:
+                out[sid] = str(raw.get("version") or "")
     return out
 
 
 @lru_cache(maxsize=4)
-def _load_specs(strategies_dir: Path, deep_dir: Path) -> Tuple[StrategySpec, ...]:
-    if not strategies_dir.is_dir():
-        return ()
-    deep_versions = _scan_deep_profiles(deep_dir)
-    specs: List[StrategySpec] = []
-    for idx, p in enumerate(sorted(strategies_dir.glob("*.json"))):
-        try:
-            raw = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+def _load_specs(s_dirs: Tuple[Path, ...], d_dirs: Tuple[Path, ...]) -> Tuple[StrategySpec, ...]:
+    deep_versions = _scan_deep_profiles(d_dirs)
+    by_id: Dict[str, StrategySpec] = {}
+    idx = 0
+    for strategies_dir in s_dirs:
+        if not strategies_dir.is_dir():
             continue
-        sid = str(raw.get("strategy_id") or "").strip().upper()
-        if not sid or sid in (EXTERNAL_STRATEGY_ID, "UNASSIGNED"):
-            continue
-        meta = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
-        cli_key = str(meta.get("cli_key") or _default_cli_key(p)).strip().lower()
-        display_name = str(meta.get("display_name") or _default_display_name(sid)).strip()
-        short = str(meta.get("short") or _default_short(cli_key)).strip().lower()
-        raw_aliases = meta.get("aliases") if isinstance(meta.get("aliases"), list) else []
-        aliases = tuple(
-            dict.fromkeys(
-                t
-                for t in (
-                    cli_key,
-                    p.stem.lower(),
-                    sid.lower(),
-                    sid.lower().replace("_", "-"),
-                    short,
-                    *(str(a).strip().lower() for a in raw_aliases if str(a).strip()),
+        for p in sorted(strategies_dir.glob("*.json")):
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            sid = str(raw.get("strategy_id") or "").strip().upper()
+            if not sid or sid in (EXTERNAL_STRATEGY_ID, "UNASSIGNED"):
+                continue
+            meta = raw.get("metadata") if isinstance(raw.get("metadata"), dict) else {}
+            cli_key = str(meta.get("cli_key") or _default_cli_key(p)).strip().lower()
+            display_name = str(meta.get("display_name") or _default_display_name(sid)).strip()
+            short = str(meta.get("short") or _default_short(cli_key)).strip().lower()
+            raw_aliases = meta.get("aliases") if isinstance(meta.get("aliases"), list) else []
+            aliases = tuple(
+                dict.fromkeys(
+                    t
+                    for t in (
+                        cli_key,
+                        p.stem.lower(),
+                        sid.lower(),
+                        sid.lower().replace("_", "-"),
+                        short,
+                        *(str(a).strip().lower() for a in raw_aliases if str(a).strip()),
+                    )
+                    if t
                 )
-                if t
             )
-        )
-        color = str(meta.get("color") or _DEFAULT_PALETTE[idx % len(_DEFAULT_PALETTE)]).strip()
-        benchmark = str(meta.get("benchmark") or "SPY").strip().upper()
-        macro_profile = str(meta.get("macro_profile") or "neutral").strip().lower()
-        if macro_profile not in MACRO_PROFILES:
-            macro_profile = "neutral"
-        order_raw = meta.get("order")
-        order = int(order_raw) if isinstance(order_raw, int) and not isinstance(order_raw, bool) else 100
-        active = bool(meta.get("active", True))
-        deep_ver = deep_versions.get(sid, "")
-        specs.append(
-            StrategySpec(
+            color = str(meta.get("color") or _DEFAULT_PALETTE[idx % len(_DEFAULT_PALETTE)]).strip()
+            benchmark = str(meta.get("benchmark") or "SPY").strip().upper()
+            macro_profile = str(meta.get("macro_profile") or "neutral").strip().lower()
+            if macro_profile not in MACRO_PROFILES:
+                macro_profile = "neutral"
+            order_raw = meta.get("order")
+            order = int(order_raw) if isinstance(order_raw, int) and not isinstance(order_raw, bool) else 100
+            active = bool(meta.get("active", True))
+            deep_ver = deep_versions.get(sid, "")
+            by_id[sid] = StrategySpec(
                 strategy_id=sid,
                 cli_key=cli_key,
                 config_file=p.name,
@@ -175,8 +193,8 @@ def _load_specs(strategies_dir: Path, deep_dir: Path) -> Tuple[StrategySpec, ...
                 has_deep_profile=sid in deep_versions,
                 description=str(raw.get("description") or "").strip(),
             )
-        )
-    specs.sort(key=lambda s: (s.order, s.strategy_id))
+            idx += 1
+    specs = sorted(by_id.values(), key=lambda s: (s.order, s.strategy_id))
     return tuple(specs)
 
 
@@ -201,7 +219,7 @@ def clear_cache() -> None:
 
 
 def all_strategies(include_inactive: bool = False) -> Tuple[StrategySpec, ...]:
-    specs = _load_specs(STRATEGIES_DIR, DEEP_STRATEGIES_DIR)
+    specs = _load_specs(strategy_dirs(), deep_strategy_dirs())
     if include_inactive:
         return specs
     return tuple(s for s in specs if s.active)
