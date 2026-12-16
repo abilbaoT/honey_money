@@ -305,7 +305,8 @@ def test_pme_and_top_k_groups_by_cik_and_combine_sleeves():
 def test_strategy_comparison_config_is_valid():
     cfg = P.load_config("strategy_comparison")
     assert cfg["study_id"] == "strategy_comparison"
-    assert cfg["version"] == "1.2.0"
+    assert cfg["version"] == "1.3.0"
+    assert "sobreajuste" in cfg["period"]["calibration_note"].lower()
     from src.deep.signals import passes_no_llm
     rules = cfg["entry"]["deep_no_llm_rules"]
     veto = ["bought_growth", "gross_margin_falling", "structural_slowdown"]
@@ -321,7 +322,7 @@ def test_strategy_comparison_config_is_valid():
     assert cfg["exit"]["valuation_expensive_below"] == 20.0
     assert cfg["exit"]["valuation_expensive_sensitivity"] == 25.0
     assert cfg["exit"]["valuation_basis"] == "profitable"
-    assert set(cfg["exit"]["sma_weeks_available"]) >= {40, 50, 100}
+    assert set(cfg["exit"]["sma_weeks_available"]) >= {20, 30, 40, 50, 100}
     assert sum(cfg["combined"]["fixed_weights"].values()) == pytest.approx(1.0)
     assert sum(cfg["combined"]["equal_weights"].values()) == pytest.approx(1.0)
 
@@ -491,8 +492,42 @@ def test_report_writers_generate_md_and_html(tmp_path: Path):
     CR.write_html(res, html_p)
     md_txt = md_p.read_text(encoding="utf-8")
     assert "no constituye asesoramiento financiero" in md_txt
+    assert "sobreajuste" in md_txt.lower()
     assert "VALUE_INVESTING" in md_txt
-    assert html_p.is_file() and "echarts" in html_p.read_text(encoding="utf-8")
+    html_txt = html_p.read_text(encoding="utf-8")
+    assert html_p.is_file() and "echarts" in html_txt and "sobreajuste" in html_txt.lower()
+
+
+def test_two_step_overextension_exit_accounting():
+    # Enters at w=0 (100), hits step1 (< SMA30s) at w=2 (120 -> sells 50%), hits step2 (< SMA50s) at w=4 (80 -> sells remaining 50%)
+    # Weighted gross return should be exactly 0.5 * (120/100) + 0.5 * (80/100) - 1 = 0.0 (0%)
+    n_w = 8
+    close = np.array([100.0, 110.0, 120.0, 105.0, 80.0, 80.0, 80.0, 80.0], dtype=float)
+    sma30 = np.array([90.0, 100.0, 125.0, 110.0, 95.0, 95.0, 95.0, 95.0], dtype=float)
+    sma50 = np.array([85.0, 90.0, 100.0, 95.0, 90.0, 90.0, 90.0, 90.0], dtype=float)
+    q = np.full((1, n_w), 90.0, dtype=np.float32)
+    v_prof = np.array([[60, 60, 25, 25, 25, 60, 60, 60]], dtype=np.float32)
+    c = np.full((1, n_w), 88.0, dtype=np.float32)
+    c[0, 0] = 92.0
+    flags = np.full((1, n_w), 7, dtype=np.uint8)
+    ds = _synthetic_dataset(n_w, ["AAA"], {"AAA": close}, {"AAA": close}, {"AAA": sma50}, q, v_prof, c, flags, cooldown=10)
+    ds["px_weekly"]["AAA"]["smas"] = {30: sma30, 50: sma50}
+    ds["scored"]["strategies"]["value-investing"]["valuation_profitable"] = v_prof
+    cash = np.ones(n_w)
+
+    res = C.simulate_portfolio(
+        ds, "value-investing", 90, False, "fast_quality", cash, 35.0, 0.0,
+        sma_weeks=50, val_basis="profitable",
+        step1_sma_weeks=30, overextension_exit_split=(0.50, 0.50),
+    )
+    assert res["ops"]["exit_reasons"].get("sobreext_esc1_30s") == 1
+    assert res["ops"]["exit_reasons"].get("dos_llaves_2esc_30s_50s") == 1
+    assert len(res["trades"]) == 1
+    tr = res["trades"][0]
+    assert tr["exit_week"] == 4
+    assert tr["exit_reason"] == "dos_llaves_2esc_30s_50s"
+    assert tr["gross_return"] == pytest.approx(0.0, abs=1e-9)
+    assert tr["net_return"] == pytest.approx(0.0, abs=1e-9)
 
 
 def test_weekly_cache_tag_ignores_threshold_and_version_only_bumps():

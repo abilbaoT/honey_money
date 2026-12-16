@@ -268,6 +268,8 @@ def simulate_portfolio(
     deterioration_persist_filings: int = 1,
     quality_drop_from_entry: Optional[float] = None,
     extra_deterioration_fn: Optional[Callable[[int, int, Dict[str, Any]], Optional[str]]] = None,
+    step1_sma_weeks: Optional[int] = None,
+    overextension_exit_split: Optional[Tuple[float, float]] = None,
 ) -> Dict[str, Any]:
     """Run one weekly realistic portfolio simulation (10 % per slot, max 10 positions, top 3/week)."""
     from src.deep import signals as S
@@ -443,14 +445,40 @@ def simulate_portfolio(
                 if (not passed) or (not math.isfinite(cs)) or (cs < fast_exit_th):
                     reason = "deterioro_fast"
 
-            # Rule 2: overextended price ("two keys": valuation < threshold AND close < SMA)
+            # Rule 2: overextended price ("two keys": valuation < threshold AND close < SMA;
+            # supports 2-step weekly exit when `step1_sma_weeks` + `overextension_exit_split` are set)
             if reason is None and val_expensive_below > 0 and math.isfinite(vs_ov) and vs_ov < val_expensive_below:
                 cl_w = float(arr["close"][sma_off + w])
                 smas_map = arr.get("smas")
                 sm_arr = smas_map[eff_sma] if (smas_map and eff_sma in smas_map) else arr["sma"]
                 sm_w = float(sm_arr[sma_off + w])
                 if math.isfinite(cl_w) and math.isfinite(sm_w) and cl_w < sm_w:
-                    reason = f"dos_llaves_precio_{eff_sma}s"
+                    if step1_sma_weeks:
+                        reason = f"dos_llaves_2esc_{int(step1_sma_weeks)}s_{eff_sma}s"
+                    else:
+                        reason = f"dos_llaves_precio_{eff_sma}s"
+                elif (
+                    step1_sma_weeks
+                    and overextension_exit_split
+                    and not pos.get("ov_step1_done")
+                    and smas_map
+                    and int(step1_sma_weeks) in smas_map
+                ):
+                    sm1_w = float(smas_map[int(step1_sma_weeks)][sma_off + w])
+                    frac1 = float(overextension_exit_split[0])
+                    if math.isfinite(cl_w) and math.isfinite(sm1_w) and cl_w < sm1_w and 0.0 < frac1 < 1.0:
+                        sell_u = pos["units"] * frac1
+                        gross_p = sell_u * pos["last_adj"]
+                        proc_p = gross_p * (1.0 - cost)
+                        pos["units"] -= sell_u
+                        pos["partial_gross"] = pos.get("partial_gross", 0.0) + gross_p
+                        pos["partial_proceeds"] = pos.get("partial_proceeds", 0.0) + proc_p
+                        pos["ov_step1_done"] = True
+                        cash_units += proc_p / cp
+                        sell_vol += gross_p
+                        n_trims += 1
+                        k_s1 = f"sobreext_esc1_{int(step1_sma_weeks)}s"
+                        exit_reasons[k_s1] = exit_reasons.get(k_s1, 0) + 1
 
             if reason is not None:
                 v_rec = vs_ov if reason.startswith("dos_llaves") else vs
@@ -499,8 +527,12 @@ def simulate_portfolio(
             n_sells += 1
             cooldown_until[ci] = w + cooldown_w
             exit_reasons[reason] = exit_reasons.get(reason, 0) + 1
-            gross_ret = exit_adj / pos["entry_adj"] - 1.0
-            net_ret = (1.0 + gross_ret) * (1.0 - cost) * (1.0 - cost) - 1.0
+            if pos.get("partial_gross", 0.0) > 0.0 and pos.get("invested", 0.0) > 0.0 and pos.get("entry_alloc", 0.0) > 0.0:
+                gross_ret = (pos["partial_gross"] + gross_val) / pos["invested"] - 1.0
+                net_ret = (pos["partial_proceeds"] + proceeds) / pos["entry_alloc"] - 1.0
+            else:
+                gross_ret = exit_adj / pos["entry_adj"] - 1.0
+                net_ret = (1.0 + gross_ret) * (1.0 - cost) * (1.0 - cost) - 1.0
             trades.append({
                 "ticker": tickers[ci],
                 "cik": ciks[ci],
@@ -617,6 +649,11 @@ def simulate_portfolio(
                     entered += 1
                     positions[("L", ci)] = {
                         "units": invested / adj_w,
+                        "entry_alloc": alloc,
+                        "invested": invested,
+                        "partial_gross": 0.0,
+                        "partial_proceeds": 0.0,
+                        "ov_step1_done": False,
                         "entry_adj": adj_w,
                         "last_adj": adj_w,
                         "missing_streak": 0,
@@ -666,8 +703,13 @@ def simulate_portfolio(
             continue
         ci = pkey[1]
         exit_adj = pos["last_adj"]
-        gross_ret = exit_adj / pos["entry_adj"] - 1.0
-        net_ret = (1.0 + gross_ret) * (1.0 - cost) - 1.0
+        if pos.get("partial_gross", 0.0) > 0.0 and pos.get("invested", 0.0) > 0.0 and pos.get("entry_alloc", 0.0) > 0.0:
+            rem_val = pos["units"] * exit_adj
+            gross_ret = (pos["partial_gross"] + rem_val) / pos["invested"] - 1.0
+            net_ret = (pos["partial_proceeds"] + rem_val) / pos["entry_alloc"] - 1.0
+        else:
+            gross_ret = exit_adj / pos["entry_adj"] - 1.0
+            net_ret = (1.0 + gross_ret) * (1.0 - cost) - 1.0
         exit_reasons["abierta_al_cierre"] = exit_reasons.get("abierta_al_cierre", 0) + 1
         trades.append({
             "ticker": tickers[ci], "cik": ciks[ci], "name": names[ci],
@@ -1102,6 +1144,106 @@ def _downsample_series(values: np.ndarray, ndigits: int = 4) -> List[float]:
     return [round(float(x), ndigits) for x in values]
 
 
+def _parse_split(raw: Any) -> Optional[Tuple[float, float]]:
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        a, b = float(raw[0]), float(raw[1])
+        if 0.0 < a < 1.0 and 0.0 < b < 1.0:
+            return (a, b)
+    return None
+
+
+def _make_agile_deterioration_fn(
+    ds: Dict[str, Any],
+    timelines: Dict[int, Tuple[List[str], List[Dict[str, Any]]]],
+    skey: str,
+) -> Callable[[int, int, Dict[str, Any]], Optional[str]]:
+    """Small-cap 1Q agile deterioration guard (reads thresholds from strategy config `exit_monitoring`)."""
+    from src.study import exit_study as ES
+
+    strat = ds["strategies"][skey]
+    ag = (strat.get("exit_monitoring") or {}).get("agile_deterioration") or {}
+    dem_cfg = ag.get("demand_break") or {}
+    mar_cfg = ag.get("margin_cash_break") or {}
+    srv_cfg = ag.get("survival_guard") or {}
+
+    pace_max = float(dem_cfg.get("pace_2q_yoy_below", 0.06))
+    peer_gap = float(dem_cfg.get("vs_peer_g1_below", -0.07))
+    decel_max = float(dem_cfg.get("decel_vs_g3_below", -0.14))
+    def_spread = float(dem_cfg.get("deferred_rev_spread_below", -0.08))
+
+    gm_drop = float(mar_cfg.get("gross_margin_drop_from_entry", -0.025))
+    gm_3y = float(mar_cfg.get("gross_margin_vs_3y_below", -0.025))
+    pre_rnd_drop = float(mar_cfg.get("pre_rnd_om_drop_from_entry", -0.05))
+    maint_drop = float(mar_cfg.get("maint_fcf_drop_from_entry", -0.05))
+    roic_drop = float(mar_cfg.get("roic_drop_from_entry", -0.06))
+    wc_bloat = float(mar_cfg.get("wc_bloat_above", 0.12))
+
+    runway_min = float(srv_cfg.get("cash_runway_months_below", 18.0))
+    dil_max = float(srv_cfg.get("dilution_yoy_above", 0.08))
+    nd_ebit_max = float(srv_cfg.get("net_debt_to_ebit_above", 5.0))
+
+    fridays = ds["study_fridays"]
+    sdata = ds["scored"]["strategies"][skey]
+    q_mat = sdata["quality"]
+    c_mat = sdata["combined"]
+    flags = sdata["flags"]
+    qmin = float(strat["selection"]["min_quality"])
+
+    def _check(ci: int, w: int, pos: Dict[str, Any]) -> Optional[str]:
+        if "entry_rec" not in pos:
+            pos["entry_rec"] = ES._lookup_rec(timelines, ci, pos["entry_date"])
+        cur_rec = ES._lookup_rec(timelines, ci, fridays[w])
+        if cur_rec is None:
+            return None
+        fl = int(flags[ci, w])
+        passed = bool(fl & 2)
+        qs = _safe_float(q_mat[ci, w])
+        cs = _safe_float(c_mat[ci, w])
+        st = ES.compute_filing_state(
+            pos["entry_rec"], cur_rec, pos.get("entry_quality"), qs, passed, cs, qmin, "iv_11"
+        )
+        # 1. Survival guard (runway / dilution / leverage)
+        runway = st.get("cash_runway_months")
+        dil = st.get("dilution_yoy")
+        nd_e = st.get("net_debt_to_ebit")
+        if (
+            (runway is not None and runway < runway_min)
+            or (dil is not None and dil >= dil_max)
+            or (nd_e is not None and nd_e >= nd_ebit_max)
+        ):
+            return "sc_fatal_survival"
+        # 2. Cross-confirmed demand break + margin/cash/working-capital break
+        p2q = st.get("recent_2q_yoy")
+        vpeer = st.get("rev_vs_peer_g1")
+        decel = st.get("decel_vs_g3")
+        drev = st.get("deferred_rev_spread")
+        dem = (
+            (p2q is not None and p2q <= pace_max)
+            or (vpeer is not None and vpeer <= peer_gap)
+            or (decel is not None and decel <= decel_max)
+            or (drev is not None and drev <= def_spread)
+        )
+        if not dem:
+            return None
+        d_gm = st.get("delta_gm_entry")
+        gm3 = st.get("gm_vs_3y")
+        d_pre = st.get("delta_pre_rnd_om_entry")
+        d_mf = st.get("delta_maint_fcf_entry")
+        d_ro = st.get("delta_roic_entry")
+        wcb = st.get("wc_bloat")
+        mar = (
+            (d_gm is not None and d_gm <= gm_drop)
+            or (gm3 is not None and gm3 <= gm_3y)
+            or (d_pre is not None and d_pre <= pre_rnd_drop)
+            or (d_mf is not None and d_mf <= maint_drop)
+            or (d_ro is not None and d_ro <= roic_drop)
+            or (wcb is not None and wcb >= wc_bloat)
+        )
+        return "sc_xconf_early" if mar else None
+
+    return _check
+
+
 def run(
     cfg: Dict[str, Any],
     start: Optional[str] = None,
@@ -1139,6 +1281,17 @@ def run(
     nav_store: Dict[Tuple[str, int, str, str], np.ndarray] = {}  # (skey, th, esc_id, mode) -> nav
     rec_nav_store: Dict[Tuple[str, int, str], np.ndarray] = {}   # (skey, th, mode) -> exit_policy nav
 
+    # Load point-in-time filing timelines only when at least one strategy uses agile deterioration
+    needs_agile = any(
+        bool((sm.get("exit_policy") or {}).get("agile_deterioration"))
+        or any(bool(m.get("agile_deterioration")) for m in (sm.get("exit_matrix") or []))
+        for sm in cfg["strategies"]
+    )
+    agile_timelines: Optional[Dict[int, Tuple[List[str], List[Dict[str, Any]]]]] = None
+    if needs_agile:
+        from src.study import exit_study as ES
+        agile_timelines = ES.load_or_build_timelines(ds, rebuild=False, workers=workers)
+
     try:
         for sm in cfg["strategies"]:
             skey = sm["key"]
@@ -1160,6 +1313,7 @@ def run(
 
             # Per-strategy summary & matrix by threshold and escalón
             th_blocks: Dict[str, Any] = {}
+            approved_policy_blk: Optional[Dict[str, Any]] = None
             for th in thresholds:
                 esc_blocks: Dict[str, Any] = {}
                 for esc in ESCALONES:
@@ -1344,18 +1498,121 @@ def run(
                     ep_de = bool(ep.get("deep_entry", True))
                     ep_persist = int(ep.get("deterioration_persist_filings", 1))
                     ep_qdrop = float(ep["quality_drop_from_entry"]) if ep.get("quality_drop_from_entry") is not None else None
+                    ep_step1 = int(ep["step1_sma_weeks"]) if ep.get("step1_sma_weeks") else None
+                    ep_split = _parse_split(ep.get("overextension_exit_split"))
+                    ep_agile_fn = (
+                        _make_agile_deterioration_fn(ds, agile_timelines, skey)
+                        if (ep.get("agile_deterioration") and agile_timelines is not None)
+                        else None
+                    )
                     sa1_ep = simulate_portfolio(
                         ds, skey, th, ep_de, ep_mode, rf_adj, s_val_main, cost_bps,
                         sma_weeks=s_sma_w, val_basis=s_val_basis, entry_veto_any_red=s_veto if ep_de else None,
                         deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
+                        extra_deterioration_fn=ep_agile_fn,
+                        step1_sma_weeks=ep_step1, overextension_exit_split=ep_split,
                     )
                     sa2_ep = simulate_portfolio(
                         ds, skey, th, ep_de, ep_mode, spy_adj, s_val_main, cost_bps,
                         sma_weeks=s_sma_w, val_basis=s_val_basis, entry_veto_any_red=s_veto if ep_de else None,
                         deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
+                        extra_deterioration_fn=ep_agile_fn,
+                        step1_sma_weeks=ep_step1, overextension_exit_split=ep_split,
                     )
                     rec_nav_store[(skey, th, "a1")] = sa1_ep["nav"]
                     rec_nav_store[(skey, th, "a2")] = sa2_ep["nav"]
+
+                    if th == int(ep.get("threshold", thresholds[0])):
+                        m_ep_a1 = equity_metrics(sa1_ep["nav"], fridays, bench_adj, rf_adj, b_keys, roll_yrs, stress_yrs)
+                        m_ep_a2 = equity_metrics(sa2_ep["nav"], fridays, bench_adj, rf_adj, b_keys, roll_yrs, stress_yrs)
+                        dd_ep_a1 = drawdown_stats(sa1_ep["nav"], fridays)["series"]
+                        dd_ep_a2 = drawdown_stats(sa2_ep["nav"], fridays)["series"]
+                        pme_ep = _pme_block(sa1_ep["trades"], bench_adj, b_keys, top_k=top_k)
+                        fixed_ep = fixed_horizon_control(sa1_ep["trades"], ds, b_keys, horizons, cost_bps)
+                        del_prim_ep = _dedupe_delisted(sdata["delisted_primary"], th, require_deep=ep_de)
+                        del_qonly_ep = _dedupe_delisted_quality(sdata["delisted_quality_only"], th, require_deep=ep_de)
+                        stress_ep: Dict[str, Any] = {}
+                        cost_r = cost_bps / 10000.0
+                        for sr in stress_rets:
+                            sk_lbl = f"{int(round(sr * 100))}%"
+                            st_ep_a1 = simulate_portfolio(
+                                ds, skey, th, ep_de, ep_mode, rf_adj, s_val_main, cost_bps,
+                                delisted_inject=del_prim_ep, delisted_stress_return=sr,
+                                sma_weeks=s_sma_w, val_basis=s_val_basis,
+                                entry_veto_any_red=s_veto if ep_de else None,
+                                deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
+                                extra_deterioration_fn=ep_agile_fn,
+                                step1_sma_weeks=ep_step1, overextension_exit_split=ep_split,
+                            )
+                            st_ep_a2 = simulate_portfolio(
+                                ds, skey, th, ep_de, ep_mode, spy_adj, s_val_main, cost_bps,
+                                delisted_inject=del_prim_ep, delisted_stress_return=sr,
+                                sma_weeks=s_sma_w, val_basis=s_val_basis,
+                                entry_veto_any_red=s_veto if ep_de else None,
+                                deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
+                                extra_deterioration_fn=ep_agile_fn,
+                                step1_sma_weeks=ep_step1, overextension_exit_split=ep_split,
+                            )
+                            ma1_se = equity_metrics(st_ep_a1["nav"], fridays, bench_adj, rf_adj, b_keys, [], [])
+                            ma2_se = equity_metrics(st_ep_a2["nav"], fridays, bench_adj, rf_adj, b_keys, [], [])
+                            del_tr_ep = [
+                                {
+                                    "ticker": f"CIK{d['cik']}", "cik": d["cik"], "name": d["name"], "delisted": True,
+                                    "entry_week": int(d["entry_week"]), "entry_date": d["entry_date"],
+                                    "exit_week": int(d["exit_week"]), "exit_date": d["exit_date"],
+                                    "hold_weeks": max(1, int(d["exit_week"]) - int(d["entry_week"])),
+                                    "net_return": (1.0 + sr) * (1.0 - cost_r) ** 2 - 1.0 if sr > -1.0 else -1.0,
+                                    "open": False,
+                                }
+                                for d in del_prim_ep
+                            ]
+                            pme_se = _pme_block(sa1_ep["trades"] + del_tr_ep, bench_adj, b_keys, top_k=top_k)
+                            stress_ep[sk_lbl] = {
+                                "stress_return": sr,
+                                "a1_cagr": ma1_se["cagr"],
+                                "a1_alpha": ma1_se["alpha"],
+                                "a1_max_drawdown": ma1_se["max_drawdown"],
+                                "a1_delisted_entered": st_ep_a1["ops"]["delisted_entered"],
+                                "a2_cagr": ma2_se["cagr"],
+                                "a2_alpha": ma2_se["alpha"],
+                                "b_n_trades": pme_se["n_trades"],
+                                "b_mean_return": pme_se.get("mean_return"),
+                                "b_median_return": pme_se.get("median_return"),
+                                "b_spy": (pme_se.get("benchmarks") or {}).get("SPY"),
+                                "b_primary": (pme_se.get("benchmarks") or {}).get(sm["primary_benchmark"]),
+                            }
+                        n_h_ep = sum(1 for d in del_prim_ep if d.get("last_healthy") is True)
+                        n_u_ep = sum(1 for d in del_prim_ep if d.get("last_healthy") is False)
+                        approved_policy_blk = {
+                            "id": "approved_policy",
+                            "label": f"Política aprobada (≥ {th})",
+                            "threshold": th,
+                            "a1": m_ep_a1,
+                            "a2": m_ep_a2,
+                            "alpha_12_18": _subperiod_alpha(sa1_ep["nav"], fridays, spy_adj, "2012-01-01", "2018-12-31"),
+                            "alpha_19_26": _subperiod_alpha(sa1_ep["nav"], fridays, spy_adj, "2019-01-01", fridays[-1]),
+                            "ops": sa1_ep["ops"],
+                            "pme": pme_ep,
+                            "fixed_horizons": fixed_ep,
+                            "survivorship": {
+                                "primary_count": len(del_prim_ep),
+                                "primary_healthy_proxy": n_h_ep,
+                                "primary_distressed_proxy": n_u_ep,
+                                "primary_unknown_proxy": len(del_prim_ep) - n_h_ep - n_u_ep,
+                                "quality_only_count": len(del_qonly_ep),
+                                "stress": stress_ep,
+                            },
+                            "series": {
+                                "a1_nav": _downsample_series(sa1_ep["nav"]),
+                                "a2_nav": _downsample_series(sa2_ep["nav"]),
+                                "a1_dd": _downsample_series(dd_ep_a1),
+                                "a2_dd": _downsample_series(dd_ep_a2),
+                                "cash_weight": _downsample_series(sa1_ep["cash_weight"], 3),
+                                "npos": [int(x) for x in sa1_ep["npos"]],
+                            },
+                            "trades_sample_top": sorted(sa1_ep["trades"], key=lambda t: -t["net_return"])[:10],
+                            "trades_sample_worst": sorted(sa1_ep["trades"], key=lambda t: t["net_return"])[:10],
+                        }
 
             # Detailed exit-rule comparison matrix (vProf + SMA 40/50/100s + persistence variants)
             exit_matrix_out: Dict[str, List[Dict[str, Any]]] = {}
@@ -1373,13 +1630,28 @@ def run(
                         sw_m = int(spec_m.get("sma_weeks", s_sma_w))
                         basis_m = str(spec_m.get("val_basis", s_val_basis))
                         veto_m = list(spec_m.get("entry_veto_any_red") or []) or None
+                        persist_m = int(spec_m.get("deterioration_persist_filings", 1))
+                        qdrop_m = float(spec_m["quality_drop_from_entry"]) if spec_m.get("quality_drop_from_entry") is not None else None
+                        step1_m = int(spec_m["step1_sma_weeks"]) if spec_m.get("step1_sma_weeks") else None
+                        split_m = _parse_split(spec_m.get("overextension_exit_split"))
+                        agile_m_fn = (
+                            _make_agile_deterioration_fn(ds, agile_timelines, skey)
+                            if (spec_m.get("agile_deterioration") and agile_timelines is not None)
+                            else None
+                        )
                         r1 = simulate_portfolio(
                             ds, skey, th, de_m, xm_m, rf_adj, vb_m, cost_bps,
                             sma_weeks=sw_m, val_basis=basis_m, entry_veto_any_red=veto_m if de_m else None,
+                            deterioration_persist_filings=persist_m, quality_drop_from_entry=qdrop_m,
+                            extra_deterioration_fn=agile_m_fn,
+                            step1_sma_weeks=step1_m, overextension_exit_split=split_m,
                         )
                         r2 = simulate_portfolio(
                             ds, skey, th, de_m, xm_m, spy_adj, vb_m, cost_bps,
                             sma_weeks=sw_m, val_basis=basis_m, entry_veto_any_red=veto_m if de_m else None,
+                            deterioration_persist_filings=persist_m, quality_drop_from_entry=qdrop_m,
+                            extra_deterioration_fn=agile_m_fn,
+                            step1_sma_weeks=step1_m, overextension_exit_split=split_m,
                         )
                         m1 = equity_metrics(r1["nav"], fridays, bench_adj, rf_adj, b_keys, [], stress_yrs)
                         m2 = equity_metrics(r2["nav"], fridays, bench_adj, rf_adj, ["SPY"], [], [])
@@ -1436,6 +1708,7 @@ def run(
                 "quality_exponent": strat["selection"]["quality_exponent"],
                 "benchmarks": b_keys,
                 "exit_policy": ep,
+                "approved_policy": approved_policy_blk,
                 "exit_matrix": exit_matrix_out,
                 "thresholds": th_blocks,
             }

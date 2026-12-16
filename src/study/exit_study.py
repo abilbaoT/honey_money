@@ -596,7 +596,11 @@ def load_or_build_timelines(ds: Dict[str, Any], rebuild: bool = False, workers: 
     logger.info("Extracting point-in-time fundamental & calibrated timelines for %d candidate companies...", len(cand_indices))
     peers_by_fy = _load_peer_pools_by_fy()
     gdp_map = nominal_gdp_by_year("2026-12-31", online=False)
-    snaps_list = ds["listed_snaps"]
+    snaps_list = ds.get("listed_snaps")
+    if snaps_list is None:
+        snaps_p = settings.CACHE_DIR / "study" / f"weekly_snaps_{ds['tag']}.pkl"
+        with snaps_p.open("rb") as fh:
+            snaps_list = pickle.load(fh)
 
     tasks = []
     for ci in sorted(cand_indices):

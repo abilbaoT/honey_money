@@ -70,28 +70,42 @@
     {% set spy_dd = (k.spy.max_drawdown if k and k.spy else None) %}
     {% set spy_sh = (k.spy.sharpe if k and k.spy else None) %}
 
+    <!-- Prominent in-sample / overfitting disclosure banner -->
+    <div class="hm-callout mb-3 small" style="border-left: 3px solid var(--hm-honey, #a66a0f); line-height: 1.55;">
+      <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">
+        Aviso metodológico: estrategias calibradas sobre este histórico (sesgo dentro de muestra / sobreajuste)
+      </div>
+      <div class="text-secondary">
+        Aunque la simulación evita fuga temporal (<em>point-in-time</em>), aplica costes reales y audita empresas desaparecidas,
+        <strong>los filtros, pesos, reglas de deterioro y escalones técnicos de salida de las tres estrategias se han calibrado usando este mismo periodo 2012–2026</strong>.
+        Por tanto, las rentabilidades históricas que ves aquí incorporan necesariamente una parte de <strong>sobreajuste a la muestra pasada</strong> y
+        <strong>no deben tomarse como rentabilidad esperada futura</strong>. Sirven para verificar coherencia económica y comportamiento relativo;
+        la única comprobación genuina fuera de muestra es la pestaña <a href="/track-record?tab=forward" class="fw-semibold">Seguimiento real →</a>.
+      </div>
+    </div>
+
     <!-- Connecting editorial narrative from strategy_comparison study -->
     <div class="card mb-3">
       <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
         <div>
           <span class="hm-eyebrow">Lectura ejecutiva · 2012–2026</span>
-          <h3 class="card-title m-0">Qué demuestra el estudio histórico del motor</h3>
+          <h3 class="card-title m-0">Qué muestra el estudio histórico del motor</h3>
         </div>
         <a href="/track-record?tab=methodology" class="btn btn-sm btn-outline-secondary">Metodología y sesgos →</a>
       </div>
       <div class="card-body small" style="line-height:1.6;">
         <p class="mb-2">
-          Para comprobar si las reglas de <strong>Honey Money</strong> aportan ventaja real antes de usarlas en vivo, se simuló cada viernes entre <strong>{{ study.meta.start_date }}</strong> y <strong>{{ study.meta.end_date }}</strong>
+          Para comprobar la coherencia histórica de las reglas de <strong>Honey Money</strong> antes de usarlas en vivo, se simuló cada viernes entre <strong>{{ study.meta.start_date }}</strong> y <strong>{{ study.meta.end_date }}</strong>
           ({{ study.meta.years|num(1) }} años) usando únicamente estados financieros presentados en la SEC antes de cada fecha, costes reales por operación y liquidez ociosa real:
           <strong>{{ study.meta.counts.listed_with_snaps or 0 }}</strong> empresas cotizadas y <strong>{{ study.meta.counts.delisted_with_snaps or 0 }}</strong> desaparecidas auditadas.
         </p>
         <div class="row g-3 mt-1">
           <div class="col-md-4">
             <div class="p-3 rounded h-100" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
-              <div class="fw-semibold mb-1" style="color:var(--hm-brand);">1. Por qué la política aprobada</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-brand);">1. Política aprobada (reglas calibradas)</div>
               <div class="text-secondary">
-                Combinar <strong>Value ≥ 85</strong>, <strong>Compounders ≥ 80</strong> y <strong>Small Caps ≥ 80</strong> con veto automático DEEP (E2) y reparto mensual por <strong>Bandas Macro</strong>
-                alcanza un <strong>{{ k.a1_macro.cagr|pct(1) }}</strong> anual en A1{% if spy_cagr is not none %} (<strong>{{ (k.a1_macro.cagr - spy_cagr)|pct(1, true) }}</strong> frente al S&amp;P 500){% endif %}
+                Combinar <strong>Value ≥ 85</strong>, <strong>Compounders ≥ 80</strong> (deterioro 2T/ΔQ≥18 + 2 esc. SMA 30s/50s) y <strong>Small Caps ≥ 80</strong> (veto 0r + deterioro ágil 1T + 2 esc. SMA 20s/40s) con reparto por <strong>Bandas Macro</strong>
+                obtiene un <strong>{{ k.a1_macro.cagr|pct(1) }}</strong> anual en A1{% if spy_cagr is not none %} (<strong>{{ (k.a1_macro.cagr - spy_cagr)|pct(1, true) }}</strong> vs S&amp;P 500){% endif %}
                 con menor caída máxima que el índice ({{ k.a1_macro.max_drawdown|pct(1) }} vs {{ spy_dd|pct(1) }}).
               </div>
             </div>
@@ -100,8 +114,8 @@
             <div class="p-3 rounded h-100" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
               <div class="fw-semibold mb-1" style="color:var(--hm-brand);">2. Complementariedad de las 3 estrategias</div>
               <div class="text-secondary">
-                <strong>Value Investing</strong> amortigua mercados difíciles (2018 y 2022) y rota por precio/calidad; <strong>Compounders</strong> sostiene negocios ganadores hasta que se deterioran o sobreextienden;
-                <strong>Small Caps</strong> añade asimetría alcista bajo un veto estricto de entrada (0 rojas en alertas letales).
+                <strong>Value Investing</strong> amortigua mercados difíciles (2018) y rota por precio/calidad; <strong>Compounders</strong> sostiene negocios ganadores y escalona su salida cuando se sobreextienden;
+                <strong>Small Caps</strong> añade asimetría alcista bajo veto estricto de entrada y salidas ágiles ante ruptura de demanda o margen.
               </div>
             </div>
           </div>
@@ -110,7 +124,7 @@
               <div class="fw-semibold mb-1" style="color:var(--hm-brand);">3. Cómo leer los gráficos de abajo</div>
               <div class="text-secondary">
                 Usa la barra de controles para comparar <strong>A1 (efectivo esperando en letras BIL)</strong> frente a <strong>A2 (esperando en S&amp;P 500)</strong>,
-                y baja a <em>Detalle por estrategia</em> para ver qué aporta cada regla de entrada y salida.
+                y baja a <em>Detalle por estrategia</em> para contrastar la matriz de reglas calibradas frente a los baselines anteriores.
               </div>
             </div>
           </div>
@@ -590,9 +604,9 @@
           </div>
           <div class="card-body small">
             <div class="mb-3">
-              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">1. Sesgo dentro de muestra (2012–2025)</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">1. Sesgo dentro de muestra / sobreajuste (2012–2026)</div>
               <p class="mb-0 text-secondary">
-                {{ study.meta.calibration_note or "El periodo 2012–2025 incluye el diseño y ajuste de las reglas; es normal que el pasado salga mejor que el futuro. La validación definitiva fuera de muestra es la pestaña «Seguimiento real»." }}
+                {{ study.meta.calibration_note or "Los filtros, pesos, reglas de deterioro y escalones técnicos de salida se han calibrado sobre este mismo periodo 2012–2026; por tanto, los retornos históricos incluyen sobreajuste dentro de muestra y no representan rentabilidad esperada futura. La validación real fuera de muestra es la pestaña «Seguimiento real»." }}
               </p>
             </div>
             <div class="mb-3">
@@ -1161,6 +1175,17 @@
     return state.useRec ? "e2_deep_entry" : state.esc;
   }
 
+  function getStratBlk(sk) {
+    var s = (DATA.strategies || {})[sk];
+    if (!s) return null;
+    if (state.useRec && s.approved_policy) {
+      return s.approved_policy;
+    }
+    var sth = getStratTh(sk);
+    var activeEsc = getStratEsc();
+    return ((s.thresholds || {})[sth] || {})[activeEsc] || null;
+  }
+
   function syncControlStyles() {
     var btnRec = document.getElementById("btn-rec");
     if (btnRec) {
@@ -1330,16 +1355,14 @@
     var lbl = document.getElementById("lbl-strat-sub");
     if (lbl) {
       lbl.textContent = state.useRec
-        ? ("Política aprobada · E2 · " + state.mode.toUpperCase())
+        ? ("Política aprobada (reglas calibradas) · " + state.mode.toUpperCase())
         : ("Umbral ≥ " + state.th + " · " + (ESC_LABELS[activeEsc] || activeEsc) + " · " + state.mode.toUpperCase());
     }
 
     var eqSeries = [];
     var cashSeries = [];
     ["value-investing", "mid-large", "small"].forEach(function(sk) {
-      var sth = getStratTh(sk);
-      var blk = (((DATA.strategies || {})[sk] || {}).thresholds || {})[sth];
-      var eb = blk ? blk[activeEsc] : null;
+      var eb = getStratBlk(sk);
       if (!eb || !eb.series) return;
       var meta = sm[sk];
       if (eb.series[navKey]) {
@@ -1414,7 +1437,7 @@
     var macCal = info.obj && info.obj.metrics ? info.obj.metrics.calendar_years : {};
     var activeEsc = getStratEsc();
     var sCal = function(sk) {
-      var eb = ((((DATA.strategies || {})[sk] || {}).thresholds || {})[getStratTh(sk)] || {})[activeEsc];
+      var eb = getStratBlk(sk);
       return eb && eb[state.mode] ? eb[state.mode].calendar_years : {};
     };
     cCal.setOption({
@@ -1472,7 +1495,7 @@
     var ep = s.exit_policy || {};
     var activeTh = getStratTh(state.strat);
     var activeEsc = getStratEsc();
-    var escLbl = ESC_LABELS[activeEsc] || activeEsc;
+    var escLbl = (state.useRec && s.approved_policy) ? "Política aprobada (calibrada)" : (ESC_LABELS[activeEsc] || activeEsc);
 
     var metaEl = document.getElementById("strat-detail-meta");
     if (metaEl) {
@@ -1486,16 +1509,16 @@
 
     var STRAT_NARRATIVES = {
       "value-investing": {
-        esc: "En Value Investing (umbral aprobado ≥ 85), el filtro FAST ya selecciona empresas rentables a múltiplos atractivos; añadir el veto de señales rojas DEEP reduce trampas de valor y mantiene una consistencia superior al 90 % a 5 años.",
-        exit: "La regla aprobada (combined < 75) funciona mejor en Value que esperar deterioro profundo: al ser empresas descontadas, rotar cuando el precio recupera su valor o baja la puntuación captura mejor el ciclo."
+        esc: "En Value Investing (umbral ≥ 85), el filtro FAST selecciona negocios rentables a múltiplos contenidos con poca liquidez ociosa (6,6 %); añadir el veto DEEP mantiene la consistencia a 5 años (83 %), aunque su margen sobre SPY es moderado (+1,7 pp/año) y aporta sobre todo descorrelación.",
+        exit: "La regla aprobada (combined < 75) funciona mejor en Value que esperar deterioro profundo: al ser empresas descontadas, rotar cuando el precio recupera su valor o cae la puntuación captura mejor el ciclo."
       },
       "mid-large": {
-        esc: "En Compounders (umbral aprobado ≥ 80), ampliar el corte de 85 a 80 reduce la liquidez ociosa del 44 % al 5 % y eleva drásticamente el CAGR compuesto sin degradar la calidad media de la cartera.",
-        exit: "En el estudio histórico, mantener las ganadoras mientras conserven calidad y mandato (S2), y vigilar sobreextensión solo cuando vProf < 35 combinado con pérdida de la media de 50 semanas, evita cerrar antes de tiempo las mejores compuestas."
+        esc: "En Compounders (umbral ≥ 80), ampliar el corte de 85 a 80 reduce la liquidez ociosa y eleva el compuesto anual manteniendo una consistencia del 100 % a 5 años frente a SPY y PME positivo incluso excluyendo el Top 3 (1,11).",
+        exit: "La política calibrada combina deterioro persistente 2T o caída brusca de calidad ≥ 18 pts desde entrada con la salida técnica en 2 escalones semanales cuando vProf < 35 (50 % bajo SMA 30s y 50 % bajo SMA 50s). Ver matriz inferior frente a los baselines de 1 escalón."
       },
       "small": {
-        esc: "En Small & Micro Caps (umbral aprobado ≥ 80), el veto estricto de entrada (0 rojas en las 3 alertas letales) aporta un salto directo en rentabilidad anual (+1,4/+1,5 pp en A1/A2) al filtrar balances frágiles antes de entrar.",
-        exit: "Como las empresas pequeñas sufren caídas más rápidas, la regla aprobada combina salida por calidad/mandato con la doble llave de sobreextensión (vProf < 50 + SMA 40 semanas) para proteger plusvalías."
+        esc: "En Small & Micro Caps (umbral ≥ 80), el veto estricto de entrada (0 rojas en las 3 alertas letales) filtra balances frágiles antes de entrar y bate con holgura a IWM (+9,0 pp/año en A1), aunque en 2019–2026 sufrió un 33,6 % de liquidez media en BIL y fuerte sensibilidad al estrés de desaparecidas.",
+        exit: "La política calibrada suma a S2 una salida ágil en 1T (doble confirmación de demanda + margen/caja o guarda de solvencia/dilución) y 2 escalones técnicos semanales cuando vProf < 50 (60 % bajo SMA 20s y 40 % bajo SMA 40s)."
       }
     };
     var sn = STRAT_NARRATIVES[state.strat] || { esc: "", exit: "" };
@@ -1506,19 +1529,25 @@
 
     var thMap = (s.thresholds || {})[activeTh] || {};
 
-    // 1. Escalones
+    // 1. Escalones (+ política aprobada calibrada cuando está activa)
     var tbEsc = document.querySelector("#tbl-escalones tbody");
     if (tbEsc) {
-      tbEsc.innerHTML = ["e1_fast", "e2_deep_entry", "e3_deep_full"].map(function(eid) {
-        var b = thMap[eid];
+      var escRows = ["e1_fast", "e2_deep_entry", "e3_deep_full"].map(function(eid) {
+        return { key: eid, label: ESC_LABELS[eid] || eid, blk: thMap[eid], hl: (!state.useRec || !s.approved_policy) && eid === activeEsc };
+      });
+      if (s.approved_policy && String(s.approved_policy.threshold) === String(activeTh)) {
+        escRows.push({ key: "approved_policy", label: "★ Política aprobada (calibrada)", blk: s.approved_policy, hl: Boolean(state.useRec) });
+      }
+      tbEsc.innerHTML = escRows.map(function(item) {
+        var b = item.blk;
         if (!b) return "";
         var a1 = b.a1 || {}, a2 = b.a2 || {}, ops = b.ops || {}, pme = b.pme || {};
         var pSpy = ((pme.benchmarks || {}).SPY || {}).pme;
         var pNo3 = (((pme.top_k_excluded || {}).benchmarks || {}).SPY || {}).pme;
         var aSpy = (a1.alpha || {}).SPY;
         var cls = aSpy >= 0 ? "text-success" : "text-danger";
-        return "<tr" + (eid === activeEsc ? " class='tr-highlight-row'" : "") + ">" +
-          "<td class='fw-semibold'>" + escHtml(ESC_LABELS[eid] || b.label || eid) + "</td>" +
+        return "<tr" + (item.hl ? " class='tr-highlight-row'" : "") + ">" +
+          "<td class='fw-semibold'>" + escHtml(item.label) + "</td>" +
           "<td class='text-end fw-bold num'>" + fmtPct(a1.cagr) + "</td>" +
           "<td class='text-end num'>" + fmtPct(a2.cagr) + "</td>" +
           "<td class='text-end num " + cls + "'>" + fmtPct(aSpy, 1, true) + "</td>" +
@@ -1599,8 +1628,8 @@
       }
     }
 
-    // 3. Survivorship + Fixed horizons + 4. Top/Worst trades — reacts dynamically to activeEsc (E1 / E2 / E3)!
-    var escBlock = thMap[activeEsc] || thMap["e2_deep_entry"] || {};
+    // 3. Survivorship + Fixed horizons + 4. Top/Worst trades — reacts dynamically to Política aprobada or E1 / E2 / E3!
+    var escBlock = getStratBlk(state.strat) || thMap[activeEsc] || thMap["e2_deep_entry"] || {};
     var tbFh = document.querySelector("#tbl-fixed-horizons tbody");
     if (tbFh) {
       var fh = escBlock.fixed_horizons || {};

@@ -25,45 +25,53 @@ def study_dir() -> Path:
     return settings.DATA_DIR / "studies" / "strategy_comparison"
 
 
+def _lean_block(blk: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Strip bulky delisted company lists from a single simulation block."""
+    if not isinstance(blk, dict):
+        return None
+    surv = blk.get("survivorship") or {}
+    out = {
+        "id": blk.get("id"),
+        "num": blk.get("num"),
+        "label": blk.get("label"),
+        "threshold": blk.get("threshold"),
+        "a1": blk.get("a1"),
+        "a2": blk.get("a2"),
+        "alpha_12_18": blk.get("alpha_12_18"),
+        "alpha_19_26": blk.get("alpha_19_26"),
+        "ops": blk.get("ops"),
+        "pme": blk.get("pme"),
+        "fixed_horizons": blk.get("fixed_horizons"),
+        "survivorship": {
+            "primary_count": surv.get("primary_count", 0),
+            "primary_healthy_proxy": surv.get("primary_healthy_proxy", 0),
+            "primary_distressed_proxy": surv.get("primary_distressed_proxy", 0),
+            "primary_unknown_proxy": surv.get("primary_unknown_proxy", 0),
+            "quality_only_count": surv.get("quality_only_count", 0),
+            "stress": surv.get("stress") or {},
+        },
+        "series": {
+            k: [round(x, 3) if isinstance(x, float) else x for x in (blk.get("series") or {}).get(k, [])]
+            for k in ("a1_nav", "a2_nav", "cash_weight")
+            if (blk.get("series") or {}).get(k)
+        },
+        "trades_sample_top": [
+            {"ticker": t.get("ticker"), "entry_date": t.get("entry_date"), "net_return": t.get("net_return"), "open": t.get("open")}
+            for t in (blk.get("trades_sample_top") or [])[:8]
+        ],
+        "trades_sample_worst": [
+            {"ticker": t.get("ticker"), "entry_date": t.get("entry_date"), "net_return": t.get("net_return"), "open": t.get("open")}
+            for t in (blk.get("trades_sample_worst") or [])[:8]
+        ],
+    }
+    return out
+
+
 def _lean_strategy(sdata: Dict[str, Any]) -> Dict[str, Any]:
     """Strip bulky delisted company lists so the UI JSON payload stays compact and fast."""
     th_out: Dict[str, Any] = {}
     for th, esc_map in (sdata.get("thresholds") or {}).items():
-        em: Dict[str, Any] = {}
-        for eid, blk in esc_map.items():
-            surv = blk.get("survivorship") or {}
-            em[eid] = {
-                "id": blk.get("id"),
-                "num": blk.get("num"),
-                "label": blk.get("label"),
-                "a1": blk.get("a1"),
-                "a2": blk.get("a2"),
-                "ops": blk.get("ops"),
-                "pme": blk.get("pme"),
-                "fixed_horizons": blk.get("fixed_horizons"),
-                "survivorship": {
-                    "primary_count": surv.get("primary_count", 0),
-                    "primary_healthy_proxy": surv.get("primary_healthy_proxy", 0),
-                    "primary_distressed_proxy": surv.get("primary_distressed_proxy", 0),
-                    "primary_unknown_proxy": surv.get("primary_unknown_proxy", 0),
-                    "quality_only_count": surv.get("quality_only_count", 0),
-                    "stress": surv.get("stress") or {},
-                },
-                "series": {
-                    k: [round(x, 3) if isinstance(x, float) else x for x in (blk.get("series") or {}).get(k, [])]
-                    for k in ("a1_nav", "a2_nav", "cash_weight")
-                    if (blk.get("series") or {}).get(k)
-                },
-                "trades_sample_top": [
-                    {"ticker": t.get("ticker"), "entry_date": t.get("entry_date"), "net_return": t.get("net_return"), "open": t.get("open")}
-                    for t in (blk.get("trades_sample_top") or [])[:8]
-                ],
-                "trades_sample_worst": [
-                    {"ticker": t.get("ticker"), "entry_date": t.get("entry_date"), "net_return": t.get("net_return"), "open": t.get("open")}
-                    for t in (blk.get("trades_sample_worst") or [])[:8]
-                ],
-            }
-        th_out[th] = em
+        th_out[th] = {eid: _lean_block(blk) for eid, blk in esc_map.items()}
     return {
         "meta": sdata.get("meta") or {},
         "strategy_id": sdata.get("strategy_id"),
@@ -73,6 +81,7 @@ def _lean_strategy(sdata: Dict[str, Any]) -> Dict[str, Any]:
         "quality_exponent": sdata.get("quality_exponent"),
         "benchmarks": sdata.get("benchmarks") or [],
         "exit_policy": sdata.get("exit_policy") or {},
+        "approved_policy": _lean_block(sdata.get("approved_policy")),
         "exit_matrix": sdata.get("exit_matrix") or {},
         "thresholds": th_out,
     }
@@ -167,14 +176,14 @@ def load_study_summary(base_dir: Optional[Path] = None) -> Dict[str, Any]:
             continue
         pref_th = str(rec_ths.get(sk)) if sk in rec_ths else sorted(ths.keys())[0]
         th_str = pref_th if pref_th in ths else sorted(ths.keys())[0]
-        e2 = (ths.get(th_str) or {}).get("e2_deep_entry") or {}
-        sv = e2.get("survivorship") or {}
+        ref_blk = (sdata or {}).get("approved_policy") or (ths.get(th_str) or {}).get("e2_deep_entry") or {}
+        sv = ref_blk.get("survivorship") or {}
         caveat_surv[sk] = {
-            "threshold": th_str,
+            "threshold": str(ref_blk.get("threshold") or th_str),
             "primary_count": sv.get("primary_count", 0),
             "healthy_proxy": sv.get("primary_healthy_proxy", 0),
             "distressed_proxy": sv.get("primary_distressed_proxy", 0),
-            "base_a1_cagr": (e2.get("a1") or {}).get("cagr"),
+            "base_a1_cagr": (ref_blk.get("a1") or {}).get("cagr"),
             "stress_m50_a1_cagr": ((sv.get("stress") or {}).get("-50%") or {}).get("a1_cagr"),
         }
 

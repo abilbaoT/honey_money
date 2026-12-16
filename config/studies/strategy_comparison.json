@@ -1,8 +1,8 @@
 {
   "study_id": "strategy_comparison",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "title": "Comparativa histórica de estrategias frente a índices",
-  "description": "Validación histórica 100 % mecánica, reproducible y point-in-time de value_investing (2.2.0 / DEEP 1.5.0), mid_large (4.1.0 / DEEP 2.2.0) y small_cap (4.2.0 / DEEP 2.1.0) frente a sus índices de referencia, con fortalezas recalibradas, veto DEEP sin mínimo de fortalezas, veto estricto de 0 rojas en las 3 alertas letales de small_cap (solo entrada), percentil de valoración entre empresas rentables (vProf) y medias móviles 40/50/100 semanas.",
+  "description": "Validación histórica 100 % mecánica, reproducible y point-in-time de value_investing (2.2.1 / DEEP 1.5.1), mid_large (4.2.2 / DEEP 2.2.1) y small_cap (4.4.2 / DEEP 2.2.1) frente a sus índices de referencia, incorporando las salidas por deterioro calibradas (S2 persistente 2T o caída de calidad ≥ 18 pts en Compounders; S2 o doble confirmación ágil 1T + solvencia en Small Caps) y las salidas técnicas por sobreextensión en 2 escalones semanales (SMA 30s/50s 50/50 en Compounders; SMA 20s/40s 60/40 en Small Caps; technical v1.3.0).",
   "period": {
     "start": "2012-01-06",
     "end": "2026-11-20",
@@ -11,7 +11,7 @@
     "price_history_start": "2010-01-01",
     "max_float_age_days": 548,
     "max_filing_age_days": 548,
-    "calibration_note": "El periodo 2012–2025 incluye la calibración histórica previa de las estrategias; la validación definitiva fuera de muestra será el Registro del motor hacia adelante (/track-record, Fase 7).",
+    "calibration_note": "Advertencia metodológica (sesgo dentro de muestra / sobreajuste): los pesos, filtros, reglas de deterioro y escalones técnicos de salida de las tres estrategias se han diseñado y calibrado usando este mismo histórico 2012–2026. Por tanto, los resultados históricos incorporan necesariamente una parte de sobreajuste a la muestra pasada y NO deben tomarse como rentabilidad esperada futura. La única comprobación genuina fuera de muestra es el seguimiento real hacia adelante (pestaña «Seguimiento real»).",
     "production_gate_note": "El estudio usa umbrales mecánicos de cartera llena (value 85, mid_large 80, small_cap 80). En producción, la puerta automática se fija 5 puntos más alta (value 90, mid_large 85, small_cap 85) para evitar lanzar DEEP en bloque sobre demasiadas candidatas, manteniendo toda la franja validada del estudio abierta en zona manual bajo demanda (value 80–90, mid_large y small_cap 75–85)."
   },
   "strategies": [
@@ -57,17 +57,19 @@
         "quality_drop_from_entry": 18.0,
         "val_expensive_below": 35.0,
         "val_basis": "profitable",
+        "step1_sma_weeks": 30,
         "sma_weeks": 50,
-        "note": "Calidad/mandato persistente 2T (S2 2T) o caída brusca de calidad ≥ 18 pts desde entrada + vProf < 35 y SMA 50s para sobreextensión."
+        "overextension_exit_split": [0.50, 0.50],
+        "note": "Política calibrada (4.2.2 / technical 1.3.0): deterioro por S2 persistente 2T o caída brusca de calidad ≥ 18 pts desde entrada + sobreextensión vProf < 35 en 2 escalones semanales (50 % < SMA 30s, 50 % < SMA 50s)."
       },
       "exit_matrix": [
+        {"id": "s2_2t_q18_2esc_30_50", "label": "Veto <2r + S2 2T/ΔQ≥18 + vProf<35 2 esc. SMA30/50s (ref. aprobada)", "deep_entry": true, "exit_mode": "fast_quality", "deterioration_persist_filings": 2, "quality_drop_from_entry": 18.0, "val_below": 35.0, "step1_sma_weeks": 30, "sma_weeks": 50, "overextension_exit_split": [0.50, 0.50]},
+        {"id": "s2_2t_q18_s50", "label": "Veto <2r + S2 2T/ΔQ≥18 + vProf<35 SMA50s (1 esc.)", "deep_entry": true, "exit_mode": "fast_quality", "deterioration_persist_filings": 2, "quality_drop_from_entry": 18.0, "val_below": 35.0, "sma_weeks": 50},
+        {"id": "s2_v35_s50", "label": "Veto <2r + S2 (1T) + vProf<35 SMA50s (ref. v1.2)", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 35.0, "sma_weeks": 50},
         {"id": "fast75_v20_s40", "label": "Veto <2r + combined < 75 (base vProf<20 SMA40s)", "deep_entry": true, "exit_mode": "fast_combined", "val_below": 20.0, "sma_weeks": 40},
         {"id": "fast75_v35_s50", "label": "Veto <2r + combined < 75 + vProf<35 SMA50s", "deep_entry": true, "exit_mode": "fast_combined", "val_below": 35.0, "sma_weeks": 50},
-        {"id": "fast75_v35_s100", "label": "Veto <2r + combined < 75 + vProf<35 SMA100s", "deep_entry": true, "exit_mode": "fast_combined", "val_below": 35.0, "sma_weeks": 100},
-        {"id": "fast75_raw_s50", "label": "Solo FAST + combined < 75 + vProf<35 SMA50s", "deep_entry": false, "exit_mode": "fast_combined", "val_below": 35.0, "sma_weeks": 50},
         {"id": "s2_no_ov", "label": "Veto <2r + S2 (cal./mandato) sin llave precio", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 0.0, "sma_weeks": 50},
         {"id": "s2_v35_s40", "label": "Veto <2r + S2 + vProf<35 SMA40s", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 35.0, "sma_weeks": 40},
-        {"id": "s2_v35_s50", "label": "Veto <2r + S2 + vProf<35 SMA50s", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 35.0, "sma_weeks": 50},
         {"id": "s2_v35_s100", "label": "Veto <2r + S2 + vProf<35 SMA100s", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 35.0, "sma_weeks": 100},
         {"id": "s2_raw_s50", "label": "Solo FAST + S2 + vProf<35 SMA50s", "deep_entry": false, "exit_mode": "fast_quality", "val_below": 35.0, "sma_weeks": 50},
         {"id": "deep2_v35_s50", "label": "Veto <2r + DEEP ≥ 2r + vProf<35 SMA50s", "deep_entry": true, "exit_mode": "deep", "val_below": 35.0, "sma_weeks": 50}
@@ -89,20 +91,22 @@
         "agile_deterioration": true,
         "val_expensive_below": 50.0,
         "val_basis": "profitable",
+        "step1_sma_weeks": 20,
         "sma_weeks": 40,
+        "overextension_exit_split": [0.60, 0.40],
         "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"],
-        "note": "Universo 4.4.1 (umbral estudio 80, veto 0 rojas en 3 letales); salida ágil S2 o doble confirmación (1T: demanda + margen/pre-I+D/circulante) o solvencia/dilución/runway + sobreextensión vProf < 50 y SMA 40s."
+        "note": "Política calibrada (4.4.2 / technical 1.3.0): umbral 80 + veto 0 rojas en 3 letales; salida ágil S2 o doble confirmación 1T (demanda + margen/pre-I+D/circulante) o solvencia/dilución/runway + sobreextensión vProf < 50 en 2 escalones semanales (60 % < SMA 20s, 40 % < SMA 40s)."
       },
       "exit_matrix": [
-        {"id": "s2_strict3_v50_s40", "label": "Veto 0r (3 letales) + S2 + vProf<50 SMA40s (ref. aprobada)", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 50.0, "sma_weeks": 40, "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"]},
+        {"id": "agile_strict3_2esc_20_40", "label": "Veto 0r (3 letales) + S2/Ágil 1T + vProf<50 2 esc. SMA20/40s (ref. aprobada)", "deep_entry": true, "exit_mode": "fast_quality", "agile_deterioration": true, "val_below": 50.0, "step1_sma_weeks": 20, "sma_weeks": 40, "overextension_exit_split": [0.60, 0.40], "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"]},
+        {"id": "agile_strict3_s40", "label": "Veto 0r (3 letales) + S2/Ágil 1T + vProf<50 SMA40s (1 esc.)", "deep_entry": true, "exit_mode": "fast_quality", "agile_deterioration": true, "val_below": 50.0, "sma_weeks": 40, "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"]},
+        {"id": "s2_strict3_v50_s40", "label": "Veto 0r (3 letales) + S2 + vProf<50 SMA40s (ref. v1.2)", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 50.0, "sma_weeks": 40, "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"]},
         {"id": "fast75_strict3_v50_s40", "label": "Veto 0r (3 letales) + combined < 75 + vProf<50 SMA40s", "deep_entry": true, "exit_mode": "fast_combined", "val_below": 50.0, "sma_weeks": 40, "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"]},
         {"id": "deep1q_strict3_v50_s40", "label": "Veto 0r (3 letales) + DEEP 1r×1Q + vProf<50 SMA40s", "deep_entry": true, "exit_mode": "deep_persist_1", "val_below": 50.0, "sma_weeks": 40, "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"]},
         {"id": "deep3q_strict3_v50_s40", "label": "Veto 0r (3 letales) + DEEP 1r×3Q + vProf<50 SMA40s", "deep_entry": true, "exit_mode": "deep_persist_3", "val_below": 50.0, "sma_weeks": 40, "entry_veto_any_red": ["bought_growth", "gross_margin_falling", "structural_slowdown"]},
         {"id": "s2_v50_s40", "label": "Veto <2r + S2 (cal./mandato) + vProf<50 SMA40s", "deep_entry": true, "exit_mode": "fast_quality", "val_below": 50.0, "sma_weeks": 40},
         {"id": "fast75_v50_s40", "label": "Veto <2r + combined < 75 + vProf<50 SMA40s", "deep_entry": true, "exit_mode": "fast_combined", "val_below": 50.0, "sma_weeks": 40},
-        {"id": "fast75_raw_v50_s40", "label": "Solo FAST + combined < 75 + vProf<50 SMA40s", "deep_entry": false, "exit_mode": "fast_combined", "val_below": 50.0, "sma_weeks": 40},
         {"id": "s2_raw_v50_s40", "label": "Solo FAST + S2 + vProf<50 SMA40s", "deep_entry": false, "exit_mode": "fast_quality", "val_below": 50.0, "sma_weeks": 40},
-        {"id": "deep3q_v50_s40", "label": "Veto <2r + DEEP 1r×3Q + vProf<50 SMA40s", "deep_entry": true, "exit_mode": "deep_persist_3", "val_below": 50.0, "sma_weeks": 40},
         {"id": "deep2r_v50_s40", "label": "Veto <2r + DEEP ≥ 2r + vProf<50 SMA40s", "deep_entry": true, "exit_mode": "deep", "val_below": 50.0, "sma_weeks": 40}
       ]
     }
@@ -144,7 +148,7 @@
     "valuation_expensive_sensitivity": 25.0,
     "valuation_basis": "profitable",
     "sma_weeks": 40,
-    "sma_weeks_available": [40, 50, 100],
+    "sma_weeks_available": [20, 30, 40, 50, 100],
     "cooldown_weeks": 13
   },
   "portfolio": {
