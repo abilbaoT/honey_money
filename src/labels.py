@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
+from src import i18n
 from src.contracts import (
     normalize_bias,
     normalize_confidence,
     normalize_reconcile_verdict,
     normalize_resolution,
     normalize_slowdown_verdict,
+    normalize_succession_kind,
     normalize_thesis_state,
 )
 from src.strategy_registry import (
@@ -159,61 +161,89 @@ def normalize_strategy_id(raw: Optional[str], allow_external: bool = True) -> st
     return resolve_strategy_id(raw, allow_external=allow_external)
 
 
-def stage_label(stage: Optional[str]) -> str:
-    return STAGE_LABELS.get(str(stage or ""), str(stage or "—"))
+def stage_label(stage: Optional[str], lang: Optional[str] = None) -> str:
+    code = str(stage or "")
+    return i18n.t(f"labels.stage.{code}", lang=lang, default=STAGE_LABELS.get(code, code or "—"))
 
 
 def stage_color(stage: Optional[str]) -> str:
     return STAGE_COLORS.get(str(stage or ""), "none")
 
 
-def action_label(action: Optional[str]) -> str:
-    return ACTION_LABELS.get(str(action or ""), str(action or "—"))
+def deep_stage_label(stage: Optional[str], lang: Optional[str] = None) -> str:
+    code = str(stage or "")
+    return i18n.t(f"labels.deep_stage.{code}", lang=lang, default=DEEP_STAGE_LABELS.get(code, code or "—"))
 
 
-def review_kind_label(kind: Optional[str]) -> str:
-    return REVIEW_KIND_LABELS.get(str(kind or ""), str(kind or "—"))
+def task_status_label(status: Optional[str], lang: Optional[str] = None) -> str:
+    code = str(status or "")
+    return i18n.t(f"labels.task_status.{code}", lang=lang, default=TASK_STATUS_LABELS.get(code, code or "—"))
 
 
-def thesis_state_label(state: Optional[str]) -> str:
-    code = normalize_thesis_state(state, default="")
-    return THESIS_STATE_LABELS.get(code or "", str(state or "—"))
+def action_label(action: Optional[str], lang: Optional[str] = None) -> str:
+    code = str(action or "")
+    return i18n.t(f"labels.action.{code}", lang=lang, default=ACTION_LABELS.get(code, code or "—"))
 
 
-def thesis_state_word(state: Optional[str]) -> str:
-    code = normalize_thesis_state(state, default="")
-    return THESIS_STATE_WORDS.get(code or "", str(state or "—"))
+def review_kind_label(kind: Optional[str], lang: Optional[str] = None) -> str:
+    code = str(kind or "")
+    return i18n.t(f"labels.review_kind.{code}", lang=lang, default=REVIEW_KIND_LABELS.get(code, code or "—"))
 
 
-def succession_kind_label(kind: Optional[str]) -> str:
-    from src.contracts import normalize_succession_kind
-    code = normalize_succession_kind(kind, default="")
-    return SUCCESSION_KIND_LABELS.get(code or "", str(kind or "—"))
+def thesis_state_label(state: Optional[str], lang: Optional[str] = None) -> str:
+    code = normalize_thesis_state(state, default="") or ""
+    if not code:
+        return str(state or "—")
+    return i18n.t(f"labels.thesis_state.{code}", lang=lang, default=THESIS_STATE_LABELS.get(code, str(state or "—")))
 
 
-def confidence_label(level: Optional[str]) -> str:
-    code = normalize_confidence(level, default="")
-    return CONFIDENCE_LABELS.get(code or "", str(level or "—"))
+def thesis_state_word(state: Optional[str], lang: Optional[str] = None) -> str:
+    code = normalize_thesis_state(state, default="") or ""
+    if not code:
+        return str(state or "—")
+    return i18n.t(f"labels.thesis_word.{code}", lang=lang, default=THESIS_STATE_WORDS.get(code, str(state or "—")))
 
 
-def reconcile_verdict_label(verdict: Optional[str]) -> str:
-    code = normalize_reconcile_verdict(verdict, default="")
-    return RECONCILE_VERDICT_LABELS.get(code or "", str(verdict or "—"))
+def succession_kind_label(kind: Optional[str], lang: Optional[str] = None) -> str:
+    code = normalize_succession_kind(kind, default="") or ""
+    if not code:
+        return str(kind or "—")
+    return i18n.t(f"labels.succession_kind.{code}", lang=lang, default=SUCCESSION_KIND_LABELS.get(code, str(kind or "—")))
 
 
-def projection_bias_label(bias: Optional[str]) -> str:
-    code = normalize_bias(bias, default="")
-    return PROJECTION_BIAS_LABELS.get(code or "", str(bias or "—"))
+def confidence_label(level: Optional[str], lang: Optional[str] = None) -> str:
+    code = normalize_confidence(level, default="") or ""
+    if not code:
+        return str(level or "—")
+    return i18n.t(f"labels.confidence.{code}", lang=lang, default=CONFIDENCE_LABELS.get(code, str(level or "—")))
 
 
-def objection_resolution_label(resolution: Optional[str]) -> str:
-    code = normalize_resolution(resolution, default="")
-    return OBJECTION_RESOLUTION_LABELS.get(code or "", str(resolution or "—"))
+def reconcile_verdict_label(verdict: Optional[str], lang: Optional[str] = None) -> str:
+    code = normalize_reconcile_verdict(verdict, default="") or ""
+    if not code:
+        return str(verdict or "—")
+    return i18n.t(f"labels.reconcile_verdict.{code}", lang=lang, default=RECONCILE_VERDICT_LABELS.get(code, str(verdict or "—")))
 
 
-def slowdown_verdict_label(verdict: Optional[str]) -> str:
-    code = normalize_slowdown_verdict(verdict, default="")
-    return SLOWDOWN_VERDICT_LABELS.get(code or "", str(verdict or "—"))
+def projection_bias_label(bias: Optional[str], lang: Optional[str] = None) -> str:
+    code = normalize_bias(bias, default="") or ""
+    if not code:
+        return str(bias or "—")
+    return i18n.t(f"labels.projection_bias.{code}", lang=lang, default=PROJECTION_BIAS_LABELS.get(code, str(bias or "—")))
+
+
+def objection_resolution_label(resolution: Optional[str], lang: Optional[str] = None) -> str:
+    code = normalize_resolution(resolution, default="") or ""
+    if not code:
+        return str(resolution or "—")
+    return i18n.t(f"labels.objection_resolution.{code}", lang=lang, default=OBJECTION_RESOLUTION_LABELS.get(code, str(resolution or "—")))
+
+
+def slowdown_verdict_label(verdict: Optional[str], lang: Optional[str] = None) -> str:
+    code = normalize_slowdown_verdict(verdict, default="") or ""
+    if not code:
+        return str(verdict or "—")
+    return i18n.t(f"labels.slowdown_verdict.{code}", lang=lang, default=SLOWDOWN_VERDICT_LABELS.get(code, str(verdict or "—")))
 
 
 __all__ = [

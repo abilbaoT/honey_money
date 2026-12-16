@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src import i18n
 from src.db import db_path
 from src.paths import config_dir
 from src.strategy_registry import all_strategies, valid_strategy_ids
@@ -54,6 +55,9 @@ NO_LLM_BLIND_SPOTS = [
 # key -> where its default lives (config file and dotted path; None = no default in config/), how it
 # is shown and its limits. kind: money (€), pct (fraction shown as %), days, choice, tranches (3 pct).
 SETTINGS: List[Dict[str, Any]] = [
+    {"key": "ui_language", "group": "Interfaz", "label": "Idioma de la aplicación", "kind": "choice",
+     "choices": i18n.LANGUAGE_CHOICES, "default": i18n.DEFAULT_LANG,
+     "help": "Cambia el idioma de los menús, etiquetas y formato numérico. Las fichas ya guardadas en la base de datos conservan el idioma en que se generaron."},
     {"key": "cash_eur", "group": "Tu cartera", "label": "Liquidez disponible (€)", "kind": "money",
      "default": 0.0, "min": 0.0, "max": 1e9,
      "help": "Efectivo que tienes para invertir. Cuenta en el capital total: los pesos y la concentración se miden sobre acciones + liquidez."},
@@ -245,6 +249,10 @@ def rows() -> List[Dict[str, Any]]:
         row_spec = dict(spec)
         default = _default(row_spec)
         val = saved.get(row_spec["key"], default)
+        if row_spec["key"] == "ui_language":
+            row_spec["group"] = i18n.t("settings.ui_language.group", default=row_spec["group"])
+            row_spec["label"] = i18n.t("settings.ui_language.label", default=row_spec["label"])
+            row_spec["help"] = i18n.t("settings.ui_language.help", default=row_spec["help"])
         if row_spec["kind"] == "strategy_weights":
             row_spec["label"], row_spec["help"] = _strategy_weight_meta()
             active_ids = list(valid_strategy_ids())
@@ -300,9 +308,11 @@ def _get_path(cfg: Dict[str, Any], key: str) -> Any:
 
 
 def _number(raw: Any, spec: Dict[str, Any]) -> float:
-    s = str(raw).strip().replace("%", "").replace("€", "").replace(" ", "")
+    s = str(raw).strip().replace("%", "").replace("€", "").replace("$", "").replace(" ", "")
     if re.fullmatch(r"-?\d{1,3}(\.\d{3})+(,\d+)?", s):     # Spanish thousands: 10.000,50
         s = s.replace(".", "")
+    elif re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?", s):   # English thousands: 10,000.50
+        s = s.replace(",", "")
     try:
         return float(s.replace(",", "."))
     except ValueError:

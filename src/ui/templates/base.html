@@ -30,7 +30,7 @@
 {% endif %}
 {% endmacro %}
 <!doctype html>
-<html lang="es">
+<html lang="{{ current_lang() }}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -54,7 +54,7 @@
     <!-- Sidebar -->
     <aside class="navbar navbar-vertical navbar-expand-lg hm-sidebar" data-bs-theme="dark">
       <div class="container-fluid">
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu" aria-controls="sidebar-menu" aria-expanded="false" aria-label="Menú">
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#sidebar-menu" aria-controls="sidebar-menu" aria-expanded="false" aria-label="{{ t('app.menu') }}">
           <span class="navbar-toggler-icon"></span>
         </button>
         <h1 class="navbar-brand navbar-brand-autodark py-2 px-2">
@@ -62,7 +62,7 @@
             <img src="/static/logo.png" width="44" height="44" alt="Honey Money" class="hm-brand-logo" />
             <div>
               <div class="hm-brand-name">Honey Money</div>
-              <div class="hm-brand-tag">Análisis · Cartera</div>
+              <div class="hm-brand-tag">{{ t('app.tagline') }}</div>
             </div>
           </a>
         </h1>
@@ -87,14 +87,14 @@
 
           <div class="mt-auto hm-sidebar-footer">
             <a href="/jobs" class="btn btn-outline-light btn-sm w-100 d-flex align-items-center justify-content-between {% if active_slug == 'jobs' %}active{% endif %}">
-              <span>Centro de tareas</span>
+              <span>{{ t('app.jobs_center') }}</span>
               <span id="sidebar-jobs-badge" hx-get="/jobs/badge" hx-trigger="every 4s" hx-swap="innerHTML">
                 {% include "partials/jobs_badge.html" %}
               </span>
             </a>
-            <button type="button" id="hm-shutdown-btn" class="hm-shutdown-btn w-100" title="Detener el servidor local de Python">
+            <button type="button" id="hm-shutdown-btn" class="hm-shutdown-btn w-100" title="{{ t('app.shutdown_title') }}">
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M7 6a7.75 7.75 0 1 0 10 0" /><path d="M12 4l0 8" /></svg>
-              <span>Cerrar aplicación</span>
+              <span>{{ t('app.shutdown') }}</span>
             </button>
           </div>
         </div>
@@ -110,13 +110,22 @@
           </div>
           <div class="navbar-nav flex-row order-md-last align-items-center gap-2 flex-shrink-0">
             <form method="get" action="/company/search" class="d-none d-md-flex hm-search-group" role="search">
-              <input type="search" name="q" placeholder="Buscar ticker o nombre" aria-label="Buscar empresa por ticker o nombre" autocomplete="off" />
-              <button type="submit" class="hm-search-btn" aria-label="Buscar empresa" title="Buscar empresa">
+              <input type="search" name="q" placeholder="{{ t('app.search_placeholder') }}" aria-label="{{ t('app.search_aria') }}" autocomplete="off" />
+              <button type="submit" class="hm-search-btn" aria-label="{{ t('app.search_btn') }}" title="{{ t('app.search_btn') }}">
                 <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" stroke-width="2.4" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" /><path d="M21 21l-6 -6" /></svg>
               </button>
             </form>
-            <button type="button" class="btn btn-sm btn-outline-secondary" id="theme-toggle-btn" title="Cambiar modo claro/oscuro">
-              Tema
+            {% set _cur_lang = current_lang() %}
+            {% set _next_lang = 'en' if _cur_lang == 'es' else 'es' %}
+            <form method="post" action="/settings/language" class="m-0">
+              <input type="hidden" name="lang" value="{{ _next_lang }}" />
+              <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
+              <button type="submit" class="btn btn-sm btn-outline-secondary" id="lang-toggle-btn" title="{{ t('app.language_title') }}" aria-label="{{ t('app.language_title') }}">
+                {{ _next_lang|upper }}
+              </button>
+            </form>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="theme-toggle-btn" title="{{ t('app.theme_title') }}">
+              {{ t('app.theme') }}
             </button>
           </div>
         </div>
@@ -127,28 +136,28 @@
           {% if demo_mode %}
             <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 py-2" role="status" data-demo-banner="1">
               <div class="d-flex align-items-center gap-2">
-                <span class="badge bg-warning text-dark fw-semibold">MODO DEMO</span>
-                <span class="small">Datos ficticios en una base SQLite temporal (4 empresas inventadas). Sin internet ni claves; tu base de datos real no se modifica.</span>
+                <span class="badge bg-warning text-dark fw-semibold">{{ t('app.demo_badge') }}</span>
+                <span class="small">{{ t('app.demo_desc') }}</span>
               </div>
-              <span class="small text-secondary">Al cerrar la aplicación se limpia el directorio temporal.</span>
+              <span class="small text-secondary">{{ t('app.demo_cleanup') }}</span>
             </div>
           {% endif %}
           {% if flash_msg %}
             <div class="alert alert-success alert-dismissible mb-3" role="alert">
               <div>{{ flash_msg }}</div>
-              <a class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></a>
+              <a class="btn-close" data-bs-dismiss="alert" aria-label="{{ t('app.close') }}"></a>
             </div>
           {% endif %}
           {% if flash_err %}
             <div class="alert alert-danger alert-dismissible mb-3" role="alert">
               <div>{{ flash_err }}</div>
-              <a class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></a>
+              <a class="btn-close" data-bs-dismiss="alert" aria-label="{{ t('app.close') }}"></a>
             </div>
           {% endif %}
           {% block content %}{% endblock %}
 
           <footer class="disclaimer-footer">
-            <span>No es asesoramiento financiero. Toda inversión conlleva riesgo.</span>
+            <span>{{ t('app.disclaimer') }}</span>
             <span class="small opacity-75">Honey Money</span>
           </footer>
         </div>

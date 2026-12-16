@@ -38,7 +38,7 @@ _SAFE_TICKER = re.compile(r"^[A-Za-z0-9.-]{1,12}$")
 
 
 # ---------------------------------------------------------------------------
-# Spanish display filters (no business logic; presentation only)
+# Locale-aware display filters (no business logic; presentation only)
 # ---------------------------------------------------------------------------
 
 def _fmt_pct(v: Any, dec: int = 1, signed: bool = False) -> str:
@@ -48,7 +48,10 @@ def _fmt_pct(v: Any, dec: int = 1, signed: bool = False) -> str:
         f = float(v) * 100.0
     except (TypeError, ValueError):
         return "—"
+    from src import i18n
     s = f"{f:+.{dec}f}" if signed else f"{f:.{dec}f}"
+    if i18n.active_lang() == "en":
+        return s + "%"
     return s.replace(".", ",") + "\u00a0%"
 
 
@@ -59,7 +62,10 @@ def _fmt_pts(v: Any, dec: int = 2, signed: bool = False) -> str:
         f = float(v)
     except (TypeError, ValueError):
         return "—"
+    from src import i18n
     s = f"{f:+.{dec}f}" if signed else f"{f:.{dec}f}"
+    if i18n.active_lang() == "en":
+        return s + "%"
     return s.replace(".", ",") + "\u00a0%"
 
 
@@ -70,9 +76,8 @@ def _fmt_usd(v: Any, dec: int = 2, signed: bool = False) -> str:
         f = float(v)
     except (TypeError, ValueError):
         return "—"
-    fmt = f"{f:+,.{dec}f}" if signed else f"{f:,.{dec}f}"
-    s = fmt.replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"{s}\u00a0$"
+    from src import i18n
+    return i18n.fmt_money_usd(f, decimals=dec, sign=signed) or "—"
 
 
 def _fmt_eur(v: Any, dec: int = 2, signed: bool = False) -> str:
@@ -82,9 +87,8 @@ def _fmt_eur(v: Any, dec: int = 2, signed: bool = False) -> str:
         f = float(v)
     except (TypeError, ValueError):
         return "—"
-    fmt = f"{f:+,.{dec}f}" if signed else f"{f:,.{dec}f}"
-    s = fmt.replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"{s}\u00a0€"
+    from src import i18n
+    return i18n.fmt_money_eur(f, decimals=dec, sign=signed) or "—"
 
 
 def _fmt_num(v: Any, dec: int = 2, signed: bool = False) -> str:
@@ -94,8 +98,9 @@ def _fmt_num(v: Any, dec: int = 2, signed: bool = False) -> str:
         f = float(v)
     except (TypeError, ValueError):
         return "—"
+    from src import i18n
     s = f"{f:+.{dec}f}" if signed else f"{f:.{dec}f}"
-    return s.replace(".", ",")
+    return s if i18n.active_lang() == "en" else s.replace(".", ",")
 
 
 _STATES_ES = {
@@ -151,24 +156,35 @@ _TERMS_ES = {
 
 
 def _fmt_term_es(v: Any) -> str:
+    from src import i18n
+    from src.labels import DEEP_STAGE_LABELS, deep_stage_label
+
     s = str(v or "").strip()
     if not s:
         return "—"
     if s in _TERMS_ES:
-        return _TERMS_ES[s]
+        return i18n.t(f"labels.terms.{s}", default=_TERMS_ES[s])
     if s.upper() in _TERMS_ES:
-        return _TERMS_ES[s.upper()]
-    from src.labels import DEEP_STAGE_LABELS
-
+        return i18n.t(f"labels.terms.{s.upper()}", default=_TERMS_ES[s.upper()])
     if s in DEEP_STAGE_LABELS:
-        return DEEP_STAGE_LABELS[s]
+        return deep_stage_label(s)
     return s.replace("_", " ")
 
 
 def _fmt_state(v: Any) -> str:
-    """Internal state codes (estrechandose, sin_dato…) as readable Spanish."""
+    """Internal state codes (estrechandose, sin_dato…) translated to the active language."""
+    from src import i18n
+
     s = str(v or "")
-    return _STATES_ES.get(s, s.replace("_", " "))
+    if s in _STATES_ES:
+        return i18n.t(f"labels.states.{s}", default=_STATES_ES[s])
+    return s.replace("_", " ")
+
+
+def _fmt_date(v: Any) -> str:
+    from src import i18n
+
+    return i18n.fmt_date_short(v)
 
 
 def _fmt_plan_status(v: Any) -> str:
@@ -272,9 +288,21 @@ def create_app(
     app = FastAPI(title="Honey Money", docs_url=None, redoc_url=None, lifespan=_lifespan)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+    from src import i18n
+
+    @app.middleware("http")
+    async def _i18n_middleware(request: Request, call_next):
+        q_lang = request.query_params.get("lang")
+        with i18n.language_context(q_lang):
+            return await call_next(request)
+
     from src.labels import projection_bias_label, reconcile_verdict_label, thesis_state_label
 
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    templates.env.globals["t"] = i18n.t
+    templates.env.globals["choose"] = i18n.choose
+    templates.env.globals["current_lang"] = i18n.active_lang
+    templates.env.globals["supported_langs"] = i18n.SUPPORTED_LANGS
     templates.env.filters["pct"] = _fmt_pct
     templates.env.filters["clean_text"] = F.clean_text
     templates.env.filters["sector"] = sector_label
@@ -285,6 +313,7 @@ def create_app(
     templates.env.filters["projection_bias_label"] = projection_bias_label
     templates.env.filters["state"] = _fmt_state
     templates.env.filters["term_es"] = _fmt_term_es
+    templates.env.filters["date_short"] = _fmt_date
     from src.user_settings import NO_LLM_BLIND_SPOTS
     templates.env.globals["no_llm_blind_spots"] = NO_LLM_BLIND_SPOTS
     templates.env.filters["plan_status"] = _fmt_plan_status
@@ -320,6 +349,30 @@ def create_app(
         }
 
     # --- App lifecycle: browser heartbeat & explicit shutdown ---
+    @app.post("/settings/language")
+    def settings_language_toggle(
+        request: Request,
+        lang: str = Form("es"),
+        next_url: str = Form(""),
+    ):
+        from src import user_settings
+
+        code = i18n.normalize_lang(lang) or i18n.DEFAULT_LANG
+        with connect() as conn:
+            user_settings.save(conn, {"ui_language": code})
+        target = next_url.strip()
+        if not (target.startswith("/") and not target.startswith("//")):
+            ref = request.headers.get("referer") or ""
+            if ref:
+                from urllib.parse import urlsplit
+
+                sp = urlsplit(ref)
+                cand = sp.path + (f"?{sp.query}" if sp.query else "")
+                target = cand if (cand.startswith("/") and not cand.startswith("//")) else "/"
+            else:
+                target = "/"
+        return RedirectResponse(target, status_code=303)
+
     @app.post("/api/heartbeat")
     def api_heartbeat():
         hb_state["last_seen"] = time.monotonic()
