@@ -1410,6 +1410,14 @@ def resume(online: bool = True) -> Dict[str, str]:
         rdir = resolve_path(run_dir)
         if rdir.is_dir():
             out.update(run(str(rdir), only=ciks, online=online))
+            continue
+        # The FAST cut folder was pruned from data/runs/: say so instead of skipping in silence.
+        for a in todo:
+            if a["run_dir"] == run_dir and a["cik"] in ciks:
+                tk = a["ticker"] or a["cik"]
+                logger.info(f"  {tk} ({a['strategy_id']}): su corte FAST ({Path(str(run_dir)).name}) ya no está en disco; "
+                            "lanza DEEP desde el último corte FAST para analizarla de nuevo.")
+                out[tk] = "fast-run-missing"
     return out
 
 

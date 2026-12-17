@@ -27,18 +27,20 @@ SQLite conserva tus operaciones, análisis y preferencias. Los borradores del La
 - Tu **Watchlist** activa y el historial de empresas archivadas.
 - Todos los análisis **DEEP** terminados de empresas en Cartera o Watchlist (incluyendo versiones anteriores para poder comparar diferencias).
 - Las lecturas de informes ya procesadas por el asistente de IA, para no repetir trabajo innecesario.
-- El último corte **FAST** de cada estrategia.
+- El último corte **FAST** de cada estrategia y los cortes con selecciones que aparecen en el Registro del motor.
+- El análisis **DEEP** vigente de cada empresa y estrategia, aunque no la sigas: sus proyecciones son la base de la calibración del Registro.
 
 ### Qué se limpia automáticamente
 Para que la base de datos no crezca indefinidamente con datos que ya no usas, la limpieza automática aplica estos plazos (definidos en los ajustes de seguimiento):
-- **A los 45 días:** se retiran las filas antiguas de empresas *sin seguimiento* en cortes FAST pasados, los análisis DEEP abandonados o de empresas que nunca seguiste y sus planes técnicos asociados (respetando siempre las referencias del Diario).
+- **A los 45 días:** se retiran las filas antiguas de empresas *sin seguimiento* en cortes FAST pasados, los análisis DEEP abandonados o sustituidos por otro más reciente de empresas que nunca seguiste y sus planes técnicos asociados (respetando siempre el análisis vigente y las referencias del Diario).
 - **A los 90 días:** se retiran cortes Macro antiguos, protegiendo siempre el más reciente.
 - **Cachés en disco (una vez por semana):** un mantenimiento automático revisa las carpetas de caché descargable y, si superan el límite configurable (por defecto `2.500 MB`), elimina primero los archivos más antiguos (protegiendo siempre las empresas en Cartera/Watchlist y sin tocar nunca `federales.db`, `companyfacts.zip`, tus estrategias ni tus copias de seguridad).
 
 ### Copia de seguridad y restauración
 En **Ajustes → Tus ajustes** tienes dos botones en un clic:
 - **Descargar copia de seguridad:** guarda la base `.db` con tu cartera, Watchlist, análisis almacenados, Diario y preferencias. Si cambias de equipo, copia aparte los borradores y los JSON de tus estrategias. Las cachés y los estudios históricos también quedan fuera de la copia.
-- **Restaurar copia:** te permite recuperar un archivo `.db` anterior. Antes de aplicarlo, la app comprueba que no haya tareas en marcha, verifica la integridad del archivo y guarda automáticamente una copia de seguridad del estado actual por si necesitas volver atrás.
+- **Restaurar copia:** te permite recuperar un archivo `.db` anterior. Antes de aplicarlo, la app comprueba que no haya tareas en marcha, verifica la integridad del archivo, lo adapta a la versión actual en una carpeta temporal y guarda automáticamente una copia del estado actual (`federales.pre_restore_<fecha>.bak`) por si necesitas volver atrás. Si la copia procede de una versión más reciente de Honey Money o no se puede adaptar, se rechaza sin tocar tu base de datos.
+- **Actualizaciones de la app:** cuando una versión nueva cambia la estructura de la base de datos, antes se guarda una copia automática (`federales.pre_migration_v<N>.bak`) junto a `federales.db`.
 
 ---
 

@@ -1246,7 +1246,10 @@ def _status_badge_color(plan_status: Optional[str]) -> str:
 
 
 def load_technical_chart_data(ticker: str, cutoff: Optional[str] = None, bars: int = 380) -> Dict[str, Any]:
-    csv_path = settings.DATA_DIR / "cache" / "technical" / f"{ticker.upper()}_daily.csv"
+    from src.technical.fetch import _safe_name
+
+    # Same folder and file name the technical engine writes (custom FEDERALES_CACHE_DIR, BRK.B -> BRK-B).
+    csv_path = settings.CACHE_DIR / "technical" / f"{_safe_name(ticker)}_daily.csv"
     if not csv_path.is_file():
         return {"candles": [], "volume": [], "sma20": [], "sma50": [], "sma200": []}
 

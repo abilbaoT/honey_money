@@ -283,6 +283,8 @@ def test_real_local_data_screens_render_completely(tmp_path, monkeypatch):
     assert len(deep_detail["charts"]["scenarios"]["items"]) >= 3
     assert len(deep_detail["charts"]["projection"]["years"]) >= 5
 
+    # The chart reads the cache folder the technical engine writes: here, the real one (read only).
+    monkeypatch.setattr(settings, "CACHE_DIR", real_db.parent / "cache")
     tech_view = D.load_technical_view("DECK")
     assert tech_view["available"] is True
     assert len(tech_view["chart"]["candles"]) > 200

@@ -24,14 +24,15 @@ SQLite (`federales.db`) stores your transactions, analyses and preferences. Lab 
 - All open and closed **Portfolio** positions, trades, dividends, splits, and **Journal** entries.
 - Your active **Watchlist** and archived company history.
 - Completed **DEEP** analyses for companies in Portfolio or Watchlist, including prior versions for comparison, and cached SEC filing readings.
-- Your custom strategies and the latest **FAST** run per strategy.
+- Your custom strategies, the latest **FAST** run per strategy and the runs holding the selections shown in the engine's Track Record.
+- The current **DEEP** analysis of every company and strategy, even untracked ones: its projections feed the Track Record calibration.
 
 ### Automatic maintenance
-- **Database pruning:** after **45 days**, unfollowed historical FAST rows and abandoned DEEP/technical drafts are pruned; after **90 days**, older Macro snapshots are pruned while always keeping the latest snapshot.
+- **Database pruning:** after **45 days**, unfollowed historical FAST rows, abandoned DEEP/technical drafts and superseded DEEP analyses of untracked companies are pruned (the current analysis is always kept); after **90 days**, older Macro snapshots are pruned while always keeping the latest snapshot.
 - **Weekly disk cache pruning:** once a week, automatic maintenance inspects downloadable disk caches and trims the oldest cached files if total size exceeds your configurable limit (default `2,500 MB`), always protecting Portfolio/Watchlist companies and never touching `federales.db`, `companyfacts.zip`, custom strategies, or backups.
 
 ### 1-Click Backup & Restore
-Under **Settings**, download a `.db` backup or restore a previous one with integrity checks and an automatic safety copy. Copy Lab drafts and custom strategy JSON files separately when moving to another computer. Price caches and historical study reports are also outside the database backup.
+Under **Settings**, download a `.db` backup or restore a previous one with integrity checks and an automatic safety copy (`federales.pre_restore_<date>.bak`). The backup is upgraded to the current version in a temporary folder first; a backup from a newer Honey Money version, or one that cannot be upgraded, is refused without touching your database. When an app update changes the database structure, a copy is saved first next to `federales.db` (`federales.pre_migration_v<N>.bak`). Copy Lab drafts and custom strategy JSON files separately when moving to another computer. Price caches and historical study reports are also outside the database backup.
 
 ---
 

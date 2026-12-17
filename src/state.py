@@ -24,6 +24,7 @@ import sqlite3
 from functools import lru_cache
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from src import i18n
 from src.db import stored_path, upsert
 from src.scoring.selection import gate_for, selection_config
 from src.labels import (
@@ -609,8 +610,10 @@ def enrich_state_row(
     has_deep = bool(row.get("current_analysis_id"))
     has_in_prog = bool(row.get("in_progress_analysis_id"))
     has_valid_tech = bool(row.get("current_technical_plan_id") and not tech_expired and not tech_ver_old)
-    needs_rev = bool(row.get("needs_deep_review"))
-    can_rerun = bool(row.get("can_rerun_deep"))
+    # Age is measured at read time: a row synced weeks ago must not hide an analysis that expired since.
+    needs_rev = bool(row.get("needs_deep_review")) or deep_expired
+    can_rerun = bool(row.get("can_rerun_deep")) or deep_expired
+    review_kind = "deep_required" if needs_rev else row.get("review_kind")
     veto = (
         _vetos.get((str(row["cik"]), sid))
         if _vetos is not None
@@ -686,9 +689,11 @@ def enrich_state_row(
         "ticker": ticker,
         "strategy_label": strategy_label(sid),
         "strategy_cli_key": strategy_cli_key(sid),
-        "stage_label": "Entrada habilitada" if stage == "technical_done" and investable else stage_label(stage),
+        "stage_label": i18n.choose("Entrada habilitada", "Entry enabled") if stage == "technical_done" and investable else stage_label(stage),
         "stage_color": "green" if stage == "technical_done" and investable else stage_color(stage),
-        "review_kind_label": review_kind_label(row.get("review_kind")),
+        "needs_deep_review": 1 if needs_rev else 0,
+        "review_kind": review_kind,
+        "review_kind_label": review_kind_label(review_kind),
         "can_add_watchlist": bool(has_deep and not deep_expired),
         "can_run_technical": bool(valuation_available and not veto),
         "can_rerun_deep": can_rerun or upgrade,
@@ -832,8 +837,6 @@ def list_watchlist_eligible_pairs(conn: sqlite3.Connection, as_of: Optional[str]
 
 def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> List[Dict[str, Any]]:
     """Closed catalog of 6 non-nagging user tasks; every item links to its single execution page."""
-    from src import i18n
-
     today = _today_iso(as_of)
     fcfg = freshness_config()
     vers = active_versions()
@@ -1558,7 +1561,7 @@ def _build_macro_charts_from_cache(cutoff: str, max_years: int = 10) -> Dict[str
     """Reads cached FRED/Yahoo macro CSVs once at generation/import time to store chart series in DB."""
     import csv
 
-    cache_dir = settings.DATA_DIR / "cache" / "macro"
+    cache_dir = settings.CACHE_DIR / "macro"
     if not cache_dir.is_dir():
         return {}
     start_iso = (date.fromisoformat(cutoff) - timedelta(days=365 * max_years)).isoformat()
@@ -1684,8 +1687,12 @@ def cleanup_retention(
     }
 
     # Protected analysis IDs: FINISHED non-control analyses of Portfolio/Watchlist companies,
+    # the current analysis of every (CIK, strategy) (its projections feed the engine's track record),
     # or analyses directly referenced by journal_trade_snapshot or monitoring_event.
-    protected_aids = {
+    from src.deep.current import current_analyses
+
+    protected_aids = {int(a["id"]) for a in current_analyses(conn, exclude_controls=True)}
+    protected_aids |= {
         int(r["id"])
         for r in conn.execute(
             "SELECT a.id FROM analysis a LEFT JOIN fast_run f ON f.id = a.fast_run_id "
@@ -1764,7 +1771,8 @@ def cleanup_retention(
             "SELECT f.id FROM fast_run f "
             "WHERE (f.is_control = 1 OR (f.is_latest = 0 AND f.data_cutoff < ?)) "
             "AND NOT EXISTS (SELECT 1 FROM analysis a WHERE a.fast_run_id = f.id) "
-            "AND NOT EXISTS (SELECT 1 FROM fast_company_result fr WHERE fr.fast_run_id = f.id)",
+            "AND NOT EXISTS (SELECT 1 FROM fast_company_result fr WHERE fr.fast_run_id = f.id) "
+            "AND (f.is_control = 1 OR NOT EXISTS (SELECT 1 FROM deep_selection ds WHERE ds.fast_run_id = f.id))",
             (retention_cutoff,),
         ).fetchall()
     ]

@@ -43,6 +43,26 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _never_the_real_database(monkeypatch, tmp_path_factory):
+    """No test may open data/federales.db through the app's paths: a test that runs the real
+    pipeline (FAST import, state sync) gets an empty database of its own instead."""
+    from src import db, strategy_registry
+    from src.ui import jobs
+
+    real = (DATA_DIR / "federales.db").resolve()
+    original = db.db_path
+    stand_in = tmp_path_factory.mktemp("no_real_db") / "federales.db"
+
+    def guarded():
+        path = original()
+        return stand_in if path.resolve() == real else path
+
+    for module in (db, jobs, strategy_registry):
+        monkeypatch.setattr(module, "db_path", guarded)
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _no_user_settings(monkeypatch, tmp_path_factory):
     """Tests read the defaults of config/, never the choices saved in Ajustes on this machine."""
     from src import user_settings

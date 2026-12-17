@@ -352,6 +352,182 @@ def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch
     assert "REST" in tickers and "OLD" not in tickers
 
 
+def test_restore_upgrades_old_backups_and_never_replaces_the_live_db_with_one_it_cannot_open(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(user_settings, "db_path", lambda: tmp_path / "federales.db")
+
+    live_path = tmp_path / "federales.db"
+    c_live = db.connect(live_path)
+    c_live.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000001', 'LIVE', 'Live', '', '')")
+    c_live.commit()
+    c_live.close()
+    client = TestClient(create_app())
+
+    def live_tickers():
+        c = sqlite3.connect(live_path)
+        try:
+            return {r[0] for r in c.execute("SELECT ticker FROM company")}
+        finally:
+            c.close()
+
+    def post(path: Path):
+        return client.post(
+            "/settings/restore",
+            files={"backup_file": ("copy.db", path.read_bytes(), "application/octet-stream")},
+            follow_redirects=False,
+        ).headers["location"]
+
+    # While a task is running nothing is restored.
+    import os
+
+    busy = sqlite3.connect(live_path)
+    busy.execute(
+        "INSERT INTO background_task (id, action, scope_key, label, status, pid, started_at) "
+        "VALUES ('busy', 'update_full', 'global:update', 'Update', 'running', ?, '2026-12-17T10:00:00+00:00')",
+        (os.getpid(),),
+    )
+    busy.commit()
+    any_copy = tmp_path / "any.db"
+    db.connect(any_copy).close()
+    assert "err=" in post(any_copy) and live_tickers() == {"LIVE"}
+    busy.execute("DELETE FROM background_task WHERE id = 'busy'")
+    busy.commit()
+    busy.close()
+
+    # A backup written by a newer version is refused before touching anything.
+    newer = tmp_path / "newer.db"
+    db.connect(newer).close()
+    raw = sqlite3.connect(newer)
+    raw.execute(f"PRAGMA user_version = {len(db.MIGRATIONS) + 1}")
+    raw.commit()
+    raw.close()
+    assert "err=" in post(newer) and live_tickers() == {"LIVE"}
+
+    # A backup whose upgrade fails leaves the live database as it was (and no restore copy is made).
+    def failing_migrate(conn):
+        raise db.SchemaError("Migration 13 failed and was rolled back")
+
+    good = tmp_path / "good.db"
+    c_good = db.connect(good)
+    c_good.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000002', 'BAK', 'Bak', '', '')")
+    c_good.commit()
+    c_good.close()
+    monkeypatch.setattr("src.db.migrate", failing_migrate)
+    assert "err=" in post(good) and live_tickers() == {"LIVE"}
+    assert not list(tmp_path.glob("*.pre_restore_*.bak"))
+    monkeypatch.undo()
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(user_settings, "db_path", lambda: tmp_path / "federales.db")
+
+    # A schema-10 backup (an older installation) is upgraded and restored with its rows.
+    old = tmp_path / "old.db"
+    raw = sqlite3.connect(old)
+    for n, script in enumerate(db.MIGRATIONS[:10], start=1):
+        raw.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
+    raw.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000003', 'OLDV', 'Old', '', '')")
+    raw.commit()
+    raw.close()
+    location = post(old)
+    assert "msg=" in location, location
+    assert live_tickers() == {"OLDV"}
+    c_after = db.connect(live_path)
+    try:
+        assert c_after.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+    finally:
+        c_after.close()
+    safety = list(tmp_path.glob("*.pre_restore_*.bak"))
+    assert len(safety) == 1
+    c_safe = sqlite3.connect(safety[0])
+    try:
+        assert {r[0] for r in c_safe.execute("SELECT ticker FROM company")} == {"LIVE"}
+    finally:
+        c_safe.close()
+
+
+def test_task_center_releases_reused_pids_and_always_lists_running_tasks(tmp_path: Path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from src.ui import jobs
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    conn = db.connect(tmp_path / "federales.db")
+    other = subprocess.Popen(
+        ["cmd", "/c", "ping -n 30 127.0.0.1 >NUL"] if os.name == "nt" else ["sleep", "30"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert jobs._pid_alive(os.getpid()) is True            # this Python process
+        assert jobs._pid_alive(other.pid) is False             # alive, but not one of our tasks
+        conn.execute(
+            "INSERT INTO background_task (id, action, scope_key, label, status, pid, started_at) "
+            "VALUES ('reused', 'update_full', 'global:update', 'Update', 'running', ?, '2026-01-01T00:00:00+00:00')",
+            (other.pid,),
+        )
+        conn.execute(
+            "INSERT INTO background_task (id, action, scope_key, label, status, pid, started_at) "
+            "VALUES ('oldlive', 'macro', 'action:macro', 'Macro', 'running', ?, '2025-01-01T00:00:00+00:00')",
+            (os.getpid(),),
+        )
+        for i in range(30):                                     # newer finished tasks fill the page
+            conn.execute(
+                "INSERT INTO background_task (id, action, scope_key, label, status, started_at) "
+                "VALUES (?, 'fast_run', 'action:fast', 'FAST', 'done', ?)",
+                (f"d{i}", f"2026-12-{i % 28 + 1:02d}T10:00:00+00:00"),
+            )
+        conn.commit()
+        jm = jobs.JobManager()
+        assert jm.running_count() == 1
+        status = conn.execute("SELECT status FROM background_task WHERE id = 'reused'").fetchone()[0]
+        assert status == "error"
+        listed = jm.list_jobs()
+        assert len(listed) == 25 and any(j["id"] == "oldlive" for j in listed)
+        assert "action:macro" in jm.active_scopes()
+    finally:
+        other.kill()
+        conn.close()
+
+
+def test_a_former_ticker_on_the_users_records_still_opens_the_company(tmp_path: Path, monkeypatch):
+    from src.portfolio import market
+
+    monkeypatch.setattr(market, "_latest_universe_index", lambda: ({}, {}))
+    conn = db.connect(tmp_path / "federales.db")
+    try:
+        st.ensure_company(conn, "0000910521", "DECK", "Deckers")
+        conn.execute(
+            "INSERT INTO portfolio_position (cik, ticker, strategy_id, status, opened_at) "
+            "VALUES ('0000910521', 'DECK', 'EXTERNAL', 'open', '2026-11-01')"
+        )
+        st.ensure_company(conn, "0000910521", "DCKX", "Deckers")       # the issuer changes symbol
+        conn.commit()
+        assert market.resolve_us_company(conn, "DECK")["cik"] == "0000910521"
+        assert market.resolve_us_company(conn, "dckx")["ticker"] == "DCKX"
+        with pytest.raises(ValueError):
+            market.resolve_us_company(conn, "ZZZZ")
+    finally:
+        conn.close()
+
+
+def test_technical_chart_reads_the_cache_the_engine_writes(tmp_path: Path, monkeypatch):
+    custom = tmp_path / "elsewhere"
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(settings, "CACHE_DIR", custom)
+    from src.technical.fetch import cache_dir
+
+    rows = ["datetime,open,high,low,close,volume"] + [
+        f"2026-11-{d:02d},10,11,9,10.5,1000" for d in range(2, 28)
+    ]
+    (cache_dir() / "BRK-B_daily.csv").write_text("\n".join(rows), encoding="utf-8")
+    from src.ui.data import load_technical_chart_data
+
+    chart = load_technical_chart_data("BRK.B", cutoff="2026-12-01")
+    assert len(chart["candles"]) == 26 and chart["sma20"]
+    assert load_technical_chart_data("NOPE")["candles"] == []
+
+
 def test_watchlist_duplicate_guard_above_max_price_and_two_stage_tasks(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
     monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")

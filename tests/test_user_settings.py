@@ -28,6 +28,41 @@ def test_validate_reads_spanish_numbers_and_checks_limits():
         user_settings.validate("deep_llm_mode", "gpt")
 
 
+@pytest.mark.parametrize("raw, es, en", [
+    ("1.250", 1250.0, 1.25),          # one group of three: thousands only in the active language's convention
+    ("1,250", 1.25, 1250.0),
+    ("10.000,50", 10000.5, 10000.5),  # both separators: the last one is the decimal mark
+    ("10,000.50", 10000.5, 10000.5),
+    ("1.234.567", 1234567.0, 1234567.0),
+    ("12,5 €", 12.5, 12.5),
+])
+def test_numbers_follow_the_separators_of_the_active_language(raw, es, en):
+    from src import i18n
+
+    with i18n.language_context("es"):
+        assert user_settings.validate("cash_eur", raw) == es
+    with i18n.language_context("en"):
+        assert user_settings.validate("cash_eur", raw) == en
+
+
+@pytest.mark.parametrize("key, raw", [
+    ("allocation.base_weights", "nan/50/50"),            # used to be stored as NaN
+    ("triggers.freshness.portfolio_max_days", "inf"),    # used to raise OverflowError (HTTP 500)
+    ("triggers.freshness.portfolio_max_days", "nan"),
+    ("cash_eur", "1e3"),
+    ("cash_eur", "1.2.3"),
+])
+def test_non_finite_or_malformed_numbers_are_rejected_with_a_message(key, raw):
+    from src import i18n
+
+    for lang in ("es", "en"):
+        with i18n.language_context(lang), pytest.raises(ValueError) as exc:
+            user_settings.validate(key, raw)
+        assert raw.split("/")[0] in str(exc.value)
+    with i18n.language_context("en"), pytest.raises(ValueError, match="is not a number"):
+        user_settings.validate("cash_eur", "abc")
+
+
 def test_tranche_splits_accept_two_normal_or_three_prudent_parts():
     assert user_settings.validate("planning.default_tranches_pct", "60 / 40") == [0.6, 0.4]
     assert user_settings.validate("planning.stressed_tranches_pct", "34/33/33") == [0.34, 0.33, 0.33]

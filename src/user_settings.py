@@ -7,6 +7,7 @@ overrides through `apply()`, so the rest of the code keeps reading its config as
 """
 import copy
 import json
+import math
 import re
 import sqlite3
 from datetime import datetime, timezone
@@ -292,12 +293,12 @@ def apply(file: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def validate(key: str, raw: Any) -> Any:
-    """Parses one value as typed in the form (percentages in %, Spanish decimal comma accepted)."""
+    """Parses one value as typed in the form (percentages in %, separators of either language)."""
     spec = _BY_KEY[key]
     kind = spec["kind"]
     if kind == "choice":
         if raw not in spec["choices"]:
-            raise ValueError(f"{spec['label']}: opción no válida.")
+            raise ValueError(i18n.choose(f"{_label(spec)}: opción no válida.", f"{_label(spec)}: invalid option."))
         return raw
     if kind == "strategy_weights":
         active_specs = all_strategies()
@@ -310,9 +311,13 @@ def validate(key: str, raw: Any) -> Any:
             parts = [p for p in str(raw).replace(";", "/").split("/") if p.strip()]
             vals = [_number(p, spec) / 100.0 for p in parts]
         n = len(active_ids)
-        if len(vals) != n or any(v < 0 for v in vals) or abs(sum(vals) - 1.0) > 0.001:
-            raise ValueError(f"{lbl_txt}: escribe {n} porcentajes que sumen 100, uno por estrategia "
-                             "en este orden: " + " / ".join(labels_by_id[k] for k in active_ids) + ".")
+        if (len(vals) != n or not all(math.isfinite(v) and v >= 0 for v in vals)
+                or abs(sum(vals) - 1.0) > 0.001):
+            order = " / ".join(labels_by_id[k] for k in active_ids)
+            raise ValueError(i18n.choose(
+                f"{lbl_txt}: escribe {n} porcentajes que sumen 100, uno por estrategia en este orden: {order}.",
+                f"{lbl_txt}: enter {n} percentages adding up to 100, one per strategy in this order: {order}.",
+            ))
         return {k: round(v, 4) for k, v in zip(active_ids, vals)}
     if kind == "tranches":
         parts = [p for p in str(raw).replace(";", "/").split("/") if p.strip()]
@@ -332,7 +337,8 @@ def validate(key: str, raw: Any) -> Any:
         lo, hi = spec["min"], spec["max"]
         if kind == "pct":
             lo, hi = lo * 100, hi * 100
-        raise ValueError(f"{spec['label']}: debe estar entre {lo:g} y {hi:g}.")
+        raise ValueError(i18n.choose(f"{_label(spec)}: debe estar entre {lo:g} y {hi:g}.",
+                                     f"{_label(spec)}: must be between {lo:g} and {hi:g}."))
     return round(num, 6) if kind == "pct" else num
 
 
@@ -435,13 +441,39 @@ def _get_path(cfg: Dict[str, Any], key: str) -> Any:
     return node
 
 
+def _label(spec: Dict[str, Any]) -> str:
+    if spec["kind"] == "strategy_weights":
+        return _strategy_weight_meta()[0]
+    if i18n.active_lang() == "en":
+        return (_EN_SETTING_META.get(spec["key"]) or {}).get("label") or spec["label"]
+    return spec["label"]
+
+
 def _number(raw: Any, spec: Dict[str, Any]) -> float:
-    s = str(raw).strip().replace("%", "").replace("€", "").replace("$", "").replace(" ", "")
-    if re.fullmatch(r"-?\d{1,3}(\.\d{3})+(,\d+)?", s):     # Spanish thousands: 10.000,50
-        s = s.replace(".", "")
-    elif re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?", s):   # English thousands: 10,000.50
-        s = s.replace(",", "")
+    """A finite number typed in either language: with both separators the last one is the decimal mark;
+    with only one, a single group of three digits after it is a thousands separator only in the
+    convention of the active language (ES `1.250` = 1250, EN `1,250` = 1250; otherwise a decimal)."""
+    s = str(raw).strip().replace("%", "").replace("€", "").replace("$", "").replace(" ", "").replace(" ", "")
+    bad = ValueError(i18n.choose(f"{_label(spec)}: «{raw}» no es un número.", f"{_label(spec)}: «{raw}» is not a number."))
+    if not re.fullmatch(r"[-+]?\d[\d.,]*", s):
+        raise bad
+    if "," in s and "." in s:
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        s = s.replace("." if dec == "," else ",", "").replace(dec, ".")
+    elif "," in s or "." in s:
+        sep = "," if "," in s else "."
+        grouped = re.fullmatch(rf"[-+]?\d{{1,3}}(\{sep}\d{{3}})+", s)
+        thousands = "," if i18n.active_lang() == "en" else "."
+        if grouped and (s.count(sep) > 1 or sep == thousands):
+            s = s.replace(sep, "")
+        elif s.count(sep) > 1:
+            raise bad
+        else:
+            s = s.replace(sep, ".")
     try:
-        return float(s.replace(",", "."))
+        num = float(s)
     except ValueError:
-        raise ValueError(f"{spec['label']}: «{raw}» no es un número.") from None
+        raise bad from None
+    if not math.isfinite(num):
+        raise bad
+    return num

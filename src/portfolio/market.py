@@ -185,6 +185,19 @@ def resolve_us_company(conn: sqlite3.Connection, ticker_or_cik: str) -> Dict[str
     by_ticker, by_cik = _latest_universe_index()
     uni_rec = by_cik.get(raw.zfill(10)) if raw.isdigit() else by_ticker.get(raw)
 
+    if row is None and uni_rec is None and not raw.isdigit():
+        # A former ticker still written on the user's own records (a position, Watchlist item or trade
+        # kept after the issuer changed symbol) leads to the same CIK, so its links keep working.
+        row = conn.execute(
+            "SELECT c.cik, c.ticker, c.name, c.sic, c.industry FROM company c WHERE c.cik IN ("
+            "  SELECT cik FROM portfolio_position WHERE UPPER(ticker) = ? "
+            "  UNION SELECT cik FROM watchlist_item WHERE UPPER(ticker) = ? "
+            "  UNION SELECT cik FROM portfolio_trade WHERE UPPER(ticker) = ?"
+            ") LIMIT 2",
+            (raw, raw, raw),
+        ).fetchall()
+        row = row[0] if len(row) == 1 else None
+
     if row is None and uni_rec is None:
         raise ValueError(
             f"No se encontró «{raw}» en el universo estadounidense de SEC EDGAR. "

@@ -164,7 +164,11 @@
     </div>
   </div>
   <div class="card-body p-2">
+    {% if tech.chart.candles %}
     <div id="tv-chart" class="tv-chart-box"></div>
+    {% else %}
+    <p class="text-secondary small m-2">{{ _('No hay velas diarias de esta empresa en la caché local (por ejemplo, tras restaurar solo la copia de la base de datos o una limpieza de caché). El plan guardado sigue siendo válido; el gráfico vuelve a aparecer al recalcular el análisis técnico.', 'No daily candles for this company in the local cache (for example after restoring only the database backup or a cache cleanup). The saved plan remains valid; the chart returns when the technical analysis is recalculated.') }}</p>
+    {% endif %}
   </div>
 </div>
 

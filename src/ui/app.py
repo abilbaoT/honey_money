@@ -1,5 +1,5 @@
 """FastAPI application for the local federales web interface."""
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from datetime import date, datetime, timezone
 import json
 import os
@@ -249,14 +249,20 @@ def create_app(
                 from src.db import db_path
                 from src.deep import llm as _deep_llm
                 if db_path().is_file():
-                    with connect() as _c:
+                    _c = connect()
+                    try:
                         _deep_llm.prune_orphan_queue_files(_c)
+                    finally:
+                        _c.close()
                     # Weekly background disk cache pruning (non-blocking, respects 7-day cadence)
                     def _bg_prune():
                         try:
                             from src.monitoring.maintenance import prune_disk_caches
-                            with connect() as _cm:
+                            _cm = connect()
+                            try:
                                 prune_disk_caches(conn=_cm)
+                            finally:
+                                _cm.close()
                         except Exception:
                             pass
                     threading.Thread(target=_bg_prune, daemon=True, name="hm-cache-prune").start()
@@ -364,7 +370,7 @@ def create_app(
         from src import user_settings
 
         code = i18n.normalize_lang(lang) or i18n.DEFAULT_LANG
-        with connect() as conn:
+        with closing(connect()) as conn:
             user_settings.save(conn, {"ui_language": code})
         target = next_url.strip()
         if not (target.startswith("/") and not target.startswith("//")):
@@ -453,7 +459,7 @@ def create_app(
         optimism_watch: List[Dict[str, Any]] = []
         try:
             from src.study import track_record as TR
-            with connect() as _c:
+            with closing(connect()) as _c:
                 cal = TR.load_projection_calibration(_c, include_controls=False, include_xbrl=False)
                 optimism_watch = list(cal.get("upside_notes") or [])
         except Exception:
@@ -1163,14 +1169,16 @@ def create_app(
                 ),
             )
 
-        required_tables = {"company", "analysis", "portfolio_position", "watchlist_item"}
-        tmp_path: Optional[Path] = None
-        try:
-            with tempfile.NamedTemporaryFile(prefix="hm_restore_", suffix=".db", delete=False) as tf:
-                tf.write(raw)
-                tmp_path = Path(tf.name)
+        from src.db import MIGRATIONS, SchemaError, reset_migration_cache
 
-            # Integrity + schema check on uploaded file
+        required_tables = {"company", "analysis", "portfolio_position", "watchlist_item"}
+        tmp_dir = tempfile.TemporaryDirectory(prefix="hm_restore_", ignore_cleanup_errors=True)
+        try:
+            tmp_path = Path(tmp_dir.name) / "federales.db"
+            tmp_path.write_bytes(raw)
+
+            # Integrity + schema check on the uploaded file, then bring it to the current schema there:
+            # the live database is only replaced by a copy that already opens with this version.
             src_conn = sqlite3.connect(str(tmp_path))
             try:
                 chk = src_conn.execute("PRAGMA integrity_check").fetchone()
@@ -1196,10 +1204,23 @@ def create_app(
                             f"This backup does not belong to this application (missing tables: {', '.join(missing)}).",
                         ),
                     )
+                version = int(src_conn.execute("PRAGMA user_version").fetchone()[0])
+                if version > len(MIGRATIONS):
+                    return _redirect_msg(
+                        "/settings",
+                        err=choose(
+                            f"La copia procede de una versión más reciente de Honey Money (esquema {version}). "
+                            "Actualiza la aplicación antes de restaurarla.",
+                            f"This backup comes from a newer Honey Money version (schema {version}). "
+                            "Update the application before restoring it.",
+                        ),
+                    )
+                src_conn.row_factory = sqlite3.Row
+                migrate(src_conn)
 
                 target = db_path()
                 target.parent.mkdir(parents=True, exist_ok=True)
-                safety_note = ""
+                safety: Optional[Path] = None
                 if target.is_file():
                     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
                     safety = target.with_name(f"federales.pre_restore_{stamp}.bak")
@@ -1210,10 +1231,6 @@ def create_app(
                     finally:
                         bak_conn.close()
                         cur_conn.close()
-                    safety_note = choose(
-                        f" Copia previa guardada en {safety.name}.",
-                        f" Previous database saved to {safety.name}.",
-                    )
 
                 dst_conn = sqlite3.connect(str(target))
                 try:
@@ -1223,18 +1240,31 @@ def create_app(
             finally:
                 src_conn.close()
 
-            # Apply any pending migrations & sync state cleanly
-            from src.db import reset_migration_cache
             reset_migration_cache()
-            with connect(db_path()) as c_new:
-                migrate(c_new)
+            c_new = connect(db_path())
+            try:
                 user_settings.clear_caches()
                 st.sync_all_states(c_new)
+            finally:
+                c_new.close()
+            # Written after the restore, in the language saved in the restored copy.
+            safety_note = choose(
+                f" Copia previa guardada en {safety.name}.",
+                f" Previous database saved to {safety.name}.",
+            ) if safety is not None else ""
             return _redirect_msg(
                 "/settings",
                 msg=choose(
                     f"Copia restaurada correctamente.{safety_note}",
                     f"Backup restored successfully.{safety_note}",
+                ),
+            )
+        except SchemaError as exc:
+            return _redirect_msg(
+                "/settings",
+                err=choose(
+                    f"La copia no se pudo adaptar a esta versión y no se ha restaurado: {exc}",
+                    f"The backup could not be upgraded to this version and was not restored: {exc}",
                 ),
             )
         except sqlite3.DatabaseError as exc:
@@ -1248,11 +1278,7 @@ def create_app(
                 err=choose(f"Error al restaurar la copia: {exc}", f"Error restoring backup: {exc}"),
             )
         finally:
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
+            tmp_dir.cleanup()
 
     @app.post("/settings/health/proposal/{proposal_id}/decide")
     def settings_health_decide(
@@ -1611,7 +1637,7 @@ def create_app(
         if view.get("active_tab") == "deep" and view.get("selected_analysis_id"):
             from src.monitoring.triggers import mark_deep_read
 
-            with connect() as _c_read:
+            with closing(connect()) as _c_read:
                 mark_deep_read(_c_read, [int(view["selected_analysis_id"])])
         origin_slug = _infer_company_slug(request, from_section, view)
         return templates.TemplateResponse(

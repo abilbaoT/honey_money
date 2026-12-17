@@ -1,4 +1,5 @@
 """Contract tests for SCHEMA_13 hard constraints, company_strategy_state and retention cleanup."""
+from datetime import date, timedelta
 import sqlite3
 
 import pytest
@@ -244,7 +245,8 @@ def test_unfinished_deep_never_advances_stage_and_version_bump_rule(tmp_path):
 def test_retention_cleanup_preserves_tracked_and_llm_cache(tmp_path):
     conn = connect(tmp_path / "t.db")
     try:
-        # Tracked company (Watchlist) + untracked old candidate (> 14d)
+        # Tracked company (Watchlist) + untracked old candidate (> 45d) analysed twice: the superseded
+        # analysis goes, the current one stays (its projections are the engine's track record).
         r_keep = _seed_fast_and_company(conn, cik="0000444444", ticker="KEEP", cutoff="2026-10-01")
         r_drop = _seed_fast_and_company(conn, cik="0000555555", ticker="DROP", cutoff="2026-10-01")
         a_keep = conn.execute(
@@ -254,9 +256,19 @@ def test_retention_cleanup_preserves_tracked_and_llm_cache(tmp_path):
         ).lastrowid
         a_drop = conn.execute(
             "INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, inputs_key) "
-            "VALUES ('0000555555', ?, 'VALUE_INVESTING', '2026-10-01', '2026-09-30', 'done', 'llm', 'k2')",
+            "VALUES ('0000555555', ?, 'VALUE_INVESTING', '2026-10-01', '2026-06-30', 'done', 'llm', 'k2')",
             (r_drop,),
         ).lastrowid
+        a_current = conn.execute(
+            "INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, inputs_key) "
+            "VALUES ('0000555555', ?, 'VALUE_INVESTING', '2026-10-01', '2026-09-30', 'done', 'llm', 'k3')",
+            (r_drop,),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO projection (analysis_id, scenario, year, period_end, growth, revenue) "
+            "VALUES (?, 'base', 1, '2027-09-30', 0.1, 110.0)",
+            (a_current,),
+        )
         conn.execute(
             "INSERT INTO watchlist_item (cik, ticker, strategy_id, status, added_at) "
             "VALUES ('0000444444', 'KEEP', 'VALUE_INVESTING', 'active', '2026-10-02')"
@@ -268,12 +280,153 @@ def test_retention_cleanup_preserves_tracked_and_llm_cache(tmp_path):
 
         res = state.cleanup_retention(conn, as_of="2026-12-06")
         assert a_drop in res["pruned_analyses"]
-        assert a_keep not in res["pruned_analyses"]
+        assert a_keep not in res["pruned_analyses"] and a_current not in res["pruned_analyses"]
         assert conn.execute("SELECT 1 FROM analysis WHERE id = ?", (a_keep,)).fetchone() is not None
         assert conn.execute("SELECT 1 FROM analysis WHERE id = ?", (a_drop,)).fetchone() is None
+        assert conn.execute("SELECT COUNT(*) FROM projection WHERE analysis_id = ?", (a_current,)).fetchone()[0] == 1
         assert conn.execute("SELECT 1 FROM llm_call WHERE key = 'cache1'").fetchone() is not None
+        # A year later nothing else disappears: the current analysis still feeds /track-record.
+        assert state.cleanup_retention(conn, as_of="2027-12-06")["pruned_analyses"] == []
+        assert state.get_pair_state(conn, "0000555555", "VALUE_INVESTING", as_of="2027-12-06")["current_analysis_id"] == a_current
     finally:
         conn.close()
+
+
+def test_retention_keeps_fast_cuts_holding_registry_selections(tmp_path):
+    conn = connect(tmp_path / "t.db")
+    try:
+        old = _seed_fast_and_company(conn, cik="0000666666", ticker="SEL", cutoff="2026-09-01")
+        conn.execute("UPDATE fast_run SET is_latest = 0 WHERE id = ?", (old,))
+        conn.execute(
+            "INSERT INTO deep_selection (fast_run_id, cik, rank, quality, valuation, combined, reason) "
+            "VALUES (?, '0000666666', 1, 85, 90, 88, 'auto')",
+            (old,),
+        )
+        _seed_fast_and_company(conn, cik="0000777777", ticker="NEW", cutoff="2026-12-01")
+        conn.commit()
+
+        res = state.cleanup_retention(conn, as_of="2027-03-01")
+        assert res["pruned_fast_company_results"] == 1          # the old untracked result row goes
+        assert old not in res["pruned_fast_runs"]               # the cut and its selection stay
+        assert conn.execute("SELECT COUNT(*) FROM deep_selection WHERE fast_run_id = ?", (old,)).fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_expired_deep_is_detected_at_read_time_without_a_resync(tmp_path):
+    conn = connect(tmp_path / "t.db")
+    try:
+        run_id = _seed_fast_and_company(conn, cik="0000888888", ticker="AGE", cutoff="2026-12-01")
+        aid = conn.execute(
+            "INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, deep_config_version, inputs_key) "
+            "VALUES ('0000888888', ?, 'VALUE_INVESTING', '2026-12-01', '2026-09-30', 'done', 'llm', ?, 'k1')",
+            (run_id, state.active_versions()["deep"]),
+        ).lastrowid
+        conn.execute("INSERT INTO scenario VALUES (?,'base',0.5,'fixed',100,110,120,0.12)", (aid,))
+        state.sync_pair_state(conn, "0000888888", "VALUE_INVESTING", as_of="2026-12-06", commit=True)
+        max_days = state.freshness_config()["candidate_max_days"]
+
+        fresh = state.get_pair_state(conn, "0000888888", "VALUE_INVESTING", as_of="2026-12-06")
+        assert fresh["allowed_action"] == "run_technical" and fresh["needs_deep_review"] == 0
+
+        # Same stored row, read once the candidate's DEEP has expired (no update has run since).
+        later = (date(2026, 12, 1) + timedelta(days=max_days + 1)).isoformat()
+        stale_read = state.get_pair_state(conn, "0000888888", "VALUE_INVESTING", as_of=later)
+        assert stale_read["freshness"]["deep_expired"] is True
+        assert stale_read["allowed_action"] == "review_deep"
+        assert stale_read["needs_deep_review"] == 1 and stale_read["review_kind"] == "deep_required"
+        assert [t["kind"] for t in state.recommended_tasks(conn, as_of=later) if t.get("ticker") == "AGE"] == ["review_deep"]
+
+        # And it matches what a full resync on that date says.
+        state.sync_pair_state(conn, "0000888888", "VALUE_INVESTING", as_of=later, commit=True)
+        resynced = state.get_pair_state(conn, "0000888888", "VALUE_INVESTING", as_of=later)
+        assert (resynced["allowed_action"], resynced["needs_deep_review"]) == ("review_deep", 1)
+    finally:
+        conn.close()
+
+
+def test_failed_migration_rolls_back_and_keeps_a_pre_migration_copy(tmp_path, monkeypatch):
+    from src import db as dbmod
+
+    path = tmp_path / "federales.db"
+    connect(path).close()
+    raw = sqlite3.connect(path)
+    raw.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000001', 'OLD', 'Old', '', '')")
+    raw.execute(f"PRAGMA user_version = {len(dbmod.MIGRATIONS) - 1}")
+    raw.commit()
+    broken = list(dbmod.MIGRATIONS[:-1]) + ["CREATE TABLE probe_ok (x); CREATE TABLE company (x);"]
+    monkeypatch.setattr(dbmod, "MIGRATIONS", broken)
+    with pytest.raises(dbmod.SchemaError, match=f"Migration {len(broken)} failed"):
+        dbmod.migrate(raw)
+    assert raw.in_transaction is False
+    assert raw.execute("PRAGMA user_version").fetchone()[0] == len(broken) - 1
+    assert raw.execute("SELECT 1 FROM sqlite_master WHERE name = 'probe_ok'").fetchone() is None
+    raw.close()
+
+    copy = tmp_path / f"federales.pre_migration_v{len(broken) - 1}.bak"
+    bak = sqlite3.connect(copy)
+    assert bak.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert bak.execute("SELECT ticker FROM company").fetchone()[0] == "OLD"
+    bak.close()
+
+    # connect() reports the same error and leaves no connection holding the file.
+    dbmod.reset_migration_cache()
+    with pytest.raises(dbmod.SchemaError):
+        connect(path)
+    path.rename(tmp_path / "moved.db")          # Windows refuses this while a handle stays open
+
+
+def test_database_from_a_newer_version_is_refused(tmp_path):
+    from src import db as dbmod
+
+    path = tmp_path / "federales.db"
+    connect(path).close()
+    raw = sqlite3.connect(path)
+    raw.execute(f"PRAGMA user_version = {len(dbmod.MIGRATIONS) + 1}")
+    raw.commit()
+    raw.close()
+    dbmod.reset_migration_cache()
+    with pytest.raises(dbmod.SchemaError, match="newer"):
+        connect(path)
+
+
+def test_migration_from_an_old_schema_keeps_user_rows(tmp_path):
+    """A schema-10 database (before constraints, state table and i18n codes) reaches the current one."""
+    from src import db as dbmod
+
+    path = tmp_path / "federales.db"
+    raw = sqlite3.connect(path)
+    for n, script in enumerate(dbmod.MIGRATIONS[:10], start=1):
+        raw.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
+    raw.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000002', 'ACME', 'Acme', '', '')")
+    raw.execute("INSERT INTO fast_run (id, run_dir, strategy_id, data_cutoff) VALUES (1, 'runs/x', 'value', '2026-11-01')")
+    raw.execute("INSERT INTO analysis (id, cik, fast_run_id, cutoff, stage) VALUES (1, '0000000002', 1, '2026-11-01', 'done')")
+    raw.execute("INSERT INTO review (analysis_id, cik, cutoff, thesis_state) VALUES (1, '0000000002', '2026-12-01', 'intacta')")
+    raw.execute(
+        "INSERT INTO portfolio_position (cik, ticker, strategy_id, status, opened_at) "
+        "VALUES ('0000000002', 'ACME', 'value', 'open', '2026-11-02')"
+    )
+    raw.execute("INSERT INTO llm_call (key, stage, response) VALUES ('k', 'thesis', '{}')")
+    raw.commit()
+    raw.close()
+
+    dbmod.reset_migration_cache()
+    conn = connect(path)
+    try:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == len(dbmod.MIGRATIONS)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("SELECT strategy_id FROM fast_run").fetchone()[0] == "VALUE_INVESTING"
+        assert conn.execute("SELECT strategy_id, stage FROM analysis").fetchone()[:] == ("VALUE_INVESTING", "done")
+        assert conn.execute("SELECT thesis_state FROM review").fetchone()[0] == "intact"
+        assert conn.execute("SELECT strategy_id, status FROM portfolio_position").fetchone()[:] == ("VALUE_INVESTING", "open")
+        assert conn.execute("SELECT COUNT(*) FROM llm_call").fetchone()[0] == 1
+        assert state.sync_all_states(conn) == 1
+        assert conn.execute("SELECT stage FROM company_strategy_state").fetchone()[0] == "portfolio"
+    finally:
+        conn.close()
+    assert (tmp_path / "federales.pre_migration_v10.bak").is_file()
+    dbmod.reset_migration_cache()
+    connect(path).close()                       # a second opening applies nothing more
 
 
 def test_point_11_no_recommends_deep_without_deep_analysis(tmp_path):

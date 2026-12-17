@@ -51,25 +51,37 @@ def _hhmmss(iso_ts: Optional[str]) -> str:
 
 
 def _pid_alive(pid: Optional[int]) -> bool:
+    """Whether `pid` is still a running task of ours. Tasks are Python processes: a PID the system has
+    since given to another program (frequent on Windows after a restart) is not a live task."""
     if not pid or pid <= 0:
         return False
     if os.name == "nt":
         try:
             res = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                 capture_output=True,
                 text=True,
                 timeout=3,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            return str(pid) in (res.stdout or "")
         except Exception:
             return False
+        for line in (res.stdout or "").splitlines():
+            fields = [f.strip('"') for f in line.split('","')]
+            if len(fields) > 1 and fields[1].strip('"') == str(pid):
+                return fields[0].strip('"').lower().startswith("python")
+        return False
     try:
         os.kill(pid, 0)
-        return True
     except OSError:
         return False
+    cmdline = Path(f"/proc/{pid}/cmdline")
+    if cmdline.is_file():
+        try:
+            return b"python" in cmdline.read_bytes().lower()
+        except OSError:
+            return True
+    return True
 
 
 def _kill_process_tree(proc: subprocess.Popen) -> None:
@@ -470,8 +482,12 @@ class JobManager:
         try:
             conn = connect()
             try:
+                # Running tasks are always listed, however old, so they can be seen and cancelled.
                 rows = conn.execute(
-                    "SELECT * FROM background_task ORDER BY started_at DESC LIMIT ?",
+                    "SELECT * FROM background_task WHERE status = 'running' "
+                    "UNION ALL SELECT * FROM (SELECT * FROM background_task WHERE status != 'running' "
+                    "ORDER BY started_at DESC LIMIT ?) "
+                    "ORDER BY started_at DESC",
                     (limit,),
                 ).fetchall()
                 out_rows = []
@@ -516,7 +532,8 @@ class JobManager:
             if d["id"] not in seen:
                 out.append(d)
                 seen.add(d["id"])
-        return out[:25]
+        running = [j for j in out if j["status"] == "running"]
+        return running + [j for j in out if j["status"] != "running"][: max(0, 25 - len(running))]
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
         self._cleanup_orphans_once()

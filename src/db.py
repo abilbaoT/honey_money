@@ -1478,14 +1478,50 @@ def resolve_path(stored: Optional[str]) -> Path:
     return p
 
 
+class SchemaError(sqlite3.DatabaseError):
+    """The database cannot be brought to this version of the schema (newer file or failed migration)."""
+
+
+def _pre_migration_copy(conn: sqlite3.Connection, version: int) -> Optional[Path]:
+    """Consistent copy of an existing database before its schema changes, next to the file itself."""
+    row = conn.execute("PRAGMA database_list").fetchone()
+    if not row or not row[2]:
+        return None
+    src = Path(row[2])
+    dest = src.with_name(f"{src.stem}.pre_migration_v{version}.bak")
+    if dest.exists():
+        return dest
+    target = sqlite3.connect(dest)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    return dest
+
+
 def migrate(conn: sqlite3.Connection) -> int:
-    """Applies the migrations not applied yet (`PRAGMA user_version` counts them); returns the version."""
+    """Applies the migrations not applied yet (`PRAGMA user_version` counts them); returns the version.
+
+    A database that already holds data is copied first (`<name>.pre_migration_v<N>.bak`). A failed
+    migration is rolled back and reported with its number; a file from a newer version is refused."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > len(MIGRATIONS):
+        raise SchemaError(
+            f"The database uses schema {version}, newer than this version of Honey Money ({len(MIGRATIONS)}). "
+            "Update the application before opening it."
+        )
     if version < len(MIGRATIONS):
+        if version > 0:
+            _pre_migration_copy(conn, version)
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
             for n, script in enumerate(MIGRATIONS[version:], start=version + 1):
-                conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
+                try:
+                    conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
+                except sqlite3.Error as exc:
+                    if conn.in_transaction:
+                        conn.rollback()
+                    raise SchemaError(f"Migration {n} failed and was rolled back (schema stays at {n - 1}): {exc}") from exc
         finally:
             conn.execute("PRAGMA foreign_keys = ON")
         fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
@@ -1526,8 +1562,12 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     if not already_migrated:
-        conn.execute("PRAGMA journal_mode = WAL")
-        migrate(conn)
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            migrate(conn)
+        except BaseException:
+            conn.close()
+            raise
         new_ident = _db_identity(p)
         if new_ident and new_ident[2]:
             _MIGRATED_DBS[key] = new_ident
