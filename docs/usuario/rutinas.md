@@ -33,8 +33,8 @@ En la barra **Contexto Macro** (visible en Macro, Watchlist y Dinero nuevo) ver�
 
 | Nivel | Cuándo se activa | Qué significa para ti |
 |---|---|---|
-| **Nivel 1 · Vigilancia** | `VIX ≥ 22`, salto rápido del crédito High Yield (`+1,0 pt` en 1–3 meses) o corrección en un índice (`S&P 500 ≤ −10 %`, `Nasdaq-100 ≤ −15 %`, `Russell 2000 ≤ −10 %`). | Conviene abrir la **Watchlist** por si alguna buena empresa cae arrastrada. Los tramos de entrada siguen siendo los habituales (**40 / 30 / 30 %**). |
-| **Nivel 2 · Tensión** | `VIX ≥ 28`, volatilidad a corto plazo por encima de la de 3 meses (`VIX/VIX3M ≥ 1,02`), o crédito ensanchándose rápido junto con corrección de índices. | Entorno claramente tenso. Si tienes activada la opción en Ajustes, las entradas pasan automáticamente a tus **tramos prudentes** (**25 / 37,5 / 37,5 %** por defecto, o tu reparto personalizado) para guardar liquidez ante caídas adicionales. |
+| **Nivel 1 · Vigilancia** | `VIX ≥ 22`, salto rápido del crédito High Yield (`+1,0 pt` en 1–3 meses) o corrección en un índice (`S&P 500 ≤ −10 %`, `Nasdaq-100 ≤ −15 %`, `Russell 2000 ≤ −10 %`). | Conviene abrir la **Watchlist** por si alguna buena empresa cae arrastrada. Los tramos de entrada siguen siendo los habituales (**50 / 50 %**). |
+| **Nivel 2 · Tensión** | `VIX ≥ 28`, volatilidad a corto plazo por encima de la de 3 meses (`VIX/VIX3M ≥ 1,02`), o crédito ensanchándose rápido junto con corrección de índices. | Entorno claramente tenso. Si tienes activada la opción en Ajustes, las entradas pasan automáticamente a tus **3 tramos prudentes** (**34 / 33 / 33 %** por defecto, o tu reparto personalizado) para guardar liquidez ante caídas adicionales. |
 | **Nivel 3 · Pánico** | `VIX ≥ 40`, o `S&P 500 ≤ −20 %` desde máximos con `VIX ≥ 28`. | Máxima volatilidad. Suelen abrirse ventanas muy atractivas en negocios con tesis intacta, pero **solo** por tramos prudentes y siguiendo el plan. |
 
 Los porcentajes orientativos entre estrategias se calculan exclusivamente con estas variables de mercado (tipos, crédito y caídas de índices), sin ajustes ocultos.

@@ -1,11 +1,14 @@
 site_name: Honey Money — Guía del usuario
-site_description: Aplicación gratuita para estudiar empresas cotizadas de Estados Unidos, estimar su rango de valor y seguir tu cartera.
-repo_url: https://github.com/abilbao1/honey_money
-repo_name: abilbao1/honey_money
+site_description: Aplicación gratuita para diseñar y validar estrategias fundamentales en EE. UU., estimar rangos de valor y seguir tu cartera.
+site_url: https://abilbaot.github.io/honey_money/
+repo_url: https://github.com/abilbaoT/honey_money
+repo_name: abilbaoT/honey_money
 docs_dir: docs
 
-# Only the user guide is published; design notes and internal folders stay out of the site.
+# Only the Spanish user guide is published at /; English lives in docs/en/ (built via mkdocs.en.yml).
 exclude_docs: |
+  /en/
+  /en_images_hook.py
   /audits/
   /project/
   /deep/
@@ -18,6 +21,8 @@ exclude_docs: |
 theme:
   name: material
   language: es
+  logo: images/logo.png
+  favicon: images/logo.png
   palette:
     - media: "(prefers-color-scheme: light)"
       scheme: default
@@ -42,6 +47,13 @@ theme:
 
 extra:
   generator: false
+  alternate:
+    - name: Español
+      link: /honey_money/
+      lang: es
+    - name: English
+      link: /honey_money/en/
+      lang: en
 
 markdown_extensions:
   - admonition
@@ -53,10 +65,10 @@ nav:
   - Inicio: index.md
   - El recorrido de una empresa: usuario/recorrido.md
   - Las tres estrategias: usuario/estrategias.md
+  - Laboratorio y creación de estrategias: crear_estrategia.md
   - Con LLM o en modo mecánico: usuario/ia-y-modo-mecanico.md
   - Datos, privacidad y vigencia: usuario/datos-y-vigencia.md
   - Rutinas recomendadas: usuario/rutinas.md
   - Guía de pantallas: usuario/pantallas.md
   - Glosario y limitaciones: usuario/glosario-y-limites.md
   - Preguntas frecuentes: faq.md
-  - Crear una estrategia: crear_estrategia.md

@@ -166,7 +166,7 @@
         {{ dl.expected_return|pct(1) }}
       </div>
       {% if dl.has_deep %}
-        <div class="small text-secondary">{% if current_lang() == 'en' %}Thesis: <strong>{{ dl.thesis_state }}</strong> (alert {{ dl.alert_level }}){% else %}Tesis: <strong>{{ dl.thesis_state }}</strong> (alerta {{ dl.alert_level }}){% endif %}</div>
+        <div class="small text-secondary">{% if current_lang() == 'en' %}Thesis: <strong>{{ (dl.thesis_state or 'intact')|thesis_state_label }}</strong> (alert {{ dl.alert_level }}){% else %}Tesis: <strong>{{ (dl.thesis_state or 'intact')|thesis_state_label }}</strong> (alerta {{ dl.alert_level }}){% endif %}</div>
         <div class="small text-secondary">{{ _('Riesgo trampa:', 'Trap risk:') }} {{ dl.risk_level }}{% if dl.low_reliability %} · <span class="text-warning">{{ _('fiabilidad baja', 'low reliability') }}</span>{% endif %}</div>
       {% elif dl.basic %}
         <div class="small text-secondary">{{ _('Análisis mecánico sin escenarios calculables.', 'Mechanical analysis without computable scenarios.') }}</div>

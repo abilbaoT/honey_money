@@ -8,7 +8,7 @@ echo   Honey Money - Instalacion automatica para Windows
 echo ============================================================
 echo.
 
-set "REPO_URL=git+https://github.com/abilbao1/honey_money.git"
+set "REPO_URL=git+https://github.com/abilbaoT/honey_money.git"
 set "PYTHON_VER=3.12"
 set "SCRIPT_DIR=%~dp0"
 set "SOURCE=%REPO_URL%"

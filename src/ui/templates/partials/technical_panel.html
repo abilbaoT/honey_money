@@ -95,7 +95,7 @@
       <div class="col-6 col-md-3">
         <div class="text-secondary small">{{ _('Tesis y Macro', 'Thesis & Macro') }}</div>
         <div class="fw-semibold">
-          {{ _('Tesis:', 'Thesis:') }} {{ fc.thesis_state }} ({{ _('alerta', 'alert') }} {{ fc.alert_level }})
+          {{ _('Tesis:', 'Thesis:') }} {{ (fc.thesis_state or 'intact')|thesis_state_label }} ({{ _('alerta', 'alert') }} {{ fc.alert_level }})
           {% if fc.pending_deep_review %}<span class="badge bg-danger-lt text-danger ms-1">{{ _('Revisión DEEP pendiente', 'DEEP review pending') }}</span>{% endif %}
         </div>
         <div class="small text-secondary">VIX {{ mc.vix|num(1) }} ({{ mc.vix_state|state }}) · {% if pl.stressed_regime %}<strong>{{ _('Entorno cautela/convulso', 'Caution/stressed regime') }}</strong>{% else %}{{ _('Entorno normal', 'Normal regime') }}{% endif %}</div>

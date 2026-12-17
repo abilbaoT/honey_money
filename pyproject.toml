@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "honey-money"
-version = "1.0.0"
+version = "1.2.0"
 description = "Aplicación web gratuita para analizar empresas de EE. UU. con datos de SEC EDGAR, estimar su valor y seguir tu cartera."
 readme = "README.md"
 license = "MIT"

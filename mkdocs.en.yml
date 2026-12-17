@@ -1,0 +1,64 @@
+site_name: Honey Money — User Guide
+site_description: Free local web app to design and backtest fundamental U.S. equity strategies, estimate value ranges, and track your portfolio.
+site_url: https://abilbaot.github.io/honey_money/en/
+repo_url: https://github.com/abilbaoT/honey_money
+repo_name: abilbaoT/honey_money
+docs_dir: docs/en
+
+hooks:
+  - docs/en_images_hook.py
+
+theme:
+  name: material
+  language: en
+  logo: images/logo.png
+  favicon: images/logo.png
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: green
+      accent: amber
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: green
+      accent: amber
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.footer
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+extra:
+  generator: false
+  alternate:
+    - name: Español
+      link: /honey_money/
+      lang: es
+    - name: English
+      link: /honey_money/en/
+      lang: en
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Company Journey: journey.md
+  - The Three Strategies: strategies.md
+  - Strategy Lab & Custom Strategies: strategy-lab.md
+  - LLM Assistant vs Mechanical Mode: llm-and-mechanical.md
+  - Data, Privacy & Freshness: data-and-privacy.md
+  - Recommended Routines: routines.md
+  - Screen-by-Screen Guide: screens.md
+  - Glossary & Limitations: glossary.md
+  - FAQ: faq.md

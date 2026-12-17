@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="git+https://github.com/abilbao1/honey_money.git"
+REPO_URL="git+https://github.com/abilbaoT/honey_money.git"
 PYTHON_VER="3.12"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 

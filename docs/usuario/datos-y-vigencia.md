@@ -33,6 +33,7 @@ Toda tu información vive en una única base de datos local en tu equipo (con ca
 Para que la base de datos no crezca indefinidamente con datos que ya no usas, la limpieza automática aplica estos plazos (definidos en los ajustes de seguimiento):
 - **A los 45 días:** se retiran las filas antiguas de empresas *sin seguimiento* en cortes FAST pasados, los análisis DEEP abandonados o de empresas que nunca seguiste y sus planes técnicos asociados (respetando siempre las referencias del Diario).
 - **A los 90 días:** se retiran cortes Macro antiguos, protegiendo siempre el más reciente.
+- **Cachés en disco (una vez por semana):** un mantenimiento automático revisa las carpetas de caché descargable y, si superan el límite configurable (por defecto `2.500 MB`), elimina primero los archivos más antiguos (protegiendo siempre las empresas en Cartera/Watchlist y sin tocar nunca `federales.db`, `companyfacts.zip`, tus estrategias ni tus copias de seguridad).
 
 ### Copia de seguridad y restauración
 En **Ajustes → Tus ajustes** tienes dos botones en un clic:
@@ -66,7 +67,7 @@ No hace falta esperar 6 o 12 meses para revisar una empresa. Durante la **Actual
 2. **Desviación en el trimestre:** al comprobar tus reglas de seguimiento salta alerta nivel ≥ 2, se activa una regla de invalidación, vence un hito sin cumplirse o la evolución real cae hacia el camino bajista.
 3. **Hechos relevantes críticos (8-K) o inversor activista (13D):** reexpresión contable, cambio de auditor, deterioro material de activos, reestructuración, evento de deuda, adquisición/desinversión relevante, entrada de inversor activista (`> 5 %`) o **relevo brusco de CEO o CFO** (un relevo ordenado o un cambio de consejero no ejecutivo se muestran solo como contexto).
 4. **Ventas relevantes de directivos fuera de plan automático (Form 4):** en una ventana de 30 días, ventas discrecionales de CEO/CFO por `≥ 10 %` de su paquete y `≥ 250.000 $` (o `≥ 5 M$`), de otros ejecutivos por `≥ 25 %` y `≥ 1 M$`, o de 2 o más ejecutivos sumando `≥ 1 M$`. Las ventas de consejeros no ejecutivos y las compras en mercado abierto (`≥ 100.000 $`) aparecen como contexto.
-5. **Caída relativa fuerte frente al S&P 500:** caída relativa de `≥ 20 %` desde el último DEEP o `≥ 15 %` en los últimos 30 días. *(Estos umbrales se revisarán tras acumular más uso real en empresas volátiles — Grupo 5, pendiente.)*
+5. **Caída relativa fuerte frente al S&P 500:** caída relativa de `≥ 20 %` desde el último DEEP o `≥ 15 %` en los últimos 30 días.
 6. **Deterioro en FAST** (para empresas en Cartera): pérdida de los criterios de permanencia de su estrategia.
 
 > **Importante:** las **noticias** filtradas de Finnhub **nunca** disparan por sí solas una revisión de DEEP; sirven solo como contexto para ayudarte a entender movimientos de precio o titulares recientes.

@@ -1,0 +1,58 @@
+# Data, Privacy & Freshness
+
+Everything in Honey Money runs **locally on your computer**. There is no central server, telemetry, or cloud account storing your portfolio, notes, or strategies.
+
+---
+
+## Free Data Sources
+
+| Data type | Primary source | Purpose |
+|---|---|---|
+| **Financial statements & SEC filings** | SEC EDGAR | Balance sheets, income statements, cash flows (`companyfacts`), 10-K, 10-Q, 8-K, insider Form 4, and activist 13D filings. FAST cross-checks XBRL numbers against the latest 10-K before ranking candidates. |
+| **Market prices, splits & dividends** | Yahoo Finance (plus optional free Massive key) | FAST valuation, daily Portfolio & Watchlist marks, stock splits, and 1-click dividend confirmations. |
+| **Daily OHLCV for Technical analysis** | Twelve Data (automatic Yahoo Finance fallback) | Support/resistance levels, weekly moving averages, volatility, and weekly S&P 500 beta. |
+| **Macro climate & EUR/USD FX** | Federal Reserve Bank of St. Louis (FRED) & Yahoo Finance | 2Y/10Y Treasuries, real yields, credit spreads (HY, BBB, CCC), financial conditions, VIX, SPY/QQQ/IWM, nominal GDP, and EUR/USD. |
+| **Headlines & earnings dates** | Finnhub (optional free tier) | Filtered context headlines and confirmed vs. estimated earnings dates. |
+
+---
+
+## Local SQLite Database, Automatic Cleanup & Backups
+
+All your data lives in a single local SQLite file (`federales.db`), cleanly separated from packaged config files and disk caches.
+
+### Always preserved
+- All open and closed **Portfolio** positions, trades, dividends, splits, and **Journal** entries.
+- Your active **Watchlist** and archived company history.
+- Completed **DEEP** analyses (including prior versions for diff comparisons) and cached SEC filing readings.
+- Your custom strategies and the latest **FAST** run per strategy.
+
+### Automatic maintenance
+- **Database pruning:** after **45 days**, unfollowed historical FAST rows and abandoned DEEP/technical drafts are pruned; after **90 days**, older Macro snapshots are pruned while always keeping the latest snapshot.
+- **Weekly disk cache pruning:** once a week, automatic maintenance inspects downloadable disk caches and trims the oldest cached files if total size exceeds your configurable limit (default `2,500 MB`), always protecting Portfolio/Watchlist companies and never touching `federales.db`, `companyfacts.zip`, custom strategies, or backups.
+
+### 1-Click Backup & Restore
+Under **Settings**, you can download a complete `.db` backup in one click or restore a previous backup (with automatic pre-restore safety backup and integrity checks).
+
+---
+
+## Freshness Windows & Objective Review Triggers
+
+| Artifact | Indicative freshness |
+|---|---:|
+| **Macro** | **7 days** |
+| **Technical plan** | **14 days** |
+| **FAST screen** | **45 days** (plus smart refresh prompt if Macro regime changes or earnings season closes) |
+| **DEEP** (unfollowed candidate) | **90 days** |
+| **DEEP** (Portfolio holding) | **180 days** |
+| **DEEP** (Watchlist company) | **365 days** |
+
+Between periodic refreshes, **General Update** automatically checks six deterministic (zero-LLM) triggers:
+
+1. **New SEC financials:** a new `10-K` or **2** new `10-Q` filings since the last DEEP.
+2. **Quarterly rule drift:** thesis alert Level ≥ 2, broken invalidation rule, missed milestone, or trajectory slipping toward the bear scenario.
+3. **Critical 8-K or activist 13D:** restatement, auditor change, impairment, debt event, major M&A, activist stake (`> 5%`), or sudden CEO/CFO departure.
+4. **Discretionary insider selling (Form 4):** outside 10b5-1 plans over 30 days, CEO/CFO selling `≥ 10%` of stake and `≥ $250k` (or `≥ $5M`), other executives `≥ 25%` and `≥ $1M`, or 2+ executives totaling `≥ $1M`.
+5. **Sharp relative drawdown vs. S&P 500:** relative drop `≥ 20%` since last DEEP or `≥ 15%` over 30 days.
+6. **FAST mandate deterioration** for open Portfolio positions.
+
+> **Note:** Finnhub news headlines **never** trigger a DEEP review on their own; they serve purely as context.

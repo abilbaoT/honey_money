@@ -1,0 +1,41 @@
+# LLM Assistant vs Mechanical Mode
+
+Honey Money runs in two modes—and you can switch between them at any time under **Settings**:
+
+- **With your subscription LLM assistant** (no paid per-token API keys)
+- **Pure Mechanical mode** (100% deterministic Python, zero LLM calls)
+
+---
+
+## Subscription LLM Mode (Zero Paid API Keys)
+
+Honey Money never asks for paid API keys. When an analysis needs qualitative reading, the app writes structured prompts to a local queue and invokes your already-installed subscription CLI in the background:
+
+- **Codex** (ChatGPT subscription)
+- **Antigravity** (Google subscription)
+- **Claude Code** (Claude subscription)
+
+### Clear separation of responsibilities
+- **What the LLM does:** reads real SEC filings (10-K, 10-Q, 8-K) and context headlines, extracts facts with **verified verbatim quotes**, writes the 10-question DEEP report in your selected language (**English or Spanish**), builds thesis and antithesis arguments, flags qualitative risks (customer concentration, patent cliffs, management turnover), and proposes reasoned growth and margin assumptions.
+- **What Python always calculates:** every final number—DCF valuation, reverse DCF, scenario ranges, dynamic probabilities, expected annual return, technical tranches, portfolio TWR/IRR, and objective monitoring triggers. The LLM never invents valuation outputs or overrides risk rules.
+
+---
+
+## Mechanical Mode (Zero LLM)
+
+When you turn off LLM mode in **Settings**:
+
+- **Strategy Lab, FAST, Portfolio, Watchlist, New Money Assistant, Calendar, News, and General Update** work identically because they never use an LLM.
+- **Macro and Technical** compute every quantitative metric, alert level, allocation band, and 2-tranche plan normally, simply omitting the narrative commentary block.
+- **DEEP in Mechanical mode:** computes all financial signals, red flags, and strengths, and builds the three valuation scenarios using Honey Money's **calibrated 3-path growth model and `FCF − SBC` margin engine** with dynamic probabilities and deterministic Python DCF.
+
+### Understanding the "Mechanical · low reliability" badge
+Mechanical DEEP analyses always carry a **low reliability** badge because quantitative models cannot read footnotes, assess competitive disruption, spot patent expiries, or judge management execution. Use mechanical scores as a fast quantitative baseline—not as a substitute for reading the business.
+
+---
+
+## Switching Modes Mid-Workflow
+
+- **LLM → Mechanical:** existing LLM DEEP reports remain intact and numeric monitoring continues running; any mid-flight LLM job pauses cleanly without downgrading.
+- **Mechanical → LLM:** any active mechanical report displays a **Review DEEP with LLM** button in the 360° Company View.
+- **Precedence rule:** fresher financial periods always win; for the same financial period, an LLM-backed analysis always takes precedence over a mechanical one while keeping full history.

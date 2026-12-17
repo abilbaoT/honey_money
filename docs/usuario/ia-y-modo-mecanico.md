@@ -15,7 +15,7 @@ La aplicación **no usa claves de API de pago**. Cuando lanzas una tarea con IA,
 El asistente utiliza un modelo más ligero para lecturas de documentos y noticias, y uno más capaz para tesis, antítesis, escenarios, revisión de diferencias, lectura narrativa de Macro y comentarios técnicos.
 
 ### Qué aporta la IA y qué calcula siempre la aplicación
-- **Qué hace la IA:** lee los informes reales de la empresa (informe anual 10-K, trimestrales 10-Q, hechos relevantes 8-K y titulares recientes), extrae hechos con **citas textuales verificadas**, redacta las diez preguntas en español llano, plantea la tesis y la antítesis (el caso contrario), detecta fragilidades cualitativas (concentración de producto, vencimiento de patentes, cambios de dirección, presión de precios) y propone los supuestos razonados de crecimiento y margen.
+- **Qué hace la IA:** lee los informes reales de la empresa (informe anual 10-K, trimestrales 10-Q, hechos relevantes 8-K y titulares recientes), extrae hechos con **citas textuales verificadas**, redacta las diez preguntas en lenguaje llano (en español o inglés según tu idioma configurado), plantea la tesis y la antítesis (el caso contrario), detecta fragilidades cualitativas (concentración de producto, vencimiento de patentes, cambios de dirección, presión de precios) y propone los supuestos razonados de crecimiento y margen.
 - **Qué calcula siempre la aplicación (sin IA):** todas las cifras finales —flujos de caja descontados, DCF inverso, valor por escenario, probabilidades dinámicas, rentabilidad anual esperada, planes técnicos, métricas de cartera y disparadores objetivos— se calculan de forma determinista. La IA nunca inventa una valoración final ni puede saltarse las reglas de riesgo.
 
 ---
@@ -26,7 +26,7 @@ Si desactivas la IA en **Ajustes**, ninguna etapa genera peticiones para el asis
 
 - **FAST, Cartera, Watchlist, Asistente de dinero nuevo, Calendario, Noticias y Actualización general** funcionan exactamente igual, porque no usan IA.
 - **Macro y Análisis técnico** calculan todos sus indicadores, niveles de alerta, reparto y tramos normalmente; solo omiten el bloque de lectura narrativa escrita por IA (mostrando un aviso claro).
-- **DEEP en modo mecánico:** calcula todas las señales numéricas, alertas críticas y fortalezas, y —cuando hay datos financieros suficientes— construye los tres escenarios a partir de **tasas base históricas de empresas comparables** (percentiles 25, 50 y 75) junto con el margen de caja actual y las probabilidades dinámicas.
+- **DEEP en modo mecánico:** calcula todas las señales numéricas, alertas críticas y fortalezas, y —cuando hay datos financieros suficientes— construye los tres escenarios a partir del **modelo calibrado de crecimiento (3 vías) y margen `FCF − SBC`** junto con las probabilidades dinámicas y el DCF determinista en Python.
 
 ### Cómo leer la insignia «Mecánico · fiabilidad baja»
 Un análisis mecánico sirve para tener un orden de magnitud rápido del techo de valoración y la rentabilidad esperada, pero lleva siempre la insignia **«Mecánico · fiabilidad baja»** porque **no ve**:
