@@ -213,6 +213,13 @@ def load_macro_view(cutoff: Optional[str] = None, years: int = 3) -> Dict[str, A
 # FAST
 # ---------------------------------------------------------------------------
 
+_TEN_K_FIGURES_ES = {
+    "revenue": "ingresos", "operating_income": "beneficio operativo", "net_income": "beneficio neto",
+    "operating_cash_flow": "flujo operativo", "capex": "inversión", "cash_and_equivalents": "caja",
+    "total_assets": "activo total", "shares_diluted_weighted_avg": "acciones diluidas",
+    "financial_debt": "deuda financiera", "fcf": "flujo de caja libre",
+}
+
 _FAST_REASONS_ES = [
     (r"rank (\d+): auto DEEP \(combined ([\d.]+) >= ([\d.]+)\)", r"Puesto \1: DEEP automático (puntuación \2 ≥ \3)"),
     (r"rank (\d+): combined ([\d.]+) >= ([\d.]+), capped at top (\d+) auto \(eligible manually\)",
@@ -224,6 +231,8 @@ _FAST_REASONS_ES = [
     (r"quality coverage incomplete \(a pillar without enough data\)", "calidad incompleta (un pilar sin datos suficientes)"),
     (r"quality ([\d.]+|None) < ([\d.]+)", r"calidad \1 < \2"),
     (r"no valuation score", "sin puntuación de valoración"),
+    (r"10-K contrast: (.+) \(to review\)", r"contraste 10-K: \1 (a revisar)"),
+    (r"(\w+) differs from the 10-K", lambda m: f"{_TEN_K_FIGURES_ES.get(m.group(1), m.group(1))} no coincide con el 10-K"),
 ]
 
 _FAST_REASONS_EN = [
@@ -237,6 +246,7 @@ _FAST_REASONS_EN = [
     (r"quality coverage incomplete \(a pillar without enough data\)", "incomplete quality coverage (a pillar lacks enough data)"),
     (r"quality ([\d.]+|None) < ([\d.]+)", r"quality \1 < \2"),
     (r"no valuation score", "no valuation score"),
+    (r"10-K contrast: (.+) \(to review\)", r"10-K check: \1 (to review)"),
 ]
 
 
@@ -257,12 +267,12 @@ _FAST_PENALTIES_EN = {
 _FAST_TERMS_ES = {
     "ASSET_LIGHT": "poco capital", "HIGH_TURNOVER": "alta rotación", "CAPITAL_INTENSIVE": "intensivo en capital",
     "UNKNOWN": "sin clasificar", "MATURE": "madura", "GROWTH": "crecimiento", "MATCH": "coincide",
-    "BLOCKED": "bloqueada", "MISMATCH": "no coincide",
+    "BLOCKED": "bloqueada", "MISMATCH": "no coincide", "NOT_CHECKED": "sin contrastar",
 }
 _FAST_TERMS_EN = {
     "ASSET_LIGHT": "asset-light", "HIGH_TURNOVER": "high turnover", "CAPITAL_INTENSIVE": "capital-intensive",
     "UNKNOWN": "unclassified", "MATURE": "mature", "GROWTH": "growth", "MATCH": "match",
-    "BLOCKED": "blocked", "MISMATCH": "mismatch",
+    "BLOCKED": "blocked", "MISMATCH": "mismatch", "NOT_CHECKED": "not checked",
 }
 
 

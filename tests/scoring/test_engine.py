@@ -288,6 +288,41 @@ def test_a_company_held_back_by_its_10k_leaves_its_place_to_the_next():
     assert out["A"]["gate"] == "blocked" and "revenue differs" in out["A"]["reason"] and out["A"]["rank"] is None
 
 
+@pytest.mark.parametrize("strategy", ["value-investing", "mid-large", "small"])
+def test_each_production_gate_at_its_exact_thresholds(strategy):
+    """Every gate of production: the threshold itself passes, a hundredth below does not (combined and quality)."""
+    sel = load(strategy)["selection"]
+    a, qmin, auto, manual = sel["quality_exponent"], sel["min_quality"], sel["auto_threshold"], sel["manual_threshold"]
+
+    def valuation_for(q, target):          # the valuation that gives exactly `target` with quality q
+        return (target / q ** a) ** (1.0 / (1.0 - a))
+
+    q = 95.0
+    cos = [_c("AUTO_EQ", q, valuation_for(q, auto)), _c("AUTO_BELOW", q, valuation_for(q, auto - 0.01)),
+           _c("MAN_EQ", q, valuation_for(q, manual)), _c("MAN_BELOW", q, valuation_for(q, manual - 0.01)),
+           _c("QMIN_EQ", qmin, 100.0), _c("QMIN_BELOW", qmin - 0.01, 100.0), _c("V_ZERO", 99.0, 0.0),
+           _c("Q_NONE", None, 90.0), _c("V_NONE", 90.0, None)]
+    out = selection.select(cos, sel)
+    assert [out[t]["combined"] for t in ("AUTO_EQ", "AUTO_BELOW", "MAN_EQ", "MAN_BELOW")] == [
+        auto, round(auto - 0.01, 2), manual, round(manual - 0.01, 2)]
+    assert (out["AUTO_EQ"]["gate"], out["AUTO_BELOW"]["gate"]) == ("auto", "manual")
+    assert (out["MAN_EQ"]["gate"], out["MAN_BELOW"]["gate"]) == ("manual", "blocked")
+    assert out["QMIN_EQ"]["rank"] is not None and out["QMIN_BELOW"]["rank"] is None
+    assert f"quality {qmin - 0.01:g} < {qmin:g}" in out["QMIN_BELOW"]["reason"]
+    assert out["V_ZERO"]["combined"] == 0.0 and out["V_ZERO"]["gate"] == "blocked"
+    assert out["Q_NONE"]["gate"] == out["V_NONE"]["gate"] == "blocked"
+    assert "no valuation score" in out["V_NONE"]["reason"]
+
+
+def test_a_tie_at_the_last_automatic_place_is_broken_by_ticker_and_the_next_stays_manual():
+    sel = dict(SEL, max_auto_companies=3)
+    cos = [_c("ZZZ", 95, 95), _c("BBB", 93, 93), _c("CCC", 93, 93), _c("AAA", 93, 93), _c("DDD", 91, 91)]
+    out = selection.select(cos, sel)
+    assert [t for t in sorted(out, key=lambda t: out[t]["rank"]) if out[t]["gate"] == "auto"] == ["ZZZ", "AAA", "BBB"]
+    assert out["CCC"]["gate"] == "manual" and out["CCC"]["rank"] == 4 and "capped at top 3" in out["CCC"]["reason"]
+    assert out["DDD"]["gate"] == "manual" and out["DDD"]["rank"] == 5
+
+
 def test_integrity_signals_respect_the_lookback():
     ent = {"submissions_available": True,
            "periodic_filings_inspected": [{"form": "10-K", "filed_at": "2026-02-01", "opinion_type": "UNQUALIFIED",

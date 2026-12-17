@@ -699,3 +699,14 @@ def test_company_360_escenarios_tab_renders_charts_curve_and_growth_ways(tmp_pat
     assert "Abrir pestaña Escenarios" in r_st.text
 
 
+
+
+def test_fast_reasons_of_a_10k_hold_are_localized(monkeypatch):
+    from src.ui.data import fast_reason_es
+
+    reason = "10-K contrast: revenue differs from the 10-K, fcf differs from the 10-K (to review)"
+    monkeypatch.setenv("HONEY_MONEY_LANG", "es")
+    assert fast_reason_es(reason) == ("Contraste 10-K: ingresos no coincide con el 10-K, flujo de caja libre no coincide "
+                                      "con el 10-K (a revisar)")
+    monkeypatch.setenv("HONEY_MONEY_LANG", "en")
+    assert fast_reason_es(reason) == "10-K check: revenue differs from the 10-K, fcf differs from the 10-K (to review)"
