@@ -622,7 +622,7 @@ def internal_strategies(cutoff: str) -> Dict[str, Dict[str, Any]]:
                 "strategy_version": rmeta.get("strategy_version"),
                 "data_cutoff": rmeta.get("data_cutoff"),
                 "universe_size": summary.get("universe"),
-                "survivors": summary.get("mandate_passed") or len(comps),
+                "survivors": summary.get("survivors") or summary.get("mandate_passed") or len(comps),
                 "selected_count": len(sel_auto),
                 "manual_eligible_count": len(sel_man),
                 "selected_quality_median": round(statistics.median(top_quals), 1) if top_quals else None,

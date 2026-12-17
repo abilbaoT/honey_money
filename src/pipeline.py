@@ -148,7 +148,10 @@ def screen(strategy: str, data_cutoff: str, run_dir: str, limit: int = 0, fetch_
         sec_documents.run_for({s["cik"]: (s["ticker"], s["name"]) for s in survivors}, data_cutoff)
     with OfflineNetworkGuard():
         _distress(survivors, data_cutoff, run_dir)
-    Path(run_dir, "run.json").write_text(json.dumps(_provenance(strategy, data_cutoff), indent=2), encoding="utf-8")
+    meta = _provenance(strategy, data_cutoff)
+    if limit:
+        meta["universe_limit"] = limit   # a test cut: never the strategy's latest cut in the app (src/state.py)
+    Path(run_dir, "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return 0
 
 
@@ -210,7 +213,8 @@ def _screen(strategy: str, data_cutoff: str, output_dir: str, limit: int) -> Lis
     counts = Counter("PASS" if d["passed"] else d["failure_type"] for d in rows)
     keep = ("ticker", "cik", "name", "sic", "profile", "passed", "failure_type", "reasons", "branches", "missing", "calculated")
     Path(output_dir, "filter.json").write_text(json.dumps(
-        {"data_cutoff": data_cutoff, "counts": dict(counts), "companies": [{k: d[k] for k in keep} for d in rows]},
+        {"data_cutoff": data_cutoff, "counts": dict(counts), "issuers": len(universe), "with_facts": len(listed),
+         "companies": [{k: d[k] for k in keep} for d in rows]},
         indent=1), encoding="utf-8")
     uni = [d for d in rows if d["universe"]]
     Path(output_dir, "universe.json").write_text(json.dumps(
@@ -291,6 +295,7 @@ def score(run_dir: str, data_cutoff: Optional[str] = None, fetch_statements: boo
     out = {"data_cutoff": data_cutoff, "strategy_id": strat["strategy_id"], "strategy_version": strat["strategy_version"],
            "code_commit": meta.get("code_commit"), "universe_size": len(uni), "survivors": len(survivors),
            "distress_blocked": sorted(blocked), "relative_fit": fit,
+           "selection_config": {k: v for k, v in strat["selection"].items() if k != "description"},
            "bias_report": bias_rep,
            "selected": [x["ticker"] for x in records if x["selection"]["selected"]],
            "manual_eligible": [x["ticker"] for x in records if x["selection"].get("gate") == "manual"],

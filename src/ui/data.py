@@ -24,7 +24,7 @@ from src.labels import (
     thesis_state_word,
     valid_strategy_ids,
 )
-from src.scoring.selection import gate_for, selection_config
+from src.scoring.selection import selection_config
 from src.deep import fmt as F
 from src.deep import html_report as HR
 from src.deep import llm as deep_llm
@@ -381,8 +381,12 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
             s["cik"]: s for s in st.list_states(conn, strategy_id=strat_id)
         }
 
+        # The run's thresholds (an older cut keeps the ones its strategy version applied)
+        qmin = float(saved_summary.get("min_quality", qmin))
+        auto_t = float(saved_summary.get("auto_threshold", auto_t))
+        manual_t = float(saved_summary.get("manual_threshold", manual_t))
+        max_auto = int(saved_summary.get("max_auto_companies", max_auto))
         companies: List[Dict[str, Any]] = []
-        auto_used = 0
         for r in rows:
             qual = r["quality"]
             comb = r["combined"]
@@ -390,7 +394,8 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
             covered = bool(r["covered"])
             pstate = states_by_cik.get(r["cik"])
             veto = r["failure_reasons"] if r["failure_type"] == "ENTRY_VETO" else (pstate or {}).get("entry_veto")
-            gate, auto_used = gate_for(qual, comb, covered, bool(veto) or ten_k == "BLOCKED", sel_cfg, auto_used)
+            # The gate the run decided; a later entry veto only closes it
+            gate = "blocked" if veto else (r["gate"] or "blocked")
 
             pillars = json.loads(r["pillars_json"] or "{}")
             deep_id = pstate["current_analysis_id"] if pstate else None

@@ -316,34 +316,46 @@ def sync_pair_state(
     if conn.execute("SELECT 1 FROM company WHERE cik=?", (ck,)).fetchone() is None:
         return None
 
-    # 1. Latest FAST result for (cik, strategy_id)
-    fast_res = conn.execute(
+    # 1. FAST result of (cik, strategy_id) in the latest cut of the strategy. A company that an earlier cut scored
+    #    but the latest one left out (outside the size range, failed mandate...) is no longer a candidate.
+    latest_run = _latest_fast_run_for_strategy(conn, sid)
+    fast_res = None if latest_run is None else conn.execute(
         "SELECT fr.*, f.data_cutoff, f.strategy_version "
         "FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
-        "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
-        "ORDER BY f.is_latest DESC, f.data_cutoff DESC, f.id DESC LIMIT 1",
-        (ck, sid),
+        "WHERE fr.cik = ? AND fr.fast_run_id = ?",
+        (ck, latest_run["id"]),
     ).fetchone()
+    ds = None
+    out_of_latest = False
     if fast_res is None:
-        # Check legacy deep_selection fallback if fast_company_result not populated yet
-        ds = conn.execute(
-            "SELECT ds.*, f.id AS fast_run_id, f.data_cutoff, f.strategy_version "
-            "FROM deep_selection ds JOIN fast_run f ON f.id = ds.fast_run_id "
-            "WHERE ds.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
-            "ORDER BY f.data_cutoff DESC, f.id DESC LIMIT 1",
+        out_of_latest = latest_run is not None and conn.execute(
+            "SELECT 1 FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
+            "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 LIMIT 1",
             (ck, sid),
-        ).fetchone()
-    else:
-        ds = None
+        ).fetchone() is not None
+        if not out_of_latest:
+            # Check legacy deep_selection fallback if fast_company_result not populated yet
+            ds = conn.execute(
+                "SELECT ds.*, f.id AS fast_run_id, f.data_cutoff, f.strategy_version "
+                "FROM deep_selection ds JOIN fast_run f ON f.id = ds.fast_run_id "
+                "WHERE ds.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
+                "ORDER BY f.data_cutoff DESC, f.id DESC LIMIT 1",
+                (ck, sid),
+            ).fetchone()
 
-    latest_fast_run_id = int(fast_res["fast_run_id"]) if fast_res else (int(ds["fast_run_id"]) if ds else None)
-    fast_cutoff = fast_res["data_cutoff"] if fast_res else (ds["data_cutoff"] if ds else None)
-    fast_strat_ver = fast_res["strategy_version"] if fast_res else (ds["strategy_version"] if ds else None)
-    fast_gate = fast_res["gate"] if fast_res else ("auto" if ds else None)
-    fast_combined = fast_res["combined"] if fast_res else (ds["combined"] if ds else None)
-    fast_quality = fast_res["quality"] if fast_res else (ds["quality"] if ds else None)
-    fast_valuation = fast_res["valuation"] if fast_res else (ds["valuation"] if ds else None)
-    fast_vprof = fast_res["vprof"] if fast_res else None
+    if out_of_latest:
+        latest_fast_run_id, fast_cutoff = int(latest_run["id"]), latest_run["data_cutoff"]
+        fast_strat_ver, fast_gate = latest_run["strategy_version"], "blocked"
+        fast_combined = fast_quality = fast_valuation = fast_vprof = None
+    else:
+        latest_fast_run_id = int(fast_res["fast_run_id"]) if fast_res else (int(ds["fast_run_id"]) if ds else None)
+        fast_cutoff = fast_res["data_cutoff"] if fast_res else (ds["data_cutoff"] if ds else None)
+        fast_strat_ver = fast_res["strategy_version"] if fast_res else (ds["strategy_version"] if ds else None)
+        fast_gate = fast_res["gate"] if fast_res else ("auto" if ds else None)
+        fast_combined = fast_res["combined"] if fast_res else (ds["combined"] if ds else None)
+        fast_quality = fast_res["quality"] if fast_res else (ds["quality"] if ds else None)
+        fast_valuation = fast_res["valuation"] if fast_res else (ds["valuation"] if ds else None)
+        fast_vprof = fast_res["vprof"] if fast_res else None
 
     # 2. Current finished DEEP analysis + any unfinished DEEP analysis
     cur_deep = _resolve_current_analysis_row(conn, ck, sid)
@@ -1312,16 +1324,20 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
     strat_ver = str(run_meta.get("strategy_version") or scores.get("strategy_version") or "")
     commit_sha = str(run_meta.get("code_commit") or scores.get("code_commit") or "")
     cf_mod = str(((run_meta.get("companyfacts_zip") or {}).get("sec_last_modified")) or "")
-    is_control = 1 if "control_" in rpath.name.lower() or "control_" in str(rpath).lower() else 0
+    # Control cases and test cuts of a few issuers (`--limit`) never become the strategy's latest cut
+    is_control = 1 if ("control_" in str(rpath).lower() or run_meta.get("universe_limit")) else 0
 
-    try:
-        sel_cfg = selection_config(sid)
-    except KeyError:
-        strat_ref = run_meta.get("strategy")
-        if not strat_ref:
-            return None
-        from src.strategy import load as load_strategy
-        sel_cfg = load_strategy(str(strat_ref))["selection"]
+    # The thresholds the run itself applied (written by `score`); older runs did not record them
+    sel_cfg = scores.get("selection_config")
+    if not sel_cfg:
+        try:
+            sel_cfg = selection_config(sid)
+        except KeyError:
+            strat_ref = run_meta.get("strategy")
+            if not strat_ref:
+                return None
+            from src.strategy import load as load_strategy
+            sel_cfg = load_strategy(str(strat_ref))["selection"]
     qmin = float(sel_cfg["min_quality"])
     auto_t = float(sel_cfg["auto_threshold"])
     manual_t = float(sel_cfg["manual_threshold"])
@@ -1329,12 +1345,14 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
 
     # Build funnel counts from filter.json if present
     filter_counts: Dict[str, Any] = {}
+    filter_meta: Dict[str, Any] = {}
     filter_by_cik: Dict[str, Dict[str, Any]] = {}
     fpath = rpath / "filter.json"
     if fpath.is_file():
         try:
             fdata = json.loads(fpath.read_text(encoding="utf-8"))
             filter_counts = dict(fdata.get("counts") or {})
+            filter_meta = {k: fdata.get(k) for k in ("issuers", "with_facts")}
             for rec in fdata.get("companies") or []:
                 ck = str(rec.get("cik") or "").zfill(10)
                 if ck:
@@ -1377,7 +1395,10 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
         qual = q_d.get("score")
         comb = sel_d.get("combined")
         covered = bool(q_d.get("covered", True))
-        gate, auto_used = gate_for(qual, comb, covered, ten_k_st == "BLOCKED", sel_cfg, auto_used)
+        if sel_d.get("gate") in ("auto", "manual", "blocked"):
+            gate = sel_d["gate"]          # the run's own decision, with the thresholds of its strategy version
+        else:                             # runs written before the gate was stored
+            gate, auto_used = gate_for(qual, comb, covered, ten_k_st == "BLOCKED", sel_cfg, auto_used)
 
         pen_list = q_d.get("penalties") or []
         if isinstance(pen_list, list):
@@ -1409,7 +1430,8 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
             "selected": 1 if gate == "auto" else 0,
             "covered": 1 if covered else 0,
             "quality": float(qual) if qual is not None else None,
-            "quality_before_penalties": float(q_d["before_penalties"]) if q_d.get("before_penalties") is not None else None,
+            "quality_before_penalties": (float(q_d["quality_before_penalties"])
+                                         if q_d.get("quality_before_penalties") is not None else None),
             "penalty_factor": float(q_d["penalty_factor"]) if q_d.get("penalty_factor") is not None else None,
             "valuation": float(v_d["score"]) if v_d.get("score") is not None else None,
             "vprof": float(vprof) if vprof is not None else None,
@@ -1474,9 +1496,15 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
         "manual_threshold": manual_t,
         "min_quality": qmin,
         "max_auto_companies": max_auto,
-        "universe": filter_counts.get("total") or scores.get("universe_size"),
-        "hygiene_passed": filter_counts.get("hygiene_passed"),
-        "mandate_passed": filter_counts.get("passed") or scores.get("survivors"),
+        # Funnel: issuers of the universe snapshot -> with SEC facts -> past the hygiene (the strategy's universe,
+        # the comparison group of the score) -> past the mandate (and entry veto) -> past distress (scored)
+        "issuers": filter_meta.get("issuers"),
+        "with_facts": filter_meta.get("with_facts"),
+        "universe": scores.get("universe_size"),
+        "hygiene_passed": scores.get("universe_size"),
+        "mandate_passed": filter_counts.get("PASS", scores.get("survivors")),
+        "survivors": scores.get("survivors"),
+        "filter_counts": filter_counts,
         "distress_blocked": scores.get("distress_blocked"),
     }
 
