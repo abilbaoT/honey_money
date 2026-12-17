@@ -245,17 +245,16 @@ def load_forward_registry(
     q_rows = conn.execute(
         "SELECT ds.fast_run_id, ds.cik, ds.rank, ds.quality, ds.valuation, ds.combined, ds.reason, "
         "       f.run_dir, f.strategy_id, f.strategy_version, f.data_cutoff, "
-        "       c.ticker, c.name, "
-        "       (SELECT a.id FROM analysis a WHERE a.fast_run_id=ds.fast_run_id AND a.cik=ds.cik "
-        "        ORDER BY (a.stage='done') DESC, a.id DESC LIMIT 1) AS analysis_id, "
-        "       (SELECT a.stage FROM analysis a WHERE a.fast_run_id=ds.fast_run_id AND a.cik=ds.cik "
-        "        ORDER BY (a.stage='done') DESC, a.id DESC LIMIT 1) AS analysis_stage, "
-        "       (SELECT a.price FROM analysis a WHERE a.fast_run_id=ds.fast_run_id AND a.cik=ds.cik "
-        "        ORDER BY (a.stage='done') DESC, a.id DESC LIMIT 1) AS analysis_price "
+        "       c.ticker, c.name, a.id AS analysis_id, a.stage AS analysis_stage, a.price AS analysis_price "
         "FROM deep_selection ds "
         "JOIN fast_run f ON f.id=ds.fast_run_id "
         "JOIN company c ON c.cik=ds.cik "
-        "ORDER BY f.data_cutoff DESC, f.strategy_id, ds.rank ASC"
+        "LEFT JOIN analysis a ON a.id = ("
+        "    SELECT x.id FROM analysis x WHERE x.fast_run_id=ds.fast_run_id AND x.cik=ds.cik "
+        "    AND x.cutoff <= ? ORDER BY (x.stage='done') DESC, x.id DESC LIMIT 1) "
+        "WHERE f.data_cutoff <= ? "
+        "ORDER BY f.data_cutoff DESC, f.strategy_id, ds.rank ASC",
+        (ref_dt, ref_dt),
     ).fetchall()
 
     # Load weighted returns for linked analyses
@@ -366,7 +365,8 @@ def load_forward_registry(
         reg_ids = {int(r["fast_run_id"]) for r in raw_rows if r.get("fast_run_id")}
         for fr in conn.execute(
             "SELECT id, run_name, run_dir, strategy_id, strategy_version, data_cutoff, summary_json "
-            "FROM fast_run WHERE is_control = 0 ORDER BY data_cutoff DESC, id DESC LIMIT 12"
+            "FROM fast_run WHERE is_control = 0 AND data_cutoff <= ? ORDER BY data_cutoff DESC, id DESC LIMIT 12",
+            (ref_dt,),
         ).fetchall():
             meta = json.loads(fr["summary_json"] or "{}") if fr["summary_json"] else {}
             sid = fr["strategy_id"] or ""
@@ -769,7 +769,7 @@ def load_projection_calibration(
     ref_date = date.fromisoformat(ref_dt[:10])
     close_cutoff_iso = (ref_date + timedelta(days=tol_days)).isoformat()
 
-    analyses = current_analyses(conn, exclude_controls=not include_controls)
+    analyses = current_analyses(conn, cutoff=ref_dt, exclude_controls=not include_controls)
     selected = sorted([dict(a) for a in analyses], key=lambda a: (a["cutoff"], a["ticker"] or ""), reverse=True)
     closed_rows: List[Dict[str, Any]] = []
     pending_rows: List[Dict[str, Any]] = []

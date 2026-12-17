@@ -121,6 +121,40 @@ def _seed_analysis(
     return int(aid)
 
 
+def test_forward_registry_limits_both_fast_and_deep_to_cutoff(tmp_path, monkeypatch):
+    monkeypatch.setattr(TR, "_lookup_prices_local", lambda *_: {})
+    with connect(tmp_path / "t.db") as conn:
+        aid = _seed_analysis(conn, cik="0000910521", ticker="DECK", cutoff="2026-12-05", projections=[])
+        conn.execute("UPDATE fast_run SET data_cutoff='2026-11-22'")
+        conn.execute("INSERT INTO deep_selection (fast_run_id, cik) SELECT fast_run_id, cik FROM analysis")
+
+        before = TR.load_forward_registry(conn, cutoff="2026-11-21")
+        assert before["items"] == before["disk_runs"] == []
+        at_fast = TR.load_forward_registry(conn, cutoff="2026-11-22")
+        assert len(at_fast["disk_runs"]) == 1
+        assert at_fast["items"][0]["analysis_id"] is None
+        assert at_fast["items"][0]["entry_price"] is None
+        at_deep = TR.load_forward_registry(conn, cutoff="2026-12-05")
+        assert at_deep["items"][0]["analysis_id"] == aid
+
+
+def test_calibration_selects_the_analysis_available_at_the_cutoff(tmp_path):
+    with connect(tmp_path / "t.db") as conn:
+        company = {"cik": "0000910521", "ticker": "DECK"}
+        first = _seed_analysis(conn, **company, cutoff="2026-11-22",
+                               projections=[(1, "2027-09-30", 0.1, 1100e6, 0.20)])
+        later = _seed_analysis(conn, **company, cutoff="2026-12-05",
+                               projections=[(1, "2027-09-30", 0.2, 1200e6, 0.20)])
+
+        def pending_ids(cutoff):
+            view = TR.load_projection_calibration(conn, cutoff=cutoff, include_xbrl=False)
+            return [row["analysis_id"] for row in view["pending_y1"]]
+
+        assert pending_ids("2026-11-21") == []
+        assert pending_ids("2026-11-22") == [first]
+        assert pending_ids("2026-12-05") == [later]
+
+
 def test_non_december_fiscal_close_interim_then_closed(tmp_path: Path, monkeypatch):
     """March-31 fiscal year (DECK/DOCS): 10-K in May surfaces as 2/4 T interim progress without
     contaminating closed stats; full rolling A1 closes only when Q2 (Sep-30) is published."""
