@@ -20,7 +20,7 @@ from functools import lru_cache
 import json
 import os
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 from src.paths import config_dir
 
@@ -134,6 +134,83 @@ def t(key: str, lang: Optional[str] = None, default: Optional[str] = None, **kwa
 def choose(es_text: str, en_text: str, lang: Optional[str] = None) -> str:
     """Select between an inline Spanish or English string based on the active language."""
     return en_text if active_lang(lang) == "en" else es_text
+
+
+def pick(obj: Any, field: str = "label", lang: Optional[str] = None, default: str = "") -> str:
+    """Read `<field>_en` from a config dict when active language is English, falling back to `<field>`."""
+    if not isinstance(obj, dict):
+        return default
+    if active_lang(lang) == "en":
+        val = obj.get(f"{field}_en")
+        if val is not None and str(val).strip():
+            return str(val)
+    val = obj.get(field)
+    return str(val) if val is not None else default
+
+
+def pick_list(obj: Any, field: str, lang: Optional[str] = None) -> List[str]:
+    """Read `<field>_en` list from a config dict when English (fallback to `<field>`)."""
+    if not isinstance(obj, dict):
+        return []
+    if active_lang(lang) == "en":
+        val = obj.get(f"{field}_en")
+        if isinstance(val, list) and val:
+            return [str(x) for x in val]
+    val = obj.get(field)
+    return [str(x) for x in val] if isinstance(val, list) else []
+
+
+def pick_map(obj: Any, field: str, lang: Optional[str] = None) -> Dict[str, str]:
+    """Read `<field>_en` mapping from a config dict when English, merging over `<field>` as fallback."""
+    if not isinstance(obj, dict):
+        return {}
+    base = obj.get(field)
+    out = {str(k): str(v) for k, v in base.items()} if isinstance(base, dict) else {}
+    if active_lang(lang) == "en":
+        en_map = obj.get(f"{field}_en")
+        if isinstance(en_map, dict):
+            for k, v in en_map.items():
+                if v is not None and str(v).strip():
+                    out[str(k)] = str(v)
+    return out
+
+
+_EN_USER_PROMPT_REWRITES: Tuple[Tuple[str, str], ...] = (
+    ("en español llano", "in plain English"),
+    ("al español cotidiano", "into plain everyday English"),
+    ("en español,", "in English,"),
+    ("(en español", "(in English"),
+    ("ya formateado en español", "already formatted in English"),
+    ("en formato español", "in English format"),
+    ("Escribe en español", "Write in English"),
+    ("Responde en español", "Respond in English"),
+)
+
+_EN_PROMPT_FOOTER = (
+    "\n\n[OUTPUT LANGUAGE: ENGLISH]\n"
+    "Write ALL narrative / prose JSON values in clear, natural English (never Spanish). "
+    "Keep all JSON property names, placeholder markers, canonical enum codes, "
+    "and verbatim SEC quotes strictly intact.\n"
+)
+
+
+def render_prompt(prompts_dir: Path, name: str, lang: Optional[str] = None) -> str:
+    """Load a prompt template in the active language.
+
+    - In Spanish (`'es'`), returns `(prompts_dir / name)` verbatim (zero drift on cached Spanish LLM keys).
+    - In English (`'en'`), loads `(prompts_dir / 'en' / name)` if present; otherwise adapts the base
+      prompt cleanly with an explicit English output directive while keeping all `{placeholders}` intact.
+    """
+    code = active_lang(lang)
+    if code == "en":
+        en_path = prompts_dir / "en" / name
+        if en_path.is_file():
+            return en_path.read_text(encoding="utf-8")
+        text = (prompts_dir / name).read_text(encoding="utf-8")
+        for old, new in _EN_USER_PROMPT_REWRITES:
+            text = text.replace(old, new)
+        return text.rstrip() + _EN_PROMPT_FOOTER
+    return (prompts_dir / name).read_text(encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------

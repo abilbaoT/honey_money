@@ -417,7 +417,8 @@ def _check_reconcile_answer(ans: Dict[str, Any], valid_ids: set) -> List[str]:
                 errors.append(f"changes[{i}].evidence: identificadores inexistentes {bad}")
             if ch.get("grounded_in_new_evidence") and valid_ids and not evs:
                 errors.append(f"changes[{i}]: si está respaldado por evidencia nueva debe citar al menos un identificador")
-    forbidden = load_deep_cfg()["writing"]["forbidden_words"]
+    from src import i18n
+    forbidden = i18n.pick_list(load_deep_cfg()["writing"], "forbidden_words")
     blob = json.dumps(ans, ensure_ascii=False).lower()
     for w in forbidden:
         if re.search(rf"\b{re.escape(w)}\b", blob):

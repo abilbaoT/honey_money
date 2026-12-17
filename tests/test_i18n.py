@@ -260,3 +260,116 @@ def test_all_web_routes_render_cleanly_in_english_without_spanish_leaks(tmp_path
         leaks = [c for c in p.chunks if accent_re.search(c) and c not in ("Español", "—")]
         assert not leaks, f"Untranslated Spanish leak(s) on {url} (EN): {leaks}"
 
+
+def test_bilingual_config_json_metadata_completeness():
+    cdir = config_dir()
+
+    # Portfolio exit reasons & note tags
+    pf = json.loads((cdir / "portfolio.json").read_text(encoding="utf-8"))
+    for row in pf["journal"]["exit_reasons"] + pf["journal"]["note_tags"]:
+        assert row.get("label_en", "").strip(), f"Missing label_en in portfolio.json: {row['id']}"
+
+    # LLM agents
+    ag = json.loads((cdir / "llm_agent.json").read_text(encoding="utf-8"))
+    for k, v in ag["agents"].items():
+        assert v.get("label_en", "").strip(), f"Missing label_en in llm_agent.json: {k}"
+
+    # Data health categories
+    dh = json.loads((cdir / "data_health.json").read_text(encoding="utf-8"))
+    for cat in dh["categories"]:
+        assert cat.get("label_en", "").strip(), f"Missing label_en in data_health.json: {cat['id']}"
+
+    # Monitoring 8-K item labels
+    mon = json.loads((cdir / "monitoring.json").read_text(encoding="utf-8"))
+    sec = mon["triggers"]["sec_events"]
+    assert set(sec["item_labels"]) == set(sec["item_labels_en"])
+
+    # Macro series & forbidden words
+    mac = json.loads((cdir / "macro.json").read_text(encoding="utf-8"))
+    for grp in (mac["fred"]["series"], mac["yahoo"]["series"]):
+        for k, v in grp.items():
+            assert v.get("label_en", "").strip(), f"Missing label_en in macro.json: {k}"
+    assert mac["explain"].get("forbidden_words_en")
+
+    # Technical forbidden words
+    tech = json.loads((cdir / "technical.json").read_text(encoding="utf-8"))
+    assert tech["explain"].get("forbidden_words_en")
+
+    # DEEP alert levels, forbidden words & reassuring phrases
+    dp = json.loads((cdir / "deep.json").read_text(encoding="utf-8"))
+    assert set(dp["tracking"]["alert_levels"]) == set(dp["tracking"]["alert_levels_en"])
+    assert dp["writing"].get("forbidden_words_en")
+    assert dp["writing"].get("reassuring_phrases_en")
+
+    # DEEP strategy profiles
+    for spath in sorted((cdir / "deep_strategies").glob("*.json")):
+        prof = json.loads(spath.read_text(encoding="utf-8"))
+        fr = prof["framing"]
+        for k in ("danger_title_en", "danger_short_label_en", "danger_case_label_en"):
+            assert fr.get(k, "").strip(), f"Missing {k} in {spath.name}"
+        for tid, t in prof["checklist"]["tests"].items():
+            assert t.get("label_en", "").strip(), f"Missing label_en for test {tid} in {spath.name}"
+        for st in prof["strengths"]:
+            assert st.get("label_en", "").strip(), f"Missing label_en for strength {st['id']} in {spath.name}"
+        for q in prof["questions"]:
+            assert q.get("title_en", "").strip(), f"Missing title_en for question {q['id']} in {spath.name}"
+
+
+def test_bilingual_prompts_preserve_placeholders_and_switch_language():
+    import string
+    from src.deep import config as deep_cfg
+    from src.macro import config as macro_cfg
+    from src.technical import config as tech_cfg
+
+    def _fields(tmpl: str) -> set[str]:
+        return {fname for _, fname, _, _ in string.Formatter().parse(tmpl) if fname is not None}
+
+    loaders = [
+        (deep_cfg.PROMPTS_DIR, deep_cfg.prompt),
+        (macro_cfg.PROMPTS_DIR, macro_cfg.prompt),
+        (tech_cfg.PROMPTS_DIR, tech_cfg.prompt),
+        (config_dir() / "health_prompts", lambda n: i18n.render_prompt(config_dir() / "health_prompts", n)),
+    ]
+    checked = 0
+    for pdir, loader in loaders:
+        for md in sorted(pdir.glob("*.md")):
+            if md.name == "deep_llm_skill.md":
+                continue
+            with i18n.language_context("es"):
+                es_txt = loader(md.name)
+            with i18n.language_context("en"):
+                en_txt = loader(md.name)
+            assert es_txt == md.read_text(encoding="utf-8"), f"ES prompt drifted for {md.name}"
+            assert en_txt != es_txt, f"EN prompt identical to ES for {md.name}"
+            assert "escribe en español" not in en_txt.lower(), f"Spanish directive leaked in EN {md.name}"
+            assert "en español llano" not in en_txt.lower(), f"Spanish directive leaked in EN {md.name}"
+            # System prompts (except read_system which only has {max_facts}) & user prompts must keep exact format fields
+            if not md.name.endswith("_system.md") or md.name == "read_system.md":
+                assert _fields(es_txt) == _fields(en_txt), f"Placeholder mismatch in {md.name}"
+            checked += 1
+    assert checked >= 20
+
+
+def test_bilingual_forbidden_words_and_english_stray_numbers():
+    from src.deep import validate as deep_val
+    from src.deep import write as deep_write
+    from src.macro import explain as macro_ex
+    from src.technical import explain as tech_ex
+
+    # ES rejects 'comprar'
+    with i18n.language_context("es"):
+        assert deep_val.check_forbidden({"headline": "Recomendamos comprar ahora"})
+        assert not deep_val.check_forbidden({"headline": "Cumple los criterios de la estrategia"})
+
+    # EN rejects advice wording but allows legitimate business English ('buybacks', 'sells software')
+    with i18n.language_context("en"):
+        assert deep_val.check_forbidden({"headline": "This stock is a strong buy today"})
+        assert deep_val.check_forbidden({"headline": "We recommend buying shares now"})
+        assert not deep_val.check_forbidden({"headline": "The company sells software and funds share buybacks"})
+
+        # English date/tenor labels pass stray_numbers in macro, technical, and DEEP write
+        assert macro_ex.stray_numbers("On Jan 15, 2026 the 10-year yield and 52-week S&P 500 stayed calm.") == []
+        assert tech_ex.stray_numbers("Level 1 alert on Jan 15, 2026: tranche 1 near support 1 over 52 weeks.") == []
+        assert deep_write.stray_numbers("In Item 1A of the 2026 10-K on Jan 15, 2026, Year 1 revenue looks resilient.") == []
+
+

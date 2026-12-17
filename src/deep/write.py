@@ -19,10 +19,12 @@ MONTHS_ES = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubr
 ALLOWED = [
     r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b",                                  # ISO dates
     rf"\b\d{{1,2}} de (?:{MONTHS_ES})(?: de (?:19|20)\d{{2}})?",           # 29 de enero (de 2027)
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+(?:19|20)\d{2})?\b",
     r"\b(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)-(?:19|20)\d{2}\b",
     r"\bFY ?(?:19|20)\d{2}\b", r"\b(?:19|20)\d{2}\b",                     # years
-    r"\b(?:10-K|10-Q|8-K|13D|13G|1A|Form 4|S-1|20-F)\b",                  # documents
+    r"\b(?:10-K|10-Q|8-K|13D|13G|Item\s+1A|1A|Form 4|S-1|20-F)\b",        # documents
     r"\bT[1-4]\b", r"\bQ[1-4]\b",                                         # quarters
+    r"\bYear\s+[1-5]\b", r"\bY[1-5]\b",                                   # forecast year labels
     r"\b[A-Z][A-Za-z]{0,3}\d{1,4}[A-Za-z]?\b",                            # product/model codes (H200, GB300, A100, RTX50)
 ]
 DIGIT = re.compile(r"\d")
@@ -521,8 +523,9 @@ def check(answer: Dict[str, Any], vals: Dict[str, str], cites: set, colors: Dict
         stray = stray_numbers(text)
         if stray:
             errors.append(f"{part}: cifras escritas a mano fuera de un marcador: {', '.join(stray[:6])}")
+        from src import i18n
         low = text.lower()
-        for w in cfg["forbidden_words"]:
+        for w in i18n.pick_list(cfg, "forbidden_words"):
             if re.search(rf"\b{re.escape(w)}\b", low):
                 errors.append(f"{part}: no se usa la palabra «{w}»")
         kind = part if part in ("headline", "intro") else "question"
@@ -559,8 +562,9 @@ def check(answer: Dict[str, Any], vals: Dict[str, str], cites: set, colors: Dict
         else:
             q["tone"] = tone_norm
         if color == "red":
+            from src import i18n
             low = str(q.get("text", "")).lower()
-            for ph in cfg["reassuring_phrases"]:
+            for ph in i18n.pick_list(cfg, "reassuring_phrases"):
                 if ph in low:
                     errors.append(f"q{i}: la pregunta está en rojo y el texto dice «{ph}»")
     return errors

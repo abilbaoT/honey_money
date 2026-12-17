@@ -734,7 +734,7 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
             full_lines = list(lines) + R.extra_detail_lines(q, d, include_scenario_table=False)
             questions_view.append({
                 "num": i,
-                "title": q["title"],
+                "title": i18n.pick(q, "title"),
                 "color": color if colored else None,
                 "body_html": HR._inline(q_body),
                 "short_html": HR._inline(short),
@@ -855,7 +855,7 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
             "weighted_change": comp.get("weighted_change"),
             "mos": mos,
             "show_mos": "margin_of_safety" in (prof.get("primary_metrics") or []),
-            "risk_label": (prof.get("framing") or {}).get("danger_short_label", choose("Riesgo principal", "Main risk")),
+            "risk_label": i18n.pick(prof.get("framing") or {}, "danger_short_label", default=choose("Riesgo principal", "Main risk")),
             "risk_level": d["risk_level"],
             "risk_color": HR._risk_color(d["risk_level"]),
             "risk_detail": R._risk_detail(d, prof),
@@ -2878,7 +2878,7 @@ def load_settings_health_view() -> Dict[str, Any]:
 
     conn = _connect_if_exists()
     cfg = health.config()
-    labels = {r["id"]: r["label"] for r in cfg["categories"]}
+    labels = {r["id"]: i18n.pick(r, "label") for r in cfg["categories"]}
     fd = json.loads(health.FINANCIAL_DATA.read_text(encoding="utf-8"))
     concepts = sorted(load_config().concepts.keys())
     no_model_why = health.no_model()

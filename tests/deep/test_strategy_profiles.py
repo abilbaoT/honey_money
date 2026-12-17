@@ -47,8 +47,9 @@ def test_profiles_load_and_common_thesis_prompt_takes_strategy_wording():
     assert val.startswith("tarea: tesis value investing sobre")
     assert mid.startswith("tarea: tesis de compounder sobre") and "value investing sobre" not in mid
     assert "asimetría real riesgo/beneficio" in sml and "compounders:" not in sml
-    # No strategy-specific copies of the prompts remain
-    assert not [p for p in C.PROMPTS_DIR.iterdir() if p.is_dir()]
+    # No strategy-specific copies of the prompts remain (language folders like `en/` are allowed)
+    from src.i18n import SUPPORTED_LANGS
+    assert not [p for p in C.PROMPTS_DIR.iterdir() if p.is_dir() and p.name not in SUPPORTED_LANGS]
 
 
 def test_write_prompt_names_the_scenario_question_of_each_strategy():

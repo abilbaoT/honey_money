@@ -329,6 +329,14 @@ def _relative_return(a_pts: SeriesPoints, b_pts: SeriesPoints, n_days: int) -> O
 
 
 ALERT_LABELS = {0: None, 1: "Vigilancia", 2: "Tensión", 3: "Pánico"}
+ALERT_LABELS_EN = {0: None, 1: "Watch", 2: "Tension", 3: "Panic"}
+
+
+def alert_label_for(level: int, lang: Optional[str] = None) -> Optional[str]:
+    from src import i18n
+
+    table = ALERT_LABELS_EN if i18n.active_lang(lang) == "en" else ALERT_LABELS
+    return table.get(int(level or 0))
 
 
 def _alert_level(vix: Optional[float], backwardation: bool, credit_widening: bool, spy_dd: Optional[float],
@@ -463,7 +471,7 @@ def _evaluate_tactical(vix_s: Dict[str, Any], vix3m_s: Dict[str, Any],
         "iwm_state": iwm_ev["state"],
         "iwm_to_spy_3m": iwm_to_spy_3m,
         "alert_level": level,
-        "alert_label": ALERT_LABELS[level],
+        "alert_label": alert_label_for(level),
         "alert_reasons": reasons,
         "note": tactical_note,
     }

@@ -48,19 +48,19 @@
       "early_return_no_benchmark_min": 0.20
     },
     "exit_reasons": [
-      {"id": "tesis_debilitada_rota", "label": "Tesis debilitada / rota"},
-      {"id": "precio_sobre_valor", "label": "Precio por encima de valor"},
-      {"id": "mejor_alternativa", "label": "Mejor alternativa"},
-      {"id": "rebalanceo_peso", "label": "Rebalanceo por peso"},
-      {"id": "error_analisis", "label": "Error de análisis"},
-      {"id": "liquidez", "label": "Liquidez"}
+      {"id": "tesis_debilitada_rota", "label": "Tesis debilitada / rota", "label_en": "Weakened / broken thesis"},
+      {"id": "precio_sobre_valor", "label": "Precio por encima de valor", "label_en": "Price above estimated value"},
+      {"id": "mejor_alternativa", "label": "Mejor alternativa", "label_en": "Better alternative"},
+      {"id": "rebalanceo_peso", "label": "Rebalanceo por peso", "label_en": "Position weight rebalancing"},
+      {"id": "error_analisis", "label": "Error de análisis", "label_en": "Analysis error"},
+      {"id": "liquidez", "label": "Liquidez", "label_en": "Liquidity need"}
     ],
     "note_tags": [
-      {"id": "reflexion", "label": "Reflexión"},
-      {"id": "tesis", "label": "Tesis"},
-      {"id": "resultados", "label": "Resultados"},
-      {"id": "riesgo", "label": "Riesgo"},
-      {"id": "entrada_salida", "label": "Entrada / salida"}
+      {"id": "reflexion", "label": "Reflexión", "label_en": "Reflection"},
+      {"id": "tesis", "label": "Tesis", "label_en": "Thesis"},
+      {"id": "resultados", "label": "Resultados", "label_en": "Earnings"},
+      {"id": "riesgo", "label": "Riesgo", "label_en": "Risk"},
+      {"id": "entrada_salida", "label": "Entrada / salida", "label_en": "Entry / exit"}
     ],
     "post_sale_horizons_days": [182, 365],
     "closed_price_tracking_days": 400

@@ -20,31 +20,37 @@ MONTHS_ES = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubr
 ALLOWED = [
     r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b",                                  # ISO dates
     rf"\b\d{{1,2}} de (?:{MONTHS_ES})(?: de (?:19|20)\d{{2}})?",           # 28 de noviembre (de 2026)
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+(?:19|20)\d{2})?\b",
     r"\b(?:19|20)\d{2}\b",                                               # years
     r"\b[TQ][1-4]\b",                                                    # quarters
     r"\bS&P\s*500\b",                                                    # index name
     r"\bSMA\s*200\b", r"\bmedia(?: móvil)? de 200(?:\s+sesiones)?\b",    # 200-day SMA
+    r"\b200-(?:day|session)\s+(?:moving\s+average|SMA)\b",
     r"\bVIX3M\b",                                                        # 3m VIX
     r"\bTop-15\b",                                                       # Top-15 selection
-    r"\b(?:10|2)\s*(?:años|A)\b",                                        # bond tenors
-    r"\b(?:1|3|6|12)\s*mes(?:es)?\b",                                    # horizon labels
-    r"\b(?:30\s*días|52\s*semanas|1m|3m|6m|30d|52s)\b",                  # horizon abbreviations
+    r"\b(?:10|2)[-\s]*(?:años|A|years?|yr|Y)\b",                         # bond tenors
+    r"\b(?:1|3|6|12)[-\s]*(?:mes(?:es)?|months?|mo)\b",                  # horizon labels
+    r"\b(?:30[-\s]*(?:días|days?)|52[-\s]*(?:semanas|weeks?)|1m|3m|6m|30d|52s|52w)\b",
     r"\bN\d+\b",                                                         # headline citation tag
 ]
 
 
 def _fmt_pct(v: Optional[float], dec: int = 2, signed: bool = False) -> Optional[str]:
+    from src import i18n
+
     if v is None:
         return None
     fmt = f"{v:+.{dec}f}" if signed else f"{v:.{dec}f}"
-    return fmt.replace(".", ",") + " %"
+    return (fmt + "%") if i18n.active_lang() == "en" else (fmt.replace(".", ",") + " %")
 
 
 def _fmt_num(v: Optional[float], dec: int = 2, signed: bool = False) -> Optional[str]:
+    from src import i18n
+
     if v is None:
         return None
     fmt = f"{v:+.{dec}f}" if signed else f"{v:.{dec}f}"
-    return fmt.replace(".", ",")
+    return fmt if i18n.active_lang() == "en" else fmt.replace(".", ",")
 
 
 def _fmt_pts(v: Optional[float], dec: int = 2, signed: bool = False) -> Optional[str]:
@@ -202,8 +208,10 @@ def _check_text(part: str, text: Any, vals: Dict[str, str], forbidden: List[str]
 def validate_explanation(answer: Dict[str, Any], vals: Dict[str, str], valid_news_ids: set,
                          cfg: Optional[Dict[str, Any]] = None) -> List[str]:
     """Validates schema, markers, zero stray numbers, headline citations and forbidden words."""
+    from src import i18n
+
     ecfg = (cfg or load())["explain"]
-    forbidden = ecfg["forbidden_words"]
+    forbidden = i18n.pick_list(ecfg, "forbidden_words")
     errors: List[str] = []
 
     if not isinstance(answer, dict):

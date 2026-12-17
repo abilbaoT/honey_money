@@ -1649,7 +1649,8 @@ def evaluate_triggers(
     lead_item = sec_cfg["leadership_8k_item"]
     lead_min_pts = float(sec_cfg["leadership_min_points"])
     info_items = set(sec_cfg["informative_8k_items"])
-    item_labels = sec_cfg.get("item_labels") or {}
+    from src import i18n
+    item_labels = i18n.pick_map(sec_cfg, "item_labels")
     d13_forms = {f.upper() for f in sec_cfg["activist_13d_forms"]}
     init_lookback = (date.fromisoformat(cutoff) - timedelta(days=int(sec_cfg["initial_lookback_days"]))).isoformat()
 

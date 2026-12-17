@@ -26,7 +26,7 @@ Etapas (`stage`):
 - `write:` texto de la ficha.
 - `reconcile:` conciliación de un análisis rehecho a ciegas con el anterior.
 - `review:` texto del seguimiento de una tesis.
-- `macro:` y `technical:` explicación en español llano del contexto macro y del plan técnico.
+- `macro:` y `technical:` explicación en lenguaje llano (en el idioma pedido en `system`) del contexto macro y del plan técnico.
 - `health:` revisión de los datos XBRL que el sistema no puede medir.
 - `...:retry<n>`: la petición repite la tarea con los errores del validador y tu respuesta anterior. Corrígelos todos y devuelve el JSON completo.
 
@@ -37,8 +37,8 @@ Etapas (`stage`):
 - **Tesis: atrévete donde la evidencia lo sostiene.** No supongas que la empresa se comportará como las parecidas: las tasas base son una comprobación, no el punto de partida. Un escenario normal pegado al precio o a la mediana, sin una razón citada, no informa de nada.
 - **Antítesis: defiende de verdad la hipótesis de peligro** que indica la petición, sin hacer de abogado blando.
 - **Nunca ajustes un escenario al precio.** El bajista y el alcista salen de la evidencia y de las tasas base. Si el bajista vale más o menos que el precio, que sea consecuencia, no objetivo.
-- **No es asesoramiento.** Nunca escribas «comprar», «vender», «recomendamos» ni nada parecido; habla de «cumple los criterios de la estrategia» o de «rango de valor estimado». Python rechaza la respuesta que las use.
-- Responde en español, salvo las citas literales.
+- **No es asesoramiento.** Nunca escribas «comprar», «vender», «recomendamos» (ni en inglés *strong buy*, *buy now*, *sell now*, *we recommend*); habla de «cumple los criterios de la estrategia» / *meets strategy criteria* o «rango de valor estimado» / *estimated value range*. Python rechaza la respuesta que las use.
+- **Idioma de salida:** responde siempre en el idioma exacto que pida el `system` de cada petición (español o inglés), manteniendo las citas literales de la SEC intactas en su idioma original (inglés) y conservando los códigos canónicos del esquema JSON.
 
 ## Eficiencia
 

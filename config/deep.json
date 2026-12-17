@@ -822,12 +822,33 @@
       "nada de qué preocuparse",
       "no presenta problemas"
     ],
+    "reassuring_phrases_en": [
+      "everything is fine",
+      "no cause for concern",
+      "no risks",
+      "risk-free",
+      "nothing to worry about",
+      "no issues at all"
+    ],
     "forbidden_words": [
       "comprar",
       "vender",
       "recomendamos",
       "recomendación de compra",
       "venta recomendada"
+    ],
+    "forbidden_words_en": [
+      "strong buy",
+      "strong sell",
+      "buy recommendation",
+      "sell recommendation",
+      "recommend buying",
+      "recommend selling",
+      "we recommend",
+      "should buy",
+      "should sell",
+      "buy now",
+      "sell now"
     ]
   },
   "growth_triangulation": {
@@ -919,6 +940,13 @@
       "2": "Salida posible",
       "3": "Alerta de salida",
       "4": "Alerta de salida alta"
+    },
+    "alert_levels_en": {
+      "0": "Thesis intact",
+      "1": "Signs of weakness",
+      "2": "Possible exit",
+      "3": "Exit alert",
+      "4": "High exit alert"
     }
   }
 }

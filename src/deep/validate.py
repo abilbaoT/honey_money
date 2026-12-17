@@ -87,8 +87,10 @@ def _strings(node: Any, path: str = "") -> Iterator[Tuple[str, str]]:
 
 
 def check_forbidden(content: Any) -> List[str]:
-    """Advice words (writing.forbidden_words) in any text of an LLM answer."""
-    words = load()["writing"]["forbidden_words"]
+    """Advice words (writing.forbidden_words / forbidden_words_en) in any text of an LLM answer."""
+    from src import i18n
+
+    words = i18n.pick_list(load()["writing"], "forbidden_words")
     errors = []
     for path, text in _strings(content):
         low = text.lower()

@@ -95,5 +95,7 @@ def profile_signals(profile: Dict[str, Any]) -> Set[str]:
 
 
 def prompt(name: str) -> str:
-    """Common prompt template; strategy-specific wording comes from the profile's `framing`."""
-    return (PROMPTS_DIR / name).read_text(encoding="utf-8")
+    """Common prompt template in the active language; strategy-specific wording comes from `framing`."""
+    from src import i18n
+
+    return i18n.render_prompt(PROMPTS_DIR, name)

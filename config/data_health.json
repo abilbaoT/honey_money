@@ -5,58 +5,69 @@
     {
       "id": "price",
       "label": "precio no descargado",
+      "label_en": "price not downloaded",
       "metric": "market_cap",
       "note": "no price|NOT_POINT_IN_TIME_VERIFIED$"
     },
     {
       "id": "share_classes",
       "label": "capitalización: acciones por clase",
+      "label_en": "market cap: multi-class shares",
       "metric": "market_cap",
       "note": "MULTI_CLASS|cover"
     },
     {
       "id": "shares",
       "label": "acciones en circulación",
+      "label_en": "shares outstanding",
       "metric": "market_cap"
     },
     {
       "id": "short_history",
       "label": "historia corta (salida a bolsa, escisión)",
+      "label_en": "short history (IPO, spin-off)",
       "note": "insufficient quarterly history|only \\d+ fiscal years|fewer than"
     },
     {
       "id": "missing_report",
       "label": "falta un trimestre (informe ausente o cambio de ejercicio)",
+      "label_en": "missing quarter (absent filing or fiscal-year change)",
       "note": "missing quarter"
     },
     {
       "id": "stale_tag",
       "label": "dato antiguo: la empresa cambió de etiqueta",
+      "label_en": "stale data: company changed XBRL tag",
       "status": "STALE"
     },
     {
       "id": "operating_income",
       "label": "beneficio operativo sin línea ni cálculo",
+      "label_en": "operating income missing line or formula",
       "metric": "operating_income"
     },
     {
       "id": "capex",
       "label": "capex sin etiqueta",
+      "label_en": "capex missing tag",
       "note": "capex"
     },
     {
       "id": "per_share",
       "label": "acciones diluidas que faltan",
+      "label_en": "missing diluted shares",
       "note": "shares_diluted|shares_basic"
     },
     {
       "id": "implausible",
       "label": "dato inverosímil descartado",
+      "label_en": "implausible value discarded",
       "status": "IMPLAUSIBLE"
     },
     {
       "id": "other",
-      "label": "otros"
+      "label": "otros",
+      "label_en": "other"
     }
   ],
   "review_when": {

@@ -532,14 +532,19 @@ def assess_alert(price: Optional[float], bull_mid: Optional[float], weighted_ret
     else:
         cause = "thesis"
     reasons = [x for x in (price_why, thesis_why) if x]
+    from src import i18n
+    alert_labels = i18n.pick_map(cfg, "alert_levels")
     return {
         "thesis_state": thesis_state,
         "alert_level": level,
-        "alert_label": cfg["alert_levels"][str(level)],
+        "alert_label": alert_labels[str(level)],
         "alert_cause": cause,
         "price_level": price_level,
         "thesis_level": thesis_level,
-        "reason": "; ".join(reasons) or "sin cambios relevantes (revisión inicial o periódica)",
+        "reason": "; ".join(reasons) or i18n.choose(
+            "sin cambios relevantes (revisión inicial o periódica)",
+            "no material changes (initial or periodic review)",
+        ),
     }
 
 
@@ -589,8 +594,9 @@ def _check_review_text(answer: Dict[str, Any], vals: Dict[str, str]) -> List[str
     stray = W.stray_numbers(text)
     if stray:
         errors.append(f"text: cifras escritas a mano fuera de un marcador: {', '.join(stray[:6])}")
+    from src import i18n
     low = text.lower()
-    for w in cfg["forbidden_words"]:
+    for w in i18n.pick_list(cfg, "forbidden_words"):
         if re.search(rf"\b{re.escape(w)}\b", low):
             errors.append(f"text: no se usa la palabra «{w}»")
     lo, hi = cfg["sentences"]["review"]

@@ -208,7 +208,10 @@
         "prompt_schema": "\"structural_fragilities\": {\"product_patent_concentration\": \"baja|media|alta\", \"fashion_discount_cycle\": \"no_aplica|bajo|medio|alto\", \"regulatory_public_funding\": \"baja|media|alta\", \"channel_mlm_risk\": \"no_aplica|bajo|medio|alto\", \"temporary_windfall\": \"ausente|parcial|alto\", \"summary\": \"2-4 frases revisando concentración en 1-2 productos o patentes (con fechas de vencimiento/genéricos si hay), ciclo de moda o mix de outlets/descuentos, dependencia de regulación o financiación pública, modelo comercial MLM/venta directa y si el crecimiento o margen reciente viene de un pico puntual\", \"evidence\": [\"F...\", \"D...\"]}",
         "prompt_rule": "\"structural_fragilities\" (obligatorio en esta estrategia): comprueba explícitamente con evidencia cinco fragilidades que FAST no ve —(1) concentración de producto/franquicia y vencimiento de patentes/genéricos, (2) ciclo de moda y expansión vía outlets o descuentos, (3) dependencia regulatoria o de financiación pública (p. ej. educación Title IV, reembolso sanitario), (4) modelo MLM/distribuidores independientes y (5) vientos de cola o picos puntuales no recurrentes."
       }
-    ]
+    ],
+    "danger_title_en": "Risk of engine wear",
+    "danger_short_label_en": "Wear risk",
+    "danger_case_label_en": "The engine-wear case"
   },
   "catalog_signals": [
     "roic_with_losses_annual",
@@ -245,70 +248,80 @@
               }
             ]
           }
-        ]
+        ],
+        "label_en": "Reinvestment earns below cost of capital"
       },
       "gross_margin_falling": {
         "signal": "gross_margin_vs_3y",
         "label": "Margen bruto cayendo frente a 3 años (presión de precios)",
         "severity": "critical",
         "red_below": -0.02,
-        "amber_below": -0.01
+        "amber_below": -0.01,
+        "label_en": "Gross margin falling vs. 3-year average (pricing pressure)"
       },
       "debt_burden": {
         "signal": "net_debt_to_operating_income_or_loss",
         "label": "Deuda neta alta frente al beneficio operativo (o deuda con pérdidas)",
         "severity": "critical",
         "red_above": 3.0,
-        "amber_above": 1.5
+        "amber_above": 1.5,
+        "label_en": "High net debt vs. operating income (or debt with losses)"
       },
       "bought_growth": {
         "signal": "acquisitions_to_revenue_3y",
         "label": "Crecimiento comprado: adquisiciones de 3 años frente a las ventas",
         "severity": "critical",
         "red_above": 0.3,
-        "amber_above": 0.1
+        "amber_above": 0.1,
+        "label_en": "Bought growth: 3-year acquisitions vs. sales"
       },
       "dilution": {
         "signal": "share_count_change",
         "label": "Dilución elevada: más acciones (anual, 3 años)",
         "severity": "critical",
         "red_above": 0.03,
-        "amber_above": 0.015
+        "amber_above": 0.015,
+        "label_en": "High dilution: share count growth (3-year annual)"
       },
       "structural_slowdown": {
         "signal": "structural_slowdown",
         "label": "Frenazo estructural (frente a su industria, su historia y su cartera)",
         "severity": "critical",
         "red_above": 1.5,
-        "amber_above": 0.5
+        "amber_above": 0.5,
+        "label_en": "Structural slowdown (vs. industry, history, and backlog)"
       },
       "demanding_expectations": {
         "signal": "expectations_percentile",
         "label": "El precio descuenta un crecimiento que pocas comparables lograron",
         "severity": "critical",
         "red_above": 0.95,
-        "amber_above": 0.8
+        "amber_above": 0.8,
+        "label_en": "Price implies growth achieved by few peers"
       },
       "revenue_deceleration": {
         "signal": "revenue_yoy_acceleration",
         "label": "Frenazo de los ingresos",
         "severity": "warning",
         "red_below": -0.03,
-        "amber_below": 0.0
+        "amber_below": 0.0,
+        "label_en": "Revenue deceleration"
       },
       "forward_book_below_sales": {
         "signal": "forward_book_vs_revenue",
         "label": "Cartera (RPO o ingresos diferidos) por debajo de las ventas",
         "severity": "warning",
         "red_below": -0.03,
-        "amber_below": 0.0
+        "amber_below": 0.0,
+        "label_en": "Backlog (RPO or deferred revenue) lagging sales"
       },
       "working_capital_bloat": {
         "signal": "working_capital_vs_sales",
         "label": "Cobros o inventario creciendo más que las ventas",
         "severity": "warning",
         "red_above": 0.1,
-        "amber_above": 0.05
+        "amber_above": 0.05,
+        "label_en": "Receivables or inventory growing faster than sales"
       },
       "sbc_heavy": {
         "signal": "sbc_to_fcf_ttm",
@@ -316,7 +329,8 @@
         "severity": "warning",
         "red_above": 0.3,
         "amber_above": 0.2,
-        "max_color": "amber"
+        "max_color": "amber",
+        "label_en": "Heavy stock-based compensation vs. FCF"
       },
       "goodwill_heavy": {
         "signal": "goodwill_to_assets",
@@ -324,7 +338,8 @@
         "severity": "warning",
         "red_above": 0.35,
         "amber_above": 0.2,
-        "max_color": "amber"
+        "max_color": "amber",
+        "label_en": "High goodwill share of total assets"
       },
       "risk_text_changed": {
         "signal": "risk_factors_change_percentile",
@@ -332,14 +347,16 @@
         "severity": "warning",
         "red_above": 0.9,
         "amber_above": 0.75,
-        "max_color": "amber"
+        "max_color": "amber",
+        "label_en": "10-K risk factors (Item 1A) heavily rewritten vs. universe"
       },
       "leadership_or_auditor_change": {
         "signal": "leadership_auditor_events",
         "label": "Relevo de CEO/CFO o cambio de auditor",
         "severity": "warning",
         "red_above": 2.5,
-        "amber_above": 0.5
+        "amber_above": 0.5,
+        "label_en": "CEO/CFO turnover or auditor change"
       },
       "guidance_missed": {
         "signal": "guidance_miss_share",
@@ -348,14 +365,16 @@
         "red_from": 0.5,
         "amber_from": 0.25,
         "amber_only_below_periods": 4,
-        "periods_signal": "guidance_checked"
+        "periods_signal": "guidance_checked",
+        "label_en": "Missed guidance"
       },
       "capital_misallocation": {
         "signal": "capital_allocation_flags",
         "label": "Recompra caro o deteriora fondo de comercio",
         "severity": "warning",
         "red_above": 1.5,
-        "amber_above": 0.5
+        "amber_above": 0.5,
+        "label_en": "Expensive buybacks or goodwill impairment"
       }
     },
     "risk_levels": [
@@ -387,7 +406,8 @@
           "signal": "roiic_3y",
           "min": 0.15
         }
-      ]
+      ],
+      "label_en": "Profitable compounding engine"
     },
     {
       "id": "organic_balance",
@@ -402,7 +422,8 @@
           "signal": "acquisitions_to_revenue_3y",
           "max": 0.1
         }
-      ]
+      ],
+      "label_en": "Clean organic growth"
     },
     {
       "id": "high_margin_franchise",
@@ -413,7 +434,8 @@
           "signal": "gross_margin_ttm",
           "min": 0.55
         }
-      ]
+      ],
+      "label_en": "High gross-margin franchise"
     },
     {
       "id": "self_funded",
@@ -428,7 +450,8 @@
           "signal": "net_debt_to_operating_income_or_loss",
           "max": 1.0
         }
-      ]
+      ],
+      "label_en": "Self-funded with healthy balance sheet"
     },
     {
       "id": "visible_demand",
@@ -439,7 +462,8 @@
           "signal": "forward_book_vs_revenue",
           "min": 0.0
         }
-      ]
+      ],
+      "label_en": "Visible forward demand"
     }
   ],
   "reading": {
@@ -511,7 +535,8 @@
         "signals",
         "data"
       ],
-      "write_hint": "Explica en lenguaje llano qué vende, a quién y de dónde sale su crecimiento (volumen, precio, productos, geografías o compras), con 1–2 cifras clave y, si los publica, cómo evolucionan sus clientes."
+      "write_hint": "Explica en lenguaje llano qué vende, a quién y de dónde sale su crecimiento (volumen, precio, productos, geografías o compras), con 1–2 cifras clave y, si los publica, cómo evolucionan sus clientes.",
+      "title_en": "What is the business and where does its growth come from?"
     },
     {
       "id": "reinvestment",
@@ -545,7 +570,8 @@
         "reinvestment_summary",
         "signals"
       ],
-      "write_hint": "Di si cada dólar que reinvierte rinde más que el 10 % que exigimos: compara la rentabilidad de lo nuevo con la de lo existente, en qué invierte y qué espera la empresa de esa inversión (1–2 cifras)."
+      "write_hint": "Di si cada dólar que reinvierte rinde más que el 10 % que exigimos: compara la rentabilidad de lo nuevo con la de lo existente, en qué invierte y qué espera la empresa de esa inversión (1–2 cifras).",
+      "title_en": "Does its reinvestment earn strong returns?"
     },
     {
       "id": "advantage",
@@ -573,7 +599,8 @@
         "moat_disruption",
         "signals"
       ],
-      "write_hint": "Explica qué protege su rentabilidad de la competencia (tipo de ventaja), si puede subir precios y si el margen bruto aguanta mientras crece; nombra la amenaza competitiva o tecnológica más seria."
+      "write_hint": "Explica qué protege su rentabilidad de la competencia (tipo de ventaja), si puede subir precios y si el margen bruto aguanta mientras crece; nombra la amenaza competitiva o tecnológica más seria.",
+      "title_en": "Can it defend its pricing and margins?"
     },
     {
       "id": "runway",
@@ -605,7 +632,8 @@
         "base_rates",
         "signals"
       ],
-      "write_hint": "Cuenta cuántos años de crecimiento son creíbles y a qué ritmo, resolviendo las 3 vías de crecimiento; si se frena, di si el frenazo es temporal, incierto o estructural y por qué."
+      "write_hint": "Cuenta cuántos años de crecimiento son creíbles y a qué ritmo, resolviendo las 3 vías de crecimiento; si se frena, di si el frenazo es temporal, incierto o estructural y por qué.",
+      "title_en": "How much runway is left?"
     },
     {
       "id": "own_growth",
@@ -633,7 +661,8 @@
         "signals",
         "data"
       ],
-      "write_hint": "Separa el crecimiento propio del comprado y el total del que llega a cada acción, y di cómo se financia (caja propia, deuda o acciones nuevas) con 1–2 cifras."
+      "write_hint": "Separa el crecimiento propio del comprado y el total del que llega a cada acción, y di cómo se financia (caja propia, deuda o acciones nuevas) con 1–2 cifras.",
+      "title_en": "Does it grow organically and per share?"
     },
     {
       "id": "engine_wear",
@@ -681,7 +710,8 @@
         "thesis_field:structural_fragilities",
         "signal_explanations"
       ],
-      "write_hint": "Distingue las señales críticas de desgaste (reinversión que no rinde, margen bruto a la baja, deuda, compras, dilución, frenazo estructural, expectativas) de los avisos de contexto; di cuál de las cuatro formas de desgaste aparece ya y revisa las fragilidades estructurales (concentración de producto/patentes, ciclo de moda/outlets, regulación/financiación pública, modelo MLM o pico puntual) con su evidencia."
+      "write_hint": "Distingue las señales críticas de desgaste (reinversión que no rinde, margen bruto a la baja, deuda, compras, dilución, frenazo estructural, expectativas) de los avisos de contexto; di cuál de las cuatro formas de desgaste aparece ya y revisa las fragilidades estructurales (concentración de producto/patentes, ciclo de moda/outlets, regulación/financiación pública, modelo MLM o pico puntual) con su evidencia.",
+      "title_en": "What could wear down the compounding engine?"
     },
     {
       "id": "management",
@@ -712,7 +742,8 @@
         "signals",
         "guidance_table"
       ],
-      "write_hint": "Explica quién dirige, si cumple lo que promete, si sus compras de empresas han rendido y si recompra acciones a buen precio, con 1–2 cifras."
+      "write_hint": "Explica quién dirige, si cumple lo que promete, si sus compras de empresas han rendido y si recompra acciones a buen precio, con 1–2 cifras.",
+      "title_en": "Who is in charge and how do they allocate capital?"
     },
     {
       "id": "expectations",
@@ -746,7 +777,8 @@
         "market_gap",
         "signals"
       ],
-      "write_hint": "Di qué hay que creerse para invertir al precio de hoy (el crecimiento que descuenta) y si es creíble frente a la pista estimada y a lo que lograron empresas comparables; esa brecha es el centro del análisis."
+      "write_hint": "Di qué hay que creerse para invertir al precio de hoy (el crecimiento que descuenta) y si es creíble frente a la pista estimada y a lo que lograron empresas comparables; esa brecha es el centro del análisis.",
+      "title_en": "What growth is priced in, and is it credible?"
     },
     {
       "id": "scenarios",
@@ -807,7 +839,8 @@
         "base_rate_flags",
         "antithesis"
       ],
-      "write_hint": "Resume la rentabilidad anual que deja cada escenario al precio de hoy; el bajista combina frenazo y desinflado del múltiplo. Di de qué depende más (crecimiento o margen) y qué fechas pueden moverla."
+      "write_hint": "Resume la rentabilidad anual que deja cada escenario al precio de hoy; el bajista combina frenazo y desinflado del múltiplo. Di de qué depende más (crecimiento o margen) y qué fechas pueden moverla.",
+      "title_en": "How much can I gain or lose, and what does it depend on?"
     },
     {
       "id": "tracking",
@@ -823,7 +856,8 @@
       "blocks": [
         "rules_milestones"
       ],
-      "write_hint": "Enumera qué vigilar cada trimestre (retorno de lo reinvertido, margen bruto, cartera frente a ventas, crecimiento propio por acción, deuda, guía) y qué invalidaría la tesis."
+      "write_hint": "Enumera qué vigilar cada trimestre (retorno de lo reinvertido, margen bruto, cartera frente a ventas, crecimiento propio por acción, deuda, guía) y qué invalidaría la tesis.",
+      "title_en": "How will I know in time if the engine is wearing down?"
     }
   ],
   "control_cases": [

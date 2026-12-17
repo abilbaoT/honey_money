@@ -9,6 +9,7 @@
   "agents": {
     "codex": {
       "label": "Codex (suscripción de ChatGPT)",
+      "label_en": "Codex (ChatGPT subscription)",
       "executable": "codex",
       "appx_package": "OpenAI.Codex",
       "appx_relative_path": "app/resources/codex.exe",
@@ -19,6 +20,7 @@
     },
     "antigravity": {
       "label": "Antigravity (suscripción de Google)",
+      "label_en": "Antigravity (Google subscription)",
       "executable": "agy",
       "glob": "%USERPROFILE%/.gemini/bin/agy.exe",
       "args": ["--model", "{model}", "--mode", "accept-edits", "--add-dir", "{queue}", "--output-format", "text", "-p", "{prompt}"],
@@ -27,6 +29,7 @@
     },
     "claude": {
       "label": "Claude Code (suscripción de Claude)",
+      "label_en": "Claude Code (Claude subscription)",
       "executable": "claude",
       "glob": "%LOCALAPPDATA%/Claude-Data/*/claude-code/*/*/claude.exe",
       "args": ["-p", "--model", "{model}", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Write,Glob", "--add-dir", "{queue}"],

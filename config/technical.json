@@ -154,6 +154,21 @@
       "recomendamos vender",
       "sobreponderar",
       "infraponderar"
+    ],
+    "forbidden_words_en": [
+      "strong buy",
+      "strong sell",
+      "buy recommendation",
+      "sell recommendation",
+      "recommend buying",
+      "recommend selling",
+      "we recommend",
+      "should buy",
+      "should sell",
+      "buy now",
+      "sell now",
+      "overweight",
+      "underweight"
     ]
   }
 }

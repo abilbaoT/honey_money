@@ -12,6 +12,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src import i18n
 from src.deep import fmt as F
 from src.deep import write as W
 from src.deep.argue import fmt
@@ -588,13 +589,14 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
                 lines += [f"**Diagnóstico del frenazo: {v.get('answer')}.** {v.get('why', '')}{_ev(v.get('evidence', []))}", ""]
 
         elif blk == "checklist":
+            from src import i18n
             chk = _checklist(d, profile)
             tiered = _has_severity_tiers(profile)
-            danger_title = framing.get("danger_title", "Riesgo principal")
+            danger_title = i18n.pick(framing, "danger_title", default=i18n.choose("Riesgo principal", "Main risk"))
             if tiered:
-                c_reds = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity", "critical") == "critical"]
-                c_ambs = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "amber" and tests_cfg[n].get("severity", "critical") == "critical"]
-                w_reds = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity") == "warning"]
+                c_reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity", "critical") == "critical"]
+                c_ambs = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "amber" and tests_cfg[n].get("severity", "critical") == "critical"]
+                w_reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity") == "warning"]
                 short_parts.append(
                     f"{danger_title} {d['risk_level']} ({_risk_detail(d, profile)})"
                     + (f" — críticas rojas: {', '.join(c_reds)}" if c_reds else "")
@@ -602,8 +604,8 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
                     + (f"; avisos: {', '.join(w_reds)}" if w_reds else "")
                 )
             else:
-                reds = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "red"]
-                ambers = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "amber"]
+                reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red"]
+                ambers = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "amber"]
                 short_parts.append(
                     f"{danger_title} {d['risk_level']}: {len(reds)} rojas de {len(tests_cfg)}"
                     + (f" ({', '.join(reds)})" if reds else "")
@@ -611,7 +613,7 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
                 )
             lines += [f"**Lista de comprobación ({framing.get('danger_name', 'peligro')})**", ""]
             for name, s in chk:
-                lbl = tests_cfg[name].get("label", name)
+                lbl = i18n.pick(tests_cfg[name], "label", default=name)
                 sev = tests_cfg[name].get("severity")
                 tag = "[crítica] " if (tiered and sev != "warning") else ("[aviso] " if tiered else "")
                 lines.append(f"- {ICON[s['color'] if s else None]} {tag}{lbl}: "
@@ -997,7 +999,8 @@ def extra_detail_lines(q_spec: Dict[str, Any], d: Dict[str, Any], include_scenar
                 out.append(f"- **{t.get('theme')}** ({t.get('tone')}): {t.get('text', '')} — {heads}")
         elif blk == "antithesis" and anti:
             case_key = framing.get("danger_case_key", "value_trap_case")
-            case_lbl = framing.get("danger_case_label", "El caso del peligro principal")
+            from src import i18n
+            case_lbl = i18n.pick(framing, "danger_case_label", default=i18n.choose("El caso del peligro principal", "The main danger case"))
             vt = anti.get(case_key) or anti.get("value_trap_case") or {}
             out += ["", "**Antítesis (pre-mortem)**", "", anti.get("premortem", ""),
                     f"\n**{case_lbl}:** {vt.get('argument', '')}{_ev(vt.get('evidence', []))}\n"]
@@ -1154,7 +1157,7 @@ def summary(d, fast, detail_link: str, text: Dict[str, str]) -> str:
          f"Corte {a['cutoff']} · {fast.strategy_id} {fast.strategy_version} · "
          f"{fast_rank_caption(sel)} · precio {F.price(a['price'])}\n",
          f"**Tesis:** {_headline_of(d, text)}  ",
-         f"**{framing.get('danger_title', 'Riesgo principal')}: {d['risk_level']}** ({_risk_detail(d, prof)})."
+         f"**{i18n.pick(framing, 'danger_title', default=i18n.choose('Riesgo principal', 'Main risk'))}: {d['risk_level']}** ({_risk_detail(d, prof)})."
          + (f"{extra_hdr}\n" if extra_hdr else "\n")]
     ans = answers(d, fast, prof)
     for pos, (q, (color, short, _)) in enumerate(zip(qs, ans), start=1):
@@ -1181,7 +1184,7 @@ def detail(conn, d, fast, text: Dict[str, str]) -> str:
          f"Análisis {a['id']} · configuración {a['deep_config_version']} · código {str(a['code_commit'])[:8]} · huella de entradas {a['inputs_key']}\n"]
     L += _invalid(d)
     L += [f"**Tesis:** {_headline_of(d, text)}  ",
-          f"**{framing.get('danger_title', 'Riesgo principal')}: {d['risk_level']}** ({_risk_detail(d, prof)})."
+          f"**{i18n.pick(framing, 'danger_title', default=i18n.choose('Riesgo principal', 'Main risk'))}: {d['risk_level']}** ({_risk_detail(d, prof)})."
           + (f"  \n{st_line}\n" if st_line else "\n")]
     intro = _intro_of(d, text)
     for pos, (q, (color, short, lines)) in enumerate(zip(qs, answers(d, fast, prof)), start=1):

@@ -721,7 +721,8 @@ def evaluate_strengths(sig_map: Dict[str, Any], profile: Optional[Dict[str, Any]
     out = []
     for sp in specs:
         met = all(_cond_ok(c, vals) for c in (sp.get("conditions") or []))
-        out.append({"id": sp["id"], "label": sp["label"], "met": met, "detail": sp.get("detail", "")})
+        from src import i18n
+        out.append({"id": sp["id"], "label": i18n.pick(sp, "label"), "met": met, "detail": sp.get("detail", "")})
     return out
 
 
@@ -916,9 +917,10 @@ def entry_veto_hits(
     veto_names = set(chk.get("entry_veto_any_red") or [])
     if not veto_names:
         return []
+    from src import i18n
     tests = chk.get("tests") or {}
     return [
-        {"test": t, "label": (tests.get(t) or {}).get("label", t), "detail": sig.detail}
+        {"test": t, "label": i18n.pick(tests.get(t) or {}, "label", default=t), "detail": sig.detail}
         for t, sig in checklist_rows
         if t in veto_names and sig is not None and sig.color == "red"
     ]

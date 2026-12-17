@@ -41,6 +41,18 @@
         "4.02": "Reexpresión contable",
         "5.02": "Cambio en dirección o consejo"
       },
+      "item_labels_en": {
+        "1.01": "Material definitive agreement",
+        "1.02": "Termination of material agreement",
+        "2.01": "Significant acquisition or disposition",
+        "2.02": "Financial results",
+        "2.04": "Debt event or accelerated obligation",
+        "2.05": "Restructuring or exit costs",
+        "2.06": "Material asset impairment",
+        "4.01": "Auditor change",
+        "4.02": "Accounting restatement",
+        "5.02": "Executive or board change"
+      },
       "activist_13d_forms": [
         "SC 13D",
         "SC 13D/A",

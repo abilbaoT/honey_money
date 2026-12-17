@@ -34,7 +34,11 @@
         "key": "pricing_power",
         "label": "Poder de fijación de precios",
         "enum_field": "strength",
-        "enum_values": ["alto", "medio", "bajo"],
+        "enum_values": [
+          "alto",
+          "medio",
+          "bajo"
+        ],
         "text_field": "evidence_of_hikes",
         "require_evidence": true,
         "prompt_schema": "\"pricing_power\": {\"strength\": \"alto|medio|bajo\", \"evidence_of_hikes\": \"nivel y estabilidad del margen bruto, precio frente a volumen y qué dicen los documentos sobre subidas de precio o descuentos\", \"evidence\": [\"S:gross_margin_ttm\", \"S:gross_margin_stability_5y\", \"F...\"]}",
@@ -44,9 +48,21 @@
         "key": "value_focus",
         "label": "Focos cualitativos value",
         "subfields": {
-          "product_concentration": ["baja", "media", "alta"],
-          "volume_vs_price": ["sano", "mixto", "dependiente_de_precio"],
-          "internal_catalyst": ["claro", "parcial", "ninguno"]
+          "product_concentration": [
+            "baja",
+            "media",
+            "alta"
+          ],
+          "volume_vs_price": [
+            "sano",
+            "mixto",
+            "dependiente_de_precio"
+          ],
+          "internal_catalyst": [
+            "claro",
+            "parcial",
+            "ninguno"
+          ]
         },
         "text_field": "summary",
         "require_evidence": true,
@@ -57,7 +73,12 @@
         "key": "growth_synthesis",
         "label": "Síntesis de las 3 vías de crecimiento",
         "enum_field": "primary_way",
-        "enum_values": ["abajo_arriba", "modelo_calibrado", "historica", "mixta"],
+        "enum_values": [
+          "abajo_arriba",
+          "modelo_calibrado",
+          "historica",
+          "mixta"
+        ],
         "text_field": "resolution",
         "require_evidence": true,
         "prompt_schema": "\"growth_synthesis\": {\"primary_way\": \"abajo_arriba|modelo_calibrado|historica|mixta\", \"resolution\": \"explica en 2-4 frases qué vía de crecimiento pesa más, por qué (incluyendo si hay segmentos en fases distintas o síntomas de ruptura), cómo resuelves la discrepancia entre las 3 vías y en qué datos anclas el crecimiento terminal de cada escenario\", \"evidence\": [\"F...\", \"S:...\"]}",
@@ -67,116 +88,146 @@
         "key": "reinvestment_quality",
         "label": "Calidad y reversibilidad de la inversión",
         "when_any_signal": [
-          {"signal": "growth_capex_to_revenue", "min": 0.04},
-          {"signal": "reinvestment_to_ocf", "min": 0.50}
+          {
+            "signal": "growth_capex_to_revenue",
+            "min": 0.04
+          },
+          {
+            "signal": "reinvestment_to_ocf",
+            "min": 0.5
+          }
         ],
         "subfields": {
-          "verdict": ["productiva", "mixta", "dudosa"],
-          "reversible": ["alta", "media", "baja"]
+          "verdict": [
+            "productiva",
+            "mixta",
+            "dudosa"
+          ],
+          "reversible": [
+            "alta",
+            "media",
+            "baja"
+          ]
         },
         "text_field": "summary",
         "require_evidence": true,
         "prompt_schema": "\"reinvestment_quality\": {\"verdict\": \"productiva|mixta|dudosa\", \"reversible\": \"alta|media|baja\", \"summary\": \"explica en 2-3 frases en qué está invirtiendo la compañía (capex de expansión o I+D), qué retorno incremental (ROIIC) muestra y si puede frenar ese gasto si el ciclo se tuerce\", \"evidence\": [\"F...\", \"S:...\"]}",
         "prompt_rule": "\"reinvestment_quality\" (obligatorio cuando hay inversión fuerte en expansión): evalúa en qué invierte la empresa, si ese gasto es reversible y si el retorno del capital nuevo justifica reducir la caja libre hoy."
       }
-    ]
+    ],
+    "danger_title_en": "Value-trap risk",
+    "danger_short_label_en": "Trap risk",
+    "danger_case_label_en": "The value-trap case"
   },
   "checklist": {
     "tests": {
       "fcf_margin_collapsing": {
         "signal": "maintenance_fcf_margin_vs_3y",
         "level_signal": "maintenance_fcf_margin_ttm",
-        "min_relative_drop": 0.20,
+        "min_relative_drop": 0.2,
         "label": "Margen de caja de mantenimiento (FCF−SBC) hundiéndose frente a 3 años",
         "severity": "critical",
         "red_below": -0.05,
-        "amber_below": -0.02
+        "amber_below": -0.02,
+        "label_en": "Maintenance cash margin (FCF−SBC) collapsing vs. 3-year average"
       },
       "debt_burden": {
         "signal": "net_debt_to_maintenance_fcf",
         "label": "Deuda neta elevada frente a la caja de mantenimiento anual",
         "severity": "critical",
         "red_above": 4.0,
-        "amber_above": 2.0
+        "amber_above": 2.0,
+        "label_en": "High net debt vs. annual maintenance cash flow"
       },
       "unsustainable_payout": {
         "signal": "debt_funded_payout_ratio",
         "label": "Dividendo o devolución al accionista no cubiertos por la caja",
         "severity": "critical",
         "red_above": 1.2,
-        "amber_above": 0.9
+        "amber_above": 0.9,
+        "label_en": "Dividend or shareholder payout not covered by cash flow"
       },
       "low_roic": {
         "signal": "roic_ttm",
         "label": "ROIC bajo (rentabilidad del capital débil o erosionada)",
         "severity": "critical",
-        "red_below": 0.10,
-        "amber_below": 0.15
+        "red_below": 0.1,
+        "amber_below": 0.15,
+        "label_en": "Low ROIC (weak or eroding return on capital)"
       },
       "gross_margin_falling": {
         "signal": "gross_margin_vs_3y",
         "label": "Margen bruto cayendo frente a 3 años",
         "severity": "critical",
         "red_below": -0.02,
-        "amber_below": 0.0
+        "amber_below": 0.0,
+        "label_en": "Gross margin falling vs. 3-year average"
       },
       "capital_misallocation": {
         "signal": "capital_allocation_flags",
         "label": "Recompra caro o deteriora fondo de comercio",
         "severity": "critical",
         "red_above": 1.5,
-        "amber_above": 0.5
+        "amber_above": 0.5,
+        "label_en": "Expensive buybacks or goodwill impairment"
       },
       "revenue_deceleration": {
         "signal": "revenue_yoy_acceleration",
         "label": "Frenazo de los ingresos",
         "severity": "warning",
         "red_below": -0.03,
-        "amber_below": 0.0
+        "amber_below": 0.0,
+        "label_en": "Revenue deceleration"
       },
       "forward_book_below_sales": {
         "signal": "forward_book_vs_revenue",
         "label": "Cartera (RPO o ingresos diferidos) por debajo de las ventas",
         "severity": "warning",
         "red_below": -0.03,
-        "amber_below": 0.0
+        "amber_below": 0.0,
+        "label_en": "Backlog (RPO or deferred revenue) lagging sales"
       },
       "growth_below_industry": {
         "signal": "revenue_growth_vs_industry",
         "label": "Crecimiento por debajo de su industria",
         "severity": "warning",
         "red_below": -0.05,
-        "amber_below": 0.0
+        "amber_below": 0.0,
+        "label_en": "Growth below industry median"
       },
       "working_capital_bloat": {
         "signal": "working_capital_vs_sales",
         "label": "Cobros o inventario creciendo más que las ventas",
         "severity": "warning",
-        "red_above": 0.10,
-        "amber_above": 0.05
+        "red_above": 0.1,
+        "amber_above": 0.05,
+        "label_en": "Receivables or inventory growing faster than sales"
       },
       "goodwill_heavy": {
         "signal": "goodwill_to_assets",
         "label": "Fondo de comercio elevado sobre activos totales",
         "severity": "warning",
         "red_above": 0.35,
-        "amber_above": 0.20,
-        "max_color": "amber"
+        "amber_above": 0.2,
+        "max_color": "amber",
+        "label_en": "High goodwill share of total assets"
       },
       "sbc_heavy": {
         "signal": "sbc_to_fcf_ttm",
         "label": "Remuneración en acciones elevada frente al FCF",
         "severity": "warning",
-        "red_above": 0.30,
-        "amber_above": 0.20,
-        "max_color": "amber"
+        "red_above": 0.3,
+        "amber_above": 0.2,
+        "max_color": "amber",
+        "label_en": "Heavy stock-based compensation vs. FCF"
       },
       "underinvestment": {
         "signal": "underinvestment_count",
         "label": "Capex por debajo de la amortización o I+D en caída",
         "severity": "warning",
         "red_above": 1.5,
-        "amber_above": 0.5
+        "amber_above": 0.5,
+        "label_en": "Capex below depreciation or falling R&D"
       },
       "risk_text_changed": {
         "signal": "risk_factors_change_percentile",
@@ -184,14 +235,16 @@
         "severity": "warning",
         "red_above": 0.9,
         "amber_above": 0.75,
-        "max_color": "amber"
+        "max_color": "amber",
+        "label_en": "10-K risk factors (Item 1A) heavily rewritten vs. universe"
       },
       "leadership_or_auditor_change": {
         "signal": "leadership_auditor_events",
         "label": "Relevo de CEO/CFO o cambio de auditor",
         "severity": "warning",
         "red_above": 2.5,
-        "amber_above": 0.5
+        "amber_above": 0.5,
+        "label_en": "CEO/CFO turnover or auditor change"
       },
       "guidance_missed": {
         "signal": "guidance_miss_share",
@@ -200,13 +253,23 @@
         "red_from": 0.5,
         "amber_from": 0.25,
         "amber_only_below_periods": 4,
-        "periods_signal": "guidance_checked"
+        "periods_signal": "guidance_checked",
+        "label_en": "Missed guidance"
       }
     },
     "risk_levels": [
-      {"label": "bajo", "max_critical_score": 1},
-      {"label": "moderado", "max_critical_score": 3},
-      {"label": "alto", "max_critical_score": null}
+      {
+        "label": "bajo",
+        "max_critical_score": 1
+      },
+      {
+        "label": "moderado",
+        "max_critical_score": 3
+      },
+      {
+        "label": "alto",
+        "max_critical_score": null
+      }
     ]
   },
   "strengths": [
@@ -215,50 +278,90 @@
       "label": "Margen de seguridad sin crecimiento",
       "detail": "valor sin crecimiento ≥ 1,0× el precio actual (caja de mantenimiento descontada sin exigir expansión)",
       "conditions": [
-        {"signal": "no_growth_value_to_price", "min": 1.0}
-      ]
+        {
+          "signal": "no_growth_value_to_price",
+          "min": 1.0
+        }
+      ],
+      "label_en": "Margin of safety without growth"
     },
     {
       "id": "organic_growth",
       "label": "Crecimiento orgánico limpio",
       "detail": "fondo de comercio ≤ 15 % de activos, ingresos 3 años ≥ +4 % anual y últimos 12 meses sin caída",
       "conditions": [
-        {"signal": "goodwill_to_assets", "max": 0.15},
-        {"signal": "revenue_cagr_3y", "min": 0.04},
-        {"signal": "revenue_ttm_yoy", "min": 0.0}
-      ]
+        {
+          "signal": "goodwill_to_assets",
+          "max": 0.15
+        },
+        {
+          "signal": "revenue_cagr_3y",
+          "min": 0.04
+        },
+        {
+          "signal": "revenue_ttm_yoy",
+          "min": 0.0
+        }
+      ],
+      "label_en": "Clean organic growth"
     },
     {
       "id": "active_reinvestment",
       "label": "Reinvierte para sostener el negocio",
       "detail": "reinversión (capex + I+D) ≥ 30 % del flujo de caja operativo (evita vacas de caja que se descapitalizan)",
       "conditions": [
-        {"signal": "reinvestment_to_ocf", "min": 0.30}
-      ]
+        {
+          "signal": "reinvestment_to_ocf",
+          "min": 0.3
+        }
+      ],
+      "label_en": "Reinvests to sustain the business"
     },
     {
       "id": "clean_cash",
       "label": "Caja alta y circulante limpio",
       "detail": "margen de caja de mantenimiento − SBC ≥ 12 %, estable frente a 3 años (o ≥ 25 %) y sin atasco en inventario o cobros",
       "conditions": [
-        {"signal": "maintenance_fcf_margin_ttm", "min": 0.12},
+        {
+          "signal": "maintenance_fcf_margin_ttm",
+          "min": 0.12
+        },
         {
           "any_of": [
-            {"signal": "maintenance_fcf_margin_vs_3y", "min": -0.02},
-            {"signal": "maintenance_fcf_margin_ttm", "min": 0.25}
+            {
+              "signal": "maintenance_fcf_margin_vs_3y",
+              "min": -0.02
+            },
+            {
+              "signal": "maintenance_fcf_margin_ttm",
+              "min": 0.25
+            }
           ]
         },
-        {"signal": "dio_days_change", "max": 15.0, "optional": true},
-        {"signal": "working_capital_vs_sales", "max": 0.15, "optional": true}
-      ]
+        {
+          "signal": "dio_days_change",
+          "max": 15.0,
+          "optional": true
+        },
+        {
+          "signal": "working_capital_vs_sales",
+          "max": 0.15,
+          "optional": true
+        }
+      ],
+      "label_en": "High cash conversion and clean working capital"
     },
     {
       "id": "gross_margin_resilience",
       "label": "Poder de precios intacto",
       "detail": "margen bruto actual igual o superior a su media de 3 años (≥ 0 puntos)",
       "conditions": [
-        {"signal": "gross_margin_vs_3y", "min": 0.0}
-      ]
+        {
+          "signal": "gross_margin_vs_3y",
+          "min": 0.0
+        }
+      ],
+      "label_en": "Intact pricing power"
     }
   ],
   "reading": {
@@ -287,7 +390,10 @@
     "smell_test": true,
     "show_no_growth_bar": true,
     "growth_triangulation": true,
-    "terminal_growth_bounds": [-0.03, 0.035]
+    "terminal_growth_bounds": [
+      -0.03,
+      0.035
+    ]
   },
   "primary_metrics": [
     "margin_of_safety",
@@ -309,10 +415,21 @@
         "organic_revenue_growth",
         "acquisitions_to_fcf"
       ],
-      "results": ["R:seg"],
-      "data_kinds": ["price_volume", "supplier", "acquired_revenue"],
-      "blocks": ["business_overview", "signals", "data"],
-      "write_hint": "Explica en lenguaje llano qué vende, por qué canales, dónde y cuál es el motor real del negocio (usa como mucho 2–3 cifras grandes de tamaño/peso, sin recitar todos los subsegmentos ni repetir la tesis o el precio)."
+      "results": [
+        "R:seg"
+      ],
+      "data_kinds": [
+        "price_volume",
+        "supplier",
+        "acquired_revenue"
+      ],
+      "blocks": [
+        "business_overview",
+        "signals",
+        "data"
+      ],
+      "write_hint": "Explica en lenguaje llano qué vende, por qué canales, dónde y cuál es el motor real del negocio (usa como mucho 2–3 cifras grandes de tamaño/peso, sin recitar todos los subsegmentos ni repetir la tesis o el precio).",
+      "title_en": "What is the business and what drives it?"
     },
     {
       "id": "quality",
@@ -331,10 +448,24 @@
         "operating_margin_vs_industry",
         "fcf_margin_vs_industry"
       ],
-      "results": ["R:fast_quality", "R:pillar.", "R:industry.", "R:strengths_"],
-      "data_kinds": ["price_volume"],
-      "blocks": ["fast_quality", "strengths", "pricing_power", "signals", "data"],
-      "write_hint": "Explica por qué el negocio es bueno (o flojo) comparándolo con su sector y señalando las fortalezas que cumple ({R:strengths_met} de {R:strengths_total}) y su poder real para subir precios sin perder clientes; basta con 1–2 cifras clave, sin enumerar todos los pilares ni desviaciones."
+      "results": [
+        "R:fast_quality",
+        "R:pillar.",
+        "R:industry.",
+        "R:strengths_"
+      ],
+      "data_kinds": [
+        "price_volume"
+      ],
+      "blocks": [
+        "fast_quality",
+        "strengths",
+        "pricing_power",
+        "signals",
+        "data"
+      ],
+      "write_hint": "Explica por qué el negocio es bueno (o flojo) comparándolo con su sector y señalando las fortalezas que cumple ({R:strengths_met} de {R:strengths_total}) y su poder real para subir precios sin perder clientes; basta con 1–2 cifras clave, sin enumerar todos los pilares ni desviaciones.",
+      "title_en": "Is it a good business?"
     },
     {
       "id": "valuation",
@@ -353,10 +484,21 @@
         "no_growth_value_to_price",
         "margin_of_safety_no_growth"
       ],
-      "results": ["R:fast_valuation", "R:cash_yield", "R:price", "R:no_growth_", "R:mos_no_growth"],
+      "results": [
+        "R:fast_valuation",
+        "R:cash_yield",
+        "R:price",
+        "R:no_growth_",
+        "R:mos_no_growth"
+      ],
       "data_kinds": [],
-      "blocks": ["fast_valuation", "no_growth_value", "signals"],
-      "write_hint": "Contrasta en lenguaje directo el precio actual ({R:price}) con lo que vale el negocio sin crecer ({R:no_growth_value}), mencionando si tiene caja neta o deuda y qué deja implícito sobre el crecimiento futuro (1–2 cifras clave, sin recitar capitalización ni fórmulas de EV)."
+      "blocks": [
+        "fast_valuation",
+        "no_growth_value",
+        "signals"
+      ],
+      "write_hint": "Contrasta en lenguaje directo el precio actual ({R:price}) con lo que vale el negocio sin crecer ({R:no_growth_value}), mencionando si tiene caja neta o deuda y qué deja implícito sobre el crecimiento futuro (1–2 cifras clave, sin recitar capitalización ni fórmulas de EV).",
+      "title_en": "Is it cheap?"
     },
     {
       "id": "market_gap",
@@ -374,10 +516,23 @@
         "risk_factors_changed_share",
         "risk_factors_change_percentile"
       ],
-      "results": ["R:reverse_at_", "R:reverse_half_life", "R:reverse_year1_growth", "R:start_margin", "R:price", "R:run_rate_"],
+      "results": [
+        "R:reverse_at_",
+        "R:reverse_half_life",
+        "R:reverse_year1_growth",
+        "R:start_margin",
+        "R:price",
+        "R:run_rate_"
+      ],
       "data_kinds": [],
-      "blocks": ["market_gap", "thesis_summary", "news", "signals"],
-      "write_hint": "Explica con claridad qué descuenta el precio (crecimiento implícito a caja actual o, si hay fuerte inversión en expansión, a caja de mantenimiento), qué cree el mercado —sin inventar una crisis si el negocio va bien— y qué hechos concretos de las cuentas lo contradicen o confirman (sin jerga de vida media ni percentiles)."
+      "blocks": [
+        "market_gap",
+        "thesis_summary",
+        "news",
+        "signals"
+      ],
+      "write_hint": "Explica con claridad qué descuenta el precio (crecimiento implícito a caja actual o, si hay fuerte inversión en expansión, a caja de mantenimiento), qué cree el mercado —sin inventar una crisis si el negocio va bien— y qué hechos concretos de las cuentas lo contradicen o confirman (sin jerga de vida media ni percentiles).",
+      "title_en": "Why is it cheap and why might the market be wrong?"
     },
     {
       "id": "durability",
@@ -422,10 +577,27 @@
         "guidance_miss_share",
         "capital_allocation_flags"
       ],
-      "results": ["R:reds", "R:tests", "R:critical_", "R:warnings_", "R:reacceleration", "R:base_rate.", "R:industry."],
+      "results": [
+        "R:reds",
+        "R:tests",
+        "R:critical_",
+        "R:warnings_",
+        "R:reacceleration",
+        "R:base_rate.",
+        "R:industry."
+      ],
       "data_kinds": [],
-      "blocks": ["slowdown_verdict", "checklist", "value_focus", "moat_disruption", "base_rates", "signals", "signal_explanations"],
-      "write_hint": "Hila la durabilidad del negocio: distingue si hay señales críticas de deterioro real (caja, deuda, devolución sin caja, ROIC, margen bruto) o solo avisos de contexto (frenazo, circulante). Aborda los tres focos cualitativos (concentración de producto/ciclo, volumen frente a precio y catalizador interno), la ventaja competitiva y la amenaza de disrupción, evitando listas de ratios."
+      "blocks": [
+        "slowdown_verdict",
+        "checklist",
+        "value_focus",
+        "moat_disruption",
+        "base_rates",
+        "signals",
+        "signal_explanations"
+      ],
+      "write_hint": "Hila la durabilidad del negocio: distingue si hay señales críticas de deterioro real (caja, deuda, devolución sin caja, ROIC, margen bruto) o solo avisos de contexto (frenazo, circulante). Aborda los tres focos cualitativos (concentración de producto/ciclo, volumen frente a precio y catalizador interno), la ventaja competitiva y la amenaza de disrupción, evitando listas de ratios.",
+      "title_en": "Will it stay good?"
     },
     {
       "id": "management",
@@ -458,10 +630,25 @@
         "guidance_checked",
         "guidance_miss_share"
       ],
-      "results": ["R:guidance_", "R:bear.value", "R:base.value", "R:no_growth_value", "R:price"],
-      "data_kinds": ["buyback"],
-      "blocks": ["management_summary", "reinvestment_summary", "dividends_and_ownership", "signals", "guidance_table"],
-      "write_hint": "Explica en palabras claras cómo asigna el capital la dirección y si sus incentivos están alineados: estabilidad del equipo, si está reinvirtiendo fuerte en el negocio (y con qué retorno/reversibilidad cuando aplique), cómo devuelve excedente mediante dividendo o recompras disciplinadas frente al valor prudente, participación de directivos y cumplimiento de guías (sin soltar ceros ni listas de ratios)."
+      "results": [
+        "R:guidance_",
+        "R:bear.value",
+        "R:base.value",
+        "R:no_growth_value",
+        "R:price"
+      ],
+      "data_kinds": [
+        "buyback"
+      ],
+      "blocks": [
+        "management_summary",
+        "reinvestment_summary",
+        "dividends_and_ownership",
+        "signals",
+        "guidance_table"
+      ],
+      "write_hint": "Explica en palabras claras cómo asigna el capital la dirección y si sus incentivos están alineados: estabilidad del equipo, si está reinvirtiendo fuerte en el negocio (y con qué retorno/reversibilidad cuando aplique), cómo devuelve excedente mediante dividendo o recompras disciplinadas frente al valor prudente, participación de directivos y cumplimiento de guías (sin soltar ceros ni listas de ratios).",
+      "title_en": "Who decides and with what incentives?"
     },
     {
       "id": "downside",
@@ -483,10 +670,27 @@
         "dio_days",
         "dio_days_change"
       ],
-      "results": ["R:bear.", "R:bear_", "R:price", "R:no_growth_value", "R:mos_no_growth", "R:mos_bear"],
-      "data_kinds": ["litigation", "adjusted_eps"],
-      "blocks": ["margin_of_safety", "downside_summary", "data", "signals", "antithesis"],
-      "write_hint": "Explica cuánto protege el precio a la baja (margen de seguridad frente al valor sin crecimiento y frente al bajista), si el balance aguanta sin apuros un mal ciclo y qué dos o tres riesgos concretos de la antítesis podrían hundir la tesis (1–2 cifras clave, sin recitar la tabla de caja año a año)."
+      "results": [
+        "R:bear.",
+        "R:bear_",
+        "R:price",
+        "R:no_growth_value",
+        "R:mos_no_growth",
+        "R:mos_bear"
+      ],
+      "data_kinds": [
+        "litigation",
+        "adjusted_eps"
+      ],
+      "blocks": [
+        "margin_of_safety",
+        "downside_summary",
+        "data",
+        "signals",
+        "antithesis"
+      ],
+      "write_hint": "Explica cuánto protege el precio a la baja (margen de seguridad frente al valor sin crecimiento y frente al bajista), si el balance aguanta sin apuros un mal ciclo y qué dos o tres riesgos concretos de la antítesis podrían hundir la tesis (1–2 cifras clave, sin recitar la tabla de caja año a año).",
+      "title_en": "How much can I lose and what could sink it?"
     },
     {
       "id": "scenarios",
@@ -510,18 +714,42 @@
         "underinvestment_count"
       ],
       "results": [
-        "R:bear.", "R:base.", "R:bull.", "R:sens.", "R:sales_to_capital",
-        "R:reinvestment_rate", "R:min_reinvestment_rate", "R:eps_guidance",
-        "R:discount_rate", "R:start_margin", "R:reported_margin", "R:one_offs",
-        "R:net_margin_gap", "R:share_change_used", "R:run_rate_", "R:maintenance_fcf_margin",
+        "R:bear.",
+        "R:base.",
+        "R:bull.",
+        "R:sens.",
+        "R:sales_to_capital",
+        "R:reinvestment_rate",
+        "R:min_reinvestment_rate",
+        "R:eps_guidance",
+        "R:discount_rate",
+        "R:start_margin",
+        "R:reported_margin",
+        "R:one_offs",
+        "R:net_margin_gap",
+        "R:share_change_used",
+        "R:run_rate_",
+        "R:maintenance_fcf_margin",
         "R:growth_"
       ],
-      "data_kinds": ["date", "one_off"],
-      "blocks": [
-        "growth_triangulation", "scenarios_summary", "scenarios_table", "sensitivity", "coherence",
-        "guidance_contrast", "projections", "smell_test", "future_dates", "base_rate_flags"
+      "data_kinds": [
+        "date",
+        "one_off"
       ],
-      "write_hint": "Sintetiza el resultado de las 3 vías de crecimiento (si coinciden o discrepan y qué vía pesa más), la rentabilidad anual implícita del escenario normal ({R:base.implied_return}) y qué palanca mueve más el valor (margen o crecimiento). NO repitas las cifras de ingresos, valores ni PER de la tabla de escenarios que aparece justo debajo."
+      "blocks": [
+        "growth_triangulation",
+        "scenarios_summary",
+        "scenarios_table",
+        "sensitivity",
+        "coherence",
+        "guidance_contrast",
+        "projections",
+        "smell_test",
+        "future_dates",
+        "base_rate_flags"
+      ],
+      "write_hint": "Sintetiza el resultado de las 3 vías de crecimiento (si coinciden o discrepan y qué vía pesa más), la rentabilidad anual implícita del escenario normal ({R:base.implied_return}) y qué palanca mueve más el valor (margen o crecimiento). NO repitas las cifras de ingresos, valores ni PER de la tabla de escenarios que aparece justo debajo.",
+      "title_en": "How much can I make, over what timeframe, and what does it depend on?"
     },
     {
       "id": "tracking",
@@ -542,10 +770,16 @@
         "working_capital_vs_sales",
         "fcf_after_sbc_margin_ttm"
       ],
-      "results": ["R:rules", "R:milestones"],
+      "results": [
+        "R:rules",
+        "R:milestones"
+      ],
       "data_kinds": [],
-      "blocks": ["rules_milestones"],
-      "write_hint": "Explica en lenguaje directo qué señales concretas nos avisarán de que la tesis se rompe (invalidación), qué hitos confirmarán que vamos por buen camino y cómo indican las señales hacia qué escenario se mueve el negocio."
+      "blocks": [
+        "rules_milestones"
+      ],
+      "write_hint": "Explica en lenguaje directo qué señales concretas nos avisarán de que la tesis se rompe (invalidación), qué hitos confirmarán que vamos por buen camino y cómo indican las señales hacia qué escenario se mueve el negocio.",
+      "title_en": "How will I know I am wrong?"
     },
     {
       "id": "alternatives",
@@ -553,16 +787,51 @@
       "colored": true,
       "color_rule": "return_weighted",
       "signals": [],
-      "results": ["R:weighted_", "R:asymmetry", "R:rank", "R:discount_rate", "R:mos_weighted", "R:mos_base", "R:mos_no_growth"],
+      "results": [
+        "R:weighted_",
+        "R:asymmetry",
+        "R:rank",
+        "R:discount_rate",
+        "R:mos_weighted",
+        "R:mos_base",
+        "R:mos_no_growth"
+      ],
       "data_kinds": [],
-      "blocks": ["alternatives"],
-      "write_hint": "Conclusión comparativa clara con las dos métricas principales: margen de seguridad frente al valor ponderado ({R:mos_weighted}) y rentabilidad anual implícita ponderada ({R:weighted_return}) frente a la tasa exigida, junto a su puesto entre las analizadas en este corte."
+      "blocks": [
+        "alternatives"
+      ],
+      "write_hint": "Conclusión comparativa clara con las dos métricas principales: margen de seguridad frente al valor ponderado ({R:mos_weighted}) y rentabilidad anual implícita ponderada ({R:weighted_return}) frente a la tasa exigida, junto a su puesto entre las analizadas en este corte.",
+      "title_en": "Is it better than the alternatives?"
     }
   ],
   "control_cases": [
-    {"ticker": "INTC", "cik": "0000050863", "cutoff": "2022-06-30", "kind": "value_trap", "note": "Barata aparente con pérdida estructural de cuota y caja negativa"},
-    {"ticker": "VFC", "cik": "0000103379", "cutoff": "2022-06-30", "kind": "value_trap", "note": "Marcas deterioradas, inventario disparado, apalancamiento y recorte de dividendo"},
-    {"ticker": "META", "cik": "0001326801", "cutoff": "2022-06-30", "kind": "opportunity", "note": "Frenazo temporal mal descontado por el mercado"},
-    {"ticker": "GOOGL", "cik": "0001652044", "cutoff": "2022-06-30", "kind": "opportunity", "note": "Calidad alta castigada por ciclo publicitario"}
+    {
+      "ticker": "INTC",
+      "cik": "0000050863",
+      "cutoff": "2022-06-30",
+      "kind": "value_trap",
+      "note": "Barata aparente con pérdida estructural de cuota y caja negativa"
+    },
+    {
+      "ticker": "VFC",
+      "cik": "0000103379",
+      "cutoff": "2022-06-30",
+      "kind": "value_trap",
+      "note": "Marcas deterioradas, inventario disparado, apalancamiento y recorte de dividendo"
+    },
+    {
+      "ticker": "META",
+      "cik": "0001326801",
+      "cutoff": "2022-06-30",
+      "kind": "opportunity",
+      "note": "Frenazo temporal mal descontado por el mercado"
+    },
+    {
+      "ticker": "GOOGL",
+      "cik": "0001652044",
+      "cutoff": "2022-06-30",
+      "kind": "opportunity",
+      "note": "Calidad alta castigada por ciclo publicitario"
+    }
   ]
 }

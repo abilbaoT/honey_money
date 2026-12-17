@@ -249,10 +249,12 @@ def evidence(case: Dict[str, Any], cutoff: str) -> List[Dict[str, Any]]:
 
 def review_request(rep: Dict[str, Any]) -> Tuple[str, str, Dict[str, set]]:
     """(system prompt, user prompt, {ticker: allowed tags}) of the LLM review of a report."""
+    from src import i18n
+
     prompts = CONFIG_FILE.parent / "health_prompts"
-    system = (prompts / "review_system.md").read_text(encoding="utf-8")
-    template = (prompts / "review_user.md").read_text(encoding="utf-8")
-    labels = {r["id"]: r["label"] for r in config()["categories"]}
+    system = i18n.render_prompt(prompts, "review_system.md")
+    template = i18n.render_prompt(prompts, "review_user.md")
+    labels = {r["id"]: i18n.pick(r, "label") for r in config()["categories"]}
     picked, seen = [], set()
     for c in (rep["regressions"] + rep["new"]) or rep["cases"]:   # asked for without new cases: the current ones
         if c["cik"] in seen:
@@ -290,7 +292,9 @@ def validate_review(answer: Dict[str, Any], allowed: Dict[str, set]) -> List[str
 
 
 def render(rep: Dict[str, Any], review: Optional[Dict[str, Any]] = None) -> str:
-    labels = {r["id"]: r["label"] for r in config()["categories"]}
+    from src import i18n
+
+    labels = {r["id"]: i18n.pick(r, "label") for r in config()["categories"]}
     lines = [f"# Calidad de datos: {rep['strategy_id']} a {rep['cutoff']}", "",
              f"Ejecución anterior: {rep['previous_cutoff'] or 'ninguna'}. Empresas sin dato: {rep['companies']}.", "",
              "| Categoría | Ahora | Antes |", "|---|---:|---:|"]

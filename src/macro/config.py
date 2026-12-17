@@ -19,4 +19,6 @@ def load() -> Dict[str, Any]:
 
 
 def prompt(name: str) -> str:
-    return (PROMPTS_DIR / name).read_text(encoding="utf-8")
+    from src import i18n
+
+    return i18n.render_prompt(PROMPTS_DIR, name)
