@@ -58,7 +58,7 @@ Todo se guarda **únicamente en tu ordenador**:
 - Base de datos principal: `data/federales.db` (cartera, Watchlist, análisis DEEP, notas del Diario y ajustes).
 - Estrategias creadas en `/lab`: `data/custom_strategies/`.
 - Copias de seguridad: descargables y restaurables en un clic desde **Ajustes**, y exportación de operaciones/dividendos a **CSV** (Excel español o Portfolio Performance) desde **Cartera**.
-- **Limpieza automática de cachés:** cada 7 días la app poda automáticamente ficheros antiguos regenerables respetando un tope configurable y protegiendo siempre las empresas en Cartera y Watchlist, sin tocar nunca `federales.db` ni `companyfacts.zip`.
+- **Limpieza automática de cachés:** cada 7 días la app poda automáticamente ficheros antiguos regenerables respetando un tope configurable y protegiendo siempre las empresas en Cartera y Watchlist, sin tocar nunca `federales.db`, `companyfacts.zip` ni los datos que un FAST sin conexión necesita para repetir un corte (XBRL de los informes, estados de los 10-K e historial de desdoblamientos).
 
 ---
 

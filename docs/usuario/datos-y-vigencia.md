@@ -34,7 +34,7 @@ SQLite conserva tus operaciones, análisis y preferencias. Los borradores del La
 Para que la base de datos no crezca indefinidamente con datos que ya no usas, la limpieza automática aplica estos plazos (definidos en los ajustes de seguimiento):
 - **A los 45 días:** se retiran las filas antiguas de empresas *sin seguimiento* en cortes FAST pasados, los análisis DEEP abandonados o sustituidos por otro más reciente de empresas que nunca seguiste y sus planes técnicos asociados (respetando siempre el análisis vigente y las referencias del Diario).
 - **A los 90 días:** se retiran cortes Macro antiguos, protegiendo siempre el más reciente.
-- **Cachés en disco (una vez por semana):** un mantenimiento automático revisa las carpetas de caché descargable y, si superan el límite configurable (por defecto `2.500 MB`), elimina primero los archivos más antiguos (protegiendo siempre las empresas en Cartera/Watchlist y sin tocar nunca `federales.db`, `companyfacts.zip`, tus estrategias ni tus copias de seguridad).
+- **Cachés en disco (una vez por semana):** un mantenimiento automático revisa las carpetas de caché descargable y, si superan el límite configurable (por defecto `2.500 MB`), elimina primero los archivos más antiguos (protegiendo siempre las empresas en Cartera/Watchlist y sin tocar nunca `federales.db`, `companyfacts.zip`, tus estrategias, tus copias de seguridad ni los datos que un FAST sin conexión necesita para repetir un corte: el XBRL de los informes, los estados de los 10-K y el historial de desdoblamientos).
 
 ### Copia de seguridad y restauración
 En **Ajustes → Tus ajustes** tienes dos botones en un clic:

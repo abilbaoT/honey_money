@@ -65,6 +65,8 @@ def filings(cik: str, online: bool, cutoff: Optional[str] = None) -> List[Dict[s
                 if arch_raw:
                     arch = json.loads(arch_raw)
                     rows.extend(dict(zip(arch, vals)) for vals in zip(*arch.values()))
+            # nothing guarantees the archive files come in date order, and callers take the first 10-K / 10-Q as the latest
+            rows.sort(key=lambda r: r.get("filingDate") or "", reverse=True)
     return rows
 
 

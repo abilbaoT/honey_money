@@ -283,3 +283,17 @@ def test_massive_grouped_daily_fast_path_with_class_mapping_and_split_refresh(tm
         atol=1e-10,
     )
 
+
+
+def test_a_session_in_progress_is_never_taken_as_a_close(monkeypatch):
+    # Yahoo returns today's bar during the session (Spanish evening = New York trading hours). Before the close it is
+    # dropped, so neither the snapshot of the day nor the cache freezes an intraday price as the close.
+    idx = pd.DatetimeIndex(["2026-12-15", "2026-12-16", "2026-12-17"])
+    raw = pd.DataFrame({"Close": [10.0, 11.0, 11.7], "Volume": [1.0, 1.0, 0.3], "Stock Splits": [0.0, 0.0, 0.0]}, index=idx)
+    monkeypatch.setattr(MD, "_now_new_york", lambda: pd.Timestamp("2026-12-17 11:05", tz="America/New_York"))
+    assert list(MD._normalize_frame(raw).index) == list(idx[:2])
+    monkeypatch.setattr(MD, "_now_new_york", lambda: pd.Timestamp("2026-12-17 16:45", tz="America/New_York"))
+    assert list(MD._normalize_frame(raw).index) == list(idx)
+    # a day without a session (weekend) keeps everything
+    monkeypatch.setattr(MD, "_now_new_york", lambda: pd.Timestamp("2026-12-19 10:00", tz="America/New_York"))
+    assert list(MD._normalize_frame(raw).index) == list(idx)

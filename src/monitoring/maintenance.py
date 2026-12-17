@@ -4,7 +4,8 @@ Design guarantees:
 - NEVER touches `federales.db`, `sec_edgar/companyfacts.zip`, `lab/`, `studies/`, `corporate_actions/`,
   `universe/`, or `market_data/`.
 - Prunes ONLY recomputable caches inside `settings.CACHE_DIR` and stale run folders in `data/runs/`
-  (always preserving at least the latest run per strategy).
+  (always preserving at least the latest run per strategy). Never prunes the inputs that an offline run
+  reads and cannot download again (`INPUT_CACHE_PATHS`): without them a repeated FAST would give other results.
 - Preserves recent files and files identified as belonging to Portfolio or Watchlist companies,
   even if the remaining cache exceeds its size target.
 """
@@ -76,12 +77,26 @@ def _is_protected_file(p: Path, tokens: Set[str]) -> bool:
     return False
 
 
+# Inside the cache folder but inputs of the extraction, the 10-K contrast and the splits registry (src/fetch/sec_xbrl.py,
+# sec_statements.py, splits.py): small, and only recoverable online, so they are never pruned.
+INPUT_CACHE_PATHS = ("sec_xbrl", "sec_statements", "splits_yahoo.parquet")
+
+
+def _is_input(p: Path, cache_root: Path) -> bool:
+    try:
+        first = p.relative_to(cache_root).parts[0]
+    except (ValueError, IndexError):
+        return False
+    return first in INPUT_CACHE_PATHS
+
+
 def _dir_files(root: Path) -> List[Tuple[Path, int, float]]:
     if not root.is_dir():
         return []
+    cache_root = settings.CACHE_DIR
     out: List[Tuple[Path, int, float]] = []
     for p in root.rglob("*"):
-        if not p.is_file() or p.name.startswith("."):
+        if not p.is_file() or p.name.startswith(".") or _is_input(p, cache_root):
             continue
         try:
             st = p.stat()

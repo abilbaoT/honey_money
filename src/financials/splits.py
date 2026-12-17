@@ -94,6 +94,8 @@ def entry_for(cik: str, path: Optional[Path] = None) -> Optional[Dict[str, Any]]
     by_cik = reg.get("by_cik") or {}
     if cik_z in by_cik:
         return by_cik[cik_z]
+    if cik_z in (reg.get("scan_failures") or {}):
+        return None   # the scan failed for it: the extraction falls back to the SEC-only discovery
     # Registry exists and scanned companyfacts; an unlisted CIK with no events has an empty record
     if reg.get("scanned_ciks") is not None and cik_z in reg["scanned_ciks"]:
         return {"events": [], "ipo_date": None, "discrepancies": []}

@@ -95,6 +95,7 @@ def fetch(cik: str, accession: str) -> Optional[Dict[str, Any]]:
     if raw is None:
         return None
     statements: List[Dict[str, Any]] = []
+    missing = 0
     for rep in re.findall(r"<Report[^>]*>(.*?)</Report>", raw.decode("utf-8", "replace"), re.S):
         cat = re.search(r"<MenuCategory>(.*?)</MenuCategory>", rep, re.S)
         name = re.search(r"<HtmlFileName>(.*?)</HtmlFileName>", rep, re.S)
@@ -103,7 +104,13 @@ def fetch(cik: str, accession: str) -> Optional[Dict[str, Any]]:
         page = fetch_sec_bytes(f"{base}/{name.group(1).strip()}")
         if page:
             statements.append(parse_statement(page.decode("utf-8", "replace")))
+        else:
+            missing += 1
     out = {"cik": str(cik).zfill(10), "accession": accession, "statements": statements}
+    if missing:
+        # never kept: a statement that failed to download would be missing from every later (offline) contrast
+        logger.warning(f"10-K statements of {cik} ({accession}): {missing} page(s) not downloaded; not cached")
+        return out
     p = cache_path(accession)
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out), encoding="utf-8")

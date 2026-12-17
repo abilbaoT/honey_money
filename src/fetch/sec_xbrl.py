@@ -87,7 +87,9 @@ def parse(raw: bytes) -> Dict[str, List[Dict[str, Any]]]:
     ctx: Dict[str, Dict[str, Any]] = {}
     for c in root.iter(f"{XBRLI}context"):
         p = c.find(f"{XBRLI}period")
-        start, end, inst = (p.find(f"{XBRLI}{k}") for k in ("startDate", "endDate", "instant"))
+        start, end, inst = (p.find(f"{XBRLI}{k}") for k in ("startDate", "endDate", "instant")) if p is not None else (None,) * 3
+        if (end if end is not None else inst) is None:
+            continue   # a "forever" period has no date: no fact of the catalog uses it
         dims = {m.get("dimension", "").split(":")[-1]: m.text.strip() for m in c.iter(f"{XBRLDI}explicitMember")}
         typed = bool(list(c.iter(f"{XBRLDI}typedMember")))
         ctx[c.get("id")] = {"start": start.text.strip() if start is not None else None,

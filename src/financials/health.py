@@ -33,6 +33,8 @@ from src.paths import config_dir
 CONFIG_FILE = config_dir() / "data_health.json"
 REASON = re.compile(r"^(?P<metric>[a-z0-9_]+) missing \((?P<status>[A-Z_]+)(?::\s*(?P<note>.*))?\)?$")
 FINANCIAL_DATA = CONFIG_FILE.parent / "financial_data.json"
+TAG_TAXONOMIES = ("us-gaap", "ifrs-full", "dei", "custom")   # what config/financial_data.json can hold for a concept
+XBRL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
 
 
 def _now() -> str:
@@ -440,17 +442,22 @@ def _apply(p: Dict[str, Any], path: Path) -> str:
     concept = data["concepts"].get(p["concept"])
     if concept is None:
         raise ValueError(f"unknown concept {p['concept']!r}")
-    tax, _, tag = p["tag"].partition(":")
+    tax, _, tag = str(p["tag"] or "").strip().partition(":")
+    if tax not in TAG_TAXONOMIES or not XBRL_NAME.match(tag):
+        # e.g. a tag typed without its taxonomy: it would raise the version and never be read by the extraction
+        raise ValueError(f"tag {p['tag']!r} must be taxonomy:Name with taxonomy {', '.join(TAG_TAXONOMIES)}")
     if p["type"] == "custom_pattern" or tax == "custom":
         pattern = f"^{re.escape(tag)}$"
         concept.setdefault("custom_patterns", [])
-        if pattern not in concept["custom_patterns"]:
-            concept["custom_patterns"].append(pattern)
+        if pattern in concept["custom_patterns"]:
+            return f"own tag {tag} already in {p['concept']} (no change)"
+        concept["custom_patterns"].append(pattern)
         what = f"own tag {tag} added to {p['concept']}"
     else:
         concept.setdefault(tax, [])
-        if tag not in concept[tax]:
-            concept[tax].append(tag)
+        if tag in concept[tax]:
+            return f"{tax}:{tag} already in {p['concept']} (no change)"
+        concept[tax].append(tag)
         what = f"{tax}:{tag} added to {p['concept']}"
     data["version"] = str(int(data["version"]) + 1)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

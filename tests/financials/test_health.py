@@ -108,3 +108,21 @@ def test_a_review_may_only_cite_the_evidence_of_its_case():
                      {"ticker": "ZZZ", "category": "capex"}]}
     assert health.validate_review(ok, allowed) == []
     assert len(health.validate_review(bad, allowed)) == 2
+
+
+def test_a_tag_without_its_taxonomy_is_refused_and_a_repeated_tag_changes_nothing(tmp_path):
+    # Settings let the user edit the tag before accepting. "PaymentsForCapitalImprovements" without "us-gaap:" was
+    # written under a key the extraction never reads, the version went up and the proposal showed as accepted.
+    conn = _db()
+    cfg = tmp_path / "financial_data.json"
+    cfg.write_text(json.dumps({"version": "6", "concepts": {"capex": {"kind": "flow", "us-gaap": ["PaymentsToAcquirePropertyPlantAndEquipment"]}}}),
+                   encoding="utf-8")
+    for i in (1, 2):
+        conn.execute("INSERT INTO data_quality_proposal (id, ticker, cik, type, concept, tag, status) VALUES (?, 'NEE', ?, 'add_tag', 'capex', ?, 'pending')",
+                     (i, str(i), "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"))
+    with pytest.raises(ValueError, match="taxonomy"):
+        health.decide(conn, 1, accept=True, path=cfg, override={"tag": "PaymentsForCapitalImprovements"})
+    assert json.loads(cfg.read_text(encoding="utf-8"))["version"] == "6"
+    assert [p["id"] for p in health.proposals(conn)] == [1, 2]          # still pending
+    assert "no change" in health.decide(conn, 2, accept=True, path=cfg)  # already in the catalog
+    assert json.loads(cfg.read_text(encoding="utf-8"))["version"] == "6"  # no needless re-extraction of every company

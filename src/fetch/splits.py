@@ -209,6 +209,27 @@ def _merge_yahoo_frames(base: pd.DataFrame, extra: pd.DataFrame) -> pd.DataFrame
     return pd.DataFrame(rows, columns=["ticker", "first_trade_date", "last_trade_date", "split_date", "ratio"])
 
 
+STALE_AFTER_DAYS = 5          # a cached history ending this many days before the cutoff is topped up
+STALE_MAX_LOOKBACK_DAYS = 400  # older histories (halted or delisted symbols) are left as they are
+
+
+def _stale_tickers(df: pd.DataFrame, tickers: set, cutoff: str) -> List[Tuple[str, str]]:
+    """[(ticker, last cached session)] of the cached tickers whose history ends at least STALE_AFTER_DAYS before
+    the cutoff, each judged on its own date (not on the newest ticker of the cache)."""
+    if df.empty or not tickers:
+        return []
+    d_cut = date.fromisoformat(cutoff[:10])
+    last = df[df["last_trade_date"].astype(str).str.len() >= 10].groupby("ticker")["last_trade_date"].max()
+    out = []
+    for t, d in last.items():
+        if t not in tickers:
+            continue
+        age = (d_cut - date.fromisoformat(str(d)[:10])).days
+        if STALE_AFTER_DAYS <= age <= STALE_MAX_LOOKBACK_DAYS:
+            out.append((str(t), str(d)[:10]))
+    return sorted(out)
+
+
 def load_yahoo_map(
     symbols: Sequence[str],
     cutoff: str = "",
@@ -254,21 +275,16 @@ def load_yahoo_map(
                 })
                 df = _merge_yahoo_frames(df, empty_rows)
                 changed = True
-        elif cutoff and not df.empty:
-            # Incremental top-up: if cached history ends before cutoff - 5 days, fetch only the recent window
-            valid_last = df[df["last_trade_date"].astype(str).str.len() >= 10]["last_trade_date"]
-            max_last = str(valid_last.max()) if not valid_last.empty else ""
-            if max_last and max_last < cutoff:
-                d_last = date.fromisoformat(max_last[:10])
-                d_cut = date.fromisoformat(cutoff[:10])
-                if (d_cut - d_last).days >= 5:
-                    inc_start = (d_last - timedelta(days=14)).isoformat()
-                    active = [s for s in want if s in set(df[df["first_trade_date"].astype(str).str.len() >= 10]["ticker"])]
-                    logger.info(f"Refreshing recent Yahoo splits since {inc_start} for {len(active)} tickers...")
-                    dl = _download_yahoo_splits(active, start=inc_start, chunk=100)
-                    if not dl.empty:
-                        df = _merge_yahoo_frames(df, dl)
-                        changed = True
+        stale = [] if (refresh or not cutoff) else _stale_tickers(df, set(want) - set(missing), cutoff)
+        if stale:
+            # Incremental top-up of the tickers already cached (also when new tickers were downloaded above):
+            # only the window since the oldest cached session of the stale tickers, so a recent split is not missed.
+            inc_start = (date.fromisoformat(min(last for _, last in stale)) - timedelta(days=14)).isoformat()
+            logger.info(f"Refreshing recent Yahoo splits since {inc_start} for {len(stale)} tickers...")
+            dl = _download_yahoo_splits([t for t, _ in stale], start=inc_start, chunk=100)
+            if not dl.empty:
+                df = _merge_yahoo_frames(df, dl)
+                changed = True
 
     if changed and not df.empty:
         df.to_parquet(cache_p, index=False)
@@ -397,9 +413,8 @@ def _scan_chunk(args) -> List[Tuple[str, Optional[Dict[str, Any]]]]:
                 out.append((cik, rec))
             else:
                 out.append((cik, None))
-        except Exception as e:
-            logger.debug(f"split scan skipped {filename}: {e}")
-            out.append((cik, None))
+        except Exception as e:   # one broken company never stops the scan; it is counted and reported
+            out.append((cik, f"{type(e).__name__}: {e}"))
     return out
 
 
@@ -487,13 +502,19 @@ def run(
                 tasks.append((fn, cik, "", None, None, []))
 
     by_cik: Dict[str, Dict[str, Any]] = {}
+    failed: Dict[str, str] = {}
     scanned = 0
     chunks = [(c, cutoff) for c in chunked(tasks)]
     for res in parallel_map(_scan_chunk, chunks, initializer=_worker_init, initargs=(str(settings.FACTS_ZIP_PATH),)):
         for cik, rec in res:
             scanned += 1
-            if rec is not None:
+            if isinstance(rec, str):
+                failed[cik] = rec
+            elif rec is not None:
                 by_cik[cik] = rec
+    if failed:
+        sample = "; ".join(f"{k}: {v}" for k, v in list(sorted(failed.items()))[:5])
+        logger.warning(f"Split scan failed for {len(failed)} companies (the extraction falls back to SEC-only discovery): {sample}")
 
     dest = registry_path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -511,7 +532,9 @@ def run(
             "excluded_spinoffs": sum(1 for r in by_cik.values() for e in r["events"] if e["event_type"] == "spinoff"),
             "ipos_detected": sum(1 for r in by_cik.values() if r.get("ipo_date")),
             "discrepancies": sum(len(r["discrepancies"]) for r in by_cik.values()),
+            "scan_failures": len(failed),
         },
+        "scan_failures": dict(sorted(failed.items())),
         "by_cik": dict(sorted(by_cik.items())),
     }
     tmp = dest.with_suffix(".tmp")

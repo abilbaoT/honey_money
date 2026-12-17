@@ -22,7 +22,7 @@ Click the **EN / ES** button in the top bar at any time, change it in **Settings
 Yes. Under **Portfolio**, click **Export CSV** to download all your buys, sells, dividends, withholdings, and commissions in either **Excel** format or **Portfolio Performance** format.
 
 ### Does the local cache grow forever on my hard drive?
-No. Automatic weekly maintenance checks the downloadable disk caches and prunes the oldest cached files whenever they exceed your configured limit (default `2,500 MB`), always protecting Portfolio/Watchlist companies. Your SQLite database (`federales.db`), `companyfacts.zip`, custom strategies, and backups are never touched.
+No. Automatic weekly maintenance checks the downloadable disk caches and prunes the oldest cached files whenever they exceed your configured limit (default `2,500 MB`), always protecting Portfolio/Watchlist companies. Your SQLite database (`federales.db`), `companyfacts.zip`, custom strategies, backups, and the inputs an offline FAST needs to repeat a cutoff (report XBRL, 10-K statements and split history) are never touched.
 
 ### Where is my data stored? Is anything uploaded to the cloud?
 Honey Money keeps your database and files on your computer. It contacts market and filing data providers. If you enable AI, your subscription assistant also receives prompts and supporting evidence. See [Data, Privacy & Freshness](data-and-privacy.md) for what the backup includes.

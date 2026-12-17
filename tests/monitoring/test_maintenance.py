@@ -133,3 +133,21 @@ def test_fast_refresh_recommendation_on_macro_change_and_earnings_season(tmp_pat
     assert r_sea["recommended"] is True
     assert any("temporada trimestral Q1" in x for x in r_sea["reasons"])
     conn.close()
+
+
+def test_inputs_of_an_offline_run_are_never_pruned(tmp_path, monkeypatch):
+    # The XBRL of the reports, the parsed 10-K statements and the Yahoo split history are read by an offline FAST and
+    # by `fetch splits --offline`; once deleted they only come back online, and the same cutoff gives other results.
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", cache)
+    inputs = [cache / "sec_xbrl" / "companies" / "CIK0000088948.json",
+              cache / "sec_statements" / "0000088948-26-000010.json", cache / "splits_yahoo.parquet"]
+    other = cache / "deep" / "companyfacts" / "CIK0000088948.json"
+    for p in inputs + [other]:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x" * 100)
+    cfg = {"cache_maintenance": {"min_age_days": 0, "max_total_cache_mb": 0,
+                                 "subdir_limits_mb": {"sec_xbrl": 0, "sec_statements": 0, "deep": 0}}}
+    prune_disk_caches(conn=None, cfg=cfg, force=True)
+    assert all(p.exists() for p in inputs) and not other.exists()

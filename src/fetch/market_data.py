@@ -202,10 +202,30 @@ def _normalize_frame(sub: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
         index=pd.to_datetime(df.index).tz_localize(None).normalize(),
     )
     out = out[out["Close"].notna()]
+    unclosed = _unclosed_session()
+    if unclosed is not None:
+        # Yahoo serves the session in progress as a bar of today: it is not a close, and once cached it would be
+        # taken as the close of the day (the cache marks the day as fetched and the day's snapshot is frozen).
+        out = out[out.index < unclosed]
     if out.empty:
         return None
     out = out[~out.index.duplicated(keep="last")].sort_index()
     return out
+
+
+MARKET_CLOSE_NY = (16, 30)   # US close (16:00 New York) plus a margin for the final print
+
+
+def _now_new_york() -> pd.Timestamp:
+    return pd.Timestamp.now(tz="America/New_York")
+
+
+def _unclosed_session() -> Optional[pd.Timestamp]:
+    """Today's date (New York) while its session has not closed yet; None after the close."""
+    now = _now_new_york()
+    if (now.hour, now.minute) >= MARKET_CLOSE_NY:
+        return None
+    return pd.Timestamp(now.date())
 
 
 def _download_chunks(
