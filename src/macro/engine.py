@@ -130,25 +130,39 @@ def _evaluate_rates(us2y: Dict[str, Any], us10y: Dict[str, Any], real10y: Dict[s
         for sid, h in strat_hurdles.items()
     }
 
+    from src import i18n
+    c = i18n.choose
     if level == "altos":
-        implication = (
+        implication = c(
             "Los tipos reales altos exigen disciplina de valoración en small caps prerrentables y benefician a value; "
-            "los compounders autofinanciados con caja neta no sufren por el nivel, sino por subidas rápidas de tipos."
+            "los compounders autofinanciados con caja neta no sufren por el nivel, sino por subidas rápidas de tipos.",
+            "High real yields demand valuation discipline in pre-profitable small caps and favor value; "
+            "self-funded compounders with net cash are less sensitive to the level than to rapid yield spikes.",
         )
     elif level == "bajos":
-        implication = (
+        implication = c(
             "El dinero barato facilita la financiación, aunque suele inflar múltiplos en growth y small caps: "
-            "conviene apoyarse en el termómetro interno de valoración (FAST/DEEP) para no pagar euforia."
+            "conviene apoyarse en el termómetro interno de valoración (FAST/DEEP) para no pagar euforia.",
+            "Cheap money eases financing, though it tends to inflate growth and small-cap multiples: "
+            "rely on the internal valuation thermometer (FAST/DEEP) to avoid paying euphoric prices.",
         )
     else:
-        implication = (
+        implication = c(
             "Coste del dinero en zona intermedia: ni castiga de forma extrema al crecimiento ni regala liquidez; "
-            "manda la selección empresa por empresa."
+            "manda la selección empresa por empresa.",
+            "Cost of capital sits in a neutral zone: neither severely punishing growth nor handing out free liquidity; "
+            "bottom-up company selection drives outcomes.",
         )
     if us2y_trend == "bajando" or real_trend == "bajando":
-        implication += " Los tipos (2A/real 10A) caen con fuerza en 3 meses: alivio directo para múltiplos y deuda flotante."
+        implication += c(
+            " Los tipos (2A/real 10A) caen con fuerza en 3 meses: alivio directo para múltiplos y deuda flotante.",
+            " Yields (2Y / real 10Y) fell sharply over 3 months: direct relief for multiples and floating-rate debt.",
+        )
     elif us2y_trend == "subiendo" or real_trend == "subiendo":
-        implication += " Los tipos (2A/real 10A) suben con rapidez en 3 meses: presión a corto plazo sobre múltiplos de compounders y financiación de small caps."
+        implication += c(
+            " Los tipos (2A/real 10A) suben con rapidez en 3 meses: presión a corto plazo sobre múltiplos de compounders y financiación de small caps.",
+            " Yields (2Y / real 10Y) rose rapidly over 3 months: near-term pressure on compounder multiples and small-cap financing.",
+        )
 
     return {
         "level": level,
@@ -219,43 +233,63 @@ def _evaluate_credit(hy: Dict[str, Any], bbb: Dict[str, Any], ccc: Dict[str, Any
     ccc_sharp_3m = bool(ccc_3m is not None and ccc_3m >= th["ccc_jump_3m_alert"])
     sharp_any = sharp_1m or sharp_3m or ccc_sharp_3m
 
+    from src import i18n
+    c = i18n.choose
     if state == "estres":
         if direction == "estrechandose":
-            implication = (
+            implication = c(
                 "Estrés de crédito cediendo (diferenciales estrechándose desde niveles altos): históricamente la mejor "
-                "ventana asimétrica para desplegar en small caps con caja neta y calidad castigada."
+                "ventana asimétrica para desplegar en small caps con caja neta y calidad castigada.",
+                "Credit stress easing (spreads tightening from elevated levels): historically the strongest "
+                "asymmetric window for net-cash small caps and beaten-down quality.",
             )
         else:
-            implication = (
+            implication = c(
                 "Estrés severo de crédito: la financiación se encarece fuerte. Máxima cautela en empresas endeudadas y small caps "
-                "frágiles; primar caja neta y tramos escalonados."
+                "frágiles; primar caja neta y tramos escalonados.",
+                "Severe credit stress: financing costs surge. Exercise maximum caution on leveraged firms and fragile small caps; "
+                "favor net cash and staged tranches.",
             )
     elif state == "tenso":
         if direction == "estrechandose":
-            implication = (
+            implication = c(
                 "Crédito aún tenso pero mejorando (diferenciales a la baja): el mercado empieza a reabrir financiación, "
-                "contexto constructivo para small caps y calidad con balance sano."
+                "contexto constructivo para small caps y calidad con balance sano.",
+                "Credit still tense but improving (spreads narrowing): financing markets are reopening, "
+                "a constructive backdrop for healthy-balance-sheet small caps and quality.",
             )
         else:
-            implication = (
+            implication = c(
                 "Crédito tenso: los bonistas piden más prima por prestar. Conviene primar balances sólidos "
-                "y evitar compañías que dependan de refinanciarse pronto."
+                "y evitar compañías que dependan de refinanciarse pronto.",
+                "Tense credit: bondholders demand wider spreads. Favor strong balance sheets "
+                "and avoid businesses facing near-term refinancing needs.",
             )
     elif state == "relajado":
-        implication = (
+        implication = c(
             "Crédito muy relajado (poca prima por riesgo): financiación abierta para small caps, pero con riesgo de "
-            "complacencia: exigir margen de seguridad y asimetría real en DEEP."
+            "complacencia: exigir margen de seguridad y asimetría real en DEEP.",
+            "Very relaxed credit (tight risk premium): open financing for small caps, but complacency risk is high: "
+            "demand full margin of safety and real asymmetry in DEEP.",
         )
     else:
-        implication = "Crédito en zona normal en nivel absoluto: la financiación corporativa no está en estrés."
+        implication = c(
+            "Crédito en zona normal en nivel absoluto: la financiación corporativa no está en estrés.",
+            "Credit sits in a normal absolute range: corporate financing shows no stress.",
+        )
 
     if ccc_state in ("tenso", "estres") and state in ("normal", "relajado"):
-        implication += " Ojo: el tramo más débil (CCC) sí muestra tensión, primer aviso para small/micro caps frágiles."
+        implication += c(
+            " Ojo: el tramo más débil (CCC) sí muestra tensión, primer aviso para small/micro caps frágiles.",
+            " Watch out: the weakest tier (CCC) shows tension, an early warning for fragile small/micro caps.",
+        )
     if sharp_any and state in ("normal", "relajado"):
-        horiz = "el último mes" if sharp_1m else "los últimos 3 meses"
-        implication += (
+        horiz = c("el último mes", "the past month") if sharp_1m else c("los últimos 3 meses", "the past 3 months")
+        implication += c(
             f" Alerta temprana: los diferenciales de crédito (HY/CCC) se han ensanchado rápido en {horiz}; "
-            "evitar empresas endeudadas y revisar la watchlist."
+            "evitar empresas endeudadas y revisar la watchlist.",
+            f" Early warning: credit spreads (HY/CCC) widened rapidly over {horiz}; "
+            "avoid leveraged firms and review the Watchlist.",
         )
 
     return {
@@ -282,18 +316,26 @@ def _evaluate_curve(curve_pts: SeriesPoints, curve_stats: Dict[str, Any], cfg: D
     recent_vals = [val for _, val in curve_pts[-lookback:]] if curve_pts else []
     was_inverted = any(val < th["inverted_below"] for val in recent_vals[:-1]) if len(recent_vals) > 1 else False
 
+    from src import i18n
+    c = i18n.choose
     if v is None:
         state = "sin_dato"
-        note = "Sin datos suficientes de la curva de tipos."
+        note = c("Sin datos suficientes de la curva de tipos.", "Insufficient yield-curve data.")
     elif v < th["inverted_below"]:
         state = "invertida"
-        note = "Curva invertida (solo contexto: históricamente anticipa enfriamiento con 12–18 meses de antelación, nunca como señal inmediata)."
+        note = c(
+            "Curva invertida (solo contexto: históricamente anticipa enfriamiento con 12–18 meses de antelación, nunca como señal inmediata).",
+            "Inverted curve (context only: historically precedes slowdowns 12–18 months ahead, never an immediate timing signal).",
+        )
     elif was_inverted:
         state = "empinandose_tras_inversion"
-        note = "Curva volviendo a terreno positivo tras haber estado invertida en el último año (contexto de fase avanzada de ciclo)."
+        note = c(
+            "Curva volviendo a terreno positivo tras haber estado invertida en el último año (contexto de fase avanzada de ciclo).",
+            "Curve un-inverting back to positive slope after inversion over the past year (late-cycle context).",
+        )
     else:
         state = "normal"
-        note = "Curva con pendiente positiva normal (solo contexto informativo)."
+        note = c("Curva con pendiente positiva normal (solo contexto informativo).", "Normal positive yield curve slope (informational context only).")
 
     return {"state": state, "was_inverted_last_12m": was_inverted, "curve_10y_2y": curve_stats, "note": note}
 
@@ -410,43 +452,71 @@ def _evaluate_tactical(vix_s: Dict[str, Any], vix3m_s: Dict[str, Any],
                                   cfg["thresholds"]["alert_levels"])
     joined = "; ".join(reasons)
     cause = (joined[:1].upper() + joined[1:] + ". ") if joined else ""
+    from src import i18n
+    c = i18n.choose
     if level == 3:
-        tactical_note = (
+        tactical_note = c(
             f"{cause}Las caídas con pánico suelen abrir las mejores ventanas en "
             "empresas con tesis intacta en DEEP, pero solo por tramos prudentes y siguiendo el plan: no adelantes "
-            "compras ni vendas por miedo; la disciplina importa más que nunca."
+            "compras ni vendas por miedo; la disciplina importa más que nunca.",
+            f"{cause}Panic sell-offs often create the best windows in companies with intact DEEP theses, "
+            "but strictly in prudent tranches following the plan — stay disciplined.",
         )
     elif level == 2:
-        tactical_note = (
+        tactical_note = c(
             f"{cause}Revisa la Watchlist: empresas con tesis intacta en DEEP pueden "
-            "estar cayendo arrastradas. Las entradas pasan a tramos prudentes para guardar liquidez ante caídas adicionales."
+            "estar cayendo arrastradas. Las entradas pasan a tramos prudentes para guardar liquidez ante caídas adicionales.",
+            f"{cause}Review the Watchlist: companies with intact DEEP theses may be pulled down with the market. "
+            "Entries switch to prudent tranches to preserve cash for deeper pullbacks.",
         )
     elif level == 1:
         if iwm_pullback and not spy_pullback:
-            extra = "Las caídas de las small caps bajo su media de 200 sesiones suelen abrir ventanas por tramos en small caps con caja neta."
+            extra = c(
+                "Las caídas de las small caps bajo su media de 200 sesiones suelen abrir ventanas por tramos en small caps con caja neta.",
+                "Small-cap pullbacks below their 200-day SMA often open staged entry windows in net-cash small caps.",
+            )
         elif qqq_pullback and not spy_pullback:
-            extra = "Revisa los compounders de la Watchlist con tesis intacta que hayan corregido valoración."
+            extra = c(
+                "Revisa los compounders de la Watchlist con tesis intacta que hayan corregido valoración.",
+                "Review Watchlist compounders with intact theses whose valuations pulled back.",
+            )
         elif credit.get("sharp_widening"):
-            extra = "Revisa las empresas con balance sólido y tesis intacta que puedan estar cayendo arrastradas."
+            extra = c(
+                "Revisa las empresas con balance sólido y tesis intacta que puedan estar cayendo arrastradas.",
+                "Review strong-balance-sheet companies with intact theses that may be dragged down.",
+            )
         else:
-            extra = "Revisa si alguna empresa vigilada con tesis intacta está cayendo arrastrada por el mercado."
-        tactical_note = f"{cause}{extra} Los tramos de entrada siguen siendo los habituales."
+            extra = c(
+                "Revisa si alguna empresa vigilada con tesis intacta está cayendo arrastrada por el mercado.",
+                "Check whether any watched company with an intact thesis is being pulled down by the market.",
+            )
+        tactical_note = f"{cause}{extra} " + c(
+            "Los tramos de entrada siguen siendo los habituales.",
+            "Standard entry tranches remain active.",
+        )
     elif iwm_ev["state"] == "bajo_media_200" or qqq_ev["state"] == "bajo_media_200":
         weak = [lbl for lbl, st in (("Small Caps/IWM", iwm_ev["state"]), ("Compounders/QQQ", qqq_ev["state"])) if st == "bajo_media_200"]
-        tactical_note = (
+        tactical_note = c(
             f"Debilidad incipiente en {' y '.join(weak)} (bajo media 200 sin caída profunda todavía): aún no es zona de ganga; "
-            "escalonar tramos pequeños y vigilar la dirección del crédito y de los tipos."
+            "escalonar tramos pequeños y vigilar la dirección del crédito y de los tipos.",
+            f"Early weakness in {' and '.join(weak)} (below 200-day SMA without deep drawdown yet): not bargain territory yet; "
+            "use smaller staged tranches and monitor credit and yield direction.",
         )
     elif vix_state == "complacencia":
-        tactical_note = (
-            "Complacencia (VIX bajo): evitar perseguir subidas y exigir el margen de seguridad completo antes de abrir tramos."
+        tactical_note = c(
+            "Complacencia (VIX bajo): evitar perseguir subidas y exigir el margen de seguridad completo antes de abrir tramos.",
+            "Complacency (low VIX): avoid chasing rallies and require full margin of safety before opening tranches.",
         )
     elif vix_state == "cautela":
-        tactical_note = (
-            "Volatilidad en zona de cautela: conviene escalonar entradas en soportes definidos por el módulo técnico y respetar los límites de DEEP."
+        tactical_note = c(
+            "Volatilidad en zona de cautela: conviene escalonar entradas en soportes definidos por el módulo técnico y respetar los límites de DEEP.",
+            "Volatility in caution zone: stage entries near technical support levels and respect DEEP valuation ceilings.",
         )
     else:
-        tactical_note = "Volatilidad y tendencia de los índices en zona normal: operar según el plan habitual de cada empresa."
+        tactical_note = c(
+            "Volatilidad y tendencia de los índices en zona normal: operar según el plan habitual de cada empresa.",
+            "Index volatility and trend are in normal range: follow each company's standard entry plan.",
+        )
 
     return {
         "vix_state": vix_state,

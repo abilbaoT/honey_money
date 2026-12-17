@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
-from src import state, user_settings
+from src import i18n, state, user_settings
 from src.db import connect
 from src.macro.engine import evaluate as evaluate_macro
 from src.technical.bridge import load_deep_context
@@ -139,7 +139,7 @@ def _seed_macro(conn, cutoff: str, macro_ver: str) -> Dict[str, Any]:
     payload = evaluate_macro(series, cutoff, internal={})
     contract = payload.get("technical_contract") or {}
     alert_level = int(contract.get("alert_level", 0) or 0)
-    alert_label = str(contract.get("alert_label") or "Calma")
+    alert_label = str(contract.get("alert_label") or i18n.choose("Calma", "Calm"))
 
     # Compute 200-session SMA for SPY chart
     spy_vals = [v for _, v in spy]
@@ -168,22 +168,44 @@ def _seed_macro(conn, cutoff: str, macro_ver: str) -> Dict[str, Any]:
 
     explain = {
         "status": "done",
-        "plain_reading": (
+        "plain_reading": i18n.choose(
             "Entorno de mercado en calma relativa (datos ficticios de demostración): "
             "los tipos reales están en zona intermedia, los diferenciales de crédito no muestran estrés "
-            "y el S&P 500 cotiza por encima de su media de 200 sesiones."
+            "y el S&P 500 cotiza por encima de su media de 200 sesiones.",
+            "Relatively calm market backdrop (synthetic demo data): "
+            "real yields sit in a neutral zone, credit spreads show no stress, "
+            "and the S&P 500 trades above its 200-day moving average.",
         ),
         "events_and_risks": [
             {
-                "event": "Diferenciales de crédito High Yield y BBB contenidos",
-                "why_it_matters": "Mientras el crédito permanezca estable, las tres estrategias operan con sus pesos habituales.",
+                "event": i18n.choose(
+                    "Diferenciales de crédito High Yield y BBB contenidos",
+                    "High Yield and BBB credit spreads remain contained",
+                ),
+                "why_it_matters": i18n.choose(
+                    "Mientras el crédito permanezca estable, las tres estrategias operan con sus pesos habituales.",
+                    "As long as credit remains stable, all three strategies operate near their standard weights.",
+                ),
                 "evidence": ["N1"],
-                "sources": [{"date": cutoff, "source": "Demo Macro", "headline": "Crédito corporativo estable sin ensanchamiento relevante (demo)."}],
+                "sources": [{
+                    "date": cutoff,
+                    "source": "Demo Macro",
+                    "headline": i18n.choose(
+                        "Crédito corporativo estable sin ensanchamiento relevante (demo).",
+                        "Corporate credit stays steady with no material widening (demo).",
+                    ),
+                }],
             },
         ],
         "what_would_change": [
-            "Si el diferencial High Yield supera el 4,5 % o sube más de 1 punto en un trimestre, conviene activar cautela.",
-            "Si el VIX supera 25 puntos con el S&P 500 bajo la media de 200 sesiones, se sugiere revisar la Watchlist por tramos.",
+            i18n.choose(
+                "Si el diferencial High Yield supera el 4,5 % o sube más de 1 punto en un trimestre, conviene activar cautela.",
+                "If High Yield spreads move above 4.5% or widen by more than 1 point in a quarter, shift to caution.",
+            ),
+            i18n.choose(
+                "Si el VIX supera 25 puntos con el S&P 500 bajo la media de 200 sesiones, se sugiere revisar la Watchlist por tramos.",
+                "If VIX rises above 25 with the S&P 500 below its 200-day SMA, review Watchlist names in staged tranches.",
+            ),
         ],
     }
     payload["explain"] = explain
@@ -209,7 +231,8 @@ def _seed_macro(conn, cutoff: str, macro_ver: str) -> Dict[str, Any]:
 
 
 def _demo_company_specs() -> List[Dict[str, Any]]:
-    """Specifications for the four completely fictional US companies."""
+    """Specifications for the four completely fictional US companies (localized to active language)."""
+    c = i18n.choose
     return [
         {
             "cik": "0009000001",
@@ -226,11 +249,11 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
             "combined": 90.4,
             "vprof": 91.0,
             "pillars": {
-                "Rentabilidad": 90.5,
-                "Balance y estabilidad": 89.0,
-                "Trato al accionista": 87.2,
-                "Crecimiento": 84.0,
-                "Conversión a caja": 91.5,
+                c("Rentabilidad", "Profitability"): 90.5,
+                c("Balance y estabilidad", "Balance & stability"): 89.0,
+                c("Trato al accionista", "Shareholder friendliness"): 87.2,
+                c("Crecimiento", "Growth"): 84.0,
+                c("Conversión a caja", "Cash conversion"): 91.5,
             },
             "price": 104.50,
             "start_price_300d": 84.00,
@@ -253,38 +276,70 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
             "weighted_return": 0.134,
             "mos_weighted": 0.188,
             "mos_no_growth": 0.112,
-            "headline": "Fabricante industrial con caja recurrente y valoración por debajo de su valor sin crecimiento.",
-            "intro": (
+            "headline": c(
+                "Fabricante industrial con caja recurrente y valoración por debajo de su valor sin crecimiento.",
+                "Industrial manufacturer with recurring cash flow trading below its no-growth value.",
+            ),
+            "intro": c(
                 "Alder Precision Tools diseña y vende herramienta de precisión y consumibles industriales en EE. UU. "
-                "El negocio genera caja de mantenimiento estable tras SBC y cotiza con descuento frente a un escenario normal prudente."
+                "El negocio genera caja de mantenimiento estable tras SBC y cotiza con descuento frente a un escenario normal prudente.",
+                "Alder Precision Tools designs and supplies precision tooling and industrial consumables in the US. "
+                "The business generates steady maintenance cash flow after SBC and trades at a discount to a conservative base case.",
             ),
             "questions": {
-                "q2": "Retorno sobre capital elevado y margen bruto estable durante cinco ejercicios, con deuda neta prácticamente nula.",
-                "q3": "El precio actual descuenta apenas un 2,1 % de crecimiento anual de ventas, muy por debajo de su media histórica.",
-                "q4": "El mercado penaliza una pausa temporal en pedidos de maquinaria pesada mientras los consumibles mantienen el margen.",
-                "q5": "Los consumibles recurrentes representan el 62 % de los ingresos y amortiguan el ciclo industrial.",
-                "q6": "Dirección con diez años de historial disciplinado: recompras por debajo de valor intrínseco y sin grandes compras.",
-                "q7": "Riesgo principal: recesión industrial prolongada que comprima volúmenes y utilización de planta dos ejercicios seguidos.",
-                "q8": "Escenario normal estimado en 118–140 $ por acción (rentabilidad anual implícita estimada del 13,6 %).",
-                "q9": "Reglas medibles de invalidación sobre caída acumulada de ingresos y margen bruto por debajo del 39 %.",
-                "q10": "Rentabilidad ponderada estimada del 13,4 % anual, claramente por encima de la tasa exigida del 9 %.",
+                "q2": c(
+                    "Retorno sobre capital elevado y margen bruto estable durante cinco ejercicios, con deuda neta prácticamente nula.",
+                    "High return on capital and steady gross margin across five fiscal years, with virtually zero net debt.",
+                ),
+                "q3": c(
+                    "El precio actual descuenta apenas un 2,1 % de crecimiento anual de ventas, muy por debajo de su media histórica.",
+                    "The current price implies just 2.1% annual sales growth, well below its historical average.",
+                ),
+                "q4": c(
+                    "El mercado penaliza una pausa temporal en pedidos de maquinaria pesada mientras los consumibles mantienen el margen.",
+                    "The market penalizes a temporary pause in heavy-machinery orders while consumables hold margins steady.",
+                ),
+                "q5": c(
+                    "Los consumibles recurrentes representan el 62 % de los ingresos y amortiguan el ciclo industrial.",
+                    "Recurring consumables account for 62% of revenue and cushion the industrial cycle.",
+                ),
+                "q6": c(
+                    "Dirección con diez años de historial disciplinado: recompras por debajo de valor intrínseco y sin grandes compras.",
+                    "Management has a ten-year disciplined record: share buybacks below intrinsic value and no large acquisitions.",
+                ),
+                "q7": c(
+                    "Riesgo principal: recesión industrial prolongada que comprima volúmenes y utilización de planta dos ejercicios seguidos.",
+                    "Main risk: a prolonged industrial downturn compressing volumes and plant utilization for two consecutive years.",
+                ),
+                "q8": c(
+                    "Escenario normal estimado en 118–140 $ por acción (rentabilidad anual implícita estimada del 13,6 %).",
+                    "Estimated normal scenario range of $118–$140 per share (estimated 13.6% annualized implied return).",
+                ),
+                "q9": c(
+                    "Reglas medibles de invalidación sobre caída acumulada de ingresos y margen bruto por debajo del 39 %.",
+                    "Measurable invalidation rules on cumulative sales decline and gross margin falling below 39%.",
+                ),
+                "q10": c(
+                    "Rentabilidad ponderada estimada del 13,4 % anual, claramente por encima de la tasa exigida del 9 %.",
+                    "Estimated weighted return of 13.4% per year, clearly above the 9% required hurdle rate.",
+                ),
             },
             "signals": [
-                ("maintenance_fcf_margin", 0.172, "17,2 % de caja de mantenimiento tras SBC", "green"),
-                ("net_debt_to_ebit", -0.25, "Caja neta equivalente a 0,25× EBIT", "green"),
-                ("gross_margin_3y_change", 0.008, "Margen bruto +0,8 pts en 3 años", "green"),
-                ("sbc_to_revenue", 0.011, "SBC controlado (1,1 % de ventas)", "green"),
-                ("roic_5y_median", 0.215, "ROIC mediano 5 años del 21,5 %", "green"),
-                ("revenue_growth_3y", 0.072, "Ventas por acción +7,2 % anual (3 años)", "green"),
+                ("maintenance_fcf_margin", 0.172, c("17,2 % de caja de mantenimiento tras SBC", "17.2% maintenance cash margin after SBC"), "green"),
+                ("net_debt_to_ebit", -0.25, c("Caja neta equivalente a 0,25× EBIT", "Net cash equal to 0.25x EBIT"), "green"),
+                ("gross_margin_3y_change", 0.008, c("Margen bruto +0,8 pts en 3 años", "Gross margin +0.8 pts over 3 years"), "green"),
+                ("sbc_to_revenue", 0.011, c("SBC controlado (1,1 % de ventas)", "Controlled SBC (1.1% of sales)"), "green"),
+                ("roic_5y_median", 0.215, c("ROIC mediano 5 años del 21,5 %", "5-year median ROIC of 21.5%"), "green"),
+                ("revenue_growth_3y", 0.072, c("Ventas por acción +7,2 % anual (3 años)", "Sales per share +7.2%/yr (3 years)"), "green"),
             ],
             "rules": [
-                ("invalidation", "gross_margin", "<", 0.39, 2, "Margen bruto por debajo del 39 % durante dos trimestres seguidos.", "OK", None),
-                ("invalidation", "revenue_yoy", "<", -0.06, 2, "Caída interanual de ventas superior al 6 % en dos trimestres consecutivos.", "OK", None),
-                ("base", "revenue_yoy", ">=", 0.05, 1, "Recuperación del crecimiento de pedidos de consumibles por encima del 5 % anual.", "PENDING", 18),
+                ("invalidation", "gross_margin", "<", 0.39, 2, c("Margen bruto por debajo del 39 % durante dos trimestres seguidos.", "Gross margin below 39% for two consecutive quarters."), "OK", None),
+                ("invalidation", "revenue_yoy", "<", -0.06, 2, c("Caída interanual de ventas superior al 6 % en dos trimestres consecutivos.", "Year-over-year sales drop exceeding 6% for two consecutive quarters."), "OK", None),
+                ("base", "revenue_yoy", ">=", 0.05, 1, c("Recuperación del crecimiento de pedidos de consumibles por encima del 5 % anual.", "Consumables order growth recovering above 5% year-over-year."), "PENDING", 18),
             ],
-            "thesis_state": "sana",
+            "thesis_state": "intact",
             "alert_level": 0,
-            "alert_label": "Sin alertas",
+            "alert_label": c("Sin alertas", "No alerts"),
             "alert_cause": "",
             "dividend_per_share": 0.42,
         },
@@ -303,10 +358,10 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
             "combined": 89.7,
             "vprof": 74.0,
             "pillars": {
-                "Rentabilidad del capital": 92.8,
-                "Ventaja competitiva": 93.4,
-                "Calidad del crecimiento": 88.6,
-                "Balance": 90.0,
+                c("Rentabilidad del capital", "Return on capital"): 92.8,
+                c("Ventaja competitiva", "Competitive moat"): 93.4,
+                c("Calidad del crecimiento", "Growth quality"): 88.6,
+                c("Balance", "Balance sheet"): 90.0,
             },
             "price": 162.00,
             "start_price_300d": 124.00,
@@ -329,39 +384,71 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
             "weighted_return": 0.128,
             "mos_weighted": 0.178,
             "mos_no_growth": None,
-            "headline": "Software de infraestructura de misión crítica con altos costes de cambio y reinversión orgánica.",
-            "intro": (
+            "headline": c(
+                "Software de infraestructura de misión crítica con altos costes de cambio y reinversión orgánica.",
+                "Mission-critical infrastructure software with high switching costs and organic reinvestment.",
+            ),
+            "intro": c(
                 "Veltro Cloud Systems ofrece software de observabilidad y automatización para centros de datos medianos y grandes. "
-                "Su retención neta sostenida y su bajo endeudamiento permiten reinvertir caja a retornos altos sin depender de adquisiciones."
+                "Su retención neta sostenida y su bajo endeudamiento permiten reinvertir caja a retornos altos sin depender de adquisiciones.",
+                "Veltro Cloud Systems provides observability and automation software for mid-sized and large data centers. "
+                "Sustained net retention and low leverage allow high-return organic reinvestment without relying on acquisitions.",
             ),
             "questions": {
-                "q2": "Margen bruto del 78 % y ROIIC a tres años superior al 24 %, con caja neta en balance.",
-                "q3": "El precio actual descuenta un crecimiento anual compuesto cercano al 10,8 % durante cinco años, inferior a su ritmo orgánico reciente.",
-                "q4": "Costes de cambio altos por integración directa en los despliegues críticos del cliente.",
-                "q5": "Los dos módulos nuevos aportan expansión de ingresos dentro de la base instalada sin disparar el gasto comercial.",
-                "q6": "Crecimiento 100 % orgánico, SBC decreciente sobre ventas y guía anual cumplida en los últimos seis trimestres.",
-                "q7": "Riesgo principal: desaceleración simultánea de clientes medianos y presión de precios de proveedores cloud.",
-                "q8": "Seguimiento centrado en retención neta y margen operativo tras SBC.",
-                "q9": "Escenario normal estimado en 176–212 $ por acción (rentabilidad anual implícita estimada del 12,9 %).",
-                "q10": "Rentabilidad ponderada del 12,8 % anual frente a la tasa exigida del 10 % en Compounders.",
+                "q2": c(
+                    "Margen bruto del 78 % y ROIIC a tres años superior al 24 %, con caja neta en balance.",
+                    "78% gross margin and 3-year ROIIC above 24%, backed by net cash on the balance sheet.",
+                ),
+                "q3": c(
+                    "El precio actual descuenta un crecimiento anual compuesto cercano al 10,8 % durante cinco años, inferior a su ritmo orgánico reciente.",
+                    "Current pricing implies roughly 10.8% annualized 5-year growth, below its recent organic pace.",
+                ),
+                "q4": c(
+                    "Costes de cambio altos por integración directa en los despliegues críticos del cliente.",
+                    "High switching costs from deep integration into customers' mission-critical deployments.",
+                ),
+                "q5": c(
+                    "Los dos módulos nuevos aportan expansión de ingresos dentro de la base instalada sin disparar el gasto comercial.",
+                    "Two new modules expand wallet share across the installed base without inflating sales spend.",
+                ),
+                "q6": c(
+                    "Crecimiento 100 % orgánico, SBC decreciente sobre ventas y guía anual cumplida en los últimos seis trimestres.",
+                    "100% organic growth, declining SBC as a share of sales, and annual guidance met over the past six quarters.",
+                ),
+                "q7": c(
+                    "Riesgo principal: desaceleración simultánea de clientes medianos y presión de precios de proveedores cloud.",
+                    "Main risk: simultaneous mid-market slowdown and pricing pressure from hyperscale cloud providers.",
+                ),
+                "q8": c(
+                    "Seguimiento centrado en retención neta y margen operativo tras SBC.",
+                    "Monitoring focused on net retention and operating margin after SBC.",
+                ),
+                "q9": c(
+                    "Escenario normal estimado en 176–212 $ por acción (rentabilidad anual implícita estimada del 12,9 %).",
+                    "Estimated normal scenario range of $176–$212 per share (estimated 12.9% annualized implied return).",
+                ),
+                "q10": c(
+                    "Rentabilidad ponderada del 12,8 % anual frente a la tasa exigida del 10 % en Compounders.",
+                    "Estimated weighted return of 12.8% per year vs. the 10% required hurdle rate for Compounders.",
+                ),
             },
             "signals": [
-                ("roiic_3y", 0.246, "ROIIC 3 años del 24,6 %", "green"),
-                ("gross_margin_3y_change", 0.015, "Margen bruto +1,5 pts en 3 años", "green"),
-                ("net_debt_to_ebit", -0.85, "Posición de caja neta holgada", "green"),
-                ("acquisitions_to_revenue_3y", 0.02, "Crecimiento prácticamente orgánico", "green"),
-                ("sbc_to_revenue", 0.058, "SBC contenido y bajando respecto a ventas", "amber"),
-                ("revenue_per_share_3y", 0.152, "Ventas por acción +15,2 % anual", "green"),
+                ("roiic_3y", 0.246, c("ROIIC 3 años del 24,6 %", "3-year ROIIC of 24.6%"), "green"),
+                ("gross_margin_3y_change", 0.015, c("Margen bruto +1,5 pts en 3 años", "Gross margin +1.5 pts over 3 years"), "green"),
+                ("net_debt_to_ebit", -0.85, c("Posición de caja neta holgada", "Comfortable net cash position"), "green"),
+                ("acquisitions_to_revenue_3y", 0.02, c("Crecimiento prácticamente orgánico", "Virtually all organic growth"), "green"),
+                ("sbc_to_revenue", 0.058, c("SBC contenido y bajando respecto a ventas", "Contained SBC trending lower vs. sales"), "amber"),
+                ("revenue_per_share_3y", 0.152, c("Ventas por acción +15,2 % anual", "Sales per share +15.2%/yr"), "green"),
             ],
             "rules": [
-                ("invalidation", "revenue_yoy", "<", 0.08, 2, "Crecimiento interanual de ventas por debajo del 8 % en dos trimestres seguidos.", "OK", None),
-                ("invalidation", "operating_margin", "<", 0.18, 2, "Margen operativo por debajo del 18 % tras SBC durante dos trimestres.", "OK", None),
-                ("base", "operating_margin", ">=", 0.23, 1, "Consolidar margen operativo por encima del 23 % con el nuevo módulo analítico.", "MET", -10),
-                ("base", "revenue_yoy", ">=", 0.13, 1, "Mantener crecimiento orgánico ≥ 13 % en clientes empresariales.", "PENDING", 11),
+                ("invalidation", "revenue_yoy", "<", 0.08, 2, c("Crecimiento interanual de ventas por debajo del 8 % en dos trimestres seguidos.", "Year-over-year sales growth below 8% for two consecutive quarters."), "OK", None),
+                ("invalidation", "operating_margin", "<", 0.18, 2, c("Margen operativo por debajo del 18 % tras SBC durante dos trimestres.", "Operating margin below 18% after SBC for two consecutive quarters."), "OK", None),
+                ("base", "operating_margin", ">=", 0.23, 1, c("Consolidar margen operativo por encima del 23 % con el nuevo módulo analítico.", "Consolidate operating margin above 23% with the new analytics module."), "MET", -10),
+                ("base", "revenue_yoy", ">=", 0.13, 1, c("Mantener crecimiento orgánico ≥ 13 % en clientes empresariales.", "Maintain organic enterprise growth >= 13%."), "PENDING", 11),
             ],
             "thesis_state": "strengthened",
             "alert_level": 0,
-            "alert_label": "Sin alertas",
+            "alert_label": c("Sin alertas", "No alerts"),
             "alert_cause": "",
             "dividend_per_share": 0.0,
         },
@@ -380,10 +467,10 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
             "combined": 85.6,
             "vprof": 68.0,
             "pillars": {
-                "Calidad del crecimiento": 88.0,
-                "Inflexión y I+D": 85.5,
-                "Economía unitaria": 86.2,
-                "Disciplina financiera": 84.3,
+                c("Calidad del crecimiento", "Growth quality"): 88.0,
+                c("Inflexión y I+D", "Inflection & R&D"): 85.5,
+                c("Economía unitaria", "Unit economics"): 86.2,
+                c("Disciplina financiera", "Financial discipline"): 84.3,
             },
             "price": 34.80,
             "start_price_300d": 28.50,
@@ -406,39 +493,74 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
             "weighted_return": 0.169,
             "mos_weighted": 0.260,
             "mos_no_growth": None,
-            "headline": "Sensores médicos de monitorización remota con fuerte asimetría alcista y vigilancia puntual en inventarios.",
-            "intro": (
+            "headline": c(
+                "Sensores médicos de monitorización remota con fuerte asimetría alcista y vigilancia puntual en inventarios.",
+                "Remote medical monitoring sensors with strong upside asymmetry and targeted inventory watch.",
+            ),
+            "intro": c(
                 "Kestrel BioMetrics fabrica sensores reutilizables y parches de diagnóstico para clínicas ambulatorias. "
-                "Ya ha superado el punto de equilibrio operativo y mantiene caja neta, aunque el último trimestre exige vigilar la rotación de inventarios."
+                "Ya ha superado el punto de equilibrio operativo y mantiene caja neta, aunque el último trimestre exige vigilar la rotación de inventarios.",
+                "Kestrel BioMetrics builds reusable sensors and diagnostic patches for outpatient clinics. "
+                "It has already crossed operating breakeven with net cash, though the latest quarter warrants watching inventory turnover.",
             ),
             "questions": {
-                "q2": "Ingresos creciendo al 19 % anual con 11 % de ventas reinvertido en I+D y margen bruto del 64 %.",
-                "q3": "El precio actual ofrece una relación alcista/bajista cercana a 2,8× si la expansión hospitalaria cumple el guion.",
-                "q4": "Modelo de equipo instalado + fungibles recurrentes que mejora la visibilidad de márgenes.",
-                "q5": "Sin deuda financiera relevante y más de 30 meses de colchón de liquidez para financiar el crecimiento.",
-                "q6": "Dilución anual contenida (1,8 %) y cero adquisiciones de gran tamaño en los últimos tres ejercicios.",
-                "q7": "Riesgo principal: retraso en homologación de dos redes clínicas y acumulación temporal de inventario.",
-                "q8": "Un solo grupo de seguimiento en vigilancia (inventarios/caja); la demanda sigue firme y no hay doble confirmación.",
-                "q9": "Escenario normal estimado en 41,5–53,5 $ por acción (rentabilidad anual implícita estimada del 16,8 %).",
-                "q10": "Rentabilidad ponderada del 16,9 % anual frente a la tasa exigida del 11 % en Small Caps.",
+                "q2": c(
+                    "Ingresos creciendo al 19 % anual con 11 % de ventas reinvertido en I+D y margen bruto del 64 %.",
+                    "Revenue growing 19% annually with 11% of sales reinvested in R&D and a 64% gross margin.",
+                ),
+                "q3": c(
+                    "El precio actual ofrece una relación alcista/bajista cercana a 2,8× si la expansión hospitalaria cumple el guion.",
+                    "Current pricing offers roughly 2.8x bull/bear asymmetry if clinic expansion tracks the plan.",
+                ),
+                "q4": c(
+                    "Modelo de equipo instalado + fungibles recurrentes que mejora la visibilidad de márgenes.",
+                    "Installed base plus recurring consumables model improving margin visibility.",
+                ),
+                "q5": c(
+                    "Sin deuda financiera relevante y más de 30 meses de colchón de liquidez para financiar el crecimiento.",
+                    "No meaningful financial debt and over 30 months of liquidity cushion to fund growth.",
+                ),
+                "q6": c(
+                    "Dilución anual contenida (1,8 %) y cero adquisiciones de gran tamaño en los últimos tres ejercicios.",
+                    "Contained annual dilution (1.8%) and zero large acquisitions over the past three fiscal years.",
+                ),
+                "q7": c(
+                    "Riesgo principal: retraso en homologación de dos redes clínicas y acumulación temporal de inventario.",
+                    "Main risk: certification delays at two clinic networks and temporary inventory buildup.",
+                ),
+                "q8": c(
+                    "Un solo grupo de seguimiento en vigilancia (inventarios/caja); la demanda sigue firme y no hay doble confirmación.",
+                    "Only one tracking group on watch (inventory/cash); demand stays solid with no dual confirmation.",
+                ),
+                "q9": c(
+                    "Escenario normal estimado en 41,5–53,5 $ por acción (rentabilidad anual implícita estimada del 16,8 %).",
+                    "Estimated normal scenario range of $41.5–$53.5 per share (estimated 16.8% annualized implied return).",
+                ),
+                "q10": c(
+                    "Rentabilidad ponderada del 16,9 % anual frente a la tasa exigida del 11 % en Small Caps.",
+                    "Estimated weighted return of 16.9% per year vs. the 11% required hurdle rate for Small Caps.",
+                ),
             },
             "signals": [
-                ("revenue_growth_yoy", 0.192, "Crecimiento interanual de ventas del 19,2 %", "green"),
-                ("gross_margin_3y_change", 0.012, "Margen bruto +1,2 pts en 3 años", "green"),
-                ("acquisitions_to_revenue_3y", 0.0, "Sin crecimiento comprado", "green"),
-                ("dilution_3y", 0.018, "Dilución moderada (1,8 % anual)", "green"),
-                ("working_capital_drift", 0.048, "Aumento puntual de inventarios (+4,8 % sobre ventas)", "amber"),
-                ("net_debt_to_ebit", -1.40, "Caja neta holgada", "green"),
+                ("revenue_growth_yoy", 0.192, c("Crecimiento interanual de ventas del 19,2 %", "Year-over-year sales growth of 19.2%"), "green"),
+                ("gross_margin_3y_change", 0.012, c("Margen bruto +1,2 pts en 3 años", "Gross margin +1.2 pts over 3 years"), "green"),
+                ("acquisitions_to_revenue_3y", 0.0, c("Sin crecimiento comprado", "No acquired growth"), "green"),
+                ("dilution_3y", 0.018, c("Dilución moderada (1,8 % anual)", "Moderate dilution (1.8%/yr)"), "green"),
+                ("working_capital_drift", 0.048, c("Aumento puntual de inventarios (+4,8 % sobre ventas)", "Temporary inventory buildup (+4.8% of sales)"), "amber"),
+                ("net_debt_to_ebit", -1.40, c("Caja neta holgada", "Comfortable net cash"), "green"),
             ],
             "rules": [
-                ("invalidation", "revenue_yoy", "<", 0.10, 2, "Crecimiento interanual de ventas por debajo del 10 % en dos trimestres.", "OK", None),
-                ("invalidation", "fcf_margin", "<", 0.05, 2, "Margen de caja libre por debajo del 5 % dos trimestres seguidos por inventarios.", "WATCH", None),
-                ("base", "gross_margin", ">=", 0.64, 1, "Mantener margen bruto ≥ 64 % tras la entrada del nuevo lote de sensores.", "PENDING", 9),
+                ("invalidation", "revenue_yoy", "<", 0.10, 2, c("Crecimiento interanual de ventas por debajo del 10 % en dos trimestres.", "Year-over-year sales growth below 10% for two quarters."), "OK", None),
+                ("invalidation", "fcf_margin", "<", 0.05, 2, c("Margen de caja libre por debajo del 5 % dos trimestres seguidos por inventarios.", "Free cash flow margin below 5% for two consecutive quarters due to inventory."), "WATCH", None),
+                ("base", "gross_margin", ">=", 0.64, 1, c("Mantener margen bruto ≥ 64 % tras la entrada del nuevo lote de sensores.", "Maintain gross margin >= 64% after launching the new sensor batch."), "PENDING", 9),
             ],
-            "thesis_state": "vigilancia",
+            "thesis_state": "weakened",
             "alert_level": 1,
-            "alert_label": "Vigilancia · Nivel 1",
-            "alert_cause": "Un solo grupo en observación (capital circulante/caja) tras el último 10-Q; la demanda sigue en rango.",
+            "alert_label": c("Vigilancia · Nivel 1", "Watch · Level 1"),
+            "alert_cause": c(
+                "Un solo grupo en observación (capital circulante/caja) tras el último 10-Q; la demanda sigue en rango.",
+                "Single group on watch (working capital/cash) after the latest 10-Q; demand remains on track.",
+            ),
             "dividend_per_share": 0.0,
         },
         {
@@ -456,11 +578,11 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
             "combined": 86.1,
             "vprof": 86.0,
             "pillars": {
-                "Rentabilidad": 85.0,
-                "Balance y estabilidad": 84.8,
-                "Trato al accionista": 86.5,
-                "Crecimiento": 79.0,
-                "Conversión a caja": 85.8,
+                c("Rentabilidad", "Profitability"): 85.0,
+                c("Balance y estabilidad", "Balance & stability"): 84.8,
+                c("Trato al accionista", "Shareholder friendliness"): 86.5,
+                c("Crecimiento", "Growth"): 79.0,
+                c("Conversión a caja", "Cash conversion"): 85.8,
             },
             "price": 68.40,
             "start_price_300d": 76.00,
@@ -483,35 +605,67 @@ def _demo_company_specs() -> List[Dict[str, Any]]:
             "weighted_return": 0.146,
             "mos_weighted": 0.193,
             "mos_no_growth": 0.095,
-            "headline": "Operador de logística refrigerada en rango atractivo tras corregir desde máximos.",
-            "intro": (
+            "headline": c(
+                "Operador de logística refrigerada en rango atractivo tras corregir desde máximos.",
+                "Cold-chain logistics operator in attractive range after pulling back from highs.",
+            ),
+            "intro": c(
                 "Boreal Logistics opera rutas dedicadas de cadena de frío con contratos indexados a combustible. "
-                "Tras una caída sectorial de corto plazo, cotiza claramente por debajo de su precio máximo aceptable en Watchlist."
+                "Tras una caída sectorial de corto plazo, cotiza claramente por debajo de su precio máximo aceptable en Watchlist.",
+                "Boreal Logistics runs dedicated cold-chain routes under fuel-indexed contracts. "
+                "After a short-term sector pullback, it trades clearly below its maximum acceptable Watchlist ceiling.",
             ),
             "questions": {
-                "q2": "Contratos plurianuales de cadena de frío con alta ocupación y retorno sobre capital del 17 %.",
-                "q3": "El precio actual de 68,4 $ cotiza con un 19 % de descuento frente al valor ponderado estimado.",
-                "q4": "Normalización temporal de tarifas spot de transporte que pesa sobre el sentimiento del sector.",
-                "q5": "El 74 % de la flota trabaja bajo contratos dedicados menos sensibles al mercado spot.",
-                "q6": "Deuda neta inferior a 1,1× EBIT y política disciplinada de renovación de flota.",
-                "q7": "Riesgo principal: sobrecapacidad prolongada en transporte terrestre o subida salarial en conductores.",
-                "q8": "Escenario normal estimado en 78–95 $ por acción (rentabilidad anual implícita estimada del 14,8 %).",
-                "q9": "Vigilar margen operativo por debajo del 11 % o caída de ocupación de flota.",
-                "q10": "Primera candidata en Watchlist para nuevo capital con una rentabilidad ponderada estimada del 14,6 %.",
+                "q2": c(
+                    "Contratos plurianuales de cadena de frío con alta ocupación y retorno sobre capital del 17 %.",
+                    "Multi-year cold-chain contracts with high fleet utilization and a 17% return on capital.",
+                ),
+                "q3": c(
+                    "El precio actual de 68,4 $ cotiza con un 19 % de descuento frente al valor ponderado estimado.",
+                    "At $68.4, shares trade at a 19% discount to the estimated weighted value.",
+                ),
+                "q4": c(
+                    "Normalización temporal de tarifas spot de transporte que pesa sobre el sentimiento del sector.",
+                    "Temporary spot freight rate normalization weighing on sector sentiment.",
+                ),
+                "q5": c(
+                    "El 74 % de la flota trabaja bajo contratos dedicados menos sensibles al mercado spot.",
+                    "74% of the fleet operates under dedicated contracts less exposed to spot rates.",
+                ),
+                "q6": c(
+                    "Deuda neta inferior a 1,1× EBIT y política disciplinada de renovación de flota.",
+                    "Net debt below 1.1x EBIT with a disciplined fleet renewal policy.",
+                ),
+                "q7": c(
+                    "Riesgo principal: sobrecapacidad prolongada en transporte terrestre o subida salarial en conductores.",
+                    "Main risk: prolonged trucking overcapacity or driver wage inflation.",
+                ),
+                "q8": c(
+                    "Escenario normal estimado en 78–95 $ por acción (rentabilidad anual implícita estimada del 14,8 %).",
+                    "Estimated normal scenario range of $78–$95 per share (estimated 14.8% annualized implied return).",
+                ),
+                "q9": c(
+                    "Vigilar margen operativo por debajo del 11 % o caída de ocupación de flota.",
+                    "Watch operating margin falling below 11% or declining fleet utilization.",
+                ),
+                "q10": c(
+                    "Primera candidata en Watchlist para nuevo capital con una rentabilidad ponderada estimada del 14,6 %.",
+                    "Top Watchlist candidate for new capital with an estimated 14.6% weighted return.",
+                ),
             },
             "signals": [
-                ("maintenance_fcf_margin", 0.121, "12,1 % de caja de mantenimiento tras SBC", "green"),
-                ("net_debt_to_ebit", 0.92, "Deuda neta moderada (0,92× EBIT)", "green"),
-                ("gross_margin_3y_change", -0.004, "Margen bruto estable (-0,4 pts en 3 años)", "green"),
-                ("roic_5y_median", 0.172, "ROIC mediano 5 años del 17,2 %", "green"),
+                ("maintenance_fcf_margin", 0.121, c("12,1 % de caja de mantenimiento tras SBC", "12.1% maintenance cash margin after SBC"), "green"),
+                ("net_debt_to_ebit", 0.92, c("Deuda neta moderada (0,92× EBIT)", "Moderate net debt (0.92x EBIT)"), "green"),
+                ("gross_margin_3y_change", -0.004, c("Margen bruto estable (-0,4 pts en 3 años)", "Stable gross margin (-0.4 pts over 3 years)"), "green"),
+                ("roic_5y_median", 0.172, c("ROIC mediano 5 años del 17,2 %", "5-year median ROIC of 17.2%"), "green"),
             ],
             "rules": [
-                ("invalidation", "operating_margin", "<", 0.105, 2, "Margen operativo por debajo del 10,5 % dos trimestres seguidos.", "OK", None),
-                ("base", "revenue_yoy", ">=", 0.04, 1, "Renovación de contratos dedicados con crecimiento ≥ 4 %.", "PENDING", 22),
+                ("invalidation", "operating_margin", "<", 0.105, 2, c("Margen operativo por debajo del 10,5 % dos trimestres seguidos.", "Operating margin below 10.5% for two consecutive quarters."), "OK", None),
+                ("base", "revenue_yoy", ">=", 0.04, 1, c("Renovación de contratos dedicados con crecimiento ≥ 4 %.", "Dedicated contract renewals with >= 4% growth."), "PENDING", 22),
             ],
-            "thesis_state": "sana",
+            "thesis_state": "intact",
             "alert_level": 0,
-            "alert_label": "Sin alertas",
+            "alert_label": c("Sin alertas", "No alerts"),
             "alert_cause": "",
             "dividend_per_share": 0.28,
         },
@@ -549,8 +703,15 @@ def _insert_projections(conn, aid: int, spec: Dict[str, Any], cutoff_year: int) 
             )
 
 
-def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str, Any]:
-    """Populates `data_dir` with a complete, self-contained fictional dataset."""
+def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None, lang: Optional[str] = None) -> Dict[str, Any]:
+    """Populates `data_dir` with a complete, self-contained fictional dataset in ES or EN."""
+    code = i18n.normalize_lang(lang) or i18n.active_lang()
+    with i18n.language_context(code):
+        return _seed_demo_data_impl(data_dir, cutoff=cutoff, lang=code)
+
+
+def _seed_demo_data_impl(data_dir: Path, *, cutoff: Optional[str] = None, lang: str = "es") -> Dict[str, Any]:
+    c = i18n.choose
     data_dir.mkdir(parents=True, exist_ok=True)
     today = date.fromisoformat(cutoff) if cutoff else date.today()
     cut = today.isoformat()
@@ -693,17 +854,17 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
                 conn.execute(
                     "INSERT INTO scenario (analysis_id, name, probability, probability_basis, value_low, value_mid, value_high, implied_return) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (aid, sname, prob, "Probabilidades dinámicas Opción A (demo)", vlo, vmid, vhi, iret),
+                    (aid, sname, prob, c("Probabilidades dinámicas Opción A (demo)", "Dynamic probabilities Option A (demo)"), vlo, vmid, vhi, iret),
                 )
                 conn.execute(
                     "INSERT INTO assumption (analysis_id, scenario, variable, year_from, year_to, value, rationale, evidence) "
                     "VALUES (?, ?, 'revenue_growth', 1, 5, ?, ?, ?)",
-                    (aid, sname, g, f"Hipótesis de crecimiento del escenario {sname} (demo).", "10-K ficticio"),
+                    (aid, sname, g, c(f"Hipótesis de crecimiento del escenario {sname} (demo).", f"Revenue growth assumption for {sname} scenario (demo)."), c("10-K ficticio", "Fictional 10-K")),
                 )
                 conn.execute(
                     "INSERT INTO assumption (analysis_id, scenario, variable, year_from, year_to, value, rationale, evidence) "
                     "VALUES (?, ?, 'fcf_margin', 1, 5, ?, ?, ?)",
-                    (aid, sname, m, f"Margen de flujo de caja estimado para escenario {sname} (demo).", "10-K ficticio"),
+                    (aid, sname, m, c(f"Margen de flujo de caja estimado para escenario {sname} (demo).", f"Estimated free cash flow margin for {sname} scenario (demo)."), c("10-K ficticio", "Fictional 10-K")),
                 )
 
             _insert_projections(conn, int(aid), spec, today.year)
@@ -784,12 +945,15 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             # Thesis & antithesis JSON arguments
             thesis_json = {
                 "verdict": {"headline": spec["headline"], "conviction": "high" if spec["alert_level"] == 0 else "medium"},
-                "business": {"summary": spec["intro"], "moat_type": "costes de cambio / nicho especializado"},
-                "market_belief": "El mercado extrapola debilidad temporal de corto plazo frente a la generación de caja a 5 años.",
+                "business": {"summary": spec["intro"], "moat_type": c("costes de cambio / nicho especializado", "switching costs / specialized niche")},
+                "market_belief": c(
+                    "El mercado extrapola debilidad temporal de corto plazo frente a la generación de caja a 5 años.",
+                    "The market extrapolates temporary short-term softness against 5-year cash generation.",
+                ),
             }
             anti_json = {
                 "main_danger": spec["questions"]["q7"],
-                "resolution": "riesgo",
+                "resolution": "risk",
             }
             conn.execute(
                 "INSERT INTO argument (analysis_id, kind, content, valid) VALUES (?, 'thesis', ?, 1)",
@@ -833,12 +997,13 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             conn.execute(
                 "INSERT INTO review "
                 "(analysis_id, cik, reviewed_at, cutoff, reason, thesis_state, alert_level, alert_label, alert_cause, price, implied_return, mode, needs_llm_review) "
-                "VALUES (?, ?, ?, ?, 'Seguimiento demo', ?, ?, ?, ?, ?, ?, 'llm', 0)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'llm', 0)",
                 (
                     aid,
                     cik,
                     f"{cut}T09:05:00",
                     cut,
+                    c("Seguimiento demo", "Demo check"),
                     spec["thesis_state"],
                     spec["alert_level"],
                     spec["alert_label"],
@@ -881,13 +1046,21 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             max_price = float(built_plan.get("max_acceptable_price") or min(base_low, spec["weighted_value"]))
             tech_explain = {
                 "status": "done",
-                "summary": (
+                "summary": c(
                     f"Plan técnico de demostración para {tk}: precio actual ({spec['price']:.2f} $) por debajo del techo "
-                    f"DEEP ({max_price:.2f} $), con zonas de interés escalonadas para limitar el riesgo de entrada."
+                    f"DEEP ({max_price:.2f} $), con zonas de interés escalonadas para limitar el riesgo de entrada.",
+                    f"Demo technical plan for {tk}: current price (${spec['price']:.2f}) sits below the DEEP ceiling "
+                    f"(${max_price:.2f}), with staged support zones to limit entry risk.",
                 ),
                 "execution_notes": [
-                    f"Respetar el precio máximo aceptable DEEP de {max_price:.2f} $ antes de añadir capital.",
-                    f"Zona atractiva orientativa en torno a {bear_mid:.2f} $–{spec['weighted_value'] * 0.85:.2f} $ según volatilidad.",
+                    c(
+                        f"Respetar el precio máximo aceptable DEEP de {max_price:.2f} $ antes de añadir capital.",
+                        f"Respect the DEEP maximum acceptable price of ${max_price:.2f} before adding capital.",
+                    ),
+                    c(
+                        f"Zona atractiva orientativa en torno a {bear_mid:.2f} $–{spec['weighted_value'] * 0.85:.2f} $ según volatilidad.",
+                        f"Indicative attractive range around ${bear_mid:.2f}–${spec['weighted_value'] * 0.85:.2f} depending on volatility.",
+                    ),
                 ],
             }
             conn.execute(
@@ -955,7 +1128,7 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
                     spec["industry_ff48"],
                     spec["target_weight"],
                     buy_date,
-                    f"Posición ficticia de demostración ({tk}).",
+                    c(f"Posición ficticia de demostración ({tk}).", f"Fictional demo position ({tk})."),
                 ),
             ).lastrowid
             open_positions.append((int(pid), spec, buy_date))
@@ -963,11 +1136,11 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             # Split ALDR entry into 2 tranches for realism
             if tk == "ALDR":
                 tranches = [
-                    (buy_date, 20.0, buy_px, buy_fx, "Tramo inicial tras análisis DEEP completo."),
-                    (_trading_date_days_ago(52), 14.0, 96.40, fx_map.get(_trading_date_days_ago(52), fx_now), "Segundo tramo en apoyo técnico."),
+                    (buy_date, 20.0, buy_px, buy_fx, c("Tramo inicial tras análisis DEEP completo.", "Initial tranche after completed DEEP analysis.")),
+                    (_trading_date_days_ago(52), 14.0, 96.40, fx_map.get(_trading_date_days_ago(52), fx_now), c("Segundo tramo en apoyo técnico.", "Second tranche at technical support.")),
                 ]
             else:
-                tranches = [(buy_date, float(spec["shares"]), buy_px, buy_fx, "Entrada inicial en zona de interés técnico.")]
+                tranches = [(buy_date, float(spec["shares"]), buy_px, buy_fx, c("Entrada inicial en zona de interés técnico.", "Initial entry inside technical interest zone."))]
 
             for tdate, sh, px, fx, tnote in tranches:
                 cost_eur = round((sh * px + 2.0) / fx, 2)
@@ -1014,12 +1187,12 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
                         round(spec["weighted_return"] + 0.015, 4),
                         round((spec["weighted_value"] - px) / spec["weighted_value"], 4),
                         spec["discount_rate"],
-                        "4/5 fortalezas cumplidas",
-                        "sana",
+                        c("4/5 fortalezas cumplidas", "4/5 strengths met"),
+                        "intact",
                         0,
-                        "Sin alertas",
+                        c("Sin alertas", "No alerts"),
                         json.dumps([r[5] for r in spec["rules"] if r[0] == "base"], ensure_ascii=False),
-                        "Calma · reparto estándar",
+                        c("Calma · reparto estándar", "Calm · standard allocation"),
                         f"{tdate}T15:31:00",
                     ),
                 )
@@ -1045,22 +1218,29 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
         closed_pid = conn.execute(
             "INSERT INTO portfolio_position "
             "(cik, ticker, name, strategy_id, sic, industry_ff12, industry_ff48, status, target_weight, opened_at, closed_at, close_reason, notes) "
-            "VALUES (?, 'BORL', ?, ?, ?, ?, ?, 'closed', 0.10, ?, ?, 'precio por encima de valor', 'Cierre disciplinado tras superar el rango normal; vuelta a Watchlist tras corrección.')",
-            (borl["cik"], borl["name"], VALUE, borl["sic"], borl["industry"], borl["industry_ff48"], closed_buy_d, closed_sell_d),
+            "VALUES (?, 'BORL', ?, ?, ?, ?, ?, 'closed', 0.10, ?, ?, 'precio_sobre_valor', ?)",
+            (
+                borl["cik"], borl["name"], VALUE, borl["sic"], borl["industry"], borl["industry_ff48"],
+                closed_buy_d, closed_sell_d,
+                c(
+                    "Cierre disciplinado tras superar el rango normal; vuelta a Watchlist tras corrección.",
+                    "Disciplined exit after exceeding normal range; returned to Watchlist after pullback.",
+                ),
+            ),
         ).lastrowid
         b_fx = fx_map.get(closed_buy_d, fx_now)
         s_fx = fx_map.get(closed_sell_d, fx_now)
         b_tid = conn.execute(
             "INSERT INTO portfolio_trade "
             "(position_id, cik, ticker, trade_type, trade_date, shares, price_usd, fx_eurusd, commission_usd, notes, created_at, cash_delta_eur) "
-            "VALUES (?, ?, 'BORL', 'BUY', ?, 30, 74.50, ?, 2.0, 'Entrada inicial histórica (demo).', ?, ?)",
-            (closed_pid, borl["cik"], closed_buy_d, b_fx, f"{closed_buy_d}T15:00:00", -round((30 * 74.50 + 2.0) / b_fx, 2)),
+            "VALUES (?, ?, 'BORL', 'BUY', ?, 30, 74.50, ?, 2.0, ?, ?, ?)",
+            (closed_pid, borl["cik"], closed_buy_d, b_fx, c("Entrada inicial histórica (demo).", "Historical initial entry (demo)."), f"{closed_buy_d}T15:00:00", -round((30 * 74.50 + 2.0) / b_fx, 2)),
         ).lastrowid
         conn.execute(
             "INSERT INTO portfolio_trade "
             "(position_id, cik, ticker, trade_type, trade_date, shares, price_usd, fx_eurusd, commission_usd, exit_reason, notes, created_at, cash_delta_eur) "
-            "VALUES (?, ?, 'BORL', 'SELL', ?, 30, 84.80, ?, 2.0, 'precio por encima de valor', 'Superó el techo del escenario normal.', ?, ?)",
-            (closed_pid, borl["cik"], closed_sell_d, s_fx, f"{closed_sell_d}T16:10:00", round((30 * 84.80 - 2.0) / s_fx, 2)),
+            "VALUES (?, ?, 'BORL', 'SELL', ?, 30, 84.80, ?, 2.0, 'precio_sobre_valor', ?, ?, ?)",
+            (closed_pid, borl["cik"], closed_sell_d, s_fx, c("Superó el techo del escenario normal.", "Exceeded the normal scenario ceiling."), f"{closed_sell_d}T16:10:00", round((30 * 84.80 - 2.0) / s_fx, 2)),
         )
         conn.execute(
             "INSERT INTO journal_trade_snapshot "
@@ -1070,23 +1250,46 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             "max_acceptable_price_usd, expected_return_at_entry, margin_of_safety_at_entry, discount_rate, "
             "risk_level, strengths_summary, thesis_state_at_entry, alert_level_at_entry, alert_label_at_entry, "
             "milestones_json, macro_context_line, created_at) "
-            "VALUES (?, ?, ?, 'BORL', ?, ?, 62.50, ?, 1, ?, ?, ?, ?, ?, 84.8, 61.0, 78.0, 86.5, 95.0, 105.0, 78.0, 0.165, 0.263, 0.09, 'bajo', '3/5 fortalezas cumplidas', 'sana', 0, 'Sin alertas', '[]', 'Calma · reparto estándar', ?)",
-            (b_tid, closed_pid, borl["cik"], VALUE, closed_buy_d, b_fx, analysis_ids["BORL"], fast_cut, versions["deep"], versions["fast"][VALUE], borl["headline"], f"{closed_buy_d}T15:01:00"),
+            "VALUES (?, ?, ?, 'BORL', ?, ?, 62.50, ?, 1, ?, ?, ?, ?, ?, 84.8, 61.0, 78.0, 86.5, 95.0, 105.0, 78.0, 0.165, 0.263, 0.09, 'low', ?, 'intact', 0, ?, '[]', ?, ?)",
+            (
+                b_tid, closed_pid, borl["cik"], VALUE, closed_buy_d, b_fx, analysis_ids["BORL"], fast_cut,
+                versions["deep"], versions["fast"][VALUE], borl["headline"],
+                c("3/5 fortalezas cumplidas", "3/5 strengths met"),
+                c("Sin alertas", "No alerts"),
+                c("Calma · reparto estándar", "Calm · standard allocation"),
+                f"{closed_buy_d}T15:01:00",
+            ),
         )
 
         # Active Watchlist item for BORL
         conn.execute(
             "INSERT INTO watchlist_item "
             "(cik, ticker, name, strategy_id, sic, industry_ff12, industry_ff48, status, target_price, target_weight, notes, added_at) "
-            "VALUES (?, 'BORL', ?, ?, ?, ?, ?, 'active', 70.0, 0.10, 'En zona atractiva por debajo del techo DEEP; lista para dinero nuevo.', ?)",
-            (borl["cik"], borl["name"], VALUE, borl["sic"], borl["industry"], borl["industry_ff48"], fast_cut),
+            "VALUES (?, 'BORL', ?, ?, ?, ?, ?, 'active', 70.0, 0.10, ?, ?)",
+            (
+                borl["cik"], borl["name"], VALUE, borl["sic"], borl["industry"], borl["industry_ff48"],
+                c(
+                    "En zona atractiva por debajo del techo DEEP; lista para dinero nuevo.",
+                    "In attractive range below the DEEP ceiling; ready for new capital.",
+                ),
+                fast_cut,
+            ),
         )
 
         # 6. Journal personal notes
         notes_rows = [
-            (specs[0]["cik"], "ALDR", VALUE, open_positions[0][0], _trading_date_days_ago(40), "seguimiento", "Los consumibles siguen tirando del margen bruto pese a la pausa en pedidos de maquinaria pesada."),
-            (specs[1]["cik"], "VLTR", MID, open_positions[1][0], _trading_date_days_ago(16), "hito", "Hito de margen operativo cumplido antes de plazo tras la adopción del módulo analítico."),
-            (specs[2]["cik"], "KSTR", SMALL, open_positions[2][0], _trading_date_days_ago(6), "riesgo", "Aumento temporal de inventarios en el último 10-Q; no promediar hasta comprobar normalización en el siguiente trimestre."),
+            (specs[0]["cik"], "ALDR", VALUE, open_positions[0][0], _trading_date_days_ago(40), "seguimiento", c(
+                "Los consumibles siguen tirando del margen bruto pese a la pausa en pedidos de maquinaria pesada.",
+                "Consumables keep supporting gross margin despite the pause in heavy-machinery orders.",
+            )),
+            (specs[1]["cik"], "VLTR", MID, open_positions[1][0], _trading_date_days_ago(16), "tesis", c(
+                "Hito de margen operativo cumplido antes de plazo tras la adopción del módulo analítico.",
+                "Operating margin milestone achieved ahead of schedule after adoption of the analytics module.",
+            )),
+            (specs[2]["cik"], "KSTR", SMALL, open_positions[2][0], _trading_date_days_ago(6), "riesgo", c(
+                "Aumento temporal de inventarios en el último 10-Q; no promediar hasta comprobar normalización en el siguiente trimestre.",
+                "Temporary inventory rise in the latest 10-Q; do not average down until normalization is confirmed next quarter.",
+            )),
         ]
         for cik, tk, sid, pid, ndate, tag, content in notes_rows:
             conn.execute(
@@ -1152,29 +1355,29 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             (
                 specs[2]["cik"], SMALL, "KSTR", "deep_alert_watch", "trigger", "deep_check",
                 (today - timedelta(days=3)).isoformat(), "demo-kstr-watch",
-                "KSTR · Vigilancia Nivel 1: aumento temporal de inventarios en 10-Q",
-                "Un solo grupo de seguimiento en observación (caja/circulante). La demanda sigue en rango; sin doble confirmación.",
+                c("KSTR · Vigilancia Nivel 1: aumento temporal de inventarios en 10-Q", "KSTR · Watch Level 1: temporary inventory rise in 10-Q"),
+                c("Un solo grupo de seguimiento en observación (caja/circulante). La demanda sigue en rango; sin doble confirmación.", "Single tracking group on watch (cash/working capital). Demand stays on track; no dual confirmation."),
                 1, "unread",
             ),
             (
                 specs[1]["cik"], MID, "VLTR", "milestone_met", "positive", "deep_check",
                 (today - timedelta(days=5)).isoformat(), "demo-vltr-ms",
-                "VLTR · Hito DEEP cumplido: margen operativo consolidado por encima del 23 %",
-                "El módulo analítico mejora el apalancamiento operativo antes del plazo previsto.",
+                c("VLTR · Hito DEEP cumplido: margen operativo consolidado por encima del 23 %", "VLTR · DEEP milestone met: operating margin consolidated above 23%"),
+                c("El módulo analítico mejora el apalancamiento operativo antes del plazo previsto.", "The analytics module improved operating leverage ahead of schedule."),
                 0, "unread",
             ),
             (
                 specs[0]["cik"], VALUE, "ALDR", "insider_buy", "positive", "sec_form4",
                 (today - timedelta(days=8)).isoformat(), "demo-aldr-f4",
-                "ALDR · Compra en mercado abierto del director financiero (Form 4)",
-                "Adquisición discrecional de acciones en mercado abierto comunicada a la SEC (dato ficticio de demostración).",
+                c("ALDR · Compra en mercado abierto del director financiero (Form 4)", "ALDR · CFO open-market share purchase (Form 4)"),
+                c("Adquisición discrecional de acciones en mercado abierto comunicada a la SEC (dato ficticio de demostración).", "Discretionary open-market share purchase reported to the SEC (fictional demo data)."),
                 0, "read",
             ),
             (
                 borl["cik"], VALUE, "BORL", "watchlist_attractive", "context", "technical",
                 (today - timedelta(days=2)).isoformat(), "demo-borl-wl",
-                "BORL · Entrada en zona atractiva de Watchlist bajo techo DEEP",
-                "Cotización actual (68,40 $) con un 19 % de descuento frente al valor ponderado estimado.",
+                c("BORL · Entrada en zona atractiva de Watchlist bajo techo DEEP", "BORL · Entered Watchlist attractive range below DEEP ceiling"),
+                c("Cotización actual (68,40 $) con un 19 % de descuento frente al valor ponderado estimado.", "Current price ($68.40) trades at a 19% discount to estimated weighted value."),
                 0, "unread",
             ),
         ]
@@ -1187,13 +1390,13 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             )
 
         news_items = [
-            (specs[0]["cik"], "ALDR", (today - timedelta(days=2)).isoformat(), "Industrial Wire (Demo)", "Alder Precision firma contrato plurianual de consumibles con fabricantes aeroespaciales", "El acuerdo amplía la cartera recurrente para los próximos cuatro ejercicios.", "demo-news-1"),
-            (specs[0]["cik"], "ALDR", (today - timedelta(days=9)).isoformat(), "Market Digest (Demo)", "Alder Precision amplía su programa de recompra de acciones en 120 M$", "La compañía mantiene su política de asignar caja excedente con disciplina de valoración.", "demo-news-2"),
-            (specs[1]["cik"], "VLTR", (today - timedelta(days=3)).isoformat(), "Cloud Journal (Demo)", "Veltro Cloud presenta nueva suite de automatización con adopción inicial del 18 % de su base", "Los clientes actuales amplían módulos sin incremento relevante del coste comercial.", "demo-news-3"),
-            (specs[1]["cik"], "VLTR", (today - timedelta(days=11)).isoformat(), "Tech Brief (Demo)", "Veltro renueva contrato marco con tres operadores financieros estadounidenses", "Retención neta estimada estable por encima del 115 %.", "demo-news-4"),
-            (specs[2]["cik"], "KSTR", (today - timedelta(days=4)).isoformat(), "MedTech Daily (Demo)", "Kestrel BioMetrics acumula inventario preventivo ante lanzamiento de nueva línea ambulatoria", "La dirección prevé normalizar el circulante en dos trimestres.", "demo-news-5"),
-            (specs[2]["cik"], "KSTR", (today - timedelta(days=12)).isoformat(), "Health Sector (Demo)", "Dos redes clínicas regionales adoptan los sensores remotos de Kestrel", "Incremento de clínicas activas del 22 % interanual.", "demo-news-6"),
-            (borl["cik"], "BORL", (today - timedelta(days=5)).isoformat(), "Freight Monitor (Demo)", "Boreal Logistics mantiene ocupación del 94 % en rutas refrigeradas dedicadas", "Los contratos dedicados compensan la debilidad puntual de tarifas spot.", "demo-news-7"),
+            (specs[0]["cik"], "ALDR", (today - timedelta(days=2)).isoformat(), "Industrial Wire (Demo)", c("Alder Precision firma contrato plurianual de consumibles con fabricantes aeroespaciales", "Alder Precision signs multi-year consumables contract with aerospace manufacturers"), c("El acuerdo amplía la cartera recurrente para los próximos cuatro ejercicios.", "The agreement expands recurring backlog over the next four fiscal years."), "demo-news-1"),
+            (specs[0]["cik"], "ALDR", (today - timedelta(days=9)).isoformat(), "Market Digest (Demo)", c("Alder Precision amplía su programa de recompra de acciones en 120 M$", "Alder Precision expands share repurchase program by $120M"), c("La compañía mantiene su política de asignar caja excedente con disciplina de valoración.", "The company maintains disciplined deployment of excess cash."), "demo-news-2"),
+            (specs[1]["cik"], "VLTR", (today - timedelta(days=3)).isoformat(), "Cloud Journal (Demo)", c("Veltro Cloud presenta nueva suite de automatización con adopción inicial del 18 % de su base", "Veltro Cloud launches new automation suite with 18% initial installed-base adoption"), c("Los clientes actuales amplían módulos sin incremento relevante del coste comercial.", "Existing customers expand modules with minimal incremental sales spend."), "demo-news-3"),
+            (specs[1]["cik"], "VLTR", (today - timedelta(days=11)).isoformat(), "Tech Brief (Demo)", c("Veltro renueva contrato marco con tres operadores financieros estadounidenses", "Veltro renews master agreement with three US financial operators"), c("Retención neta estimada estable por encima del 115 %.", "Estimated net retention remains steady above 115%."), "demo-news-4"),
+            (specs[2]["cik"], "KSTR", (today - timedelta(days=4)).isoformat(), "MedTech Daily (Demo)", c("Kestrel BioMetrics acumula inventario preventivo ante lanzamiento de nueva línea ambulatoria", "Kestrel BioMetrics builds preventive inventory ahead of new outpatient product launch"), c("La dirección prevé normalizar el circulante en dos trimestres.", "Management expects working capital to normalize within two quarters."), "demo-news-5"),
+            (specs[2]["cik"], "KSTR", (today - timedelta(days=12)).isoformat(), "Health Sector (Demo)", c("Dos redes clínicas regionales adoptan los sensores remotos de Kestrel", "Two regional clinic networks adopt Kestrel remote sensors"), c("Incremento de clínicas activas del 22 % interanual.", "Active clinics increased 22% year-over-year."), "demo-news-6"),
+            (borl["cik"], "BORL", (today - timedelta(days=5)).isoformat(), "Freight Monitor (Demo)", c("Boreal Logistics mantiene ocupación del 94 % en rutas refrigeradas dedicadas", "Boreal Logistics holds 94% utilization on dedicated cold-chain routes"), c("Los contratos dedicados compensan la debilidad puntual de tarifas spot.", "Dedicated contracts offset temporary softness in spot freight rates."), "demo-news-7"),
         ]
         for cik, tk, pdate, src, hl, sm, dkey in news_items:
             conn.execute(
@@ -1203,12 +1406,12 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             )
 
         cal_events = [
-            (specs[0]["cik"], "ALDR", VALUE, "earnings", (today + timedelta(days=5)).isoformat(), "amc", "confirmed", "finnhub", "Resultados trimestrales de ALDR", "Publicación de resultados al cierre de sesión (demo).", "demo-cal-aldr-earn"),
-            (specs[2]["cik"], "KSTR", SMALL, "milestone", (today + timedelta(days=9)).isoformat(), "", "confirmed", "deep_rule", "Hito DEEP · KSTR (margen bruto ≥ 64 %)", "Comprobar margen bruto tras lanzamiento de sensores.", "demo-cal-kstr-ms"),
-            (specs[1]["cik"], "VLTR", MID, "milestone", (today + timedelta(days=11)).isoformat(), "", "confirmed", "deep_rule", "Hito DEEP · VLTR (crecimiento orgánico ≥ 13 %)", "Verificar retención neta y adopción de módulos.", "demo-cal-vltr-ms"),
-            (borl["cik"], "BORL", VALUE, "earnings", (today + timedelta(days=12)).isoformat(), "bmo", "estimated", "sec_cadence", "Resultados estimados de BORL", "Fecha estimada según cadencia histórica SEC (demo).", "demo-cal-borl-earn"),
-            (specs[0]["cik"], "ALDR", VALUE, "ex_dividend", (today + timedelta(days=14)).isoformat(), "", "confirmed", "yahoo", "Ex-dividendo de ALDR (0,42 $/acc.)", "Dividendo trimestral ordinario (demo).", "demo-cal-aldr-div"),
-            (specs[2]["cik"], "KSTR", SMALL, "earnings", (today + timedelta(days=21)).isoformat(), "amc", "estimated", "sec_cadence", "Resultados estimados de KSTR", "Clave para confirmar normalización de inventarios (demo).", "demo-cal-kstr-earn"),
+            (specs[0]["cik"], "ALDR", VALUE, "earnings", (today + timedelta(days=5)).isoformat(), "amc", "confirmed", "finnhub", c("Resultados trimestrales de ALDR", "ALDR quarterly earnings"), c("Publicación de resultados al cierre de sesión (demo).", "Earnings release after market close (demo)."), "demo-cal-aldr-earn"),
+            (specs[2]["cik"], "KSTR", SMALL, "milestone", (today + timedelta(days=9)).isoformat(), "", "confirmed", "deep_rule", c("Hito DEEP · KSTR (margen bruto ≥ 64 %)", "DEEP milestone · KSTR (gross margin >= 64%)"), c("Comprobar margen bruto tras lanzamiento de sensores.", "Verify gross margin following sensor rollout."), "demo-cal-kstr-ms"),
+            (specs[1]["cik"], "VLTR", MID, "milestone", (today + timedelta(days=11)).isoformat(), "", "confirmed", "deep_rule", c("Hito DEEP · VLTR (crecimiento orgánico ≥ 13 %)", "DEEP milestone · VLTR (organic growth >= 13%)"), c("Verificar retención neta y adopción de módulos.", "Check net retention and module adoption."), "demo-cal-vltr-ms"),
+            (borl["cik"], "BORL", VALUE, "earnings", (today + timedelta(days=12)).isoformat(), "bmo", "estimated", "sec_cadence", c("Resultados estimados de BORL", "BORL estimated earnings"), c("Fecha estimada según cadencia histórica SEC (demo).", "Estimated date based on historical SEC cadence (demo)."), "demo-cal-borl-earn"),
+            (specs[0]["cik"], "ALDR", VALUE, "ex_dividend", (today + timedelta(days=14)).isoformat(), "", "confirmed", "yahoo", c("Ex-dividendo de ALDR (0,42 $/acc.)", "ALDR ex-dividend ($0.42/sh.)"), c("Dividendo trimestral ordinario (demo).", "Regular quarterly dividend (demo)."), "demo-cal-aldr-div"),
+            (specs[2]["cik"], "KSTR", SMALL, "earnings", (today + timedelta(days=21)).isoformat(), "amc", "estimated", "sec_cadence", c("Resultados estimados de KSTR", "KSTR estimated earnings"), c("Clave para confirmar normalización de inventarios (demo).", "Key check to confirm inventory normalization (demo)."), "demo-cal-kstr-earn"),
         ]
         for cik, tk, sid, etype, edate, thint, st_c, src, title, detail, dkey in cal_events:
             conn.execute(
@@ -1225,10 +1428,10 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
             (cut, f"{cut}T09:00:00", f"{cut}T09:00:04", json.dumps({"demo": True})),
         ).lastrowid
         rr_items = [
-            (specs[0]["cik"], VALUE, "ALDR", "price_only", "Precio actualizado sin nuevos informes SEC.", specs[0]["price"], specs[0]["weighted_return"]),
-            (specs[1]["cik"], MID, "VLTR", "unchanged", "Tesis reforzada y dentro de márgenes previstos.", specs[1]["price"], specs[1]["weighted_return"]),
-            (specs[2]["cik"], SMALL, "KSTR", "deep_required", "Vigilancia Nivel 1 por inventarios en último 10-Q.", specs[2]["price"], specs[2]["weighted_return"]),
-            (borl["cik"], VALUE, "BORL", "entry_level_hit", "Precio en zona atractiva de Watchlist bajo techo DEEP.", borl["price"], borl["weighted_return"]),
+            (specs[0]["cik"], VALUE, "ALDR", "price_only", c("Precio actualizado sin nuevos informes SEC.", "Price refreshed with no new SEC filings."), specs[0]["price"], specs[0]["weighted_return"]),
+            (specs[1]["cik"], MID, "VLTR", "unchanged", c("Tesis reforzada y dentro de márgenes previstos.", "Thesis strengthened and within expected margins."), specs[1]["price"], specs[1]["weighted_return"]),
+            (specs[2]["cik"], SMALL, "KSTR", "deep_required", c("Vigilancia Nivel 1 por inventarios en último 10-Q.", "Watch Level 1 due to inventory rise in latest 10-Q."), specs[2]["price"], specs[2]["weighted_return"]),
+            (borl["cik"], VALUE, "BORL", "entry_level_hit", c("Precio en zona atractiva de Watchlist bajo techo DEEP.", "Price inside Watchlist attractive range below DEEP ceiling."), borl["price"], borl["weighted_return"]),
         ]
         for cik, sid, tk, outcome, detail, px, eret in rr_items:
             conn.execute(
@@ -1237,10 +1440,11 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
                 (rr_id, cik, sid, tk, outcome, detail, px, eret),
             )
 
-        # 9. Demo user settings (mechanical mode safe defaults + liquid cash in EUR)
+        # 9. Demo user settings (mechanical mode safe defaults + liquid cash in EUR + selected language)
         user_settings.save(
             conn,
             {
+                "ui_language": lang,
                 "deep_llm_mode": "none",
                 "cash_eur": 24500.0,
             },
@@ -1258,5 +1462,6 @@ def seed_demo_data(data_dir: Path, *, cutoff: Optional[str] = None) -> Dict[str,
         "data_dir": str(data_dir),
         "db_path": str(db_file),
         "cutoff": cut,
+        "lang": lang,
         "tickers": [s["ticker"] for s in specs],
     }

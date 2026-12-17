@@ -44,7 +44,7 @@
         held one year against the SPY: data/studies/<id>/backtest.md.
     honey_money ui [--host 127.0.0.1] [--port 8000] [--no-open] [--ssl-certfile CERT --ssl-keyfile KEY]
         Launches the local web interface (FastAPI + HTMX + Tabler) over HTTP or optional HTTPS.
-    honey_money demo [--host 127.0.0.1] [--port 8000] [--no-open]
+    honey_money demo [--lang es|en] [--host 127.0.0.1] [--port 8000] [--no-open]
         Creates a temporary SQLite database with four fictional companies and opens the web app in demo mode.
 
 screen / score always work on local files; only `fetch`, an online `run` and `deep` use the network.
@@ -119,6 +119,7 @@ def main(argv=None) -> int:
     p_tech.add_argument("--position-pct", type=float, default=0.0, help="Current position fill as fraction 0.0–1.0 (default: 0.0).")
 
     p_ui = sub.add_parser("ui", help="Launch the local web interface (HTTP by default, optional HTTPS).")
+    p_ui.add_argument("--lang", choices=["es", "en"], default=None, help="Override UI language for this session (es or en).")
     p_ui.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     p_ui.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000).")
     p_ui.add_argument("--no-open", action="store_true", help="Do not open the browser automatically.")
@@ -129,6 +130,7 @@ def main(argv=None) -> int:
     p_ui.add_argument("--reload", action="store_true", help="Auto-reload on code changes (development).")
 
     p_demo = sub.add_parser("demo", help="Launch the local web interface with four fictional companies in a temporary SQLite DB (no network or keys).")
+    p_demo.add_argument("--lang", choices=["es", "en"], default="es", help="Demo language (es or en; default: es).")
     p_demo.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     p_demo.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000).")
     p_demo.add_argument("--no-open", action="store_true", help="Do not open the browser automatically.")
@@ -201,6 +203,9 @@ def main(argv=None) -> int:
     p_lb.add_argument("--workers", type=int, default=6)
 
     args = parser.parse_args(argv)
+    if getattr(args, "lang", None) and args.command != "demo":
+        import os
+        os.environ["HONEY_MONEY_LANG"] = args.lang
     if getattr(args, "facts_zip", None):
         if args.command == "run" and not args.offline:
             parser.error("--facts-zip is only for offline runs")
@@ -580,27 +585,36 @@ def _demo(args) -> None:
     from src.screening.config.settings import settings
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="honey_money_demo_"))
-    prev_env = {k: os.environ.get(k) for k in ("FEDERALES_DATA_DIR", "FEDERALES_CACHE_DIR", "SEC_EDGAR_DIR", "HONEY_MONEY_DEMO")}
+    demo_lang = (getattr(args, "lang", None) or "es").strip().lower()
+    prev_env = {k: os.environ.get(k) for k in ("FEDERALES_DATA_DIR", "FEDERALES_CACHE_DIR", "SEC_EDGAR_DIR", "HONEY_MONEY_DEMO", "HONEY_MONEY_LANG")}
     prev_paths = (settings.DATA_DIR, settings.CACHE_DIR, settings.SEC_DIR)
     try:
         os.environ["FEDERALES_DATA_DIR"] = str(tmp_dir)
         os.environ["FEDERALES_CACHE_DIR"] = str(tmp_dir / "cache")
         os.environ["SEC_EDGAR_DIR"] = str(tmp_dir / "sec_edgar")
         os.environ["HONEY_MONEY_DEMO"] = "1"
+        os.environ["HONEY_MONEY_LANG"] = demo_lang
         settings.DATA_DIR = tmp_dir
         settings.CACHE_DIR = tmp_dir / "cache"
         settings.SEC_DIR = tmp_dir / "sec_edgar"
 
         t0 = time.monotonic()
-        info = seed_demo_data(tmp_dir)
+        info = seed_demo_data(tmp_dir, lang=demo_lang)
         elapsed = time.monotonic() - t0
 
         url = f"http://{args.host}:{args.port}/"
-        print(
-            f"Honey Money (MODO DEMO) listo en {elapsed:.2f} s · 4 empresas ficticias ({', '.join(info['tickers'])})\n"
-            f"  URL:  {url}\n"
-            f"  Base temporal: {info['db_path']} (tu base real no se toca; Ctrl+C para detener)"
-        )
+        if demo_lang == "en":
+            print(
+                f"Honey Money (DEMO MODE) ready in {elapsed:.2f} s · 4 fictional companies ({', '.join(info['tickers'])})\n"
+                f"  URL:  {url}\n"
+                f"  Temp DB: {info['db_path']} (your real DB is never touched; Ctrl+C to stop)"
+            )
+        else:
+            print(
+                f"Honey Money (MODO DEMO) listo en {elapsed:.2f} s · 4 empresas ficticias ({', '.join(info['tickers'])})\n"
+                f"  URL:  {url}\n"
+                f"  Base temporal: {info['db_path']} (tu base real no se toca; Ctrl+C para detener)"
+            )
         if not args.no_open:
             def _open_when_ready() -> None:
                 deadline = time.monotonic() + 25.0

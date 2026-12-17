@@ -78,38 +78,50 @@ def compute_exit_steps(
     lo_add = float(te_cfg["low_vol_step1_add"])
     b_lo, b_hi = te_cfg.get("exit_split_bounds") or [0.35, 0.75]
 
+    from src import i18n
+    ch = i18n.choose
     adj = 0.0
-    reason = f"reparto base de la estrategia ({F.pct(base_s1, 0)} / {F.pct(base_s2, 0)})"
+    reason = ch(
+        f"reparto base de la estrategia ({F.pct(base_s1, 0)} / {F.pct(base_s2, 0)})",
+        f"strategy base split ({F.pct(base_s1, 0)} / {F.pct(base_s2, 0)})",
+    )
     if atr_pct >= hi_atr:
         adj = hi_add
-        reason = f"volatilidad alta (ATR {F.pct(atr_pct)} ≥ {F.pct(hi_atr)}): adelanta peso al 1.er escalón desde el base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}"
+        reason = ch(
+            f"volatilidad alta (ATR {F.pct(atr_pct)} ≥ {F.pct(hi_atr)}): adelanta peso al 1.er escalón desde el base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}",
+            f"high volatility (ATR {F.pct(atr_pct)} >= {F.pct(hi_atr)}): front-loads Step 1 from base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}",
+        )
     elif 0.0 < atr_pct <= lo_atr:
         adj = lo_add
-        reason = f"volatilidad baja (ATR {F.pct(atr_pct)} ≤ {F.pct(lo_atr)}): deja correr más hasta el 2.º escalón desde el base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}"
+        reason = ch(
+            f"volatilidad baja (ATR {F.pct(atr_pct)} ≤ {F.pct(lo_atr)}): deja correr más hasta el 2.º escalón desde el base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}",
+            f"low volatility (ATR {F.pct(atr_pct)} <= {F.pct(lo_atr)}): lets more run to Step 2 from base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}",
+        )
 
     s1 = round(max(float(b_lo), min(float(b_hi), base_s1 + adj)), 2)
     s2 = round(1.0 - s1, 2)
 
     s1_trig = bool(te_raw.get("step1_triggered"))
     s2_trig = bool(te_raw.get("step2_triggered") or te_raw.get("status") == "TREND_BROKEN")
+    sma_w = te_raw.get("strategy_sma_weeks") or exit_sma_weeks(c, strategy_id)
     steps = [
         {
             "step": 1,
-            "label": "Escalón 1 · Reducción preventiva",
+            "label": ch("Escalón 1 · Reducción preventiva", "Step 1 · Preventive reduction"),
             "share_pct": s1,
             "trigger_level": te_raw.get("step1_level"),
-            "reference": te_raw.get("step1_reference") or te_raw.get("structural_support_source") or "soporte estructural / señal previa",
+            "reference": te_raw.get("step1_reference") or te_raw.get("structural_support_source") or ch("soporte estructural / señal previa", "structural support / early signal"),
             "triggered": s1_trig,
-            "status": "ACTIVADO" if s1_trig else "VIGILAR",
+            "status": ch("ACTIVADO", "TRIGGERED") if s1_trig else ch("VIGILAR", "WATCH"),
         },
         {
             "step": 2,
-            "label": "Escalón 2 · Salida definitiva (fin de tendencia)",
+            "label": ch("Escalón 2 · Salida definitiva (fin de tendencia)", "Step 2 · Final exit (trend broken)"),
             "share_pct": s2,
             "trigger_level": te_raw.get("step2_level") or te_raw.get("strategy_sma_level"),
-            "reference": te_raw.get("step2_reference") or f"SMA {te_raw.get('strategy_sma_weeks') or exit_sma_weeks(c, strategy_id)} semanas",
+            "reference": te_raw.get("step2_reference") or ch(f"SMA {sma_w} semanas", f"{sma_w}-week SMA"),
             "triggered": s2_trig,
-            "status": "ACTIVADO" if s2_trig else "VIGILAR",
+            "status": ch("ACTIVADO", "TRIGGERED") if s2_trig else ch("VIGILAR", "WATCH"),
         },
     ]
     return {"split": [s1, s2], "split_reason": reason, "steps": steps}
@@ -231,19 +243,24 @@ def build_position_plan(
     py_val_ok = (price <= max_p) and (bool(valid_resistances) or regime in ("UPTREND", "STRONG_UPTREND"))
     allow_pyramiding = bool(py_fund_ok and py_tech_ok and py_val_ok and not fundamental_blocked and rem_cap > 0)
 
+    from src import i18n
+    ch = i18n.choose
     pyramid_unmet: List[str] = []
     if not py_fund_ok:
-        pyramid_unmet.append(
-            f"Falta confirmación fundamental (estado actual: '{thesis_state_word(thesis_state)}', alerta {alert_level}; se exige tesis 'reforzada' con alerta 0)."
-        )
+        pyramid_unmet.append(ch(
+            f"Falta confirmación fundamental (estado actual: '{thesis_state_word(thesis_state)}', alerta {alert_level}; se exige tesis 'reforzada' con alerta 0).",
+            f"Missing fundamental confirmation (current state: '{thesis_state_word(thesis_state)}', alert {alert_level}; requires 'strengthened' thesis with alert 0).",
+        ))
     if not py_tech_ok:
-        pyramid_unmet.append(
-            f"Falta confirmación técnica limpia (régimen {regime}, extensión {ext_status})."
-        )
+        pyramid_unmet.append(ch(
+            f"Falta confirmación técnica limpia (régimen {regime}, extensión {ext_status}).",
+            f"Missing clean technical confirmation (regime {regime}, extension {ext_status}).",
+        ))
     if not py_val_ok:
-        pyramid_unmet.append(
-            f"No hay nivel de ruptura por debajo del precio máximo aceptable ({max_p:.2f} $)."
-        )
+        pyramid_unmet.append(ch(
+            f"No hay nivel de ruptura por debajo del precio máximo aceptable ({max_p:.2f} $).",
+            f"No breakout level below the maximum acceptable price (${max_p:.2f}).",
+        ))
 
     # 3. Volatility / falling-knife / macro regime -> tranche sizing & expiry schedule
     #    Normal: 2 tranches (50/50) with strategy expiry (4w Compounders, 8w Value/Small).
@@ -295,20 +312,26 @@ def build_position_plan(
     ]
     if imminent_events:
         ev0 = imminent_events[0]
-        warnings.append(
-            f"Evento próximo el {ev0['date']} ({ev0['description']}): conviene evitar abrir tamaño completo antes del dato."
-        )
+        warnings.append(ch(
+            f"Evento próximo el {ev0['date']} ({ev0['description']}): conviene evitar abrir tamaño completo antes del dato.",
+            f"Upcoming event on {ev0['date']} ({ev0['description']}): avoid opening full size ahead of the release.",
+        ))
 
     gap_p95 = (profile.get("gap_risk") or {}).get("gap_abs_p95_252d")
     if gap_p95 is not None and gap_p95 >= float(pcfg["high_gap_risk_p95_pct"]):
-        warnings.append(f"Riesgo de hueco (gap) elevado: percentil 95 de huecos diarios en {gap_p95:.1%}.")
+        warnings.append(ch(
+            f"Riesgo de hueco (gap) elevado: percentil 95 de huecos diarios en {gap_p95:.1%}.",
+            f"Elevated gap risk: 95th percentile daily gap at {gap_p95:.1%}.",
+        ))
     if profile.get("contradictions"):
         warnings.extend(profile["contradictions"])
     if is_stressed:
-        warnings.append(
+        warnings.append(ch(
             "Entorno convulso o de cautela (" + ", ".join(stressed_reasons)
-            + "): se usan los tramos prudentes, con un primer tramo menor, para guardar liquidez ante posibles caídas adicionales."
-        )
+            + "): se usan los tramos prudentes, con un primer tramo menor, para guardar liquidez ante posibles caídas adicionales.",
+            "Stressed or cautious backdrop (" + ", ".join(stressed_reasons)
+            + "): prudent tranches apply, with a smaller first tranche to keep cash for further drawdowns.",
+        ))
 
     # 5. Support zones strictly under maximum_acceptable_price (computed in step 1 above)
 
@@ -535,8 +558,14 @@ def build_position_plan(
                     "expiry_weeks": em_r["expiry_weeks"] if allow_average_down else None,
                     "expiry_date": em_r["expiry_date"] if allow_average_down else None,
                     "conditions": [
-                        f"Completar en retroceso o al vencer el plazo del {em_r['expiry_date']} ({em_r['expiry_weeks']} sem) si la tesis sigue intacta",
-                        f"Siempre por debajo del techo de valoración ({max_p:.2f} $)",
+                        ch(
+                            f"Completar en retroceso o al vencer el plazo del {em_r['expiry_date']} ({em_r['expiry_weeks']} sem) si la tesis sigue intacta",
+                            f"Complete on pullback or upon expiry on {em_r['expiry_date']} ({em_r['expiry_weeks']}w) if thesis remains intact",
+                        ),
+                        ch(
+                            f"Siempre por debajo del techo de valoración ({max_p:.2f} $)",
+                            f"Always below the valuation ceiling (${max_p:.2f})",
+                        ),
                     ],
                     "status": "PENDING",
                 })
@@ -563,14 +592,26 @@ def build_position_plan(
 
             t1_alloc = tranche_weights[0] if pos_pct == 0.0 else round(max(0.0, first_target_w - pos_pct), 4)
             init_conds = [
-                f"Precio actual ({price:.2f} $) dentro de límite de valoración (máx. {max_p:.2f} $)",
-                f"Tesis '{thesis_state}' (alerta {alert_level}) y extensión '{ext_status}'",
+                ch(
+                    f"Precio actual ({price:.2f} $) dentro de límite de valoración (máx. {max_p:.2f} $)",
+                    f"Current price (${price:.2f}) within valuation limit (max ${max_p:.2f})",
+                ),
+                ch(
+                    f"Tesis '{thesis_state}' (alerta {alert_level}) y extensión '{ext_status}'",
+                    f"Thesis '{thesis_state}' (alert {alert_level}) and extension '{ext_status}'",
+                ),
             ]
             if pos_pct > 0.0:
-                init_conds.append(f"Ya tienes {pos_pct:.0%} del objetivo; falta {t1_alloc:.0%} para completar el tramo 1.")
+                init_conds.append(ch(
+                    f"Ya tienes {pos_pct:.0%} del objetivo; falta {t1_alloc:.0%} para completar el tramo 1.",
+                    f"You already hold {pos_pct:.0%} of target; {t1_alloc:.0%} remaining to complete tranche 1.",
+                ))
             if inside_zones:
                 z0 = inside_zones[0]
-                init_conds.append(f"Precio actualmente apoyado dentro de zona {z0['lower_bound']:.2f}–{z0['upper_bound']:.2f} $")
+                init_conds.append(ch(
+                    f"Precio actualmente apoyado dentro de zona {z0['lower_bound']:.2f}–{z0['upper_bound']:.2f} $",
+                    f"Price currently supported inside zone ${z0['lower_bound']:.2f}–${z0['upper_bound']:.2f}",
+                ))
 
             tranches.append({
                 "id": "TRAMO_1_INICIAL",
@@ -600,11 +641,17 @@ def build_position_plan(
                     "expiry_date": em["expiry_date"] if allow_average_down else None,
                     "conditions": (
                         [
-                            f"Llegada a zona de soporte {sup['lower_bound']:.2f}–{sup['upper_bound']:.2f} $ ({sup.get('strength')})",
-                            f"Si no toca antes del {em['expiry_date']} ({em['expiry_weeks']} sem) y la tesis sigue intacta (alerta < 2), completar bajo techo {max_p:.2f} $; cancelar si hay deterioro",
+                            ch(
+                                f"Llegada a zona de soporte {sup['lower_bound']:.2f}–{sup['upper_bound']:.2f} $ ({sup.get('strength')})",
+                                f"Pullback to support zone ${sup['lower_bound']:.2f}–${sup['upper_bound']:.2f} ({sup.get('strength')})",
+                            ),
+                            ch(
+                                f"Si no toca antes del {em['expiry_date']} ({em['expiry_weeks']} sem) y la tesis sigue intacta (alerta < 2), completar bajo techo {max_p:.2f} $; cancelar si hay deterioro",
+                                f"If not reached by {em['expiry_date']} ({em['expiry_weeks']}w) and thesis stays intact (alert < 2), complete below ${max_p:.2f}; cancel on deterioration",
+                            ),
                         ]
                         if allow_average_down
-                        else ["Promediación bloqueada mientras persista alerta fundamental"]
+                        else [ch("Promediación bloqueada mientras persista alerta fundamental", "Averaging down blocked while fundamental alert is active")]
                     ),
                     "status": "PENDING" if allow_average_down else "BLOCKED",
                 })
@@ -625,8 +672,14 @@ def build_position_plan(
                     "expiry_weeks": em_r["expiry_weeks"] if allow_average_down else None,
                     "expiry_date": em_r["expiry_date"] if allow_average_down else None,
                     "conditions": [
-                        f"Completar en retroceso o al vencer el plazo del {em_r['expiry_date']} ({em_r['expiry_weeks']} sem) si la tesis sigue intacta",
-                        f"Siempre por debajo del techo de valoración ({max_p:.2f} $)",
+                        ch(
+                            f"Completar en retroceso o al vencer el plazo del {em_r['expiry_date']} ({em_r['expiry_weeks']} sem) si la tesis sigue intacta",
+                            f"Complete on pullback or upon expiry on {em_r['expiry_date']} ({em_r['expiry_weeks']}w) if thesis remains intact",
+                        ),
+                        ch(
+                            f"Siempre por debajo del techo de valoración ({max_p:.2f} $)",
+                            f"Always below the valuation ceiling (${max_p:.2f})",
+                        ),
                     ],
                     "status": "PENDING",
                 })
@@ -658,13 +711,22 @@ def build_position_plan(
     sma200 = (profile.get("trend") or {}).get("sma200")
     if deepest_sup:
         tech_inv_lvl = round(float(deepest_sup["lower_bound"]) - 0.5 * atr, 2)
-        tech_inv_cond = f"Cierre semanal por debajo de {tech_inv_lvl:.2f} $ (pérdida del soporte {deepest_sup['lower_bound']:.2f}–{deepest_sup['upper_bound']:.2f} $ con margen de 0,5 ATR)."
+        tech_inv_cond = ch(
+            f"Cierre semanal por debajo de {tech_inv_lvl:.2f} $ (pérdida del soporte {deepest_sup['lower_bound']:.2f}–{deepest_sup['upper_bound']:.2f} $ con margen de 0,5 ATR).",
+            f"Weekly close below ${tech_inv_lvl:.2f} (loss of support ${deepest_sup['lower_bound']:.2f}–${deepest_sup['upper_bound']:.2f} with 0.5 ATR buffer).",
+        )
     elif sma200 is not None:
         tech_inv_lvl = round(float(sma200) - atr, 2)
-        tech_inv_cond = f"Cierre semanal por debajo de {tech_inv_lvl:.2f} $ (SMA200 menos 1 ATR)."
+        tech_inv_cond = ch(
+            f"Cierre semanal por debajo de {tech_inv_lvl:.2f} $ (SMA200 menos 1 ATR).",
+            f"Weekly close below ${tech_inv_lvl:.2f} (200-day SMA minus 1 ATR).",
+        )
     else:
         tech_inv_lvl = round(price - 2.5 * atr, 2)
-        tech_inv_cond = f"Pérdida de {tech_inv_lvl:.2f} $ (2,5 ATR bajo el precio actual)."
+        tech_inv_cond = ch(
+            f"Pérdida de {tech_inv_lvl:.2f} $ (2,5 ATR bajo el precio actual).",
+            f"Drop below ${tech_inv_lvl:.2f} (2.5 ATR below current price).",
+        )
 
     risk_mult = float(pcfg["risk_stop_atr_multiplier"])
     risk_stops: List[Dict[str, Any]] = [
@@ -672,17 +734,23 @@ def build_position_plan(
             "method": f"ATR ({risk_mult:.1f}× ATR14)",
             "level": round(max(0.01, price - risk_mult * atr), 2),
             "distance_pct": round(-(risk_mult * atr) / price, 4),
-            "note": "Referencia de volatilidad (no implica invalidez fundamental).",
+            "note": ch(
+                "Referencia de volatilidad (no implica invalidez fundamental).",
+                "Volatility reference (does not imply fundamental invalidation).",
+            ),
         }
     ]
     if valid_supports:
         s1 = valid_supports[0]
         s1_stop = round(max(0.01, float(s1["lower_bound"]) - 0.5 * atr), 2)
         risk_stops.append({
-            "method": "Bajo soporte 1 − 0,5 ATR",
+            "method": ch("Bajo soporte 1 − 0,5 ATR", "Below support 1 - 0.5 ATR"),
             "level": s1_stop,
             "distance_pct": round(s1_stop / price - 1.0, 4),
-            "note": f"Referencia estructural bajo soporte {s1['lower_bound']:.2f}–{s1['upper_bound']:.2f} $.",
+            "note": ch(
+                f"Referencia estructural bajo soporte {s1['lower_bound']:.2f}–{s1['upper_bound']:.2f} $.",
+                f"Structural reference below support ${s1['lower_bound']:.2f}–${s1['upper_bound']:.2f}.",
+            ),
         })
 
     # 9. Conditional scenarios map
@@ -690,29 +758,66 @@ def build_position_plan(
     if valid_supports:
         s1 = valid_supports[0]
         scenarios.append({
-            "name": "Retroceso ordenado a soporte",
-            "trigger": f"Precio retrocede a {s1['lower_bound']:.2f}–{s1['upper_bound']:.2f} $ manteniendo tesis intacta (alerta 0).",
-            "action": "Ejecutar tramo de soporte / promediación según plan." if allow_average_down else "No añadir mientras exista alerta fundamental.",
-            "invalidation": f"Cierre semanal bajo {tech_inv_lvl:.2f} $ o activación de alerta ≥ 2 en `deep check`.",
+            "name": ch("Retroceso ordenado a soporte", "Orderly pullback to support"),
+            "trigger": ch(
+                f"Precio retrocede a {s1['lower_bound']:.2f}–{s1['upper_bound']:.2f} $ manteniendo tesis intacta (alerta 0).",
+                f"Price pulls back to ${s1['lower_bound']:.2f}–${s1['upper_bound']:.2f} with thesis intact (alert 0).",
+            ),
+            "action": (
+                ch("Ejecutar tramo de soporte / promediación según plan.", "Execute support / average-down tranche per plan.")
+                if allow_average_down
+                else ch("No añadir mientras exista alerta fundamental.", "Do not add while a fundamental alert is active.")
+            ),
+            "invalidation": ch(
+                f"Cierre semanal bajo {tech_inv_lvl:.2f} $ o activación de alerta ≥ 2 en `deep check`.",
+                f"Weekly close below ${tech_inv_lvl:.2f} or alert level >= 2 in `deep check`.",
+            ),
         })
     scenarios.append({
-        "name": "Superación del techo de valoración",
-        "trigger": f"Precio supera el máximo aceptable de {max_p:.2f} $ sin revisión al alza en DEEP.",
-        "action": "Detener nuevas entradas y pasar a seguimiento de posición (solo seguimiento).",
-        "invalidation": "Nuevo análisis DEEP con resultados que eleve el rango de valor.",
+        "name": ch("Superación del techo de valoración", "Valuation ceiling exceeded"),
+        "trigger": ch(
+            f"Precio supera el máximo aceptable de {max_p:.2f} $ sin revisión al alza en DEEP.",
+            f"Price exceeds the ${max_p:.2f} maximum acceptable ceiling without an upward DEEP revision.",
+        ),
+        "action": ch(
+            "Detener nuevas entradas y pasar a seguimiento de posición (solo seguimiento).",
+            "Pause new entries and switch to monitor-only mode.",
+        ),
+        "invalidation": ch(
+            "Nuevo análisis DEEP con resultados que eleve el rango de valor.",
+            "Fresh DEEP analysis with new results raising the estimated value range.",
+        ),
     })
     scenarios.append({
-        "name": "Deterioro fundamental en resultados",
-        "trigger": "Nueva revisión de seguimiento DEEP sube la alerta a nivel ≥ 2 (tesis debilitada o rota).",
-        "action": "Cancelar todos los tramos pendientes, bloquear promediación a la baja y revisar la tesis.",
-        "invalidation": "Recuperación verificada de métricas en trimestres posteriores.",
+        "name": ch("Deterioro fundamental en resultados", "Fundamental deterioration in results"),
+        "trigger": ch(
+            "Nueva revisión de seguimiento DEEP sube la alerta a nivel ≥ 2 (tesis debilitada o rota).",
+            "Fresh DEEP follow-up raises the alert to level >= 2 (weakened or broken thesis).",
+        ),
+        "action": ch(
+            "Cancelar todos los tramos pendientes, bloquear promediación a la baja y revisar la tesis.",
+            "Cancel all pending tranches, block averaging down, and review the thesis.",
+        ),
+        "invalidation": ch(
+            "Recuperación verificada de métricas en trimestres posteriores.",
+            "Verified metric recovery in subsequent quarters.",
+        ),
     })
     if pyramid_level:
         scenarios.append({
-            "name": "Confirmación alcista (piramidación)",
-            "trigger": f"Tesis pasa a 'reforzada' (hitos cumplidos, alerta 0) y precio rompe {pyramid_level:.2f} $ aún bajo {max_p:.2f} $.",
-            "action": "Habilitar tramo de piramidación respetando el tamaño máximo de posición.",
-            "invalidation": "Ruptura fallida o superación del precio máximo aceptable.",
+            "name": ch("Confirmación alcista (piramidación)", "Bullish confirmation (pyramiding)"),
+            "trigger": ch(
+                f"Tesis pasa a 'reforzada' (hitos cumplidos, alerta 0) y precio rompe {pyramid_level:.2f} $ aún bajo {max_p:.2f} $.",
+                f"Thesis upgrades to 'strengthened' (milestones met, alert 0) and price breaks ${pyramid_level:.2f} while still under ${max_p:.2f}.",
+            ),
+            "action": ch(
+                "Habilitar tramo de piramidación respetando el tamaño máximo de posición.",
+                "Enable pyramiding tranche while respecting maximum position weight.",
+            ),
+            "invalidation": ch(
+                "Ruptura fallida o superación del precio máximo aceptable.",
+                "Failed breakout or price exceeding maximum acceptable ceiling.",
+            ),
         })
 
     # 10. End-of-trend / overextension exit references (2-step volatility-adapted exit anchored on respected uptrend signal)
@@ -740,16 +845,26 @@ def build_position_plan(
         "exit_split_reason": exit_2step["split_reason"],
         "exit_steps": exit_2step["steps"],
         "guidance": (
-            f"Escalón 2 activado (fin de tendencia definitivo, {s2_step['share_pct']:.0%} restante): "
-            "contrasta con la valoración en Seguimiento para cerrar la posición sobreextendida."
+            ch(
+                f"Escalón 2 activado (fin de tendencia definitivo, {s2_step['share_pct']:.0%} restante): "
+                "contrasta con la valoración en Seguimiento para cerrar la posición sobreextendida.",
+                f"Step 2 triggered (confirmed trend break, remaining {s2_step['share_pct']:.0%}): "
+                "cross-check valuation in Tracking to close the overextended position.",
+            )
             if s2_step["triggered"]
             else (
-                f"Escalón 1 activado (señal técnica previa, reducir {s1_step['share_pct']:.0%}): "
-                f"mantener el {s2_step['share_pct']:.0%} restante mientras respete el Escalón 2 ({s2_step['reference']})."
+                ch(
+                    f"Escalón 1 activado (señal técnica previa, reducir {s1_step['share_pct']:.0%}): "
+                    f"mantener el {s2_step['share_pct']:.0%} restante mientras respete el Escalón 2 ({s2_step['reference']}).",
+                    f"Step 1 triggered (early technical signal, reduce {s1_step['share_pct']:.0%}): "
+                    f"hold the remaining {s2_step['share_pct']:.0%} while Step 2 ({s2_step['reference']}) holds.",
+                )
                 if s1_step["triggered"]
                 else (
-                    f"Tendencia intacta: plan de salida en 2 escalones ({s1_step['share_pct']:.0%} / {s2_step['share_pct']:.0%}, "
-                    f"{exit_2step['split_reason']})."
+                    ch(
+                        f"Tendencia intacta: plan de salida en 2 escalones ({s1_step['share_pct']:.0%} / {s2_step['share_pct']:.0%}, {exit_2step['split_reason']}).",
+                        f"Trend intact: 2-step exit plan ({s1_step['share_pct']:.0%} / {s2_step['share_pct']:.0%}, {exit_2step['split_reason']}).",
+                    )
                 )
             )
         ),

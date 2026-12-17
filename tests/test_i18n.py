@@ -373,3 +373,88 @@ def test_bilingual_forbidden_words_and_english_stray_numbers():
         assert deep_write.stray_numbers("In Item 1A of the 2026 10-K on Jan 15, 2026, Year 1 revenue looks resilient.") == []
 
 
+def test_demo_mode_renders_all_routes_cleanly_in_english_and_spanish(tmp_path, monkeypatch):
+    from html.parser import HTMLParser
+    import re
+    from src.demo import seed_demo_data
+
+    class _TextExtractor(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.skip = False
+            self.chunks: list[str] = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("script", "style"):
+                self.skip = True
+
+        def handle_endtag(self, tag):
+            if tag in ("script", "style"):
+                self.skip = False
+
+        def handle_data(self, data):
+            if not self.skip:
+                s = data.strip()
+                if s:
+                    self.chunks.append(s)
+
+    accent_re = re.compile(r"[áéíóúñü¿¡ÁÉÍÓÚÑ]")
+    routes = (
+        "/",
+        "/macro",
+        "/fast",
+        "/deep",
+        "/lab",
+        "/technical",
+        "/watchlist",
+        "/portfolio",
+        "/portfolio?tab=dinero-nuevo",
+        "/portfolio?tab=dividendos",
+        "/journal",
+        "/journal?tab=calendario",
+        "/journal?tab=diario",
+        "/track-record",
+        "/settings",
+        "/settings?tab=datos",
+        "/jobs",
+        "/company/ALDR",
+        "/company/ALDR?tab=escenarios",
+        "/company/ALDR?tab=tecnico",
+        "/company/ALDR?tab=noticias",
+        "/company/ALDR?tab=diario",
+        "/company/KSTR",
+        "/company/VLTR",
+        "/company/BORL",
+    )
+
+    # 1. English demo: every route renders HTTP 200 in English with zero Spanish leaks
+    en_dir = tmp_path / "demo_en"
+    _bind_temp_db(en_dir, monkeypatch)
+    info_en = seed_demo_data(en_dir, lang="en")
+    assert info_en["lang"] == "en"
+    user_settings.clear_caches()
+    client_en = TestClient(create_app(demo_mode=True))
+    for url in routes:
+        r = client_en.get(url)
+        assert r.status_code == 200, f"EN demo {url} returned {r.status_code}"
+        assert '<html lang="en">' in r.text, f"EN demo {url} missing <html lang=\"en\">"
+        p = _TextExtractor()
+        p.feed(r.text)
+        leaks = [c for c in p.chunks if accent_re.search(c) and c not in ("Español", "—")]
+        assert not leaks, f"Spanish leak(s) on EN demo {url}: {leaks}"
+
+    # 2. Spanish demo: key routes render HTTP 200 in Spanish
+    es_dir = tmp_path / "demo_es"
+    _bind_temp_db(es_dir, monkeypatch)
+    info_es = seed_demo_data(es_dir, lang="es")
+    assert info_es["lang"] == "es"
+    user_settings.clear_caches()
+    client_es = TestClient(create_app(demo_mode=True))
+    for url in ("/", "/macro", "/portfolio", "/technical", "/company/ALDR", "/company/ALDR?tab=tecnico"):
+        r = client_es.get(url)
+        assert r.status_code == 200, f"ES demo {url} returned {r.status_code}"
+        assert '<html lang="es">' in r.text
+        assert "No es asesoramiento financiero" in r.text
+
+
+
