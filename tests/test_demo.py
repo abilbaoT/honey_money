@@ -23,7 +23,9 @@ def test_demo_seed_integrity_speed_and_all_routes(tmp_path: Path, monkeypatch):
 
     demo_dir = tmp_path / "demo_run"
     t0 = time.monotonic()
-    info = seed_demo_data(demo_dir, cutoff="2026-12-08")
+    # The demo is dated like `honey_money demo` (today): News and Calendar filter by the real date, so a fixed
+    # cutoff made this test fail once its news were older than the display window
+    info = seed_demo_data(demo_dir)
     elapsed = time.monotonic() - t0
 
     assert elapsed < 15.0, f"Demo seeding took too long: {elapsed:.2f}s"

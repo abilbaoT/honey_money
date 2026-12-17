@@ -407,7 +407,6 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
             # The gate the run decided; a later entry veto only closes it
             gate = "blocked" if veto else (r["gate"] or "blocked")
 
-            pillars = json.loads(r["pillars_json"] or "{}")
             deep_id = pstate["current_analysis_id"] if pstate else None
             can_rerun = bool(pstate["can_rerun_deep"]) if pstate else False
             in_wl = bool(pstate and pstate["stage"] == "watchlist")
@@ -429,11 +428,6 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
                 "valuation": r["valuation"],
                 "vprof": r["vprof"] if saved_summary.get("vprof_verified") or r["vprof"] != r["valuation"] else None,
                 "combined": comb,
-                "pillar_profitability": pillars.get("profitability"),
-                "pillar_resilience": pillars.get("resilience"),
-                "pillar_shareholder": pillars.get("shareholder"),
-                "pillar_growth": pillars.get("growth"),
-                "pillar_reinvestment": pillars.get("reinvestment"),
                 "penalties": fast_penalties_es(r["penalties"] or ""),
                 "industry": sector_label(r["industry"]) if r["industry"] else "",
                 "business_model": _fast_term(r["business_model"]),
