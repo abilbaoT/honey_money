@@ -577,8 +577,8 @@ def evaluate_new_money(
             risk_warnings.append({
                 "level": "amber",
                 "text": i18n.choose(
-                    "Alerta nivel 1 (aviso ámbar en lista de la trampa): se aplica modo cautela (tramo inicial 25 %).",
-                    "Level 1 alert (amber warning on value-trap checklist): caution mode applies (25% initial tranche).",
+                    "Alerta de nivel 1. Se aplica el reparto prudente por tramos.",
+                    "Level 1 alert. The prudent tranche split applies.",
                 ),
             })
         if is_empty_portfolio:

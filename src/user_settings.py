@@ -98,7 +98,7 @@ _EN_SETTING_META: Dict[str, Dict[str, Any]] = {
     "planning.default_tranches_pct": {
         "group": "Entry tranches",
         "label": "Tranches in normal market",
-        "help": "Split of an entry into three tranches. Must sum to 100%.",
+        "help": "Enter two or three positive percentages adding up to 100%.",
     },
     "macro_auto_prudent_tranches": {
         "group": "Entry tranches",
@@ -109,7 +109,7 @@ _EN_SETTING_META: Dict[str, Dict[str, Any]] = {
     "planning.stressed_tranches_pct": {
         "group": "Entry tranches",
         "label": "Tranches under market stress",
-        "help": "Used when the Macro alert is in «Tension» or «Panic».",
+        "help": "Enter three positive percentages adding up to 100% for prudent entries.",
     },
     "dividends.default_withholding_rate": {
         "group": "Dividends & trades",
@@ -169,7 +169,7 @@ NO_LLM_BLIND_SPOTS = [
 ]
 
 # key -> where its default lives (config file and dotted path; None = no default in config/), how it
-# is shown and its limits. kind: money (€), pct (fraction shown as %), days, choice, tranches (3 pct).
+# is shown and its limits. kind: money (€), pct (fraction shown as %), days, choice, tranches.
 SETTINGS: List[Dict[str, Any]] = [
     {"key": "ui_language", "group": "Interfaz", "label": "Idioma de la aplicación", "kind": "choice",
      "choices": i18n.LANGUAGE_CHOICES, "default": i18n.DEFAULT_LANG,
@@ -197,14 +197,14 @@ SETTINGS: List[Dict[str, Any]] = [
      "label": "Aviso de peso por sector", "kind": "pct", "min": 0.05, "max": 1.0, "help": ""},
     {"key": "planning.default_tranches_pct", "file": "technical", "group": "Tramos de entrada",
      "label": "Tramos en mercado normal", "kind": "tranches",
-     "help": "Reparto de una compra en tres tramos. Deben sumar 100 %."},
+     "help": "Indica dos o tres porcentajes positivos que sumen 100 %."},
     {"key": "macro_auto_prudent_tranches", "group": "Tramos de entrada",
      "label": "Pasar a los tramos prudentes con aviso Macro «Tensión» o «Pánico»", "kind": "choice",
      "choices": {"on": "Sí, automáticamente", "off": "No, usar siempre los tramos habituales"}, "default": "on",
      "help": "Macro nunca cambia tus ajustes: solo elige cuál de tus dos repartos de tramos se usa."},
     {"key": "planning.stressed_tranches_pct", "file": "technical", "group": "Tramos de entrada",
      "label": "Tramos con tensión en el mercado", "kind": "tranches",
-     "help": "Se usan cuando el aviso Macro está en «Tensión» o «Pánico»."},
+     "help": "Indica tres porcentajes positivos que sumen 100 % para las entradas prudentes."},
     {"key": "dividends.default_withholding_rate", "file": "portfolio", "group": "Dividendos y operaciones",
      "label": "Retención de dividendos", "kind": "pct", "min": 0.0, "max": 0.50, "help": ""},
     {"key": "trades.default_commission_usd", "file": "portfolio", "group": "Dividendos y operaciones",
@@ -317,8 +317,11 @@ def validate(key: str, raw: Any) -> Any:
     if kind == "tranches":
         parts = [p for p in str(raw).replace(";", "/").split("/") if p.strip()]
         vals = [_number(p, spec) / 100.0 for p in parts]
-        if len(vals) != 3 or any(v <= 0 for v in vals) or abs(sum(vals) - 1.0) > 0.001:
-            raise ValueError(f"{spec['label']}: escribe tres porcentajes positivos que sumen 100 (p. ej. 40 / 30 / 30).")
+        # Keep existing three-part custom splits valid alongside the two-part normal plan.
+        counts = (2, 3) if key == "planning.default_tranches_pct" else (3,)
+        if len(vals) not in counts or not all(v > 0 for v in vals) or abs(sum(vals) - 1.0) > 0.001:
+            meta = _EN_SETTING_META[key] if i18n.active_lang() == "en" else spec
+            raise ValueError(f"{meta['label']}: {meta['help']}")
         return [round(v, 4) for v in vals]
     num = _number(raw, spec)
     if kind == "pct":

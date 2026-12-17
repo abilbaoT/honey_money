@@ -28,6 +28,16 @@ def test_validate_reads_spanish_numbers_and_checks_limits():
         user_settings.validate("deep_llm_mode", "gpt")
 
 
+def test_tranche_splits_accept_two_normal_or_three_prudent_parts():
+    assert user_settings.validate("planning.default_tranches_pct", "60 / 40") == [0.6, 0.4]
+    assert user_settings.validate("planning.stressed_tranches_pct", "34/33/33") == [0.34, 0.33, 0.33]
+    with pytest.raises(ValueError):
+        user_settings.validate("planning.stressed_tranches_pct", "50/50")
+    for raw in ("100", "100/0", "50/49", "NaN/50", "25/25/25/25"):
+        with pytest.raises(ValueError):
+            user_settings.validate("planning.default_tranches_pct", raw)
+
+
 def test_saved_values_override_config_until_reset(db):
     assert pf_cfg.load()["new_money"]["default_target_position_weight"] == 0.12
     changed = user_settings.save(db, {

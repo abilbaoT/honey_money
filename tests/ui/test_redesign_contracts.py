@@ -276,6 +276,20 @@ def test_heartbeat_and_shutdown_endpoints(tmp_path: Path, monkeypatch):
     assert fired.wait(timeout=2.0)
 
 
+def test_settings_form_accepts_unchanged_tranches_when_saving_cash(tmp_path, monkeypatch):
+    from src.ui.data import load_user_settings_view
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(user_settings, "db_path", lambda: tmp_path / "federales.db")
+    client = TestClient(create_app())
+    groups = load_user_settings_view()["groups"]
+    form = {row["key"]: row["shown"] for rows in groups.values() for row in rows}
+    form["cash_eur"] = "123"
+    response = client.post("/settings/user", data=form, follow_redirects=False)
+    assert response.status_code == 303 and "err=" not in response.headers["location"]
+    assert user_settings.stored() == {"cash_eur": 123.0}
+
+
 def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch):
     from src.portfolio.config import load as portfolio_config
 
