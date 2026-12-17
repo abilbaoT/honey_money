@@ -19,7 +19,7 @@
 
 **Local, free, bilingual (EN / ES) web application to design, backtest, and run your own fundamental equity strategies on U.S. public companies using official SEC filings.**
 
-Everything runs on a local SQLite database on your machine—no external servers, no paid APIs—and includes a visual **Strategy Lab** connected to a survivorship-bias-free 2012–2026 historical backtest engine.
+Everything runs on a local SQLite database on your machine—no external servers, no paid APIs—and includes a visual **Strategy Lab** connected to a weekly historical simulator covering 2012–2026.
 
 ---
 
@@ -160,7 +160,7 @@ src/
   technical/      Technical profile, 2-tranche entry plans with expiry, and 2-step exits
   portfolio/      Portfolio, Watchlist, TWR/IRR, Journal, CSV export, and New Money assistant
   monitoring/     SEC/Insider triggers, headlines, Calendar, and automatic cache pruning
-  study/          Survivorship-bias-free historical simulator, Engine Track Record, and Lab (`/lab`)
+  study/          Historical simulations and stress tests, Engine Track Record, and Lab (`/lab`)
   ui/             Local web app (FastAPI + Jinja2 + HTMX + Tabler + ECharts)
 config/           FAST/DEEP strategies, EN/ES prompts, i18n catalogs, and economic parameters
 docs/             Bilingual user guides (ES & EN), screenshots, and assets

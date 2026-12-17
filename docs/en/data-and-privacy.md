@@ -1,6 +1,6 @@
 # Data, Privacy & Freshness
 
-Everything in Honey Money runs **locally on your computer**. There is no central server, telemetry, or cloud account storing your portfolio, notes, or strategies.
+The app and your database run **locally on your computer**. Honey Money contacts external data providers. If you enable AI, your subscription assistant receives prompts and evidence and may process them on its servers. Mechanical mode skips assistant requests.
 
 ---
 
@@ -18,12 +18,12 @@ Everything in Honey Money runs **locally on your computer**. There is no central
 
 ## Local SQLite Database, Automatic Cleanup & Backups
 
-All your data lives in a single local SQLite file (`federales.db`), cleanly separated from packaged config files and disk caches.
+SQLite (`federales.db`) stores your transactions, analyses and preferences. Lab drafts, custom strategy JSON files, price histories and historical study reports are separate files.
 
 ### Always preserved
 - All open and closed **Portfolio** positions, trades, dividends, splits, and **Journal** entries.
 - Your active **Watchlist** and archived company history.
-- Completed **DEEP** analyses (including prior versions for diff comparisons) and cached SEC filing readings.
+- Completed **DEEP** analyses for companies in Portfolio or Watchlist, including prior versions for comparison, and cached SEC filing readings.
 - Your custom strategies and the latest **FAST** run per strategy.
 
 ### Automatic maintenance
@@ -31,7 +31,7 @@ All your data lives in a single local SQLite file (`federales.db`), cleanly sepa
 - **Weekly disk cache pruning:** once a week, automatic maintenance inspects downloadable disk caches and trims the oldest cached files if total size exceeds your configurable limit (default `2,500 MB`), always protecting Portfolio/Watchlist companies and never touching `federales.db`, `companyfacts.zip`, custom strategies, or backups.
 
 ### 1-Click Backup & Restore
-Under **Settings**, you can download a complete `.db` backup in one click or restore a previous backup (with automatic pre-restore safety backup and integrity checks).
+Under **Settings**, download a `.db` backup or restore a previous one with integrity checks and an automatic safety copy. Copy Lab drafts and custom strategy JSON files separately when moving to another computer. Price caches and historical study reports are also outside the database backup.
 
 ---
 

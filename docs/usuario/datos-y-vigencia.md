@@ -1,6 +1,6 @@
 # Datos, privacidad y vigencia
 
-Todo lo que hace Honey Money se ejecuta **en tu propio ordenador**. No existe ningún servidor central ni cuenta en la nube donde se suban tu cartera, tus notas ni tus operaciones.
+La aplicación y tu base de datos se alojan **en tu propio ordenador**. Honey Money consulta proveedores de datos externos. Si activas la IA, entrega las peticiones y sus evidencias al asistente de tu suscripción, que puede procesarlas en sus servidores. El modo mecánico evita esas peticiones al asistente.
 
 ---
 
@@ -20,7 +20,7 @@ La aplicación combina varias fuentes gratuitas, cada una para lo que mejor hace
 
 ## Qué guarda tu base de datos local y qué se limpia
 
-Toda tu información vive en una única base de datos local en tu equipo (con cachés locales separadas para no repetir descargas).
+SQLite conserva tus operaciones, análisis y preferencias. Los borradores del Laboratorio, los JSON de estrategias propias, las series de precios y los informes del estudio histórico se guardan en archivos separados.
 
 ### Qué se conserva siempre
 - Todas tus posiciones de **Cartera** (abiertas y cerradas), operaciones, dividendos, desdoblamientos y notas del **Diario** (nada se borra nunca).
@@ -37,7 +37,7 @@ Para que la base de datos no crezca indefinidamente con datos que ya no usas, la
 
 ### Copia de seguridad y restauración
 En **Ajustes → Tus ajustes** tienes dos botones en un clic:
-- **Descargar copia de seguridad:** guarda un archivo `.db` completo con toda tu cartera, watchlist, análisis, diario y preferencias.
+- **Descargar copia de seguridad:** guarda la base `.db` con tu cartera, Watchlist, análisis almacenados, Diario y preferencias. Si cambias de equipo, copia aparte los borradores y los JSON de tus estrategias. Las cachés y los estudios históricos también quedan fuera de la copia.
 - **Restaurar copia:** te permite recuperar un archivo `.db` anterior. Antes de aplicarlo, la app comprueba que no haya tareas en marcha, verifica la integridad del archivo y guarda automáticamente una copia de seguridad del estado actual por si necesitas volver atrás.
 
 ---

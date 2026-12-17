@@ -12,7 +12,7 @@
 
 La herramienta te ayuda a responder cuatro preguntas prácticas:
 
-1. **¿Qué criterio fundamental funciona de verdad?** Con el **Laboratorio de estrategias (`/lab`)** puedes crear tus propias estrategias sobre más de 155 métricas SEC/mercado y contrastarlas con el simulador histórico 2012–2026 sin sesgo de supervivencia.
+1. **¿Qué criterio fundamental funciona de verdad?** Con el **Laboratorio de estrategias (`/lab`)** puedes crear tus propias estrategias sobre más de 155 métricas SEC/mercado y contrastarlas con el simulador histórico 2012–2026.
 2. **¿Encaja esta empresa en una de mis estrategias?** (calidad del negocio, balance, crecimiento y precio razonable).
 3. **¿Qué tiene que ocurrir para justificar su precio actual?** (rango de valor estimado bajo tres escenarios explícitos: bajista, normal y alcista, apoyado en 3 vías independientes de crecimiento y margen `FCF − SBC`).
 4. **¿Qué hechos concretos me avisarían de que la tesis ya no se sostiene?** (reglas medibles de seguimiento y criterios de salida calibrados por estrategia).

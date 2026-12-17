@@ -25,4 +25,4 @@ Yes. Under **Portfolio**, click **Export CSV** to download all your buys, sells,
 No. Automatic weekly maintenance checks the downloadable disk caches and prunes the oldest cached files whenever they exceed your configured limit (default `2,500 MB`), always protecting Portfolio/Watchlist companies. Your SQLite database (`federales.db`), `companyfacts.zip`, custom strategies, and backups are never touched.
 
 ### Where is my data stored? Is anything uploaded to the cloud?
-Everything lives locally in SQLite on your computer. Only standard read requests to public/free data providers (SEC EDGAR, Yahoo Finance, FRED, and optional Finnhub/Twelve Data/Massive) leave your machine. Your portfolio, watchlist, and journal are never uploaded anywhere.
+Honey Money keeps your database and files on your computer. It contacts market and filing data providers. If you enable AI, your subscription assistant also receives prompts and supporting evidence. See [Data, Privacy & Freshness](data-and-privacy.md) for what the backup includes.

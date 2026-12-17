@@ -25,16 +25,17 @@ Building strategies with a historical simulator makes it tempting to tweak thres
 
 - **Start with an economic thesis first:** every filter or scoring metric should have a clear business reason *before* you look at the backtest.
 - **Keep rule counts small:** 4–7 robust metrics with sensible `P10 → P98` curves generalize far better than 20 tightly fitted cutoffs.
-- **Check sensitivity and delisted stress tests:** a solid strategy stays reasonable when you nudge thresholds slightly or apply harsher delisted-company assumptions.
+- **Check sensitivity.** Vary one threshold at a time. Quick mode uses annual filings for listed companies. Full mode adds quarterly filings and a mechanical DEEP entry check. Both draft curves remain exposed to survivorship bias. Engine Track Record shows separate delisting stress tests for the reference strategies.
 - **Track out-of-sample going forward:** once activated, let **Engine Track Record** record weekly live cohorts so you can verify performance on unseen future data.
 
 ---
 
 ## Advanced: CLI & JSON Files
 
-Everything the visual Strategy Lab creates is standard versioned JSON stored under `config/strategies/` (and user strategy overrides in your local data folder), so you can also version-control, share, or run strategies from the command line:
+Use the draft slug for the backtest and the activated strategy key for FAST. The last command runs the built-in comparison.
 
 ```bash
+honey_money lab backtest --slug your-draft-slug --mode full
 honey_money run --strategy your-custom-slug
-honey_money study compare --strategies value-investing,your-custom-slug
+honey_money study compare
 ```

@@ -27,7 +27,7 @@ When you turn off LLM mode in **Settings**:
 
 - **Strategy Lab, FAST, Portfolio, Watchlist, New Money Assistant, Calendar, News, and General Update** work identically because they never use an LLM.
 - **Macro and Technical** compute every quantitative metric, alert level, allocation band, and 2-tranche plan normally, simply omitting the narrative commentary block.
-- **DEEP in Mechanical mode:** computes all financial signals, red flags, and strengths, and builds the three valuation scenarios using Honey Money's **calibrated 3-path growth model and `FCF − SBC` margin engine** with dynamic probabilities and deterministic Python DCF.
+- **DEEP in Mechanical mode:** computes all financial signals, red flags, and strengths, and uses the calibrated growth and `FCF − SBC` margin model (P25, P50 and P75) when available. It falls back to historical base rates when possible. Python computes probabilities and the DCF. The full three-way comparison requires document analysis.
 
 ### Understanding the "Mechanical · low reliability" badge
 Mechanical DEEP analyses always carry a **low reliability** badge because quantitative models cannot read footnotes, assess competitive disruption, spot patent expiries, or judge management execution. Use mechanical scores as a fast quantitative baseline—not as a substitute for reading the business.

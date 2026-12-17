@@ -8,7 +8,7 @@
 
 ## What you can do with Honey Money
 
-1. **Design and test your own strategies (`/lab`):** build custom screening and scoring strategies from 155+ accounting and market metrics, auto-calibrate score curves (`P10 → P98`), preview live U.S. candidates, run a **survivorship-bias-free 2012–2026 weekly backtest**, and activate them across the whole app without writing Python.
+1. **Design and test your own strategies (`/lab`):** build custom screening and scoring strategies from 155+ accounting and market metrics, auto-calibrate score curves (`P10 → P98`), preview live U.S. candidates, run a **2012–2026 weekly backtest**, and activate them across the whole app without writing Python.
 2. **Start from three calibrated reference strategies:** *Value Investing*, *Compounders*, and *Small Caps* give you a ready-to-use benchmark—with full transparency on their 2012–2026 in-sample calibration and forward out-of-sample tracking in **Engine Track Record**.
 3. **Go deep with numbers in Python and judgment in the LLM:** every calculation (SEC extraction, FAST scores, 3-path growth, `FCF − SBC` margin, deterministic DCF, technical levels, TWR/IRR) is reproducible Python. Optionally connect your existing **Codex**, **Antigravity**, or **Claude Code** subscription for filing review—or run 100% in **Mechanical mode** with zero LLM calls.
 4. **Stay disciplined after entry:** 2-tranche entry plans with expiry, 2-step technical exits, automated SEC/Insider triggers, CSV portfolio export (Excel & Portfolio Performance), and automatic disk cache pruning.

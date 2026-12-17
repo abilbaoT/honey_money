@@ -32,7 +32,7 @@ En una semana normal basta con **10–15 minutos**:
 Cuando el entorno Macro detecta tensión (VIX alto, ensanchamiento de crédito o caída del S&P 500 bajo la media de 200 sesiones):
 
 - La barra **Contexto Macro** avisa en portada, Watchlist y *Dinero nuevo*.
-- El reparto sugerido por tramos pasa automáticamente a un perfil más prudente (`25 / 37,5 / 37,5 %`) en lugar de entrar de golpe.
+- Si está activado en Ajustes, los niveles Tensión y Pánico aplican el reparto prudente (`34 / 33 / 33 %` por defecto).
 - La regla de **doble confirmación cruzada** evita reacciones impulsivas: un solo aviso en seguimiento genera vigilancia (Nivel 1–2, bloquea promediar hasta comprobar el siguiente trimestre); solo el deterioro simultáneo de demanda y rentabilidad/caja dispara una alerta de tesis rota (Nivel 3).
 
 Guía detallada de hábitos: **[5. Rutinas recomendadas](usuario/rutinas.md)**.

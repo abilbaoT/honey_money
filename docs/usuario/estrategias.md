@@ -14,7 +14,7 @@ Honey Money incluye tres estrategias base listas para usar —y clonables en el 
 | **Tasa exigida en DEEP** | **9 %** anual | **10 %** anual | **11 %** anual |
 | **Puerta FAST → DEEP** | Auto `≥ 90` · Manual `80–90` (calidad `≥ 70`) | Auto `≥ 85` · Manual `75–85` (calidad `≥ 60`) | Auto `≥ 85` · Manual `75–85` (calidad `≥ 55`) |
 | **Peso calidad / precio** | 65 % calidad / 35 % precio | 85 % calidad / 15 % precio | 75 % calidad / 25 % precio |
-| **Salida por deterioro (calibrada)** | Nota combinada FAST `< 75` o fallo de mandato | Deterioro persistente 2T (`calidad < 60`) o caída brusca `ΔQ ≥ 18 pts` desde entrada | Deterioro 2T (`calidad < 55`), salida ágil 1T (doble confirmación) o guarda de solvencia/dilución |
+| **Salida por deterioro (calibrada)** | Nota combinada FAST `< 75` o fallo de mandato | Dos cortes FAST consecutivos con calidad `< 60` o fallo de mandato, o caída de calidad `≥ 18 pts` desde la entrada | Un corte FAST con calidad `< 55` o fallo de mandato, doble confirmación ágil o guarda de solvencia/dilución |
 | **Salida por sobreextensión** | Integrada en combinada `< 75` | `vProf < 35` + 2 escalones semanales (`50 %` bajo `SMA 30s` / `50 %` bajo `SMA 50s`) | `vProf < 50` + 2 escalones semanales (`60 %` bajo `SMA 20s` / `40 %` bajo `SMA 40s`) |
 
 *Cifras procedentes de la configuración vigente (`Value Investing 2.2.1 / DEEP 1.5.1`, `Compounders 4.2.2 / DEEP 2.2.1`, `Small Caps 4.4.2 / DEEP 2.2.1`). Tope de seguridad: **10** candidatas automáticas por estrategia.*
@@ -38,7 +38,7 @@ Honey Money incluye tres estrategias base listas para usar —y clonables en el 
 - **Nota de calidad (4 pilares iguales al 25 %):** *Rentabilidad del capital* (ROIC, ROIIC 3 años, margen de mantenimiento), *Ventaja competitiva* (margen bruto, estabilidad y beneficio bruto sobre activos), *Calidad del crecimiento* (orgánico y por acción) y *Balance*.
 - **Valoración y DEEP (tasa 10 %):** comprueba si cada dólar reinvertido rinde por encima del 10 %, la pista de crecimiento y si el precio ya descuenta expectativas irreales.
 - **Salida calibrada:**
-  - *Por deterioro:* evita expulsar ganadoras por un solo trimestre flojo; exige **2 trimestres consecutivos** de deterioro (`calidad < 60` o fallo de mandato) **o** una caída brusca de calidad `≥ 18` puntos desde la entrada.
+  - *Por deterioro:* la aplicación cuenta **dos cortes FAST consecutivos** con calidad `< 60` o fallo de mandato. También avisa ante una caída de calidad `≥ 18` puntos desde la entrada. El estudio cuenta nuevas publicaciones financieras. Dos ejecuciones FAST en fechas distintas pueden usar las mismas cuentas.
   - *Por sobreextensión:* cuando `vProf < 35`, activa la vigilancia técnica en **2 escalones semanales** (`50 %` bajo `SMA 30s` y `50 %` bajo `SMA 50s`, ajustado a la volatilidad de la acción).
 
 ---
@@ -49,20 +49,20 @@ Honey Money incluye tres estrategias base listas para usar —y clonables en el 
 - **Filtro inicial:** ingresos `≥ 5 M$`, crecimiento `≥ 12 %` (sin picos puntuales `> 2,5×`), dilución `≤ 6 %`, margen cercano al equilibrio y solvencia (caja neta o `≥ 18` meses de pista de caja).
 - **Veto automático de entrada:** tres señales rojas letales bloquean la entrada antes de DEEP: **crecimiento comprado** (`> 35 %` de ventas en adquisiciones a 3 años), **margen bruto cayendo** (`< −3` pts frente a 3 años) y **frenazo estructural**.
 - **Salida calibrada:**
-  - *Por deterioro:* suma a la regla de 2 trimestres (`calidad < 55`) una **salida ágil en 1 trimestre** (doble confirmación de caída en demanda + margen/caja, o guarda inmediata de solvencia/dilución).
+  - *Por deterioro:* basta un corte FAST con calidad `< 55` o fallo de mandato. También se vigila el deterioro conjunto de demanda y margen o caja, y el riesgo de solvencia o dilución.
   - *Por sobreextensión:* cuando `vProf < 50`, activa **2 escalones técnicos semanales** (`60 %` bajo `SMA 20s` y `40 %` bajo `SMA 40s`).
 
 ---
 
 ## Cómo se calibraron las 3 estrategias con el estudio histórico (2012–2026)
 
-Los umbrales, vetos de entrada, reglas de deterioro, tramos técnicos con caducidad (`50 % / 50 %` con caducidad de 4 u 8 semanas, `34 / 33 / 33` en tensión) y salidas en 2 escalones no se eligieron a ojo: se calibraron mediante **estudios históricos point-in-time (2012–2026, 777 viernes)** sobre más de **5.400 empresas estadounidenses** (2.400 cotizadas + 3.030 desaparecidas), con costes realistas y liquidez en letras del Tesoro (`BIL`) o `SPY`.
+La tabla resume la **política aprobada** del estudio `strategy_comparison v1.3.0` (777 viernes del 06/01/2012 al 20/11/2026, revisión `2d7d807`). La simulación base usó 2.400 cotizadas con precios e historial XBRL. Otras 3.030 empresas desaparecidas o sin precio con datos de capital flotante sirvieron para pruebas de estrés separadas. Queda riesgo de sesgo de supervivencia. A1 asigna la liquidez a `BIL` y A2 a `SPY`.
 
 | Política aprobada (calibrada `v1.3.0`) | Umbral validado | Rentabilidad anual histórica (A1 en `BIL`) | Caída máxima | Sharpe |
 |---|---:|---:|---:|---:|
-| **Value Investing** (`combined < 75`) | **`≥ 85`** | **17,0 %** | `−27,8 %` | `0,87` |
-| **Compounders** (`S2 2T/ΔQ≥18` + `SMA 30s/50s`) | **`≥ 80`** | **17,6 %** | `−23,4 %` | `0,96` |
-| **Small Caps** (`1T ágil + solvencia` + `SMA 20s/40s`) | **`≥ 80`** | **17,8 %** | `−41,3 %` | `0,72` |
+| **Value Investing** (`combined < 75`) | **`≥ 85`** | **15,7 %** | `−32,6 %` | `0,76` |
+| **Compounders** (`S2 2T/ΔQ≥18` + `SMA 30s/50s`) | **`≥ 80`** | **20,1 %** | `−30,3 %` | `0,90` |
+| **Small Caps** (`1T ágil + solvencia` + `SMA 20s/40s`) | **`≥ 80`** | **19,1 %** | `−45,8 %` | `0,92` |
 | **Combinada Bandas Macro** | `85 / 80 / 80` | **19,1 %** *(21,2 % A2 en SPY)* | `−27,3 %` | `1,00` |
 | *Referencia S&P 500 (`SPY`)* | — | *13,9 %* | *`−31,8 %`* | *`0,81`* |
 

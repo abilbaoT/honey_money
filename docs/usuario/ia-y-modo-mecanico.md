@@ -26,7 +26,7 @@ Si desactivas la IA en **Ajustes**, ninguna etapa genera peticiones para el asis
 
 - **FAST, Cartera, Watchlist, Asistente de dinero nuevo, Calendario, Noticias y Actualización general** funcionan exactamente igual, porque no usan IA.
 - **Macro y Análisis técnico** calculan todos sus indicadores, niveles de alerta, reparto y tramos normalmente; solo omiten el bloque de lectura narrativa escrita por IA (mostrando un aviso claro).
-- **DEEP en modo mecánico:** calcula todas las señales numéricas, alertas críticas y fortalezas, y —cuando hay datos financieros suficientes— construye los tres escenarios a partir del **modelo calibrado de crecimiento (3 vías) y margen `FCF − SBC`** junto con las probabilidades dinámicas y el DCF determinista en Python.
+- **DEEP en modo mecánico:** calcula todas las señales numéricas, alertas críticas y fortalezas, y —cuando hay datos financieros suficientes— usa los percentiles P25, P50 y P75 del modelo calibrado de crecimiento y margen `FCF − SBC`. Si faltan esas estimaciones, intenta usar tasas base históricas. Python calcula las probabilidades y el DCF. El contraste completo de las tres vías requiere el análisis documental.
 
 ### Cómo leer la insignia «Mecánico · fiabilidad baja»
 Un análisis mecánico sirve para tener un orden de magnitud rápido del techo de valoración y la rentabilidad esperada, pero lleva siempre la insignia **«Mecánico · fiabilidad baja»** porque **no ve**:

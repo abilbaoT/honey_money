@@ -19,7 +19,7 @@
 
 **Aplicación web local, gratuita y bilingüe (ES / EN) para diseñar, probar y seguir tus propias estrategias de inversión fundamental sobre empresas de Estados Unidos con datos oficiales de la SEC.**
 
-Todo funciona sobre una base de datos SQLite en tu equipo, sin servidores externos, sin APIs de pago y con un **Laboratorio de estrategias** visual conectado a un simulador histórico 2012–2026 sin sesgo de supervivencia.
+Todo funciona sobre una base de datos SQLite en tu equipo, sin servidores externos, sin APIs de pago y con un **Laboratorio de estrategias** visual conectado a un simulador histórico 2012–2026.
 
 ---
 
@@ -160,7 +160,7 @@ src/
   technical/      Perfil técnico, entradas en 2 tramos con caducidad y salidas en 2 escalones
   portfolio/      Cartera, Watchlist, TWR/TIR, Diario, exportación CSV y Asistente de dinero nuevo
   monitoring/     Disparadores SEC/Insiders, noticias, Calendario y mantenimiento automático de caché
-  study/          Laboratorio histórico sin sesgo de supervivencia, Registro del motor y Lab (`/lab`)
+  study/          Estudios históricos y pruebas de estrés, Registro del motor y Lab (`/lab`)
   ui/             Interfaz web (FastAPI + Jinja2 + HTMX + Tabler + ECharts)
 config/           Estrategias FAST/DEEP, prompts ES/EN, catálogos i18n y parámetros económicos
 docs/             Guías de usuario (ES y EN), capturas e imágenes
