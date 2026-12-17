@@ -79,6 +79,32 @@ def test_prune_disk_caches_respects_age_protects_tracked_and_preserves_truth(tmp
     conn.close()
 
 
+def test_cache_pressure_cannot_evict_active_tickers_even_when_over_limit(tmp_path, monkeypatch):
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", cache)
+    tech = cache / "technical"
+    tech.mkdir(parents=True)
+    with connect(tmp_path / "federales.db") as conn:
+        for cik, ticker in (("0000910521", "DECK"), ("0001403161", "V")):
+            conn.execute("INSERT INTO company (cik, ticker) VALUES (?, ?)", (cik, ticker))
+            conn.execute(
+                "INSERT INTO portfolio_position (cik, ticker, strategy_id, status, opened_at) "
+                "VALUES (?, ?, 'VALUE_INVESTING', 'open', '2026-01-01')",
+                (cik, ticker),
+            )
+        for ticker in ("DECK", "V", "VLO"):
+            (tech / f"{ticker}_daily.csv").write_bytes(b"x" * 100)
+        archive = cache / "deep" / "submissions" / "CIK0000910521-submissions-001.json"
+        archive.parent.mkdir(parents=True)
+        archive.write_text("{}", encoding="utf-8")
+        cfg = {"cache_maintenance": {"min_age_days": 0, "max_total_cache_mb": 0,
+                                     "subdir_limits_mb": {"technical": 0}}}
+        prune_disk_caches(conn=conn, cfg=cfg, force=True)
+        assert sorted(p.name for p in tech.iterdir()) == ["DECK_daily.csv", "V_daily.csv"]
+        assert archive.exists()
+
+
 def test_fast_refresh_recommendation_on_macro_change_and_earnings_season(tmp_path: Path):
     conn = connect(tmp_path / "fr.db")
     # Seed latest FAST runs on 2026-05-10 for all 3 active strategies

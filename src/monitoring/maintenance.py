@@ -5,8 +5,8 @@ Design guarantees:
   `universe/`, or `market_data/`.
 - Prunes ONLY recomputable caches inside `settings.CACHE_DIR` and stale run folders in `data/runs/`
   (always preserving at least the latest run per strategy).
-- Never deletes files modified within `min_age_days` (default 7 days), and prioritizes keeping cache files
-  of companies currently in Portfolio or Watchlist.
+- Preserves recent files and files identified as belonging to Portfolio or Watchlist companies,
+  even if the remaining cache exceeds its size target.
 """
 from __future__ import annotations
 
@@ -55,6 +55,7 @@ def _protected_tokens(conn: Optional[sqlite3.Connection]) -> Set[str]:
                     out.add(cik.lstrip("0") or "0")
                 if tk:
                     out.add(tk)
+                    out.add(tk.replace(".", "-"))
     except sqlite3.OperationalError:
         pass
     return out
@@ -63,10 +64,14 @@ def _protected_tokens(conn: Optional[sqlite3.Connection]) -> Set[str]:
 def _is_protected_file(p: Path, tokens: Set[str]) -> bool:
     if not tokens:
         return False
-    stem_u = p.stem.upper()
-    name_u = p.name.upper()
-    for tok in tokens:
-        if len(tok) >= 3 and (tok in stem_u or tok in name_u):
+    # Match whole ticker fields (including V or MA), never a substring of another ticker.
+    for field in p.stem.upper().split("_"):
+        if field in tokens:
+            return True
+    # SEC submissions and accessions may use a CIK prefix or an accession directory.
+    for name in (p.stem, p.parent.name):
+        prefix = name.upper().split("-", 1)[0].removeprefix("CIK")
+        if prefix.isdigit() and prefix in tokens:
             return True
     return False
 
@@ -93,18 +98,17 @@ def _prune_file_list(
     now_ts: float,
     protected: Set[str],
 ) -> Tuple[int, int]:
-    """Deletes oldest non-recent files until total size <= `limit_bytes` (evicting unprotected first)."""
+    """Evict the oldest eligible files until the limit is met or only protected/recent files remain."""
     total = sum(sz for _, sz, _ in entries)
     if total <= limit_bytes:
         return 0, 0
-    # Sort: unprotected first (0), protected last (1); oldest mtime first
-    ordered = sorted(entries, key=lambda e: (1 if _is_protected_file(e[0], protected) else 0, e[2]))
+    ordered = sorted(entries, key=lambda e: e[2])
     deleted_cnt = 0
     freed_bytes = 0
     for p, sz, mtime in ordered:
         if total <= limit_bytes:
             break
-        if (now_ts - mtime) < min_age_secs:
+        if (now_ts - mtime) < min_age_secs or _is_protected_file(p, protected):
             continue
         try:
             p.unlink()
