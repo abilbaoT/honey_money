@@ -13,12 +13,15 @@ import sqlite3
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
+from src import i18n
 from src.db import connect, resolve_path
+from src.i18n import choose
 from src.labels import (
     all_strategies,
     default_strategy_id,
     strategy_choices,
     strategy_label as _reg_strategy_label,
+    thesis_state_word,
     valid_strategy_ids,
 )
 from src.scoring.selection import gate_for, selection_config
@@ -223,6 +226,19 @@ _FAST_REASONS_ES = [
     (r"no valuation score", "sin puntuación de valoración"),
 ]
 
+_FAST_REASONS_EN = [
+    (r"rank (\d+): auto DEEP \(combined ([\d.]+) >= ([\d.]+)\)", r"Rank \1: auto DEEP (score \2 ≥ \3)"),
+    (r"rank (\d+): combined ([\d.]+) >= ([\d.]+), capped at top (\d+) auto \(eligible manually\)",
+     r"Rank \1: score \2 ≥ \3, outside top \4 auto cap (manually eligible)"),
+    (r"rank (\d+): eligible manually \(([\d.]+) <= ([\d.]+) < ([\d.]+)\)", r"Rank \1: manually eligible (score \3, between \2 and \4)"),
+    (r"rank (\d+): combined ([\d.]+) < ([\d.]+) \(blocked for new DEEP\)", r"Rank \1: score \2 < \3 (blocked for new DEEP)"),
+    (r"rank (\d+): outside the (\d+) selected", r"Rank \1: outside the \2 selected"),
+    (r"rank (\d+) of (\d+) eligible", r"Rank \1 of \2 eligible"),
+    (r"quality coverage incomplete \(a pillar without enough data\)", "incomplete quality coverage (a pillar lacks enough data)"),
+    (r"quality ([\d.]+|None) < ([\d.]+)", r"quality \1 < \2"),
+    (r"no valuation score", "no valuation score"),
+]
+
 
 _FAST_PENALTIES_ES = {
     "restatement": "reexpresión contable", "material_weakness": "debilidad material de control",
@@ -231,33 +247,58 @@ _FAST_PENALTIES_ES = {
     "chronic_underinvestment": "inversión insuficiente crónica", "debt_funded_payout": "reparto pagado con deuda",
     "low_f_score": "F-score bajo", "operating_loss": "pérdidas operativas", "short_runway": "poca caja para aguantar",
 }
+_FAST_PENALTIES_EN = {
+    "restatement": "accounting restatement", "material_weakness": "material control weakness",
+    "adverse_icfr": "adverse ICFR opinion", "late_filing": "late filing",
+    "extreme_leverage": "extreme leverage", "extreme_dilution": "extreme dilution", "serial_dilution": "serial dilution",
+    "chronic_underinvestment": "chronic underinvestment", "debt_funded_payout": "debt-funded payout",
+    "low_f_score": "low F-score", "operating_loss": "operating loss", "short_runway": "short cash runway",
+}
 _FAST_TERMS_ES = {
     "ASSET_LIGHT": "poco capital", "HIGH_TURNOVER": "alta rotación", "CAPITAL_INTENSIVE": "intensivo en capital",
     "UNKNOWN": "sin clasificar", "MATURE": "madura", "GROWTH": "crecimiento", "MATCH": "coincide",
     "BLOCKED": "bloqueada", "MISMATCH": "no coincide",
 }
+_FAST_TERMS_EN = {
+    "ASSET_LIGHT": "asset-light", "HIGH_TURNOVER": "high turnover", "CAPITAL_INTENSIVE": "capital-intensive",
+    "UNKNOWN": "unclassified", "MATURE": "mature", "GROWTH": "growth", "MATCH": "match",
+    "BLOCKED": "blocked", "MISMATCH": "mismatch",
+}
+
+
+def _fast_term(code: Optional[str]) -> str:
+    k = code or ""
+    table = _FAST_TERMS_EN if i18n.active_lang() == "en" else _FAST_TERMS_ES
+    return table.get(k, k)
 
 
 def fast_penalties_es(text: str) -> str:
-    """FAST penalties («extreme_leverage -16.91; …») in Spanish, for display."""
+    """FAST penalties («extreme_leverage -16.91; …») localized for display."""
     import re
+
+    is_en = i18n.active_lang() == "en"
+    table = _FAST_PENALTIES_EN if is_en else _FAST_PENALTIES_ES
 
     def one(part: str) -> str:
         name, _, rest = part.strip().partition(" ")
-        label = _FAST_PENALTIES_ES.get(name, name.replace("_", " "))
-        return f"{label} {re.sub(r'(\d)\.(\d)', r'\1,\2', rest)}".strip()
+        label = table.get(name, name.replace("_", " "))
+        num = rest if is_en else re.sub(r"(\d)\.(\d)", r"\1,\2", rest)
+        return f"{label} {num}".strip()
 
     return "; ".join(one(p) for p in (text or "").split(";") if p.strip())
 
 
 def fast_reason_es(reason: str) -> str:
-    """The FAST selection reason (written in English in the run files) in Spanish, for display."""
+    """The FAST selection reason (written in English in the run files) localized for display."""
     import re
 
     out = reason or ""
-    for pat, repl in _FAST_REASONS_ES:
+    is_en = i18n.active_lang() == "en"
+    patterns = _FAST_REASONS_EN if is_en else _FAST_REASONS_ES
+    for pat, repl in patterns:
         out = re.sub(pat, repl, out)
-    out = re.sub(r"(\d)\.(\d)", r"\1,\2", out)
+    if not is_en:
+        out = re.sub(r"(\d)\.(\d)", r"\1,\2", out)
     return out[:1].upper() + out[1:]
 
 
@@ -380,19 +421,39 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
                 "pillar_reinvestment": pillars.get("reinvestment"),
                 "penalties": fast_penalties_es(r["penalties"] or ""),
                 "industry": sector_label(r["industry"]) if r["industry"] else "",
-                "business_model": _FAST_TERMS_ES.get(r["business_model"] or "", r["business_model"] or ""),
-                "life_cycle": _FAST_TERMS_ES.get(r["life_cycle"] or "", r["life_cycle"] or ""),
-                "ten_k_check": _FAST_TERMS_ES.get(ten_k, ten_k),
-                "reason": f"Veto de entrada FAST · {veto}" if veto else fast_reason_es(r["reason"] or ""),
+                "business_model": _fast_term(r["business_model"]),
+                "life_cycle": _fast_term(r["life_cycle"]),
+                "ten_k_check": _fast_term(ten_k),
+                "reason": (
+                    choose(f"Veto de entrada FAST · {veto}", f"FAST entry veto · {veto}")
+                    if veto
+                    else fast_reason_es(r["reason"] or "")
+                ),
                 "deep_id": deep_id,
                 "needs_deep_review": bool(pstate.get("needs_deep_review")) if pstate else False,
                 "in_watchlist": in_wl,
                 "in_portfolio": in_pf,
                 "can_send_deep": can_send_deep,
                 "stage": pstate["stage"] if pstate else ("fast_candidate" if gate in ("auto", "manual") else "fast_blocked"),
-                "stage_label": pstate["stage_label"] if pstate else ("Candidata FAST" if gate in ("auto", "manual") else "Descartada en FAST"),
+                "stage_label": (
+                    pstate["stage_label"]
+                    if pstate
+                    else (
+                        choose("Candidata FAST", "FAST candidate")
+                        if gate in ("auto", "manual")
+                        else choose("Descartada en FAST", "Filtered out in FAST")
+                    )
+                ),
                 "allowed_action": pstate["allowed_action"] if pstate else ("run_deep" if gate in ("auto", "manual") else "none"),
-                "allowed_action_label": pstate["allowed_action_label"] if pstate else ("Analizar DEEP" if gate in ("auto", "manual") else "Sin acción"),
+                "allowed_action_label": (
+                    pstate["allowed_action_label"]
+                    if pstate
+                    else (
+                        choose("Analizar DEEP", "Run DEEP")
+                        if gate in ("auto", "manual")
+                        else choose("Sin acción", "No action")
+                    )
+                ),
                 "allowed_action_url": pstate["allowed_action_url"] if pstate else "",
             })
 
@@ -609,7 +670,11 @@ def list_deep_analyses(strategy_filter: Optional[str] = None, latest_only: bool 
                 "review_cutoff": rev["cutoff"] if rev else None,
                 "has_technical": bool(tech),
                 "tech_status": tech["plan_status"] if tech else None,
-                "tech_status_es": TR.STATUS_ES.get(tech["plan_status"], tech["plan_status"]) if tech else None,
+                "tech_status_es": (
+                    TR.status_label(tech["plan_status"])
+                    if (tech and tech["plan_status"])
+                    else (tech["plan_status"] if tech else None)
+                ),
             })
 
         entries.sort(key=lambda e: -(e["weighted_return"] if e["weighted_return"] is not None else -999.0))
@@ -687,8 +752,12 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
         one_offs_html = ""
         if offs.get("items"):
             off_lines = [
-                f"- {it['concept']}: {F.usd(it['amount'], 0, True)} al margen ({it['months']} meses a {it['end']}, "
-                f"[{it['form']}]({it['url']})) — «{it['quote']}»"
+                choose(
+                    f"- {it['concept']}: {F.usd(it['amount'], 0, True)} al margen ({it['months']} meses a {it['end']}, "
+                    f"[{it['form']}]({it['url']})) — «{it['quote']}»",
+                    f"- {it['concept']}: {F.usd(it['amount'], 0, True)} to margin ({it['months']} months ended {it['end']}, "
+                    f"[{it['form']}]({it['url']})) — “{it['quote']}”",
+                )
                 for it in offs["items"]
             ]
             one_offs_html = HR._lines_to_html(off_lines)
@@ -716,7 +785,7 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
                 "price": rv["price"],
                 "price_as_of": rv["price_as_of"] or rv["cutoff"],
                 "implied_return": rv["implied_return"],
-                "path_note": pd.get("note", "sin dato"),
+                "path_note": pd.get("note", choose("sin dato", "no data")),
                 "text_html": HR._inline(rv["text"]) if rv["text"] else "",
             })
 
@@ -786,7 +855,7 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
             "weighted_change": comp.get("weighted_change"),
             "mos": mos,
             "show_mos": "margin_of_safety" in (prof.get("primary_metrics") or []),
-            "risk_label": (prof.get("framing") or {}).get("danger_short_label", "Riesgo principal"),
+            "risk_label": (prof.get("framing") or {}).get("danger_short_label", choose("Riesgo principal", "Main risk")),
             "risk_level": d["risk_level"],
             "risk_color": HR._risk_color(d["risk_level"]),
             "risk_detail": R._risk_detail(d, prof),
@@ -807,11 +876,45 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
                 "projection": projection_chart,
             },
             "tech": tech,
-            "tech_status_es": TR.STATUS_ES.get(tech["plan_status"], tech["plan_status"]) if tech else None,
+            "tech_status_es": (
+                TR.status_label(tech["plan_status"])
+                if (tech and tech["plan_status"])
+                else (tech["plan_status"] if tech else None)
+            ),
             "siblings": [dict(s) for s in siblings],
         }
     finally:
         conn.close()
+
+
+_SCEN_EN = {
+    "price": "What the price implies",
+    "bear": "Bear",
+    "base": "Base",
+    "bull": "Bull",
+}
+
+_VAR_EN = {
+    "revenue_growth": "years 1–5 growth",
+    "year1_growth": "year 1 growth",
+    "half_life_years": "deceleration half-life",
+    "fcf_margin": "year 5 margin",
+    "margin_terminal": "terminal margin (year 10)",
+    "discount_rate": "discount rate",
+    "terminal_growth": "terminal growth",
+}
+
+
+def _scen_label(k: str) -> str:
+    if i18n.active_lang() == "en":
+        return _SCEN_EN.get(k, R.SCEN.get(k, k))
+    return R.SCEN.get(k, k)
+
+
+def _var_label(k: str) -> str:
+    if i18n.active_lang() == "en":
+        return _VAR_EN.get(k, R.VAR.get(k, k))
+    return R.VAR.get(k, k)
 
 
 def _build_deep_scenarios_chart(d: Dict[str, Any]) -> Dict[str, Any]:
@@ -823,7 +926,7 @@ def _build_deep_scenarios_chart(d: Dict[str, Any]) -> Dict[str, Any]:
         s = d["scen"].get(k)
         if s:
             items.append({
-                "label": R.SCEN[k],
+                "label": _scen_label(k),
                 "low": round(s["value_low"], 2),
                 "mid": round(s["value_mid"], 2),
                 "high": round(s["value_high"], 2),
@@ -832,12 +935,12 @@ def _build_deep_scenarios_chart(d: Dict[str, Any]) -> Dict[str, Any]:
     comp = num.get("comparison") or {}
     if comp.get("weighted_value"):
         w = round(comp["weighted_value"], 2)
-        items.append({"label": "Ponderado", "low": w, "mid": w, "high": w, "color": "#0ea5e9"})
+        items.append({"label": choose("Ponderado", "Weighted"), "low": w, "mid": w, "high": w, "color": "#0ea5e9"})
     if (prof.get("scenarios") or {}).get("show_no_growth_bar", True):
         ngv = d["sig"].get("no_growth_value_per_share")
         if ngv and ngv["value"] is not None:
             v = round(ngv["value"], 2)
-            items.append({"label": "Sin crec.", "low": v, "mid": v, "high": v, "color": "#d97706"})
+            items.append({"label": choose("Sin crec.", "No growth"), "low": v, "mid": v, "high": v, "color": "#d97706"})
     return {"price": round(price, 2) if price else None, "items": items}
 
 
@@ -850,7 +953,7 @@ def _build_deep_sensitivity_chart(d: Dict[str, Any]) -> Dict[str, Any]:
     items = []
     for s in sens:
         items.append({
-            "label": R.VAR.get(s["variable"], s["variable"]),
+            "label": _var_label(s["variable"]),
             "down": round(s["down"], 2),
             "up": round(s["up"], 2),
             "effect_pct": round(s["effect"] * 100, 1),
@@ -867,7 +970,7 @@ def _build_deep_projection_chart(d: Dict[str, Any]) -> Dict[str, Any]:
     for k in ("bear", "base", "bull"):
         rows = [dict(r) for r in (d["proj"].get(k) or [])]
         if rows and not years:
-            years = [f"Año {r['year']}" for r in rows]
+            years = [choose(f"Año {r['year']}", f"Year {r['year']}") for r in rows]
         if rows:
             series[k] = [round(r["revenue"] / 1e6, 1) if r.get("revenue") is not None else None for r in rows]
             fcf_series[k] = [round(r["cash_flow"] / 1e6, 1) if r.get("cash_flow") is not None else None for r in rows]
@@ -922,7 +1025,7 @@ def _build_deep_scenarios_detail(d: Dict[str, Any]) -> Dict[str, Any]:
         sk = sc_map.get(k) or {}
         if sk.get("margin_terminal") is not None or sk.get("terminal_growth") is not None:
             terminal_margins[k] = {
-                "label": R.SCEN.get(k, k),
+                "label": _scen_label(k),
                 "fcf_margin_y5": sk.get("fcf_margin"),
                 "margin_terminal": sk.get("margin_terminal"),
                 "terminal_growth": sk.get("terminal_growth"),
@@ -936,12 +1039,21 @@ def _build_deep_scenarios_detail(d: Dict[str, Any]) -> Dict[str, Any]:
         bu_llm = bu.get("llm") or {}
         bu_py = bu.get("python") or {}
         segs = (bu_py.get("segments_sop") or {}).get("segments") or []
-        note = f"{len(segs)} segmentos analizados" if segs else (bu_py.get("run_rate_detail") or "segmentos y ritmo reciente")
+        note = (
+            choose(f"{len(segs)} segmentos analizados", f"{len(segs)} segments analyzed")
+            if segs
+            else (bu_py.get("run_rate_detail") or choose("segmentos y ritmo reciente", "segments & recent run-rate"))
+        )
         if bu_llm.get("confidence"):
-            note += f" · confianza {bu_llm['confidence']}"
+            conf_en = i18n.t(
+                f"labels.confidence.{str(bu_llm['confidence']).lower()}",
+                lang="en",
+                default=str(bu_llm["confidence"]),
+            ).lower()
+            note += choose(f" · confianza {bu_llm['confidence']}", f" · confidence {conf_en}")
         growth_ways.append({
             "key": "bottom_up",
-            "label": "Vía 1 · Abajo-arriba (segmentos y pedidos)",
+            "label": choose("Vía 1 · Abajo-arriba (segmentos y pedidos)", "Path 1 · Bottom-up (segments & orders)"),
             "y1": bu.get("y1"),
             "y2_cagr": bu.get("cagr_2y"),
             "cagr_5y": None,
@@ -958,17 +1070,24 @@ def _build_deep_scenarios_detail(d: Dict[str, Any]) -> Dict[str, Any]:
         m_p75 = cal.get("margin_5y_p75") if cal.get("margin_5y_p75") is not None else m_proj.get("margin_p75")
         arch = cal.get("archetype_label") or cal.get("archetype") or ""
         hl = cal.get("half_life_years")
-        bits = [b for b in (arch, f"semivida {F.num(hl, 1)} a" if hl else "") if b]
+        bits = [
+            b
+            for b in (
+                arch,
+                choose(f"semivida {F.num(hl, 1)} a", f"half-life {F.num(hl, 1)}y") if hl else "",
+            )
+            if b
+        ]
         growth_ways.append({
             "key": "calibrated",
-            "label": "Vía 2 · Modelo general calibrado (sin LLM)",
+            "label": choose("Vía 2 · Modelo general calibrado (sin LLM)", "Path 2 · Calibrated general model (no LLM)"),
             "y1": (cal.get("path_a1_a5") or [None])[0],
             "y2_cagr": cal.get("cagr_2y"),
             "cagr_5y": cal.get("cagr_5y_p50"),
             "range_5y": (cal.get("cagr_5y_p25"), cal.get("cagr_5y_p75")),
             "margin_ref": m_p50,
             "margin_range": (m_p25, m_p75) if (m_p25 is not None and m_p75 is not None) else None,
-            "note": " · ".join(bits) or "modelo empírico por arquetipo y escala",
+            "note": " · ".join(bits) or choose("modelo empírico por arquetipo y escala", "empirical model by archetype & scale"),
         })
 
     hist = gt.get("historical") or {}
@@ -976,13 +1095,17 @@ def _build_deep_scenarios_detail(d: Dict[str, Any]) -> Dict[str, Any]:
         k_n = hist.get("k")
         growth_ways.append({
             "key": "historical",
-            "label": "Vía 3 · Análogos históricos",
+            "label": choose("Vía 3 · Análogos históricos", "Path 3 · Historical analogs"),
             "y1": hist.get("y1_p50"),
             "y2_cagr": hist.get("y2_p50"),
             "cagr_5y": hist.get("cagr_5y_p50"),
             "range_5y": (hist.get("cagr_5y_p25"), hist.get("cagr_5y_p75")),
             "margin_ref": None,
-            "note": f"{k_n} comparables históricos similares" if k_n else "comparables históricos",
+            "note": (
+                choose(f"{k_n} comparables históricos similares", f"{k_n} similar historical peers")
+                if k_n
+                else choose("comparables históricos", "historical peers")
+            ),
         })
 
     base_num_sc = sc_map.get("base") or {}
@@ -993,14 +1116,21 @@ def _build_deep_scenarios_detail(d: Dict[str, Any]) -> Dict[str, Any]:
         bull_m = (sc_map.get("bull") or {}).get("fcf_margin")
         growth_ways.append({
             "key": "deep_base",
-            "label": "Escenario Normal DEEP (adoptado)",
+            "label": choose("Escenario Normal DEEP (adoptado)", "DEEP Base case (adopted)"),
             "y1": base_num_sc.get("year1_growth"),
             "y2_cagr": None,
             "cagr_5y": base_num_sc.get("revenue_growth"),
             "range_5y": (bear_g, bull_g) if (bear_g is not None and bull_g is not None) else None,
             "margin_ref": base_num_sc.get("fcf_margin"),
             "margin_range": (bear_m, bull_m) if (bear_m is not None and bull_m is not None) else None,
-            "note": f"crec. terminal {F.pct(base_num_sc['terminal_growth'])}" if base_num_sc.get("terminal_growth") is not None else "escenario central valorado",
+            "note": (
+                choose(
+                    f"crec. terminal {F.pct(base_num_sc['terminal_growth'])}",
+                    f"terminal growth {F.pct(base_num_sc['terminal_growth'])}",
+                )
+                if base_num_sc.get("terminal_growth") is not None
+                else choose("escenario central valorado", "central valued scenario")
+            ),
             "is_adopted": True,
         })
 
@@ -1077,11 +1207,11 @@ def list_technical_plans() -> List[Dict[str, Any]]:
             "max_price": r["max_acceptable_price"] if r["max_acceptable_price"] is not None else align.get("maximum_acceptable_price"),
             "distance_to_max_pct": align.get("distance_to_max_pct"),
             "align_status": align.get("status"),
-            "align_es": TR.ALIGN_ES.get(align.get("status", ""), align.get("status", "")),
+            "align_es": TR.align_label(align.get("status")) if align.get("status") else "",
             "plan_status": r["plan_status"],
-            "plan_status_es": TR.STATUS_ES.get(r["plan_status"] or "", r["plan_status"] or ""),
+            "plan_status_es": TR.status_label(r["plan_status"]) if r["plan_status"] else "",
             "regime": r["regime"] or (prof.get("regime") or {}).get("value"),
-            "regime_es": TR.REGIME_ES.get(r["regime"] or "", ""),
+            "regime_es": TR.regime_label(r["regime"]) if r["regime"] else "",
             "reliability": r["technical_reliability"],
             "thesis_state": r["thesis_state"] or fc.get("thesis_state"),
             "alert_level": r["alert_level"] if r["alert_level"] is not None else fc.get("alert_level"),
@@ -1181,7 +1311,7 @@ def _build_technical_panel_payload(
     if align.get("maximum_acceptable_price") is not None:
         price_lines.append({
             "price": align["maximum_acceptable_price"],
-            "title": "Máx. aceptable DEEP",
+            "title": choose("Máx. aceptable DEEP", "DEEP max acceptable"),
             "color": "#dc2626",
             "style": "dashed",
             "width": 2,
@@ -1190,7 +1320,7 @@ def _build_technical_panel_payload(
     if att.get("high") is not None:
         price_lines.append({
             "price": att["high"],
-            "title": "Rango atractivo (techo)",
+            "title": choose("Rango atractivo (techo)", "Attractive range (high)"),
             "color": "#16a34a",
             "style": "dotted",
             "width": 2,
@@ -1198,7 +1328,7 @@ def _build_technical_panel_payload(
     if att.get("low") is not None:
         price_lines.append({
             "price": att["low"],
-            "title": "Rango atractivo (suelo)",
+            "title": choose("Rango atractivo (suelo)", "Attractive range (low)"),
             "color": "#15803d",
             "style": "dotted",
             "width": 1,
@@ -1206,7 +1336,7 @@ def _build_technical_panel_payload(
     if inv.get("level") is not None:
         price_lines.append({
             "price": inv["level"],
-            "title": "Invalidación técnica",
+            "title": choose("Invalidación técnica", "Technical invalidation"),
             "color": "#ea580c",
             "style": "dashed",
             "width": 1,
@@ -1215,7 +1345,7 @@ def _build_technical_panel_payload(
         if z.get("center") is not None:
             price_lines.append({
                 "price": z["center"],
-                "title": f"Soporte {idx}",
+                "title": choose(f"Soporte {idx}", f"Support {idx}"),
                 "color": "#0284c7",
                 "style": "sparse",
                 "width": 1,
@@ -1223,11 +1353,11 @@ def _build_technical_panel_payload(
     chart["price_lines"] = price_lines
 
     labels = {
-        "plan_status": TR.STATUS_ES.get(plan["plan_status"], plan["plan_status"]),
+        "plan_status": TR.status_label(plan["plan_status"]) if plan.get("plan_status") else "",
         "plan_color": _status_badge_color(plan["plan_status"]),
-        "align": TR.ALIGN_ES.get(align["status"], align["status"]),
-        "regime": TR.REGIME_ES.get(profile["regime"]["value"], profile["regime"]["value"]),
-        "extension": TR.EXT_ES.get(profile["extension"]["extension_status"], profile["extension"]["extension_status"]),
+        "align": TR.align_label(align["status"]) if align.get("status") else "",
+        "regime": TR.regime_label(profile["regime"]["value"]) if (profile.get("regime") or {}).get("value") else "",
+        "extension": TR.ext_label(profile["extension"]["extension_status"]) if (profile.get("extension") or {}).get("extension_status") else "",
     }
     return {
         "available": True,
@@ -1364,13 +1494,13 @@ def load_technical_view(ticker: Optional[str] = None, strategy_id: Optional[str]
                     st_live = lv["plan"].get("plan_status") or p.get("plan_status")
                     p["plan_status"] = st_live
                     p["status_color"] = _status_badge_color(st_live)
-                    p["plan_status_es"] = TR.STATUS_ES.get(st_live, st_live)
+                    p["plan_status_es"] = TR.status_label(st_live) if st_live else ""
                 else:
-                    p["plan_status_es"] = TR.STATUS_ES.get(p.get("plan_status"), p.get("plan_status") or "")
+                    p["plan_status_es"] = TR.status_label(p.get("plan_status")) if p.get("plan_status") else ""
                 if p["id"] == selected["id"]:
                     selected_live_res = lv
             except Exception:
-                p["plan_status_es"] = TR.STATUS_ES.get(p.get("plan_status"), p.get("plan_status") or "")
+                p["plan_status_es"] = TR.status_label(p.get("plan_status")) if p.get("plan_status") else ""
 
         live = selected_live_res if selected_live_res is not None else _live_for_plan(selected)
         plan = live["plan"] if live["available"] else json.loads(row["plan_json"])
@@ -1383,7 +1513,7 @@ def load_technical_view(ticker: Optional[str] = None, strategy_id: Optional[str]
         selected_live = dict(selected)
         selected_live["plan_status"] = plan.get("plan_status") or selected.get("plan_status")
         selected_live["status_color"] = _status_badge_color(selected_live["plan_status"])
-        selected_live["plan_status_es"] = TR.STATUS_ES.get(selected_live["plan_status"], selected_live["plan_status"])
+        selected_live["plan_status_es"] = TR.status_label(selected_live["plan_status"]) if selected_live.get("plan_status") else ""
         return {
             **payload,
             "plans": plans,
@@ -1880,7 +2010,7 @@ def load_company_360_view(
             tech_panel["plan_cutoff"] = live_tech_raw["plan_cutoff"]
             tech_panel["analysis_id"] = live_tech_raw["analysis_id"]
         else:
-            tech_panel = {"available": False, "reason": live_tech_raw.get("reason", "Sin plan técnico")}
+            tech_panel = {"available": False, "reason": live_tech_raw.get("reason", choose("Sin plan técnico", "No technical plan"))}
 
         # Monitoring events, Finnhub context news & upcoming calendar for this company
         mon_rows = [
@@ -1923,8 +2053,8 @@ def load_company_360_view(
             ).fetchall()
         ]
         for cr in cal_rows:
-            cr["kind_es"] = _CAL_KIND_ES.get(cr["event_type"], cr["event_type"])
-            cr["status_es"] = "Confirmada" if cr["status"] == "confirmed" else "Estimada"
+            cr["kind_es"] = _cal_kind(cr["event_type"])
+            cr["status_es"] = choose("Confirmada", "Confirmed") if cr["status"] == "confirmed" else choose("Estimada", "Estimated")
             cr["strategy_label"] = strategy_label(cr["strategy_id"]) if cr["event_type"] == "milestone" and cr.get("strategy_id") else ""
 
         # Milestones traffic light & unified Day-1 timeline & closed positions for this company
@@ -2038,10 +2168,10 @@ def _build_company_tracking(
     def _inv_group(metric: Optional[str]) -> Tuple[str, str]:
         m = str(metric or "").strip()
         if m in dem_metrics or m.startswith("segment:"):
-            return "demand", "Demanda"
+            return "demand", choose("Demanda", "Demand")
         if m in prof_metrics:
-            return "profitability_cash", "Rentabilidad y caja"
-        return "balance_other", "Balance / otros"
+            return "profitability_cash", choose("Rentabilidad y caja", "Profitability & cash")
+        return "balance_other", choose("Balance / otros", "Balance sheet / other")
 
     # 1. Company-specific DEEP rules: ONLY invalidation + confirm (drop bear/base/bull scenario descriptors)
     invalidation_rules: List[Dict[str, Any]] = []
@@ -2061,8 +2191,13 @@ def _build_company_tracking(
                 is_trig = st_raw in ("TRIGGERED", "BROKEN", "MISSED")
                 color = "red" if is_trig else ("green" if st_raw in ("OK", "MET", "CONFIRMED") else "none")
                 st_es = {
-                    "TRIGGERED": "Rota", "BROKEN": "Rota", "MISSED": "Rota",
-                    "OK": "Sin activar", "MET": "Sin activar", "CONFIRMED": "Sin activar", "PENDING": "En vigilancia",
+                    "TRIGGERED": choose("Rota", "Broken"),
+                    "BROKEN": choose("Rota", "Broken"),
+                    "MISSED": choose("Rota", "Broken"),
+                    "OK": choose("Sin activar", "Not triggered"),
+                    "MET": choose("Sin activar", "Not triggered"),
+                    "CONFIRMED": choose("Sin activar", "Not triggered"),
+                    "PENDING": choose("En vigilancia", "Watching"),
                 }.get(st_raw, st_raw)
                 g_key, g_lbl = _inv_group(r["metric"])
                 if is_trig:
@@ -2082,8 +2217,11 @@ def _build_company_tracking(
             else:
                 color = "red" if st_raw in ("TRIGGERED", "MISSED", "BROKEN") else ("green" if st_raw == "MET" else "amber")
                 st_es = {
-                    "MISSED": "Incumplido", "TRIGGERED": "Incumplido", "BROKEN": "Incumplido",
-                    "MET": "Cumplido", "PENDING": "Pendiente",
+                    "MISSED": choose("Incumplido", "Missed"),
+                    "TRIGGERED": choose("Incumplido", "Missed"),
+                    "BROKEN": choose("Incumplido", "Missed"),
+                    "MET": choose("Cumplido", "Met"),
+                    "PENDING": choose("Pendiente", "Pending"),
                 }.get(st_raw, st_raw)
                 confirm_rules.append({
                     "id": r["id"],
@@ -2150,14 +2288,14 @@ def _build_company_tracking(
         )
         if det["applicable"]:
             det_title = (
-                "Deterioro o pérdida de atractivo (FAST)"
+                choose("Deterioro o pérdida de atractivo (FAST)", "Deterioration or loss of attractiveness (FAST)")
                 if det["mode"] == "combined_below"
-                else "Deterioro fundamental (estrategia)"
+                else choose("Deterioro fundamental (estrategia)", "Fundamental deterioration (strategy)")
             )
             det_note = det["reason"] or (
-                f"Último corte FAST: {latest_fast['data_cutoff']}"
+                choose(f"Último corte FAST: {latest_fast['data_cutoff']}", f"Latest FAST run: {latest_fast['data_cutoff']}")
                 if latest_fast
-                else "Sin cortes FAST registrados todavía."
+                else choose("Sin cortes FAST registrados todavía.", "No FAST runs recorded yet.")
             )
             exit_criteria.append({
                 "key": "deterioration",
@@ -2188,16 +2326,34 @@ def _build_company_tracking(
                 parts_cur: List[str] = []
                 parts_cur.append(f"vProf {F.num(float(vprof), 1)}" if vprof is not None else "vProf —")
                 if step1_w and step1_lvl is not None:
-                    parts_cur.append(f"SMA {int(step1_w)}s {F.price(float(step1_lvl))}")
+                    parts_cur.append(
+                        choose(
+                            f"SMA {int(step1_w)}s {F.price(float(step1_lvl))}",
+                            f"{int(step1_w)}w SMA {F.price(float(step1_lvl))}",
+                        )
+                    )
                 if sma_info:
-                    rel_s = "bajo" if below_sma else "sobre"
-                    parts_cur.append(f"precio {rel_s} SMA {sma_wks}s ({F.price(sma_info['sma'])})")
+                    rel_s = choose("bajo", "below") if below_sma else choose("sobre", "above")
+                    parts_cur.append(
+                        choose(
+                            f"precio {rel_s} SMA {sma_wks}s ({F.price(sma_info['sma'])})",
+                            f"price {rel_s} {sma_wks}w SMA ({F.price(sma_info['sma'])})",
+                        )
+                    )
                 elif struct_sup is not None:
-                    parts_cur.append(f"soporte estruc. {F.price(float(struct_sup))}")
+                    parts_cur.append(
+                        choose(
+                            f"soporte estruc. {F.price(float(struct_sup))}",
+                            f"struct. support {F.price(float(struct_sup))}",
+                        )
+                    )
                 exit_criteria.append({
                     "key": "overextension",
-                    "title": "Sobreextensión (2 escalones técnicos)",
-                    "rule_label": f"vProf < {vprof_th:.0f} + señal técnica de tendencia (2 escalones)",
+                    "title": choose("Sobreextensión (2 escalones técnicos)", "Overextension (2 technical steps)"),
+                    "rule_label": choose(
+                        f"vProf < {vprof_th:.0f} + señal técnica de tendencia (2 escalones)",
+                        f"vProf < {vprof_th:.0f} + technical trend signal (2 steps)",
+                    ),
                     "current_text": " · ".join(parts_cur),
                     "status_label": ov["label"],
                     "color": ov["color"],
@@ -2206,9 +2362,15 @@ def _build_company_tracking(
                     "exit_split_reason": ov["exit_split_reason"],
                     "recommends_technical": ov["recommends_technical"],
                     "note": (
-                        f"Reparto sugerido: {ov['exit_split_reason']}."
+                        choose(
+                            f"Reparto sugerido: {ov['exit_split_reason']}.",
+                            f"Suggested split: {ov['exit_split_reason']}.",
+                        )
                         if ov.get("exit_split_reason")
-                        else "Solo activa vigilancia técnica cuando coincide valoración exigente (vProf) con el plan de salida en 2 escalones."
+                        else choose(
+                            "Solo activa vigilancia técnica cuando coincide valoración exigente (vProf) con el plan de salida en 2 escalones.",
+                            "Only activates technical monitoring when demanding valuation (vProf) aligns with the 2-step exit plan.",
+                        )
                     ),
                 })
 
@@ -2316,12 +2478,36 @@ _CAL_KIND_ES = {
     "milestone": "Hito DEEP",
 }
 
+_CAL_KIND_EN = {
+    "earnings": "Earnings",
+    "ex_dividend": "Ex-dividend",
+    "dividend_pay": "Dividend pay",
+    "milestone": "DEEP milestone",
+}
+
 _CAL_SHORT_ES = {
     "earnings": "Resultados",
     "ex_dividend": "Ex-div.",
     "dividend_pay": "Pago div.",
     "milestone": "Hito DEEP",
 }
+
+_CAL_SHORT_EN = {
+    "earnings": "Earnings",
+    "ex_dividend": "Ex-div.",
+    "dividend_pay": "Div. pay",
+    "milestone": "DEEP milestone",
+}
+
+
+def _cal_kind(event_type: str, default: Optional[str] = None) -> str:
+    table = _CAL_KIND_EN if i18n.active_lang() == "en" else _CAL_KIND_ES
+    return table.get(event_type, event_type if default is None else default)
+
+
+def _cal_short(event_type: str, default: Optional[str] = None) -> str:
+    table = _CAL_SHORT_EN if i18n.active_lang() == "en" else _CAL_SHORT_ES
+    return table.get(event_type, event_type if default is None else default)
 
 
 def search_company_token(query: str) -> Optional[str]:
@@ -2383,7 +2569,7 @@ def calendar_events_for_fullcalendar(
             col = _CAL_COLORS.get(r["event_type"], "#475569")
             est = r["status"] != "confirmed"
             prefix = "~ " if est else ""
-            short_kind = _CAL_SHORT_ES.get(r["event_type"], r["title"])
+            short_kind = _cal_short(r["event_type"], r["title"])
             strategy = strategy_label(r["strategy_id"]) if r["strategy_id"] else ""
             caption = f"{short_kind} · {strategy} · {r['detail'] or r['title']}" if strategy else short_kind
             fc.append({
@@ -2399,10 +2585,10 @@ def calendar_events_for_fullcalendar(
                     "ticker": r["ticker"],
                     "strategy_label": strategy,
                     "full_title": r["title"],
-                    "kind_es": _CAL_KIND_ES.get(r["event_type"], r["event_type"]),
+                    "kind_es": _cal_kind(r["event_type"]),
                     "event_type": r["event_type"],
                     "status": r["status"],
-                    "status_es": "Confirmada" if r["status"] == "confirmed" else "Estimada",
+                    "status_es": choose("Confirmada", "Confirmed") if r["status"] == "confirmed" else choose("Estimada", "Estimated"),
                     "source": r["source"],
                     "time_hint": r["time_hint"],
                     "detail": r["detail"],
@@ -2426,9 +2612,9 @@ def _load_weekly_summary(conn: sqlite3.Connection, today_iso: str) -> Dict[str, 
     since_ts = str(last_mark) if has_ts else f"{since_iso}T00:00:00+00:00"
     if last_mark:
         mark_disp = f"{last_mark[:10]} {last_mark[11:16]} UTC" if has_ts and len(last_mark) >= 16 else since_iso
-        label = f"Desde tu última revisión ({mark_disp})"
+        label = choose(f"Desde tu última revisión ({mark_disp})", f"Since your last review ({mark_disp})")
     else:
-        label = f"Últimos {default_days} días (desde {since_iso})"
+        label = choose(f"Últimos {default_days} días (desde {since_iso})", f"Last {default_days} days (since {since_iso})")
 
     rows = conn.execute(
         "SELECT * FROM monitoring_event ORDER BY recommends_deep DESC, event_date DESC, id DESC"
@@ -2524,8 +2710,8 @@ def load_news_calendar_view(
         agenda_end = (today_d + timedelta(days=win_days)).isoformat()
         agenda_raw = list_calendar_events(conn, today_iso, agenda_end, scope=scope, event_type=event_type)
         for ev in agenda_raw:
-            ev["kind_es"] = _CAL_KIND_ES.get(ev["event_type"], ev["event_type"])
-            ev["status_es"] = "Confirmada" if ev["status"] == "confirmed" else "Estimada"
+            ev["kind_es"] = _cal_kind(ev["event_type"])
+            ev["status_es"] = choose("Confirmada", "Confirmed") if ev["status"] == "confirmed" else choose("Estimada", "Estimated")
             ev["strategy_label"] = strategy_label(ev["strategy_id"]) if ev["strategy_id"] else ""
 
         fc_start = (today_d - timedelta(days=30)).isoformat()
@@ -2600,10 +2786,10 @@ def _upcoming_15_days(conn: Optional[sqlite3.Connection], today_iso: str) -> Lis
                 {
                     "date": r["event_date"],
                     "ticker": r["ticker"],
-                    "kind": _CAL_KIND_ES.get(r["event_type"], r["event_type"]),
+                    "kind": _cal_kind(r["event_type"]),
                     "event_type": r["event_type"],
                     "status": r["status"],
-                    "status_es": "Confirmada" if r["status"] == "confirmed" else "Estimada",
+                    "status_es": choose("Confirmada", "Confirmed") if r["status"] == "confirmed" else choose("Estimada", "Estimated"),
                     "title": r["title"],
                     "detail": r["detail"],
                     "url": r["url"],
@@ -2635,10 +2821,10 @@ def _upcoming_15_days(conn: Optional[sqlite3.Connection], today_iso: str) -> Lis
             events.append({
                 "date": r["deadline"][:10],
                 "ticker": r["ticker"],
-                "kind": "Hito DEEP",
+                "kind": choose("Hito DEEP", "DEEP milestone"),
                 "event_type": "milestone",
                 "status": "confirmed",
-                "status_es": "Confirmada",
+                "status_es": choose("Confirmada", "Confirmed"),
                 "title": F.clean_text(r["description"]),
                 "url": f"/deep/{r['analysis_id']}",
             })
@@ -2657,22 +2843,25 @@ def load_user_settings_view() -> Dict[str, Any]:
         if v is None:
             return ""
         if kind == "pct":
-            return F.num(v * 100, 1).removesuffix(",0")
+            return F.num(v * 100, 1).removesuffix(",0").removesuffix(".0")
         if kind == "tranches":
-            return " / ".join(F.num(x * 100, 1).removesuffix(",0") for x in v)
+            return " / ".join(F.num(x * 100, 1).removesuffix(",0").removesuffix(".0") for x in v)
         if kind == "strategy_weights":
             if isinstance(v, dict):
-                return " / ".join(F.num(float(v.get(k, 0.0)) * 100, 1).removesuffix(",0") for k in valid_strategy_ids())
+                return " / ".join(
+                    F.num(float(v.get(k, 0.0)) * 100, 1).removesuffix(",0").removesuffix(".0")
+                    for k in valid_strategy_ids()
+                )
             return str(v)
         if kind == "money":
-            return F.num(v, 2).removesuffix(",00")
+            return F.num(v, 2).removesuffix(",00").removesuffix(".00")
         if kind == "days":
             return str(int(v))
         return str(v)
 
     groups: Dict[str, List[Dict[str, Any]]] = {}
     for r in user_settings.rows():
-        unit = {"pct": "%", "money": "€", "days": "días", "strategy_weights": "%"}.get(r["kind"], "")
+        unit = {"pct": "%", "money": "€", "days": choose("días", "days"), "strategy_weights": "%"}.get(r["kind"], "")
         if r["key"].endswith("_usd"):
             unit = "$"
         groups.setdefault(r["group"], []).append({
@@ -2724,15 +2913,15 @@ def load_settings_health_view() -> Dict[str, Any]:
                 continue
             raw_rev = (r["review"] or "").strip()
             if raw_rev == "done":
-                rev_es, rev_color = "hecha", "green"
+                rev_es, rev_color = choose("hecha", "done"), "green"
             elif raw_rev == "waiting":
-                rev_es, rev_color = "esperando a la skill", "amber"
+                rev_es, rev_color = choose("esperando a la skill", "waiting for skill"), "amber"
             elif raw_rev.startswith("skipped"):
-                rev_es, rev_color = "omitida sin modelo", "none"
+                rev_es, rev_color = choose("omitida sin modelo", "skipped (no model)"), "none"
             elif rep["review_due"]:
-                rev_es, rev_color = "pendiente de revisar", "amber"
+                rev_es, rev_color = choose("pendiente de revisar", "review due"), "amber"
             else:
-                rev_es, rev_color = "no hace falta", "green"
+                rev_es, rev_color = choose("no hace falta", "not needed"), "green"
 
             cat_rows = []
             for k in sorted(set(rep["categories"]) | set(rep["categories_before"]), key=lambda x: -rep["categories"].get(x, 0)):
@@ -2791,6 +2980,22 @@ _ATTENTION_PILL = {
     "watchlist_price": "Precio",
 }
 
+_ATTENTION_PILL_EN = {
+    "concentration_position": "Position weight",
+    "concentration_sector": "Sector weight",
+    "above_ceiling": "Above DEEP ceiling",
+    "correlation": "Correlation",
+    "corporate_action_notice": "Corporate action",
+    "deep_alert": "Thesis alert",
+    "watchlist_price": "Price",
+}
+
+
+def _attention_pill(kind: Optional[str]) -> str:
+    if i18n.active_lang() == "en":
+        return _ATTENTION_PILL_EN.get(kind or "", "Attention")
+    return _ATTENTION_PILL.get(kind or "", "Atención")
+
 
 def _first_steps(last_update: Optional[str], deep_count: int, wl_count: int, trades: int) -> Dict[str, Any]:
     """Checklist for a new installation; each step is ticked from the real state of data/."""
@@ -2799,16 +3004,54 @@ def _first_steps(last_update: Optional[str], deep_count: int, wl_count: int, tra
     ua = os.getenv("SEC_USER_AGENT", "").strip()
     saved = user_settings.stored()
     steps = [
-        {"label": "Escribe tu identificación para la SEC (SEC_USER_AGENT en el fichero .env)",
-         "done": bool(ua) and "example" not in ua and "ejemplo" not in ua, "url": None},
-        {"label": "Revisa tus Ajustes: liquidez disponible y modo de análisis (con o sin LLM)",
-         "done": bool(saved), "url": "/settings"},
-        {"label": "Pulsa «Actualizar» para traer precios, Macro, avisos y calendario",
-         "done": bool(last_update), "url": None},
-        {"label": "Lanza el filtro FAST de una estrategia", "done": bool(list_fast_runs()), "url": "/fast"},
-        {"label": "Analiza con DEEP alguna empresa seleccionada", "done": deep_count > 0, "url": "/deep"},
-        {"label": "Añade empresas a la Watchlist o registra tu primera operación",
-         "done": wl_count > 0 or trades > 0, "url": "/watchlist"},
+        {
+            "label": choose(
+                "Escribe tu identificación para la SEC (SEC_USER_AGENT en el fichero .env)",
+                "Set your SEC identification (SEC_USER_AGENT in the .env file)",
+            ),
+            "done": bool(ua) and "example" not in ua and "ejemplo" not in ua,
+            "url": None,
+        },
+        {
+            "label": choose(
+                "Revisa tus Ajustes: liquidez disponible y modo de análisis (con o sin LLM)",
+                "Review your Settings: available cash and analysis mode (with or without LLM)",
+            ),
+            "done": bool(saved),
+            "url": "/settings",
+        },
+        {
+            "label": choose(
+                "Pulsa «Actualizar» para traer precios, Macro, avisos y calendario",
+                "Click “Update” to fetch prices, Macro, alerts, and calendar",
+            ),
+            "done": bool(last_update),
+            "url": None,
+        },
+        {
+            "label": choose(
+                "Lanza el filtro FAST de una estrategia",
+                "Run a strategy's FAST screening",
+            ),
+            "done": bool(list_fast_runs()),
+            "url": "/fast",
+        },
+        {
+            "label": choose(
+                "Analiza con DEEP alguna empresa seleccionada",
+                "Run DEEP research on a selected company",
+            ),
+            "done": deep_count > 0,
+            "url": "/deep",
+        },
+        {
+            "label": choose(
+                "Añade empresas a la Watchlist o registra tu primera operación",
+                "Add companies to your Watchlist or log your first trade",
+            ),
+            "done": wl_count > 0 or trades > 0,
+            "url": "/watchlist",
+        },
     ]
     done = sum(s["done"] for s in steps)
     return {"steps": steps, "done": done, "total": len(steps), "complete": done == len(steps)}
@@ -3006,10 +3249,13 @@ def load_dashboard_summary() -> Dict[str, Any]:
         context_items.append({
             "kind": "macro_alert",
             "severity": "red" if tac["alert_level"] >= 3 else "amber",
-            "title": f"Aviso Macro «{tac['alert_label']}» (nivel {tac['alert_level']} de 3): volatilidad elevada en mercado",
+            "title": choose(
+                f"Aviso Macro «{tac['alert_label']}» (nivel {tac['alert_level']} de 3): volatilidad elevada en mercado",
+                f"Macro Alert “{tac['alert_label']}” (level {tac['alert_level']} of 3): elevated market volatility",
+            ),
             "detail": tac.get("note", ""),
             "url": "/watchlist",
-            "cta": "Abrir Watchlist",
+            "cta": choose("Abrir Watchlist", "Open Watchlist"),
         })
 
     # Proposed dividends waiting 1-click confirmation
@@ -3019,10 +3265,16 @@ def load_dashboard_summary() -> Dict[str, Any]:
         context_items.append({
             "kind": "proposed_dividends",
             "severity": "green",
-            "title": f"{n_div} dividendo(s) propuesto(s) para confirmar en 1 clic",
-            "detail": f"Empresas: {tks}. Retención 15 % precalculada y editable.",
+            "title": choose(
+                f"{n_div} dividendo(s) propuesto(s) para confirmar en 1 clic",
+                f"{n_div} proposed dividend(s) ready for 1-click confirmation",
+            ),
+            "detail": choose(
+                f"Empresas: {tks}. Retención 15 % precalculada y editable.",
+                f"Companies: {tks}. Pre-calculated 15% withholding, editable.",
+            ),
             "url": "/portfolio#dividendos",
-            "cta": "Confirmar dividendos",
+            "cta": choose("Confirmar dividendos", "Confirm dividends"),
         })
 
     # Objective monitoring events (Phase 4 triggers & context) + closed recommended tasks catalog
@@ -3066,7 +3318,15 @@ def load_dashboard_summary() -> Dict[str, Any]:
                         "title": mr["title"],
                         "detail": mr["detail"],
                         "url": dest_url,
-                        "cta": f"Revisar DEEP de {mr['ticker']}" if rec_deep else ("Ver fuente" if (dest_url or "").startswith("http") else "Ver detalle"),
+                        "cta": (
+                            choose(f"Revisar DEEP de {mr['ticker']}", f"Review DEEP for {mr['ticker']}")
+                            if rec_deep
+                            else (
+                                choose("Ver fuente", "View source")
+                                if (dest_url or "").startswith("http")
+                                else choose("Ver detalle", "View details")
+                            )
+                        ),
                         "recommends_deep": rec_deep,
                         "needs_llm_review": needs_llm_ev,
                     }
@@ -3092,10 +3352,16 @@ def load_dashboard_summary() -> Dict[str, Any]:
                     context_items.append({
                         "kind": "data_quality_proposals",
                         "severity": "amber",
-                        "title": f"{n_prop} propuesta(s) de calidad de datos pendientes de revisar",
-                        "detail": "Etiquetas XBRL sugeridas por `honey_money health` listas para aceptar, ajustar o rechazar.",
+                        "title": choose(
+                            f"{n_prop} propuesta(s) de calidad de datos pendientes de revisar",
+                            f"{n_prop} data quality proposal(s) pending review",
+                        ),
+                        "detail": choose(
+                            "Etiquetas XBRL sugeridas por `honey_money health` listas para aceptar, ajustar o rechazar.",
+                            "XBRL tags suggested by `honey_money health` ready to accept, adjust, or reject.",
+                        ),
                         "url": "/settings",
-                        "cta": "Ir a Ajustes",
+                        "cta": choose("Ir a Ajustes", "Go to Settings"),
                     })
             except sqlite3.OperationalError:
                 pass
@@ -3105,7 +3371,7 @@ def load_dashboard_summary() -> Dict[str, Any]:
 
     # Portfolio & Watchlist alerts: severe ones to needs_review, opportunities/info to context_items
     for al in pf["alerts"] + wl["alerts"]:
-        entry = {**al, "cta": "Ver detalle", "pill": _ATTENTION_PILL.get(al.get("kind"), "Atención")}
+        entry = {**al, "cta": choose("Ver detalle", "View details"), "pill": _attention_pill(al.get("kind"))}
         if al.get("severity") == "red" or al.get("kind") == "deep_alert":
             needs_review.append(entry)
         else:
@@ -3116,16 +3382,23 @@ def load_dashboard_summary() -> Dict[str, Any]:
     deep = list_deep_analyses(latest_only=True)
     for r in deep.get("rows") or []:
         if r.get("alert_level") is not None and r["alert_level"] >= 2 and (r["ticker"], "deep_alert") not in seen_deep_alerts:
+            rev_word_en = thesis_state_word(r["review_state"], lang="en") if r.get("review_state") else ""
             needs_review.append({
                 "kind": "deep_alert",
                 "severity": "red" if r["alert_level"] >= 3 else "amber",
                 "ticker": r["ticker"],
                 "strategy_id": r["strategy_id"],
                 "recommends_deep": True,
-                "title": f"{r['ticker']} (DEEP) — Alerta nivel {r['alert_level']} ({r['alert_label']})",
-                "detail": f"Estrategia {strategy_label(r['strategy_id'])} · estado de tesis: {r['review_state']}.",
+                "title": choose(
+                    f"{r['ticker']} (DEEP) — Alerta nivel {r['alert_level']} ({r['alert_label']})",
+                    f"{r['ticker']} (DEEP) — Level {r['alert_level']} alert ({r['alert_label']})",
+                ),
+                "detail": choose(
+                    f"Estrategia {strategy_label(r['strategy_id'])} · estado de tesis: {r['review_state']}.",
+                    f"Strategy {strategy_label(r['strategy_id'])} · thesis state: {rev_word_en or r['review_state']}.",
+                ),
                 "url": f"/company/{r['ticker']}?strategy={r['strategy_id']}&tab=deep",
-                "cta": "Abrir 360°",
+                "cta": choose("Abrir 360°", "Open 360°"),
             })
 
     sev_ord = {"red": 0, "amber": 1, "green": 2, "none": 3}

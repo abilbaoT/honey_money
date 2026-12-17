@@ -2,9 +2,9 @@
 <button type="button" class="hm-tip-btn"
         popovertarget="{{ tip_id }}" popovertargetaction="toggle"
         interestfor="{{ tip_id }}"
-        aria-label="Más información"
+        aria-label="{{ _('Más información', 'More information') }}"
         data-hm-tip-trigger="{{ tip_id }}">i</button>
 <span id="{{ tip_id }}" popover="hint" class="hm-tip-pop" role="tooltip">
-  {{ text }}{% if default_text %}<span class="hm-tip-def">Valor por defecto: <strong>{{ default_text }}</strong></span>{% endif %}
+  {{ text }}{% if default_text %}<span class="hm-tip-def">{{ _('Valor por defecto:', 'Default:') }} <strong>{{ default_text }}</strong></span>{% endif %}
 </span>
 {% endmacro %}

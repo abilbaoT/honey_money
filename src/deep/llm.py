@@ -63,7 +63,11 @@ def is_llm_enabled(conn: Optional[sqlite3.Connection] = None) -> bool:
 
 
 def mode_label(mode_name: Optional[str]) -> str:
-    return "Mecánico (sin LLM)" if mode_name == "mechanical" else "Con LLM"
+    from src import i18n
+
+    if mode_name == "mechanical":
+        return i18n.choose("Mecánico (sin LLM)", "Mechanical (no LLM)")
+    return i18n.choose("Con LLM", "With LLM")
 
 
 def queue_dir() -> Path:
@@ -100,7 +104,11 @@ def ask(conn: sqlite3.Connection, stage: str, system: str, user: str) -> tuple:
     """(key, answer); answer is None while the skill has not answered yet.
     In mechanical mode (no LLM), never reads cached LLM answers and never touches the queue."""
     if not is_llm_enabled(conn):
-        raise Unavailable("modo mecánico (sin LLM) elegido en Ajustes")
+        from src import i18n
+        raise Unavailable(i18n.choose(
+            "modo mecánico (sin LLM) elegido en Ajustes",
+            "mechanical mode (no LLM) selected in Settings",
+        ))
     key = _key(stage, system, user)
     hit = cached(conn, key)
     if hit is not None:

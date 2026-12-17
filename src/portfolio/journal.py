@@ -12,6 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from src import i18n
 from src.contracts import normalize_thesis_state
 from src.deep import report as deep_report
 from src.deep import tracking as deep_tracking
@@ -33,9 +34,43 @@ def _now() -> str:
 # Config helpers (single source of truth in config/portfolio.json)
 # ---------------------------------------------------------------------------
 
+_EXIT_REASON_EN: Dict[str, str] = {
+    "tesis_debilitada_rota": "Weakened / broken thesis",
+    "precio_sobre_valor": "Price above estimated value",
+    "mejor_alternativa": "Better alternative",
+    "rebalanceo_peso": "Position weight rebalancing",
+    "error_analisis": "Analysis error",
+    "liquidez": "Liquidity need",
+    "thesis_broken": "Thesis broken",
+    "valuation_exceeded": "Valuation ceiling exceeded",
+    "better_opportunity": "Better opportunity",
+    "risk_rebalance": "Risk rebalancing",
+    "liquidity_need": "Cash / liquidity need",
+    "analysis_error": "Analysis error",
+    "other": "Other",
+}
+
+_NOTE_TAG_EN: Dict[str, str] = {
+    "reflexion": "Reflection",
+    "resultados": "Earnings",
+    "riesgo": "Risk",
+    "entrada_salida": "Entry / exit",
+    "decision": "Decision",
+    "tesis": "Thesis",
+    "valoracion": "Valuation",
+    "seguimiento": "Follow-up",
+}
+
+
 def exit_reasons(cfg: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
     c = cfg or load_portfolio_cfg()
-    return list((c.get("journal") or {}).get("exit_reasons") or [])
+    raw = list((c.get("journal") or {}).get("exit_reasons") or [])
+    if i18n.active_lang() == "en":
+        return [
+            {**r, "label": r.get("label_en") or _EXIT_REASON_EN.get(r["id"], r["label"])}
+            for r in raw
+        ]
+    return raw
 
 
 def exit_reason_map(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
@@ -44,7 +79,7 @@ def exit_reason_map(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
 
 def exit_reason_label(reason_id: Optional[str], cfg: Optional[Dict[str, Any]] = None) -> str:
     if not reason_id or not str(reason_id).strip():
-        return "Sin especificar"
+        return i18n.choose("Sin especificar", "Unspecified")
     key = str(reason_id).strip()
     return exit_reason_map(cfg).get(key, key)
 
@@ -54,18 +89,27 @@ def validate_exit_reason(reason_id: Optional[str], cfg: Optional[Dict[str, Any]]
     valid = exit_reason_map(cfg)
     if not key or key not in valid:
         opts = ", ".join(valid.values())
-        raise ValueError(f"Debes indicar un motivo de salida válido ({opts}).")
+        raise ValueError(i18n.choose(
+            f"Debes indicar un motivo de salida válido ({opts}).",
+            f"You must select a valid exit reason ({opts}).",
+        ))
     return key
 
 
 def note_tags(cfg: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
     c = cfg or load_portfolio_cfg()
-    return list((c.get("journal") or {}).get("note_tags") or [])
+    raw = list((c.get("journal") or {}).get("note_tags") or [])
+    if i18n.active_lang() == "en":
+        return [
+            {**t, "label": t.get("label_en") or _NOTE_TAG_EN.get(t["id"], t["label"])}
+            for t in raw
+        ]
+    return raw
 
 
 def note_tag_label(tag_id: Optional[str], cfg: Optional[Dict[str, Any]] = None) -> str:
     if not tag_id:
-        return "Reflexión"
+        return i18n.choose("Reflexión", "Reflection")
     m = {t["id"]: t["label"] for t in note_tags(cfg)}
     return m.get(tag_id, tag_id)
 
@@ -433,24 +477,27 @@ def build_company_timeline(
                 pass
         detail_bits = []
         if ar["price"] is not None:
-            detail_bits.append(f"Precio corte {ar['price']:.2f} $")
+            detail_bits.append(i18n.choose(f"Precio corte {ar['price']:.2f} $", f"Cutoff price ${ar['price']:.2f}"))
         if w_val is not None:
-            detail_bits.append(f"Valor pond. {w_val:.2f} $")
+            detail_bits.append(i18n.choose(f"Valor pond. {w_val:.2f} $", f"Weighted value ${w_val:.2f}"))
         if w_ret is not None:
-            detail_bits.append(f"Rent. esperada {w_ret*100:.1f} %")
+            detail_bits.append(i18n.choose(f"Rent. esperada {w_ret*100:.1f} %", f"Expected return {w_ret*100:.1f}%"))
         if mat_changes:
-            detail_bits.append("Cambios: " + " · ".join(mat_changes[:3]))
+            detail_bits.append(i18n.choose("Cambios: ", "Changes: ") + " · ".join(mat_changes[:3]))
         events.append({
             "date": str(ar["cutoff"])[:10],
             "sort_ts": str(ar["created_at"] or ar["cutoff"]),
             "kind": "deep_review" if is_review else "deep_analysis",
-            "badge": "Revisión DEEP" if is_review else "Análisis DEEP",
+            "badge": i18n.choose("Revisión DEEP", "DEEP Review") if is_review else i18n.choose("Análisis DEEP", "DEEP Analysis"),
             "color": "blue" if not is_review else "amber",
             "strategy_id": sid,
             "strategy_label": strategy_label(sid, conn=conn) if sid else "",
             "title": (
-                f"Revisión diferencial DEEP #{ar['id']} (vs #{ar['prev_analysis_id']})"
-                if is_review else f"Análisis DEEP #{ar['id']}"
+                i18n.choose(
+                    f"Revisión diferencial DEEP #{ar['id']} (vs #{ar['prev_analysis_id']})",
+                    f"Differential DEEP review #{ar['id']} (vs #{ar['prev_analysis_id']})",
+                )
+                if is_review else i18n.choose(f"Análisis DEEP #{ar['id']}", f"DEEP analysis #{ar['id']}")
             ),
             "detail": " · ".join(detail_bits),
             "url": f"/deep/{ar['id']}/diff" if is_review else f"/deep/{ar['id']}",
@@ -476,23 +523,32 @@ def build_company_timeline(
         snap = snaps_by_trade.get(int(tr["id"])) if is_buy else None
         amt_usd = float(tr["shares"]) * float(tr["price_usd"])
         reason_lbl = exit_reason_label(tr["exit_reason"], c) if (not is_buy and tr["exit_reason"]) else ""
-        detail_bits = [f"{float(tr['shares']):g} acc. a {float(tr['price_usd']):.2f} $ ({amt_usd:,.2f} $, EUR/USD {float(tr['fx_eurusd']):.4f})"]
+        detail_bits = [i18n.choose(
+            f"{float(tr['shares']):g} acc. a {float(tr['price_usd']):.2f} $ ({amt_usd:,.2f} $, EUR/USD {float(tr['fx_eurusd']):.4f})",
+            f"{float(tr['shares']):g} sh. @ ${float(tr['price_usd']):.2f} (${amt_usd:,.2f}, EUR/USD {float(tr['fx_eurusd']):.4f})",
+        )]
         if reason_lbl:
-            detail_bits.append(f"Motivo: {reason_lbl}")
+            detail_bits.append(i18n.choose(f"Motivo: {reason_lbl}", f"Reason: {reason_lbl}"))
         if tr["notes"]:
-            detail_bits.append(f"Nota: {tr['notes']}")
+            detail_bits.append(i18n.choose(f"Nota: {tr['notes']}", f"Note: {tr['notes']}"))
         events.append({
             "date": str(tr["trade_date"])[:10],
             "sort_ts": str(tr["created_at"] or tr["trade_date"]),
             "kind": "trade_buy" if is_buy else "trade_sell",
-            "badge": "Compra" if is_buy else "Venta",
+            "badge": i18n.choose("Compra", "Buy") if is_buy else i18n.choose("Venta", "Sell"),
             "color": "green" if is_buy else "amber",
             "strategy_id": sid,
             "strategy_label": strategy_label(sid, conn=conn) if sid else "",
             "title": (
-                f"Entrada / ampliación ({float(tr['shares']):g} acc. @ {float(tr['price_usd']):.2f} $)"
+                i18n.choose(
+                    f"Entrada / ampliación ({float(tr['shares']):g} acc. @ {float(tr['price_usd']):.2f} $)",
+                    f"Entry / add-on ({float(tr['shares']):g} sh. @ ${float(tr['price_usd']):.2f})",
+                )
                 if is_buy
-                else f"Salida ({float(tr['shares']):g} acc. @ {float(tr['price_usd']):.2f} $)" + (f" · {reason_lbl}" if reason_lbl else "")
+                else i18n.choose(
+                    f"Salida ({float(tr['shares']):g} acc. @ {float(tr['price_usd']):.2f} $)",
+                    f"Exit ({float(tr['shares']):g} sh. @ ${float(tr['price_usd']):.2f})",
+                ) + (f" · {reason_lbl}" if reason_lbl else "")
             ),
             "detail": " · ".join(detail_bits),
             "exit_reason": tr["exit_reason"] or "",
@@ -514,16 +570,23 @@ def build_company_timeline(
             continue
         lvl = int(rv["alert_level"] or 0)
         col = "red" if lvl >= 3 else "amber" if lvl >= 1 else "green"
-        ret_txt = f" · Rent. implícita {rv['implied_return']*100:.1f} %" if rv["implied_return"] is not None else ""
+        ret_txt = (
+            i18n.choose(f" · Rent. implícita {rv['implied_return']*100:.1f} %", f" · Implied return {rv['implied_return']*100:.1f}%")
+            if rv["implied_return"] is not None else ""
+        )
+        from src.labels import thesis_state_word
         events.append({
             "date": str(rv["cutoff"])[:10],
             "sort_ts": str(rv["reviewed_at"] or rv["cutoff"]),
             "kind": "deep_check",
-            "badge": f"Seguimiento N{lvl}",
+            "badge": i18n.choose(f"Seguimiento N{lvl}", f"Check L{lvl}"),
             "color": col,
             "strategy_id": sid,
             "strategy_label": strategy_label(sid, conn=conn) if sid else "",
-            "title": f"Tesis {rv['thesis_state']} — Nivel {lvl} ({rv['alert_label']})",
+            "title": i18n.choose(
+                f"Tesis {thesis_state_word(rv['thesis_state'])} — Nivel {lvl} ({rv['alert_label']})",
+                f"Thesis {thesis_state_word(rv['thesis_state'])} — Level {lvl} ({rv['alert_label']})",
+            ),
             "detail": (rv["reason"] or "") + ret_txt,
             "extra_text": rv["text"] or "",
             "snapshot": None,

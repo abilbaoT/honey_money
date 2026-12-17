@@ -4,14 +4,23 @@
 {% set rdiff = deep.reconciliation.diff %}
 <div class="alert alert-info mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
   <div class="small">
-    <strong>Revisión diferencial frente al análisis #{{ deep.reconciliation.prev_analysis_id }} ({{ rdiff.prev_cutoff }}):</strong>
-    {% if rdiff.material_changes %}
-      {{ rdiff.material_changes|join(' · ') }}
+    {% if current_lang() == 'en' %}
+      <strong>Differential review vs. analysis #{{ deep.reconciliation.prev_analysis_id }} ({{ rdiff.prev_cutoff }}):</strong>
+      {% if rdiff.material_changes %}
+        {{ rdiff.material_changes|join(' · ') }}
+      {% else %}
+        no material changes in valuation, assumptions, or ratings.
+      {% endif %}
     {% else %}
-      sin cambios materiales en valoración, supuestos ni colores.
+      <strong>Revisión diferencial frente al análisis #{{ deep.reconciliation.prev_analysis_id }} ({{ rdiff.prev_cutoff }}):</strong>
+      {% if rdiff.material_changes %}
+        {{ rdiff.material_changes|join(' · ') }}
+      {% else %}
+        sin cambios materiales en valoración, supuestos ni colores.
+      {% endif %}
     {% endif %}
   </div>
-  <a href="/deep/{{ deep.id }}/diff" class="btn btn-sm btn-info">Ver diferencias →</a>
+  <a href="/deep/{{ deep.id }}/diff" class="btn btn-sm btn-info">{{ _('Ver diferencias →', 'View differences →') }}</a>
 </div>
 {% endif %}
 
@@ -24,28 +33,28 @@
         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
           <h2 class="m-0">{{ deep.ticker }} — {{ deep.name }}</h2>
           {% if deep.mode == 'mechanical' %}
-            <span class="fed-pill fed-pill-amber">Mecánico · fiabilidad baja</span>
+            <span class="fed-pill fed-pill-amber">{{ _('Mecánico · fiabilidad baja', 'Mechanical · low reliability') }}</span>
           {% else %}
-            <span class="fed-pill fed-pill-green">Con LLM</span>
+            <span class="fed-pill fed-pill-green">{{ _('Con LLM', 'With LLM') }}</span>
           {% endif %}
         </div>
         {% endif %}
         <div class="text-secondary small d-flex flex-wrap align-items-center gap-2">
           {% if embedded_in_360|default(False) %}
-            <span class="fed-pill {% if deep.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-green{% endif %}" style="font-size:0.7rem;">{{ 'Mecánico' if deep.mode == 'mechanical' else 'Con LLM' }}</span>
+            <span class="fed-pill {% if deep.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-green{% endif %}" style="font-size:0.7rem;">{{ _('Mecánico', 'Mechanical') if deep.mode == 'mechanical' else _('Con LLM', 'With LLM') }}</span>
           {% endif %}
           <span>{{ deep.strategy_id|strategy }} v{{ deep.strategy_version }}</span>
           <span>·</span>
-          <span>Corte <strong class="text-body num">{{ deep.cutoff }}</strong></span>
-          {% if deep.facts_as_of %}<span>·</span><span>Datos al <span class="num">{{ deep.facts_as_of }}</span></span>{% endif %}
-          {% if deep.fast_rank %}<span>·</span><span>Puesto {{ deep.fast_rank }} en FAST</span>{% endif %}
+          <span>{{ _('Corte', 'Cutoff') }} <strong class="text-body num">{{ deep.cutoff }}</strong></span>
+          {% if deep.facts_as_of %}<span>·</span><span>{{ _('Datos al', 'Data as of') }} <span class="num">{{ deep.facts_as_of }}</span></span>{% endif %}
+          {% if deep.fast_rank %}<span>·</span><span>{% if current_lang() == 'en' %}Rank #{{ deep.fast_rank }} in FAST{% else %}Puesto {{ deep.fast_rank }} en FAST{% endif %}</span>{% endif %}
           <span>·</span>
           <span class="num">#{{ deep.id }}</span>
         </div>
       </div>
       <div class="d-flex align-items-center gap-3 flex-shrink-0 px-3 py-1 rounded" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
         <div class="text-md-end">
-          <div class="hm-kpi-label" style="font-size:0.64rem;">Precio del análisis ({{ deep.cutoff }})</div>
+          <div class="hm-kpi-label" style="font-size:0.64rem;">{{ _('Precio del análisis', 'Analysis price') }} ({{ deep.cutoff }})</div>
           <div class="h3 mb-0 num">{{ deep.price|usd(2) }}</div>
         </div>
       </div>
@@ -56,25 +65,25 @@
     {% endfor %}
 
     <div class="deep-thesis-box my-3">
-      <strong>Tesis:</strong> {{ deep.headline_html|safe }}
+      <strong>{{ _('Tesis:', 'Thesis:') }}</strong> {{ deep.headline_html|safe }}
     </div>
 
     <div class="d-flex flex-wrap gap-2 mb-3">
       <span class="fed-pill fed-pill-{{ deep.risk_color }}">{{ deep.risk_label }}: {{ deep.risk_level }} ({{ deep.risk_detail }})</span>
       {% if deep.strengths %}
-        <span class="fed-pill fed-pill-{{ deep.strengths_color }}">Fortalezas: {{ deep.strengths_met }}/{{ deep.strengths|length }}</span>
+        <span class="fed-pill fed-pill-{{ deep.strengths_color }}">{{ _('Fortalezas:', 'Strengths:') }} {{ deep.strengths_met }}/{{ deep.strengths|length }}</span>
       {% endif %}
       {% if deep.weighted_return is not none %}
-        <span class="fed-pill fed-pill-{{ deep.weighted_return_color or 'none' }}">Rent. implícita ponderada: {{ deep.weighted_return|pct(1) }}</span>
+        <span class="fed-pill fed-pill-{{ deep.weighted_return_color or 'none' }}">{{ _('Rent. implícita ponderada:', 'Weighted implied return:') }} {{ deep.weighted_return|pct(1) }}</span>
       {% endif %}
       {% if deep.show_mos and deep.mos.get('weighted') is not none %}
         <span class="fed-pill fed-pill-{{ deep.weighted_return_color or 'none' }}">
-          Margen seg.: {{ deep.mos.weighted|pct(0, true) }}
-          {% if deep.mos.get('no_growth') is not none %} · sin crec.: {{ deep.mos.no_growth|pct(0, true) }}{% endif %}
+          {{ _('Margen seg.:', 'Margin of safety:') }} {{ deep.mos.weighted|pct(0, true) }}
+          {% if deep.mos.get('no_growth') is not none %} · {{ _('sin crec.:', 'no-growth:') }} {{ deep.mos.no_growth|pct(0, true) }}{% endif %}
         </span>
       {% endif %}
       {% if deep.rank and deep.rank[0] %}
-        <span class="fed-pill fed-pill-none">Puesto {{ deep.rank[0] }}.º de {{ deep.rank[1] }}</span>
+        <span class="fed-pill fed-pill-none">{% if current_lang() == 'en' %}Rank #{{ deep.rank[0] }} of {{ deep.rank[1] }}{% else %}Puesto {{ deep.rank[0] }}.º de {{ deep.rank[1] }}{% endif %}</span>
       {% endif %}
     </div>
 
@@ -100,15 +109,21 @@
 <div class="card mb-3">
   <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div>
-      <div class="fw-semibold">Escenarios DCF, sensibilidad, curva A1–A5 y contraste de vías</div>
+      <div class="fw-semibold">{{ _('Escenarios DCF, sensibilidad, curva A1–A5 y contraste de vías', 'DCF scenarios, sensitivity, Y1–Y5 curve & growth pathways') }}</div>
       <div class="text-secondary small">
-        Valor ponderado <strong class="num text-body">{{ deep.weighted_value|usd(2) }}</strong>
-        {% if deep.weighted_return is not none %} · rent. implícita al corte <strong class="num text-body">{{ deep.weighted_return|pct(1) }}</strong>{% endif %}
-        · gráficos interactivos de valoración, sensibilidad, ingresos y caja libre FCF − SBC.
+        {% if current_lang() == 'en' %}
+          Weighted value <strong class="num text-body">{{ deep.weighted_value|usd(2) }}</strong>
+          {% if deep.weighted_return is not none %} · implied return at cutoff <strong class="num text-body">{{ deep.weighted_return|pct(1) }}</strong>{% endif %}
+          · interactive valuation, sensitivity, revenue, and FCF − SBC charts.
+        {% else %}
+          Valor ponderado <strong class="num text-body">{{ deep.weighted_value|usd(2) }}</strong>
+          {% if deep.weighted_return is not none %} · rent. implícita al corte <strong class="num text-body">{{ deep.weighted_return|pct(1) }}</strong>{% endif %}
+          · gráficos interactivos de valoración, sensibilidad, ingresos y caja libre FCF − SBC.
+        {% endif %}
       </div>
     </div>
     <a href="/company/{{ deep.ticker }}?strategy={{ deep.strategy_id }}&tab=escenarios&analysis_id={{ deep.id }}" class="btn btn-sm btn-outline-primary">
-      Abrir pestaña Escenarios →
+      {{ _('Abrir pestaña Escenarios →', 'Open Scenarios tab →') }}
     </a>
   </div>
 </div>
@@ -118,7 +133,7 @@
 
 <!-- Tracking / Reviews History -->
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">Historial de seguimiento</h3></div>
+  <div class="card-header"><h3 class="card-title">{{ _('Historial de seguimiento', 'Tracking history') }}</h3></div>
   <div class="card-body">
     {% if deep.reviews %}
       <div class="d-flex flex-column gap-3">
@@ -126,30 +141,30 @@
         <div class="border rounded p-3">
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
             <div class="d-flex flex-wrap gap-2">
-              <span class="fed-pill fed-pill-{{ rv.state_color }}">Estado: {{ rv.thesis_state }}</span>
-              <span class="fed-pill fed-pill-{{ rv.alert_color }}">Nivel {{ rv.alert_level }} · {{ rv.alert_label }} ({{ rv.alert_cause }})</span>
+              <span class="fed-pill fed-pill-{{ rv.state_color }}">{{ _('Estado:', 'State:') }} {{ rv.thesis_state }}</span>
+              <span class="fed-pill fed-pill-{{ rv.alert_color }}">{{ _('Nivel', 'Level') }} {{ rv.alert_level }} · {{ rv.alert_label }} ({{ rv.alert_cause }})</span>
               <span class="fed-pill {% if rv.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-blue{% endif %}">{{ rv.mode_label }}</span>
               {% if rv.needs_llm_review %}
-                <span class="fed-pill fed-pill-red">Revisión pendiente: necesita LLM</span>
+                <span class="fed-pill fed-pill-red">{{ _('Revisión pendiente: necesita LLM', 'Review pending: requires LLM') }}</span>
               {% endif %}
             </div>
             <div class="text-secondary small num">
-              Corte {{ rv.cutoff }} · Precio {{ rv.price|usd(2) }} · Rent. implícita {{ rv.implied_return|pct(1) }}
+              {{ _('Corte', 'Cutoff') }} {{ rv.cutoff }} · {{ _('Precio', 'Price') }} {{ rv.price|usd(2) }} · {{ _('Rent. implícita', 'Impl. return') }} {{ rv.implied_return|pct(1) }}
             </div>
           </div>
-          <div class="small"><strong>Camino frente a escenarios:</strong> {{ rv.path_note }}.</div>
+          <div class="small"><strong>{{ _('Camino frente a escenarios:', 'Path vs. scenarios:') }}</strong> {{ rv.path_note }}.</div>
           {% if rv.text_html %}<div class="small mt-2">{{ rv.text_html|safe }}</div>{% endif %}
         </div>
         {% endfor %}
       </div>
     {% else %}
-      <div class="text-secondary small">Sin revisiones posteriores todavía.</div>
+      <div class="text-secondary small">{{ _('Sin revisiones posteriores todavía.', 'No subsequent reviews yet.') }}</div>
     {% endif %}
   </div>
 </div>
 
 <!-- Detailed Evidence Collapsibles -->
-<h3 class="mb-2">Detalle por pregunta y evidencia verificada</h3>
+<h3 class="mb-2">{{ _('Detalle por pregunta y evidencia verificada', 'Question-by-question detail & verified evidence') }}</h3>
 {% for q in deep.questions %}
 <details class="q-detail">
   <summary>
@@ -158,7 +173,7 @@
   </summary>
   <div class="detail-body">
     <p>{{ q.body_html|safe }}</p>
-    <p class="small"><strong>Datos (Python):</strong> {{ q.short_html|safe }}</p>
+    <p class="small"><strong>{{ _('Datos (Python):', 'Data (Python):') }}</strong> {{ q.short_html|safe }}</p>
     {{ q.detail_html|safe }}
   </div>
 </details>
@@ -166,12 +181,12 @@
 
 {% if deep.one_offs_html %}
 <details class="q-detail">
-  <summary><span>Extraordinarios quitados del margen de partida</span></summary>
+  <summary><span>{{ _('Extraordinarios quitados del margen de partida', 'One-offs removed from starting margin') }}</span></summary>
   <div class="detail-body">{{ deep.one_offs_html|safe }}</div>
 </details>
 {% endif %}
 
 <details class="q-detail">
-  <summary><span>Evidencia documental citada (SEC EDGAR / noticias)</span></summary>
+  <summary><span>{{ _('Evidencia documental citada (SEC EDGAR / noticias)', 'Cited documentary evidence (SEC EDGAR / news)') }}</span></summary>
   <div class="detail-body">{{ deep.evidence_html|safe }}</div>
 </details>

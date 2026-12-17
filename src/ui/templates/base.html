@@ -278,7 +278,7 @@
           .then(function(r) { return r.ok ? r.json() : {}; })
           .catch(function() { return {}; })
           .then(function(res) {
-            if (res.warning && !window.confirm(res.warning + "\n\n¿Registrar la operación con este precio?")) return;
+            if (res.warning && !window.confirm(res.warning + "\n\n" + {{ _('¿Registrar la operación con este precio?', 'Record this trade at this price?')|tojson }})) return;
             if (flag) flag.value = "1";
             form.requestSubmit ? form.requestSubmit() : form.submit();
           });
@@ -304,7 +304,7 @@
         btn.dataset.origText = btn.textContent;
         btn.dataset.hmJobBusy = "1";
         btn.disabled = true;
-        btn.textContent = "Iniciando…";
+        btn.textContent = {{ _('Iniciando…', 'Starting…')|tojson }};
       }
     });
     document.body.addEventListener("htmx:afterRequest", function(ev) {
@@ -318,7 +318,7 @@
         if (btn.dataset.origText) btn.textContent = btn.dataset.origText;
         delete btn.dataset.hmJobBusy;
       } else if (btn && ev.detail && ev.detail.successful) {
-        btn.textContent = "En curso…";
+        btn.textContent = {{ _('En curso…', 'Running…')|tojson }};
       }
     });
     document.body.addEventListener("htmx:afterSwap", function(ev) {
@@ -351,12 +351,17 @@
 
       if (shutdownBtn) {
         shutdownBtn.addEventListener("click", function() {
+          var isEn = {{ 'true' if current_lang() == 'en' else 'false' }};
           var promptMsg = lastRunning > 0
-            ? "Hay " + lastRunning + " tarea(s) en curso. ¿Seguro que quieres cerrar Honey Money y detener Python?"
-            : "¿Cerrar Honey Money y detener el servidor local?";
+            ? (isEn
+                ? "There are " + lastRunning + " running task(s). Are you sure you want to close Honey Money and stop Python?"
+                : "Hay " + lastRunning + " tarea(s) en curso. ¿Seguro que quieres cerrar Honey Money y detener Python?")
+            : (isEn
+                ? "Close Honey Money and stop the local server?"
+                : "¿Cerrar Honey Money y detener el servidor local?");
           if (!window.confirm(promptMsg)) return;
           shutdownBtn.disabled = true;
-          shutdownBtn.textContent = "Cerrando…";
+          shutdownBtn.textContent = isEn ? "Closing…" : "Cerrando…";
           fetch("/api/shutdown", { method: "POST" })
             .catch(function() {})
             .finally(function() {
@@ -365,8 +370,8 @@
               ov.innerHTML =
                 '<div class="card p-4" style="max-width:420px;">' +
                 '<img src="/static/logo.png" width="64" height="64" alt="Honey Money" class="hm-brand-logo mx-auto mb-3" style="width:64px;height:64px;border-radius:16px;" />' +
-                '<h3 class="mb-2" style="font-family:Georgia,serif;">Honey Money cerrado</h3>' +
-                '<p class="text-secondary small mb-0">El proceso local se ha detenido correctamente. Ya puedes cerrar esta pestaña.</p>' +
+                '<h3 class="mb-2" style="font-family:Georgia,serif;">' + (isEn ? 'Honey Money closed' : 'Honey Money cerrado') + '</h3>' +
+                '<p class="text-secondary small mb-0">' + (isEn ? 'The local server stopped cleanly. You can close this tab now.' : 'El proceso local se ha detenido correctamente. Ya puedes cerrar esta pestaña.') + '</p>' +
                 '</div>';
               document.body.appendChild(ov);
               try { window.close(); } catch(e) {}

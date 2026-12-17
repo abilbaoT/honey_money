@@ -22,6 +22,7 @@ import threading
 from typing import Any, Deque, Dict, List, Optional
 import uuid
 
+from src import i18n
 from src.db import connect, db_path
 from src.paths import app_home_dir
 
@@ -263,7 +264,10 @@ class JobManager:
             ).fetchone()
             existing_lbl = active["label"] if active else label
             raise TaskConflictError(
-                f"Ya hay una tarea en curso ({existing_lbl}). Espera a que termine o cancélala en el Centro de tareas."
+                i18n.choose(
+                    f"Ya hay una tarea en curso ({existing_lbl}). Espera a que termine o cancélala en el Centro de tareas.",
+                    f"A task is already running ({existing_lbl}). Wait for it to finish or cancel it in the Task center.",
+                )
             ) from None
         finally:
             conn.close()
@@ -339,6 +343,7 @@ class JobManager:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env["HONEY_MONEY_LANG"] = i18n.active_lang()
         code = "import sys; from src.cli import main; raise SystemExit(main(sys.argv[1:]))"
         cmd = [sys.executable, "-c", code, *cli_args]
         popen_kwargs: Dict[str, Any] = {

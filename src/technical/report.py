@@ -1,6 +1,7 @@
 """Plain-Spanish Markdown report for `federales technical` (strict non-advice wording)."""
 from typing import Any, Dict, List, Optional
 
+from src import i18n
 from src.labels import thesis_state_word
 
 STATUS_ES = {
@@ -14,11 +15,29 @@ STATUS_ES = {
     "REQUIRE_FUNDAMENTAL_REVIEW": "A la espera de revisión DEEP",
 }
 
+STATUS_EN = {
+    "ENTER_INITIAL": "Initial entry available (staged)",
+    "ENTER_PARTIAL": "Additional tranche available",
+    "WAIT_FOR_PULLBACK": "Wait for pullback to support",
+    "WAIT_FOR_BREAKOUT": "Wait for breakout confirmation",
+    "MONITOR_ONLY": "Monitor only",
+    "NO_VALID_ENTRY": "No valid entry below valuation ceiling",
+    "PAUSE_FOR_EVENT": "Paused for upcoming event",
+    "REQUIRE_FUNDAMENTAL_REVIEW": "Pending DEEP review",
+}
+
 ALIGN_ES = {
     "BELOW_ATTRACTIVE_RANGE": "Por debajo del rango atractivo (descuento fuerte)",
     "IN_ATTRACTIVE_RANGE": "Dentro del rango atractivo",
     "ACCEPTABLE_WITH_CAUTION": "Bajo el máximo aceptable (margen moderado)",
     "ABOVE_MAX_ACCEPTABLE_PRICE": "Por encima del precio máximo aceptable",
+}
+
+ALIGN_EN = {
+    "BELOW_ATTRACTIVE_RANGE": "Below attractive range (deep discount)",
+    "IN_ATTRACTIVE_RANGE": "Within attractive range",
+    "ACCEPTABLE_WITH_CAUTION": "Below maximum acceptable price (moderate margin)",
+    "ABOVE_MAX_ACCEPTABLE_PRICE": "Above maximum acceptable price",
 }
 
 REGIME_ES = {
@@ -33,6 +52,18 @@ REGIME_ES = {
     "INSUFFICIENT_DATA": "Datos insuficientes",
 }
 
+REGIME_EN = {
+    "STRONG_UPTREND": "Strong uptrend",
+    "UPTREND": "Uptrend",
+    "UPTREND_PULLBACK": "Pullback in uptrend",
+    "RANGE": "Sideways range",
+    "DOWNTREND_RALLY": "Rally in downtrend",
+    "DOWNTREND": "Downtrend",
+    "STRONG_DOWNTREND": "Strong downtrend",
+    "HIGH_VOLATILITY_UNCLEAR": "High volatility, unclear direction",
+    "INSUFFICIENT_DATA": "Insufficient data",
+}
+
 EXT_ES = {
     "HIGHLY_EXTENDED": "Muy extendida al alza",
     "EXTENDED": "Extendida al alza",
@@ -41,6 +72,39 @@ EXT_ES = {
     "DEEPLY_OVERSOLD": "Sobreventa profunda",
     "INSUFFICIENT_DATA": "Sin dato",
 }
+
+EXT_EN = {
+    "HIGHLY_EXTENDED": "Highly extended upward",
+    "EXTENDED": "Extended upward",
+    "NORMAL": "Normal",
+    "OVERSOLD": "Oversold",
+    "DEEPLY_OVERSOLD": "Deeply oversold",
+    "INSUFFICIENT_DATA": "No data",
+}
+
+
+def status_label(code: Optional[str], lang: Optional[str] = None) -> str:
+    k = str(code or "")
+    table = STATUS_EN if i18n.active_lang(lang) == "en" else STATUS_ES
+    return table.get(k, k or "—")
+
+
+def align_label(code: Optional[str], lang: Optional[str] = None) -> str:
+    k = str(code or "")
+    table = ALIGN_EN if i18n.active_lang(lang) == "en" else ALIGN_ES
+    return table.get(k, k or "—")
+
+
+def regime_label(code: Optional[str], lang: Optional[str] = None) -> str:
+    k = str(code or "")
+    table = REGIME_EN if i18n.active_lang(lang) == "en" else REGIME_ES
+    return table.get(k, k or "—")
+
+
+def ext_label(code: Optional[str], lang: Optional[str] = None) -> str:
+    k = str(code or "")
+    table = EXT_EN if i18n.active_lang(lang) == "en" else EXT_ES
+    return table.get(k, k or "—")
 
 
 def _pct(v: Optional[float], dec: int = 1, signed: bool = False) -> str:

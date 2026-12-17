@@ -9,23 +9,23 @@
 
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <div class="text-secondary small">
-    Empresas con análisis DEEP en vigilancia de precio
-    {% if view.last_update %} · Actualizado: <strong class="text-body num">{{ view.last_update }}</strong>{% endif %}
+    {{ _('Empresas con análisis DEEP en vigilancia de precio', 'Companies with DEEP analysis under price watch') }}
+    {% if view.last_update %} · {{ _('Actualizado:', 'Updated:') }} <strong class="text-body num">{{ view.last_update }}</strong>{% endif %}
   </div>
 </div>
 
 <!-- Add to Watchlist compact form (2 stages: FAST + DEEP) -->
 <div class="card mb-3">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title m-0">Añadir empresa a Watchlist</h3>
-    <span class="text-secondary small">Requiere análisis DEEP completado</span>
+    <h3 class="card-title m-0">{{ _('Añadir empresa a Watchlist', 'Add company to Watchlist') }}</h3>
+    <span class="text-secondary small">{{ _('Requiere análisis DEEP completado', 'Requires completed DEEP analysis') }}</span>
   </div>
   <div class="card-body py-3">
     {% if view.eligible_options %}
     <form method="post" action="/watchlist/add" class="row g-2 align-items-end">
       <input type="hidden" name="return_to" value="/watchlist" />
       <div class="col-12 col-md-4">
-        <label class="form-label small mb-1">Empresa con DEEP terminado</label>
+        <label class="form-label small mb-1">{{ _('Empresa con DEEP terminado', 'Company with completed DEEP') }}</label>
         <select name="ticker" class="form-select form-select-sm" required>
           {% for opt in view.eligible_options %}
             <option value="{{ opt.ticker }}|{{ opt.strategy_id }}">
@@ -35,20 +35,24 @@
         </select>
       </div>
       <div class="col-6 col-md-2">
-        <label class="form-label small mb-1">Techo USD (opc.)</label>
+        <label class="form-label small mb-1">{{ _('Techo USD (opc.)', 'Max price USD (opt.)') }}</label>
         <input type="number" step="0.01" name="target_price" class="form-control form-control-sm num" placeholder="Auto DEEP" />
       </div>
       <div class="col-6 col-md-4">
-        <label class="form-label small mb-1">Nota breve (opcional)</label>
-        <input type="text" name="notes" class="form-control form-control-sm" placeholder="Qué vigilar…" />
+        <label class="form-label small mb-1">{{ _('Nota breve (opcional)', 'Short note (optional)') }}</label>
+        <input type="text" name="notes" class="form-control form-control-sm" placeholder="{{ _('Qué vigilar…', 'What to watch…') }}" />
       </div>
       <div class="col-12 col-md-2">
-        <button type="submit" class="btn btn-sm btn-primary w-100">+ Añadir</button>
+        <button type="submit" class="btn btn-sm btn-primary w-100">{{ _('+ Añadir', '+ Add') }}</button>
       </div>
     </form>
     {% else %}
       <div class="text-secondary small">
+        {% if current_lang() == 'en' %}
+        No additional companies with a DEEP analysis are available. Select candidates in <a href="/fast">FAST</a> and complete their <a href="/deep">DEEP</a> analysis.
+        {% else %}
         No hay empresas adicionales con análisis DEEP disponibles. Selecciona candidatas en <a href="/fast">FAST</a> y completa su análisis <a href="/deep">DEEP</a>.
+        {% endif %}
       </div>
     {% endif %}
   </div>
@@ -58,22 +62,22 @@
 <div class="card mb-3">
   <div class="card-header d-flex align-items-center justify-content-between">
     <h3 class="card-title m-0">
-      Vigilancia activa ({{ view.watchlist.active|length }}{% if view.watchlist.unique_companies_count and view.watchlist.unique_companies_count != view.watchlist.active|length %} · {{ view.watchlist.unique_companies_count }} empresas{% endif %})
+      {{ _('Vigilancia activa', 'Active watchlist') }} ({{ view.watchlist.active|length }}{% if view.watchlist.unique_companies_count and view.watchlist.unique_companies_count != view.watchlist.active|length %} · {{ view.watchlist.unique_companies_count }} {{ _('empresas', 'companies') }}{% endif %})
     </h3>
-    <span class="text-secondary small">Ordenadas por rentabilidad esperada hoy</span>
+    <span class="text-secondary small">{{ _('Ordenadas por rentabilidad esperada hoy', 'Sorted by expected return today') }}</span>
   </div>
   {% if view.watchlist.active %}
   <div class="table-responsive">
     <table class="table table-vcenter card-table table-hover small hm-tight">
       <thead>
         <tr>
-          <th>Empresa</th>
-          <th>Estrategia</th>
-          <th class="text-end">Precio / Techo</th>
-          <th class="text-end">Rent. esp.</th>
-          <th>Zona</th>
-          <th>Tesis</th>
-          <th class="text-end">Acciones</th>
+          <th>{{ _('Empresa', 'Company') }}</th>
+          <th>{{ _('Estrategia', 'Strategy') }}</th>
+          <th class="text-end">{{ _('Precio / Techo', 'Price / Ceiling') }}</th>
+          <th class="text-end">{{ _('Rent. esp.', 'Exp. ret.') }}</th>
+          <th>{{ _('Zona', 'Zone') }}</th>
+          <th>{{ _('Tesis', 'Thesis') }}</th>
+          <th class="text-end">{{ _('Acciones', 'Actions') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -85,10 +89,10 @@
             <div class="d-flex flex-wrap align-items-center gap-1">
               <a href="/company/{{ w.ticker }}?strategy={{ w.strategy_id }}&from=watchlist" class="fw-bold text-decoration-none">{{ w.ticker }}</a>
               {% if w.in_portfolio_same_strategy %}
-                <span class="fed-pill fed-pill-green" style="font-size:0.66rem;">En Cartera</span>
+                <span class="fed-pill fed-pill-green" style="font-size:0.66rem;">{{ _('En Cartera', 'In Portfolio') }}</span>
               {% elif w.in_portfolio_other_strategy %}
-                <span class="fed-pill fed-pill-gold" style="font-size:0.66rem;" title="Ya tienes posición abierta en Cartera bajo {{ w.in_portfolio_other_strategy.strategy_label }}">
-                  En Cartera ({{ w.in_portfolio_other_strategy.strategy_label }})
+                <span class="fed-pill fed-pill-gold" style="font-size:0.66rem;" title="{% if current_lang() == 'en' %}You already have an open position in Portfolio under {{ w.in_portfolio_other_strategy.strategy_label }}{% else %}Ya tienes posición abierta en Cartera bajo {{ w.in_portfolio_other_strategy.strategy_label }}{% endif %}">
+                  {{ _('En Cartera', 'In Portfolio') }} ({{ w.in_portfolio_other_strategy.strategy_label }})
                 </span>
               {% endif %}
             </div>
@@ -99,7 +103,7 @@
           <td class="text-end num text-nowrap">
             <div><strong>{{ w.price_usd|usd(2) }}</strong></div>
             <div style="font-size:0.72rem;" class="{% if w.distance_to_max_pct is not none and w.distance_to_max_pct <= 0 %}text-success{% else %}text-secondary{% endif %}">
-              Techo {{ w.effective_ceiling|usd(2) }} ({{ w.distance_to_max_pct|pct(1, true) }})
+              {{ _('Techo', 'Ceiling') }} {{ w.effective_ceiling|usd(2) }} ({{ w.distance_to_max_pct|pct(1, true) }})
             </div>
           </td>
           <td class="text-end num">
@@ -118,7 +122,7 @@
                 {{ w.thesis_state }} ({{ w.alert_level }})
               </span>
               {% if w.low_reliability %}
-                <span class="fed-pill fed-pill-amber ms-1" style="font-size:0.66rem;">Mecánico</span>
+                <span class="fed-pill fed-pill-amber ms-1" style="font-size:0.66rem;">{{ _('Mecánico', 'Mechanical') }}</span>
               {% endif %}
             {% else %}
               <span class="text-secondary">—</span>
@@ -128,32 +132,32 @@
             <div class="d-flex justify-content-end flex-nowrap gap-1">
               {% if w.in_portfolio_same_strategy or w.in_portfolio_other_strategy %}
                 <a href="/portfolio" class="btn btn-sm py-0 px-2 btn-outline-secondary"
-                   title="{% if w.in_portfolio_other_strategy %}Posición abierta bajo {{ w.in_portfolio_other_strategy.strategy_label }}{% else %}Abrir en Cartera{% endif %}">
-                  Cartera
+                   title="{% if w.in_portfolio_other_strategy %}{% if current_lang() == 'en' %}Open position under {{ w.in_portfolio_other_strategy.strategy_label }}{% else %}Posición abierta bajo {{ w.in_portfolio_other_strategy.strategy_label }}{% endif %}{% else %}{{ _('Abrir en Cartera', 'Open in Portfolio') }}{% endif %}">
+                  {{ _('Cartera', 'Portfolio') }}
                 </a>
               {% elif can_buy_now %}
                 <a href="/portfolio?tab=posiciones&prefill_ticker={{ w.ticker }}&prefill_strategy={{ w.strategy_id }}#trade-panel"
-                   class="btn btn-sm py-0 px-2 btn-primary" title="Registrar entrada en Cartera">
-                  Pasar a Cartera
+                   class="btn btn-sm py-0 px-2 btn-primary" title="{{ _('Registrar entrada en Cartera', 'Log entry in Portfolio') }}">
+                  {{ _('Pasar a Cartera', 'Move to Portfolio') }}
                 </a>
               {% elif is_over_max %}
                 <a href="/company/{{ w.ticker }}?strategy={{ w.strategy_id }}&tab=seguimiento&from=watchlist"
-                   class="btn btn-sm py-0 px-2 btn-outline-secondary" title="Cotiza sobre el precio máximo DEEP">
-                  Seguimiento
+                   class="btn btn-sm py-0 px-2 btn-outline-secondary" title="{{ _('Cotiza sobre el precio máximo DEEP', 'Trading above DEEP max price') }}">
+                  {{ _('Seguimiento', 'Monitoring') }}
                 </a>
               {% else %}
                 <a href="/technical?ticker={{ w.ticker }}&strategy={{ w.strategy_id }}"
-                   class="btn btn-sm py-0 px-2 btn-outline-primary" title="{{ w.tech_status_es or 'Calcular análisis técnico' }}">
-                  Técnico →
+                   class="btn btn-sm py-0 px-2 btn-outline-primary" title="{{ w.tech_status_es or _('Calcular análisis técnico', 'Run technical analysis') }}">
+                  {{ _('Técnico →', 'Technical →') }}
                 </a>
               {% endif %}
               <button type="button" class="btn btn-sm py-0 px-2 btn-outline-secondary"
                       onclick="hmOpenWlEdit({{ w.id }}, {{ w.ticker|tojson_safe }}, {{ w.strategy_label|tojson_safe }}, {{ (w.target_price if w.target_price is not none else '')|tojson_safe }}, {{ (w.notes or '')|tojson_safe }})">
-                Editar
+                {{ _('Editar', 'Edit') }}
               </button>
               <form method="post" action="/watchlist/{{ w.id }}/archive" class="d-inline">
-                <input type="hidden" name="reason" value="Archivada desde Watchlist" />
-                <button type="submit" class="btn btn-sm py-0 px-2 btn-ghost-secondary">Archivar</button>
+                <input type="hidden" name="reason" value="{{ _('Archivada desde Watchlist', 'Archived from Watchlist') }}" />
+                <button type="submit" class="btn btn-sm py-0 px-2 btn-ghost-secondary">{{ _('Archivar', 'Archive') }}</button>
               </form>
             </div>
           </td>
@@ -164,7 +168,11 @@
   </div>
   {% else %}
   <div class="card-body text-secondary small">
+    {% if current_lang() == 'en' %}
+    You do not have any companies in your Watchlist yet. Complete a <a href="/deep">DEEP</a> analysis to add one above.
+    {% else %}
     Aún no tienes empresas en tu Watchlist. Completa un análisis <a href="/deep">DEEP</a> para añadirla arriba.
+    {% endif %}
   </div>
   {% endif %}
 </div>
@@ -173,37 +181,37 @@
 <dialog id="wl-edit-dialog" style="border:1px solid var(--hm-border-strong);border-radius:var(--hm-radius);background:var(--hm-surface);color:var(--hm-ink);padding:0;max-width:440px;width:92vw;box-shadow:var(--hm-shadow-md);">
   <form method="post" id="wl-edit-form" class="p-3">
     <div class="d-flex justify-content-between align-items-center mb-3">
-      <h3 class="card-title m-0" id="wl-edit-title">Editar vigilancia</h3>
-      <button type="button" class="btn-close" aria-label="Cerrar" onclick="document.getElementById('wl-edit-dialog').close()"></button>
+      <h3 class="card-title m-0" id="wl-edit-title">{{ _('Editar vigilancia', 'Edit watchlist item') }}</h3>
+      <button type="button" class="btn-close" aria-label="{{ _('Cerrar', 'Close') }}" onclick="document.getElementById('wl-edit-dialog').close()"></button>
     </div>
     <div class="mb-3">
-      <label class="form-label small mb-1" for="wl-edit-target">Techo personalizado USD (vacío = techo DEEP automático)</label>
+      <label class="form-label small mb-1" for="wl-edit-target">{{ _('Techo personalizado USD (vacío = techo DEEP automático)', 'Custom USD ceiling (empty = automatic DEEP ceiling)') }}</label>
       <input type="number" step="0.01" min="0" name="target_price" id="wl-edit-target" class="form-control form-control-sm num" placeholder="Auto DEEP" />
     </div>
     <div class="mb-3">
-      <label class="form-label small mb-1" for="wl-edit-notes">Nota breve</label>
-      <input type="text" name="notes" id="wl-edit-notes" class="form-control form-control-sm" placeholder="Qué vigilar…" />
+      <label class="form-label small mb-1" for="wl-edit-notes">{{ _('Nota breve', 'Short note') }}</label>
+      <input type="text" name="notes" id="wl-edit-notes" class="form-control form-control-sm" placeholder="{{ _('Qué vigilar…', 'What to watch…') }}" />
     </div>
     <div class="d-flex justify-content-end gap-2">
-      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('wl-edit-dialog').close()">Cancelar</button>
-      <button type="submit" class="btn btn-sm btn-primary">Guardar cambios</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="document.getElementById('wl-edit-dialog').close()">{{ _('Cancelar', 'Cancel') }}</button>
+      <button type="submit" class="btn btn-sm btn-primary">{{ _('Guardar cambios', 'Save changes') }}</button>
     </div>
   </form>
 </dialog>
 
 {% if view.watchlist.archived %}
 <details class="q-detail">
-  <summary><span>Archivadas ({{ view.watchlist.archived|length }})</span></summary>
+  <summary><span>{{ _('Archivadas', 'Archived') }} ({{ view.watchlist.archived|length }})</span></summary>
   <div class="detail-body p-0">
     <div class="table-responsive">
       <table class="table table-vcenter table-sm mb-0">
         <thead>
           <tr>
             <th>Ticker</th>
-            <th>Estrategia</th>
-            <th>Archivada el</th>
-            <th>Motivo</th>
-            <th class="text-end">Acción</th>
+            <th>{{ _('Estrategia', 'Strategy') }}</th>
+            <th>{{ _('Archivada el', 'Archived on') }}</th>
+            <th>{{ _('Motivo', 'Reason') }}</th>
+            <th class="text-end">{{ _('Acción', 'Action') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -215,7 +223,7 @@
             <td class="small text-secondary">{{ a.archive_reason or '—' }}</td>
             <td class="text-end">
               <form method="post" action="/watchlist/{{ a.id }}/reactivate" class="d-inline">
-                <button type="submit" class="btn btn-sm py-0 px-2 btn-outline-primary">Reactivar</button>
+                <button type="submit" class="btn btn-sm py-0 px-2 btn-outline-primary">{{ _('Reactivar', 'Reactivate') }}</button>
               </form>
             </td>
           </tr>
@@ -238,7 +246,7 @@ function hmOpenWlEdit(id, ticker, stratLabel, targetPrice, notes) {
   var nts = document.getElementById("wl-edit-notes");
   if (!dlg || !frm) return;
   frm.action = "/watchlist/" + id + "/update";
-  ttl.textContent = "Editar " + ticker + " (" + stratLabel + ")";
+  ttl.textContent = {{ _('Editar ', 'Edit ')|tojson }} + ticker + " (" + stratLabel + ")";
   tgt.value = targetPrice !== "" && targetPrice !== null && targetPrice !== undefined ? targetPrice : "";
   nts.value = notes || "";
   dlg.showModal();

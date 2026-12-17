@@ -5,7 +5,7 @@
   <div class="d-flex flex-wrap align-items-center gap-2">
     {% if view.available %}
     <form method="get" action="/fast" class="d-flex align-items-center gap-2">
-      <label class="small text-secondary mb-0">Corte:</label>
+      <label class="small text-secondary mb-0">{{ _('Corte:', 'Cutoff:') }}</label>
       <select name="run" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
         {% for r in view.runs %}
           <option value="{{ r.name }}" {% if r.name == view.selected.name %}selected{% endif %}>
@@ -25,11 +25,11 @@
         {% for s in view.strategies %}
           {% set is_busy = active_scopes.get('fast:' ~ s.strategy_id) %}
           <option value="{{ s.key }}" data-sid="{{ s.strategy_id }}" {% if (view.available and view.selected.strategy_id == s.strategy_id) or (not view.available and loop.first) %}selected{% endif %}>
-            {{ s.label }}{% if is_busy %} (en curso…){% endif %}
+            {{ s.label }}{% if is_busy %} {{ _('(en curso…)', '(running…)') }}{% endif %}
           </option>
         {% endfor %}
       </select>
-      <button type="submit" id="fast-launch-btn" class="btn btn-primary px-3">Ejecutar FAST hoy</button>
+      <button type="submit" id="fast-launch-btn" class="btn btn-primary px-3">{{ _('Ejecutar FAST hoy', 'Run FAST today') }}</button>
     </form>
   </div>
 </div>
@@ -37,36 +37,40 @@
 <div id="fast-job-status" class="mb-2"></div>
 
 {% if not view.available %}
-  <div class="card"><div class="card-body text-secondary">No hay cortes FAST guardados todavía en la base de datos. Selecciona una estrategia arriba y pulsa <strong>Ejecutar FAST hoy</strong>.</div></div>
+  <div class="card"><div class="card-body text-secondary">{% if current_lang() == 'en' %}No FAST runs saved in the database yet. Select a strategy above and click <strong>Run FAST today</strong>.{% else %}No hay cortes FAST guardados todavía en la base de datos. Selecciona una estrategia arriba y pulsa <strong>Ejecutar FAST hoy</strong>.{% endif %}</div></div>
 {% else %}
 <!-- Funnel & Gate KPIs -->
 <div class="row row-deck row-cards mb-3">
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
-      <div class="subheader">Estrategia</div>
+      <div class="subheader">{{ _('Estrategia', 'Strategy') }}</div>
       <div class="fw-bold mb-1" style="font-size: 1.05rem;">{{ view.selected.strategy_id|strategy }}</div>
-      <div class="small text-secondary">v{{ view.selected.strategy_version }} · corte {{ view.selected.data_cutoff }}</div>
+      <div class="small text-secondary">v{{ view.selected.strategy_version }} · {{ _('corte', 'cutoff') }} {{ view.selected.data_cutoff }}</div>
     </div></div>
   </div>
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
-      <div class="subheader">Puerta automática (≥ {{ view.summary.auto_threshold|num(0) }})</div>
+      <div class="subheader">{{ _('Puerta automática', 'Auto gate') }} (≥ {{ view.summary.auto_threshold|num(0) }})</div>
       <div class="h2 mb-0 num text-success">{{ view.summary.selected }}</div>
-      <div class="small text-secondary">Tope de seguridad: {{ view.summary.max_auto_companies }} · con contraste 10-K</div>
+      <div class="small text-secondary">{% if current_lang() == 'en' %}Safety cap: {{ view.summary.max_auto_companies }} · with 10-K verification{% else %}Tope de seguridad: {{ view.summary.max_auto_companies }} · con contraste 10-K{% endif %}</div>
     </div></div>
   </div>
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
-      <div class="subheader">Zona manual ({{ view.summary.manual_threshold|num(0) }}–{{ view.summary.auto_threshold|num(0) }})</div>
+      <div class="subheader">{{ _('Zona manual', 'Manual zone') }} ({{ view.summary.manual_threshold|num(0) }}–{{ view.summary.auto_threshold|num(0) }})</div>
       <div class="h2 mb-0 num text-primary">{{ view.summary.manual_eligible }}</div>
-      <div class="small text-secondary">Envío manual a DEEP (10-K verificado al vuelo)</div>
+      <div class="small text-secondary">{{ _('Envío manual a DEEP (10-K verificado al vuelo)', 'Manual send to DEEP (10-K verified on the fly)') }}</div>
     </div></div>
   </div>
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
-      <div class="subheader">Universo / Bloqueadas</div>
+      <div class="subheader">{{ _('Universo / Bloqueadas', 'Universe / Blocked') }}</div>
       <div class="h2 mb-0 num">{{ view.summary.scored }}</div>
+      {% if current_lang() == 'en' %}
+      <div class="small text-secondary">Blocked (&lt; {{ view.summary.manual_threshold|num(0) }} or filter): <strong class="num">{{ view.summary.blocked }}</strong></div>
+      {% else %}
       <div class="small text-secondary">Bloqueadas (&lt; {{ view.summary.manual_threshold|num(0) }} o filtro): <strong class="num">{{ view.summary.blocked }}</strong></div>
+      {% endif %}
     </div></div>
   </div>
 </div>
@@ -74,18 +78,18 @@
 <!-- Filters + Tabulator table -->
 <div class="card mb-3">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title m-0">Empresas puntuadas ({{ view.companies|length }})</h3>
+    <h3 class="card-title m-0">{{ _('Empresas puntuadas', 'Scored companies') }} ({{ view.companies|length }})</h3>
     <div class="d-flex flex-wrap align-items-center gap-2">
-      <input type="search" id="fast-search" class="form-control form-control-sm" style="width: 190px;" placeholder="Buscar ticker o nombre…" />
+      <input type="search" id="fast-search" class="form-control form-control-sm" style="width: 190px;" placeholder="{{ _('Buscar ticker o nombre…', 'Search ticker or name…') }}" />
       <select id="fast-gate" class="form-select form-select-sm" style="width: 175px;">
-        <option value="">Todas las zonas</option>
-        <option value="auto">Automáticas (≥ {{ view.summary.auto_threshold|num(0) }})</option>
-        <option value="manual">Elegibles manuales ({{ view.summary.manual_threshold|num(0) }}–{{ view.summary.auto_threshold|num(0) }})</option>
+        <option value="">{{ _('Todas las zonas', 'All zones') }}</option>
+        <option value="auto">{{ _('Automáticas', 'Automatic') }} (≥ {{ view.summary.auto_threshold|num(0) }})</option>
+        <option value="manual">{{ _('Elegibles manuales', 'Manual eligible') }} ({{ view.summary.manual_threshold|num(0) }}–{{ view.summary.auto_threshold|num(0) }})</option>
         <option value="eligible">Auto + Manual</option>
-        <option value="blocked">Bloqueadas</option>
+        <option value="blocked">{{ _('Bloqueadas', 'Blocked') }}</option>
       </select>
       <select id="fast-industry" class="form-select form-select-sm" style="width: 165px;">
-        <option value="">Todas las industrias</option>
+        <option value="">{{ _('Todas las industrias', 'All industries') }}</option>
         {% for ind in view.industries %}
           <option value="{{ ind }}">{{ ind }}</option>
         {% endfor %}
@@ -99,7 +103,7 @@
 
 {% if view.bias_html %}
 <details class="q-detail">
-  <summary><span>Resumen estadístico del corte</span></summary>
+  <summary><span>{{ _('Resumen estadístico del corte', 'Statistical summary of the run') }}</span></summary>
   <div class="detail-body">
     {{ view.bias_html|safe }}
   </div>
@@ -120,7 +124,7 @@
     var sid = opt ? opt.getAttribute("data-sid") : "";
     var busy = Boolean(ACTIVE_SCOPES["fast:" + sid]);
     btn.disabled = busy;
-    btn.textContent = busy ? "FAST en curso…" : "Ejecutar FAST hoy";
+    btn.textContent = busy ? {{ _('FAST en curso…', 'FAST running…')|tojson }} : {{ _('Ejecutar FAST hoy', 'Run FAST today')|tojson }};
   }
   if (sel) { sel.addEventListener("change", syncLaunchBtn); syncLaunchBtn(); }
 })();
@@ -134,6 +138,26 @@
   var AUTO_T = {{ view.summary.auto_threshold|tojson_safe|safe }};
   var MANUAL_T = {{ view.summary.manual_threshold|tojson_safe|safe }};
   var ACTIVE_SCOPES = {{ active_scopes|tojson_safe|safe }};
+  var L = {
+    tracking: {{ _('Seguimiento', 'Monitoring')|tojson }},
+    blocked: {{ _('Bloqueada', 'Blocked')|tojson }},
+    starting: {{ _('Iniciando…', 'Starting…')|tojson }},
+    company: {{ _('Empresa', 'Company')|tojson }},
+    portfolio: {{ _('Cartera', 'Portfolio')|tojson }},
+    tenKTip: {{ _('Contraste 10-K verificado', '10-K cross-check verified')|tojson }},
+    gate: {{ _('Puerta', 'Gate')|tojson }},
+    combined: {{ _('Combinado', 'Combined')|tojson }},
+    combinedTip: {{ _('Puntuación combinada', 'Combined score')|tojson }},
+    quality: {{ _('Calidad', 'Quality')|tojson }},
+    valuation: {{ _('Valoración', 'Valuation')|tojson }},
+    valuationTip: {{ _('Puntuación de valoración', 'Valuation score')|tojson }},
+    action: {{ _('Acción', 'Action')|tojson }},
+    running: {{ _('En curso…', 'Running…')|tojson }},
+    runDeep: {{ _('Analizar DEEP', 'Run DEEP')|tojson }},
+    reviewDeep: {{ _('Revisar DEEP', 'Review DEEP')|tojson }},
+    technical: {{ _('Técnico →', 'Technical →')|tojson }},
+    readDeep: {{ _('Leer DEEP', 'Read DEEP')|tojson }}
+  };
 
   function scorePill(val) {
     if (val === null || val === undefined) return "—";
@@ -144,8 +168,8 @@
   function gateBadge(row) {
     if (row.gate === "auto") return '<span class="fed-pill fed-pill-green">Auto ≥' + AUTO_T + '</span>';
     if (row.gate === "manual") return '<span class="fed-pill fed-pill-amber">Manual ' + MANUAL_T + '–' + AUTO_T + '</span>';
-    if (row.in_portfolio || row.in_watchlist) return '<span class="fed-pill fed-pill-none">Seguimiento</span>';
-    return '<span class="text-secondary small">Bloqueada</span>';
+    if (row.in_portfolio || row.in_watchlist) return '<span class="fed-pill fed-pill-none">' + L.tracking + '</span>';
+    return '<span class="text-secondary small">' + L.blocked + '</span>';
   }
 
   window.fedSendDeep = function(ticker, btnEl) {
@@ -153,7 +177,7 @@
       btnEl.dataset.origText = btnEl.textContent;
       btnEl.dataset.hmJobBusy = "1";
       btnEl.disabled = true;
-      btnEl.textContent = "Iniciando…";
+      btnEl.textContent = L.starting;
     }
     var form = new FormData();
     form.append("action", "deep_single");
@@ -211,7 +235,7 @@
     pagination: "local",
     paginationSize: 30,
     paginationSizeSelector: false,
-    locale: "es",
+    locale: {{ current_lang()|tojson }},
     langs: {
       es: {
         pagination: {
@@ -224,6 +248,18 @@
           next: "Sig.",
           next_title: "Página siguiente"
         }
+      },
+      en: {
+        pagination: {
+          first: "First",
+          first_title: "First page",
+          last: "Last",
+          last_title: "Last page",
+          prev: "Prev",
+          prev_title: "Previous page",
+          next: "Next",
+          next_title: "Next page"
+        }
       }
     },
     columnDefaults: { headerTooltip: true },
@@ -231,16 +267,16 @@
     columns: [
       { title: "#", field: "rank", width: 58, hozAlign: "right", sorter: "number" },
       {
-        title: "Empresa", field: "ticker", minWidth: 210, widthGrow: 2,
+        title: L.company, field: "ticker", minWidth: 210, widthGrow: 2,
         formatter: function(cell) {
           var row = cell.getRow().getData();
           var u360 = '/company/' + encodeURIComponent(row.ticker) + '?strategy=' + encodeURIComponent(STRAT_ID) + '&from=fast';
           var html = '<div class="d-flex flex-wrap align-items-center gap-1">'
             + '<a href="' + u360 + '" class="fw-bold text-decoration-none">' + row.ticker + '</a>';
           if (row.deep_id) html += '<span class="badge bg-green-lt text-green">DEEP</span>';
-          if (row.in_portfolio) html += '<span class="badge bg-blue-lt text-blue">Cartera</span>';
+          if (row.in_portfolio) html += '<span class="badge bg-blue-lt text-blue">' + L.portfolio + '</span>';
           else if (row.in_watchlist) html += '<span class="badge bg-azure-lt text-azure">WL</span>';
-          if (row.ten_k_check === "MATCH") html += '<span class="badge bg-green-lt text-green" title="Contraste 10-K verificado">10-K ✓</span>';
+          if (row.ten_k_check === "MATCH") html += '<span class="badge bg-green-lt text-green" title="' + L.tenKTip + '">10-K ✓</span>';
           html += '</div>';
           var sub = (row.name || "") + (row.industry ? " · " + row.industry : "");
           var tip = row.reason ? (sub + " — " + row.reason) : sub;
@@ -249,34 +285,34 @@
         }
       },
       {
-        title: "Puerta", field: "gate", width: 144, hozAlign: "center",
+        title: L.gate, field: "gate", width: 144, hozAlign: "center",
         formatter: function(cell) { return gateBadge(cell.getRow().getData()); }
       },
-      { title: "Combinado", headerTooltip: "Puntuación combinada", field: "combined", width: 118, hozAlign: "right", sorter: "number", formatter: function(c) { return scorePill(c.getValue()); } },
-      { title: "Calidad", field: "quality", width: 98, hozAlign: "right", sorter: "number", formatter: function(c) { return scorePill(c.getValue()); } },
-      { title: "Valoración", headerTooltip: "Puntuación de valoración", field: "valuation", width: 118, hozAlign: "right", sorter: "number", formatter: function(c) { return scorePill(c.getValue()); } },
+      { title: L.combined, headerTooltip: L.combinedTip, field: "combined", width: 118, hozAlign: "right", sorter: "number", formatter: function(c) { return scorePill(c.getValue()); } },
+      { title: L.quality, field: "quality", width: 98, hozAlign: "right", sorter: "number", formatter: function(c) { return scorePill(c.getValue()); } },
+      { title: L.valuation, headerTooltip: L.valuationTip, field: "valuation", width: 118, hozAlign: "right", sorter: "number", formatter: function(c) { return scorePill(c.getValue()); } },
       {
-        title: "Acción", field: "allowed_action", width: 128, hozAlign: "right", headerSort: false,
+        title: L.action, field: "allowed_action", width: 128, hozAlign: "right", headerSort: false,
         formatter: function(cell) {
           var row = cell.getRow().getData();
           var pairBusy = Boolean(ACTIVE_SCOPES["pair:" + row.cik + ":" + STRAT_ID]);
           if (pairBusy) {
-            return '<span class="fed-pill fed-pill-amber">En curso…</span>';
+            return '<span class="fed-pill fed-pill-amber">' + L.running + '</span>';
           }
           if (row.can_send_deep && !row.deep_id) {
             var cls = row.gate === "auto" ? "btn-primary" : "btn-outline-primary";
-            return '<button type="button" class="btn btn-sm py-0 px-2 ' + cls + '" onclick="fedSendDeep(\'' + row.ticker + '\', this)">Analizar DEEP</button>';
+            return '<button type="button" class="btn btn-sm py-0 px-2 ' + cls + '" onclick="fedSendDeep(\'' + row.ticker + '\', this)">' + L.runDeep + '</button>';
           }
           if (row.deep_id && row.needs_deep_review) {
-            return '<a href="/deep/' + row.deep_id + '" class="btn btn-sm py-0 px-2 btn-danger">Revisar DEEP</a>';
+            return '<a href="/deep/' + row.deep_id + '" class="btn btn-sm py-0 px-2 btn-danger">' + L.reviewDeep + '</a>';
           }
           if (row.allowed_action === "run_technical") {
             var tu = '/technical?ticker=' + encodeURIComponent(row.ticker) + '&strategy=' + encodeURIComponent(STRAT_ID);
-            return '<a href="' + tu + '" class="btn btn-sm py-0 px-2 btn-outline-primary">Técnico →</a>';
+            return '<a href="' + tu + '" class="btn btn-sm py-0 px-2 btn-outline-primary">' + L.technical + '</a>';
           }
           if (row.deep_id) {
             var du = '/deep/' + row.deep_id;
-            return '<a href="' + du + '" class="btn btn-sm py-0 px-2 btn-outline-secondary">Leer DEEP</a>';
+            return '<a href="' + du + '" class="btn btn-sm py-0 px-2 btn-outline-secondary">' + L.readDeep + '</a>';
           }
           return '<span class="text-secondary small">—</span>';
         }

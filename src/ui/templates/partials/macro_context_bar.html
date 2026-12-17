@@ -26,28 +26,32 @@
   <div class="card-body py-2 px-3 small">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
       <div class="d-flex flex-wrap align-items-center gap-2">
-        <strong>Contexto Macro</strong>
+        <strong>{{ _('Contexto Macro', 'Macro Context') }}</strong>
         {% if _avail %}
           {% if _lvl %}
-            <span class="fed-pill fed-pill-{{ 'red' if _lvl >= 3 else 'amber' }}">{{ _lbl }} (N{{ _lvl }}/3)</span>
+            <span class="fed-pill fed-pill-{{ 'red' if _lvl >= 3 else 'amber' }}">{{ _lbl }} ({{ _('N', 'L') }}{{ _lvl }}/3)</span>
           {% else %}
-            <span class="fed-pill fed-pill-green">Normal</span>
+            <span class="fed-pill fed-pill-green">{{ _('Normal', 'Normal') }}</span>
           {% endif %}
-          <span class="text-secondary num">10A {{ _us10y|pts(2) }} · HY {{ _hy|pts(2) }} · VIX {{ _vix|num(1) }}</span>
+          <span class="text-secondary num">{{ _('10A', '10Y') }} {{ _us10y|pts(2) }} · HY {{ _hy|pts(2) }} · VIX {{ _vix|num(1) }}</span>
           {% if _tranche %}
-            <span class="fed-pill fed-pill-blue">Tramos: {{ _tranche }}</span>
+            <span class="fed-pill fed-pill-blue">{{ _('Tramos:', 'Tranches:') }} {{ _tranche }}</span>
           {% endif %}
         {% else %}
-          <span class="text-secondary">Sin corte Macro reciente</span>
+          <span class="text-secondary">{{ _('Sin corte Macro reciente', 'No recent Macro snapshot') }}</span>
         {% endif %}
       </div>
       {% if macro_bar_show_link|default(True) %}
-        <a href="/macro" class="btn btn-sm btn-outline-secondary py-0">Ver Macro →</a>
+        <a href="/macro" class="btn btn-sm btn-outline-secondary py-0">{{ _('Ver Macro →', 'View Macro →') }}</a>
       {% endif %}
     </div>
     {% if macro_bar_show_note|default(False) and _lvl %}
       <div class="text-secondary mt-2 pt-2 border-top">
-        <strong>Aviso Macro «{{ _lbl }}» (nivel {{ _lvl }} de 3):</strong> {{ _note or '' }}
+        {% if current_lang() == 'en' %}
+          <strong>Macro Alert “{{ _lbl }}” (level {{ _lvl }} of 3):</strong> {{ _note or '' }}
+        {% else %}
+          <strong>Aviso Macro «{{ _lbl }}» (nivel {{ _lvl }} de 3):</strong> {{ _note or '' }}
+        {% endif %}
       </div>
     {% endif %}
   </div>

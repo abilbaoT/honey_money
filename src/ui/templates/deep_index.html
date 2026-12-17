@@ -5,20 +5,20 @@
   <div class="d-flex flex-wrap align-items-center gap-2">
     <form method="get" action="/deep" class="d-flex flex-wrap align-items-center gap-2">
       <select name="strategy" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
-        <option value="">Todas las estrategias</option>
+        <option value="">{{ _('Todas las estrategias', 'All strategies') }}</option>
         {% for st in view.strategies %}
           <option value="{{ st }}" {% if st == view.strategy_filter %}selected{% endif %}>{{ st|strategy }}</option>
         {% endfor %}
       </select>
       <label class="form-check form-switch m-0">
         <input class="form-check-input" type="checkbox" name="all_versions" value="true" {% if all_versions %}checked{% endif %} onchange="this.form.submit()" />
-        <span class="form-check-label small">Mostrar todas las versiones</span>
+        <span class="form-check-label small">{{ _('Mostrar todas las versiones', 'Show all versions') }}</span>
       </label>
     </form>
   </div>
   <div class="d-flex gap-2">
-    <a href="/fast" class="btn btn-sm btn-outline-primary">Elegir candidatas en FAST →</a>
-    <a href="/" class="btn btn-sm btn-outline-secondary">Ir a Inicio →</a>
+    <a href="/fast" class="btn btn-sm btn-outline-primary">{{ _('Elegir candidatas en FAST →', 'Pick candidates in FAST →') }}</a>
+    <a href="/" class="btn btn-sm btn-outline-secondary">{{ _('Ir a Inicio →', 'Go to Home →') }}</a>
   </div>
 </div>
 
@@ -27,20 +27,28 @@
 {% if view.queue %}
 <div class="alert {% if llm_enabled %}alert-warning{% else %}alert-secondary{% endif %} py-2 px-3 small mb-3">
   {% if llm_enabled %}
+    {% if current_lang() == 'en' %}
+    There are <strong>{{ view.queue|length }} request(s)</strong> waiting for the LLM assistant; the task that requested them will pick them up automatically when ready.
+    {% else %}
     Hay <strong>{{ view.queue|length }} petición(es)</strong> por contestar por el asistente LLM; la tarea que las pidió las recoge sola al terminar.
+    {% endif %}
   {% else %}
+    {% if current_lang() == 'en' %}
+    Mechanical mode active: there are <strong>{{ view.queue|length }} paused request(s)</strong> from an LLM session (enable LLM mode in <a href="/settings">Settings</a> to resume them).
+    {% else %}
     Modo mecánico activo: hay <strong>{{ view.queue|length }} petición(es)</strong> de una sesión con LLM en pausa (activa el modo con LLM en <a href="/settings">Ajustes</a> para reanudarlas).
+    {% endif %}
   {% endif %}
 </div>
 {% endif %}
 
 {% if not view.available or not view.rows %}
-  <div class="card"><div class="card-body text-secondary">Todavía no hay análisis DEEP finalizados. Selecciona candidatas en <a href="/fast">FAST</a> para empezar.</div></div>
+  <div class="card"><div class="card-body text-secondary">{% if current_lang() == 'en' %}No completed DEEP analyses yet. Select candidates in <a href="/fast">FAST</a> to get started.{% else %}Todavía no hay análisis DEEP finalizados. Selecciona candidatas en <a href="/fast">FAST</a> para empezar.{% endif %}</div></div>
 {% else %}
 <div class="card mb-3">
   <div class="card-header d-flex justify-content-between align-items-center">
-    <h3 class="card-title m-0">Ranking DEEP ({{ view.rows|length }} análisis)</h3>
-    <input type="search" id="deep-search" class="form-control form-control-sm" style="width: 220px;" placeholder="Filtrar ticker o empresa…" />
+    <h3 class="card-title m-0">{{ _('Ranking DEEP', 'DEEP Ranking') }} ({{ view.rows|length }} {{ _('análisis', 'analyses') }})</h3>
+    <input type="search" id="deep-search" class="form-control form-control-sm" style="width: 220px;" placeholder="{{ _('Filtrar ticker o empresa…', 'Filter ticker or company…') }}" />
   </div>
   <div class="card-body p-2">
     <div id="deep-table"></div>
@@ -50,10 +58,10 @@
 
 {% if view.in_progress %}
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title m-0">Análisis en curso ({{ view.in_progress|length }})</h3></div>
+  <div class="card-header"><h3 class="card-title m-0">{{ _('Análisis en curso', 'Analyses in progress') }} ({{ view.in_progress|length }})</h3></div>
   <div class="table-responsive">
     <table class="table table-sm card-table">
-      <thead><tr><th>ID</th><th>Ticker</th><th>Empresa</th><th>Estrategia</th><th>Modo</th><th>Corte</th><th>Etapa actual</th><th>Estado</th><th></th></tr></thead>
+      <thead><tr><th>ID</th><th>Ticker</th><th>{{ _('Empresa', 'Company') }}</th><th>{{ _('Estrategia', 'Strategy') }}</th><th>{{ _('Modo', 'Mode') }}</th><th>{{ _('Corte', 'Cutoff') }}</th><th>{{ _('Etapa actual', 'Current stage') }}</th><th>{{ _('Estado', 'Status') }}</th><th></th></tr></thead>
       <tbody>
         {% for ip in view.in_progress %}
         <tr>
@@ -61,30 +69,30 @@
           <td><strong>{{ ip.ticker }}</strong></td>
           <td>{{ ip.name }}</td>
           <td><span class="fed-pill fed-pill-none">{{ ip.strategy_id|strategy }}</span></td>
-          <td><span class="fed-pill {% if ip.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-blue{% endif %}">{{ 'Mecánico' if ip.mode == 'mechanical' else 'Con LLM' }}</span></td>
+          <td><span class="fed-pill {% if ip.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-blue{% endif %}">{{ _('Mecánico', 'Mechanical') if ip.mode == 'mechanical' else _('Con LLM', 'With LLM') }}</span></td>
           <td class="num">{{ ip.cutoff }}</td>
           <td>
             <span class="fed-pill fed-pill-amber">{{ ip.stage }}</span>
-            {% if ip.paused_needs_llm %}<span class="fed-pill fed-pill-red ms-1">En pausa: requiere LLM</span>{% endif %}
+            {% if ip.paused_needs_llm %}<span class="fed-pill fed-pill-red ms-1">{{ _('En pausa: requiere LLM', 'Paused: requires LLM') }}</span>{% endif %}
           </td>
           <td class="small">
             {% if ip.failure %}
-              <span class="fed-pill fed-pill-red" title="{{ ip.failure.errors|join(' · ') }}">Con error</span>
+              <span class="fed-pill fed-pill-red" title="{{ ip.failure.errors|join(' · ') }}">{{ _('Con error', 'Error') }}</span>
               <div class="text-secondary mt-1">{{ ip.failure.reason|capitalize }}.</div>
             {% elif ip.running %}
-              <span class="fed-pill fed-pill-green">Ejecutándose</span>
+              <span class="fed-pill fed-pill-green">{{ _('Ejecutándose', 'Running') }}</span>
             {% else %}
-              <span class="fed-pill fed-pill-none">A medias</span>
+              <span class="fed-pill fed-pill-none">{{ _('A medias', 'Incomplete') }}</span>
             {% endif %}
           </td>
           <td class="text-end">
             {% if not ip.running %}
             <form method="post" action="/deep/cancel" class="d-inline"
-                  onsubmit="return confirm('¿Cancelar el análisis a medias de {{ ip.ticker }}? Se borra lo guardado y, si lo relanzas, empezará de cero.');">
+                  onsubmit="return confirm('{% if current_lang() == 'en' %}Cancel the incomplete analysis for {{ ip.ticker }}? Saved progress will be deleted and restarting will begin from scratch.{% else %}¿Cancelar el análisis a medias de {{ ip.ticker }}? Se borra lo guardado y, si lo relanzas, empezará de cero.{% endif %}');">
               <input type="hidden" name="cik" value="{{ ip.cik }}" />
               <input type="hidden" name="strategy_id" value="{{ ip.strategy_id }}" />
               <input type="hidden" name="ticker" value="{{ ip.ticker }}" />
-              <button type="submit" class="btn btn-sm py-0 px-2 btn-ghost-secondary">Cancelar</button>
+              <button type="submit" class="btn btn-sm py-0 px-2 btn-ghost-secondary">{{ _('Cancelar', 'Cancel') }}</button>
             </form>
             {% endif %}
           </td>
@@ -99,8 +107,8 @@
 {% if optimism_watch %}
 <details class="q-detail">
   <summary>
-    <span>Vigilancia preventiva de sesgo optimista ({{ optimism_watch|length }})</span>
-    <span class="text-secondary small fw-normal ms-2">Distancia del rango estimado al precio de corte</span>
+    <span>{{ _('Vigilancia preventiva de sesgo optimista', 'Preventive optimism bias watch') }} ({{ optimism_watch|length }})</span>
+    <span class="text-secondary small fw-normal ms-2">{{ _('Distancia del rango estimado al precio de corte', 'Distance from estimated range to cutoff price') }}</span>
   </summary>
   <div class="detail-body p-0">
     <div class="table-responsive">
@@ -108,12 +116,12 @@
         <thead>
           <tr>
             <th>Ticker</th>
-            <th>Estrategia</th>
-            <th>Corte</th>
-            <th class="text-end">Precio corte</th>
-            <th class="text-end">Bajista vs precio</th>
-            <th class="text-end">Normal vs precio</th>
-            <th class="text-end">Alcista vs precio</th>
+            <th>{{ _('Estrategia', 'Strategy') }}</th>
+            <th>{{ _('Corte', 'Cutoff') }}</th>
+            <th class="text-end">{{ _('Precio corte', 'Cutoff price') }}</th>
+            <th class="text-end">{{ _('Bajista vs precio', 'Bear vs price') }}</th>
+            <th class="text-end">{{ _('Normal vs precio', 'Base vs price') }}</th>
+            <th class="text-end">{{ _('Alcista vs precio', 'Bull vs price') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -141,15 +149,38 @@
 <script>
 (function() {
   var ROWS = {{ view.rows|tojson_safe|safe }};
+  var IS_EN = {{ (current_lang() == 'en')|tojson }};
+  var L = {
+    companyThesis: {{ _('Empresa y tesis', 'Company & thesis')|tojson }},
+    mechanical: {{ _('Mecánico', 'Mechanical')|tojson }},
+    withLlm: {{ _('Con LLM', 'With LLM')|tojson }},
+    ret: {{ _('Rent.', 'Ret.')|tojson }},
+    retTip: {{ _('Rentabilidad anual esperada ponderada por escenarios', 'Scenario-weighted expected annual return')|tojson }},
+    valPrice: {{ _('Valor / P.', 'Value / P.')|tojson }},
+    valPriceTip: {{ _('Valor estimado ponderado (potencial) y precio en la fecha del análisis', 'Weighted estimated value (upside) and price at analysis date')|tojson }},
+    risk: {{ _('Riesgo', 'Risk')|tojson }},
+    riskTip: {{ _('Nivel de riesgo y fortalezas estructurales cumplidas', 'Risk level and structural strengths met')|tojson }},
+    strPrefix: {{ _('Fort. ', 'Str. ')|tojson }},
+    status: {{ _('Estado', 'Status')|tojson }},
+    statusTip: {{ _('Estado de la tesis y nivel de alerta actual', 'Thesis status and current alert level')|tojson }},
+    unreviewed: {{ _('sin revisar', 'unreviewed')|tojson }},
+    lvlPrefix: {{ _('N', 'L')|tojson }},
+    q10: {{ _('10 preg.', '10 Qs')|tojson }},
+    open: {{ _('Abrir', 'Open')|tojson }},
+    read: {{ _('Leer', 'Read')|tojson }},
+    technical: {{ _('Técnico', 'Technical')|tojson }}
+  };
 
   function pctStr(v, signed) {
     if (v === null || v === undefined) return "—";
     var n = (v * 100);
-    return (signed && n > 0 ? "+" : "") + n.toFixed(1).replace(".", ",") + " %";
+    var s = (signed && n > 0 ? "+" : "") + n.toFixed(1);
+    return IS_EN ? (s + "%") : (s.replace(".", ",") + " %");
   }
   function usdStr(v, dec) {
     if (v === null || v === undefined) return "—";
-    return v.toFixed(dec === undefined ? 2 : dec).replace(".", ",") + " $";
+    var d = dec === undefined ? 2 : dec;
+    return IS_EN ? ("$" + v.toFixed(d)) : (v.toFixed(d).replace(".", ",") + " $");
   }
 
   var table = new Tabulator("#deep-table", {
@@ -160,13 +191,13 @@
     columns: [
       { title: "#", field: "display_rank", width: 34, hozAlign: "right", sorter: "number" },
       {
-        title: "Empresa y tesis", field: "ticker", minWidth: 140, widthGrow: 2,
+        title: L.companyThesis, field: "ticker", minWidth: 140, widthGrow: 2,
         formatter: function(cell) {
           var r = cell.getRow().getData();
           var u360 = '/company/' + encodeURIComponent(r.ticker) + '?strategy=' + encodeURIComponent(r.strategy_id || '') + '&tab=deep&analysis_id=' + r.id + '&from=deep';
           var modeBadge = r.mode === 'mechanical'
-            ? '<span class="badge bg-amber-lt text-amber">Mecánico</span>'
-            : '<span class="badge bg-green-lt text-green">Con LLM</span>';
+            ? '<span class="badge bg-amber-lt text-amber">' + L.mechanical + '</span>'
+            : '<span class="badge bg-green-lt text-green">' + L.withLlm + '</span>';
           return '<div class="d-flex flex-wrap align-items-center gap-1 mb-1">'
             + '<a href="' + u360 + '" class="fw-bold text-decoration-none">' + r.ticker + '</a>'
             + '<span class="badge bg-blue-lt text-blue">' + (r.strategy_label || r.strategy_id) + '</span>'
@@ -175,14 +206,14 @@
         }
       },
       {
-        title: "Rent.", headerTooltip: "Rentabilidad anual esperada ponderada por escenarios", field: "weighted_return", width: 70, hozAlign: "right", sorter: "number",
+        title: L.ret, headerTooltip: L.retTip, field: "weighted_return", width: 70, hozAlign: "right", sorter: "number",
         formatter: function(cell) {
           var r = cell.getRow().getData();
           return '<span class="fed-pill fed-pill-' + (r.weighted_return_color || "none") + ' num">' + pctStr(r.weighted_return, false) + '</span>';
         }
       },
       {
-        title: "Valor / P.", headerTooltip: "Valor estimado ponderado (potencial) y precio en la fecha del análisis", field: "weighted_value", width: 112, hozAlign: "right", sorter: "number",
+        title: L.valPrice, headerTooltip: L.valPriceTip, field: "weighted_value", width: 112, hozAlign: "right", sorter: "number",
         formatter: function(cell) {
           var r = cell.getRow().getData();
           return '<div class="num fw-semibold">' + usdStr(r.weighted_value, 0) + ' <span class="text-secondary small fw-normal">' + pctStr(r.weighted_change, true) + '</span></div>'
@@ -190,24 +221,24 @@
         }
       },
       {
-        title: "Riesgo", headerTooltip: "Nivel de riesgo y fortalezas estructurales cumplidas", field: "risk_level", width: 92,
+        title: L.risk, headerTooltip: L.riskTip, field: "risk_level", width: 92,
         formatter: function(cell) {
           var r = cell.getRow().getData();
-          var fort = r.strengths_total ? ('<div class="text-secondary small num mt-1">Fort. ' + r.strengths_met + '/' + r.strengths_total + '</div>') : '';
+          var fort = r.strengths_total ? ('<div class="text-secondary small num mt-1">' + L.strPrefix + r.strengths_met + '/' + r.strengths_total + '</div>') : '';
           return '<div><span class="fed-pill fed-pill-' + (r.risk_color || "none") + '">' + r.risk_level + '</span></div>' + fort;
         }
       },
       {
-        title: "Estado", headerTooltip: "Estado de la tesis y nivel de alerta actual", field: "review_state", width: 92,
+        title: L.status, headerTooltip: L.statusTip, field: "review_state", width: 92,
         formatter: function(cell) {
           var r = cell.getRow().getData();
-          if (!r.review_state) return '<span class="fed-pill fed-pill-none">sin revisar</span>';
+          if (!r.review_state) return '<span class="fed-pill fed-pill-none">' + L.unreviewed + '</span>';
           return '<div class="d-flex flex-wrap gap-1"><span class="fed-pill fed-pill-' + r.review_state_color + '">' + r.review_state + '</span>'
-            + '<span class="fed-pill fed-pill-' + r.alert_color + '">N' + r.alert_level + '</span></div>';
+            + '<span class="fed-pill fed-pill-' + r.alert_color + '">' + L.lvlPrefix + r.alert_level + '</span></div>';
         }
       },
       {
-        title: "10 preg.", field: "q_colors", width: 140, headerSort: false,
+        title: L.q10, field: "q_colors", width: 140, headerSort: false,
         formatter: function(cell) {
           var cols = cell.getValue() || [];
           return '<div class="hm-q10-grid">' + cols.map(function(col, i) {
@@ -216,13 +247,13 @@
         }
       },
       {
-        title: "Abrir", field: "id", width: 72, headerSort: false,
+        title: L.open, field: "id", width: 72, headerSort: false,
         formatter: function(cell) {
           var r = cell.getRow().getData();
           var u360 = '/company/' + encodeURIComponent(r.ticker) + '?strategy=' + encodeURIComponent(r.strategy_id || '') + '&tab=deep&analysis_id=' + r.id + '&from=deep';
-          var html = '<div class="d-flex flex-column gap-1"><a href="' + u360 + '" class="btn btn-sm btn-outline-primary py-0 px-2">Leer</a>';
+          var html = '<div class="d-flex flex-column gap-1"><a href="' + u360 + '" class="btn btn-sm btn-outline-primary py-0 px-2">' + L.read + '</a>';
           if (r.has_technical) {
-            html += '<a href="/company/' + encodeURIComponent(r.ticker) + '?strategy=' + encodeURIComponent(r.strategy_id || '') + '&tab=tecnico&from=deep" class="btn btn-sm btn-outline-secondary py-0 px-2">Técnico</a>';
+            html += '<a href="/company/' + encodeURIComponent(r.ticker) + '?strategy=' + encodeURIComponent(r.strategy_id || '') + '&tab=tecnico&from=deep" class="btn btn-sm btn-outline-secondary py-0 px-2">' + L.technical + '</a>';
           }
           return html + '</div>';
         }

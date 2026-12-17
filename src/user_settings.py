@@ -23,13 +23,125 @@ def _strategy_weight_meta() -> tuple[str, str]:
     specs = all_strategies()
     names = [s.display_name for s in specs]
     if not names:
-        return ("Reparto base entre estrategias", "Porcentajes objetivo por estrategia (deben sumar 100 %).")
+        return (
+            i18n.choose("Reparto base entre estrategias", "Base allocation across strategies"),
+            i18n.choose("Porcentajes objetivo por estrategia (deben sumar 100 %).", "Target percentages per strategy (must sum to 100%)."),
+        )
     joined_slash = " / ".join(names)
-    joined_comma = ", ".join(names[:-1]) + f" y {names[-1]}" if len(names) > 1 else names[0]
+    conj = i18n.choose(" y ", " and ")
+    joined_comma = ", ".join(names[:-1]) + f"{conj}{names[-1]}" if len(names) > 1 else names[0]
     return (
-        f"Reparto base entre estrategias ({joined_slash})",
-        f"Porcentajes objetivo entre {joined_comma} (deben sumar 100 %).",
+        i18n.choose(
+            f"Reparto base entre estrategias ({joined_slash})",
+            f"Base allocation across strategies ({joined_slash})",
+        ),
+        i18n.choose(
+            f"Porcentajes objetivo entre {joined_comma} (deben sumar 100 %).",
+            f"Target percentages across {joined_comma} (must sum to 100%).",
+        ),
     )
+
+
+def no_llm_blind_spots(lang: Optional[str] = None) -> List[str]:
+    if i18n.active_lang(lang) == "en":
+        return [
+            "Concentration in a single product, customer or patent, and their expiration dates.",
+            "Dependence on regulation or public funding (healthcare, education…), direct/MLM selling, fads and temporary demand spikes.",
+            "What changed in the 10-K risk factors: text change share is measured, not what it says.",
+            "What 8-K filings disclose: executive turnover, litigation, deals or restructurings.",
+            "One-off expenses or income (starting margin is not adjusted) and whether management delivers on prior guidance.",
+            "Competitive moat, thesis/antithesis reasoning, and news sentiment.",
+        ]
+    return list(NO_LLM_BLIND_SPOTS)
+
+
+_EN_SETTING_META: Dict[str, Dict[str, Any]] = {
+    "cash_eur": {
+        "group": "Your portfolio",
+        "label": "Available cash (€)",
+        "help": "Cash available to invest. Counted in total capital: position weights and concentration are measured on stocks + cash.",
+    },
+    "deep_llm_mode": {
+        "group": "DEEP analysis",
+        "label": "Default analysis mode",
+        "help": "Choose whether new runs use your LLM coding assistant or run in mechanical mode (Python only, P25/P50/P75 base-rate scenarios, low reliability).",
+        "choices": {
+            "skill": "With LLM, answered by your coding assistant (request queue)",
+            "none": "Mechanical (no LLM): base-rate scenarios in Python (low reliability)",
+        },
+    },
+    "deep_agent": {
+        "group": "DEEP analysis",
+        "label": "LLM assistant answering requests",
+        "help": "Uses your own subscription, never a paid API: the app launches it automatically when DEEP, Macro or Technical requests LLM input (config/llm_agent.json).",
+    },
+    "allocation.base_weights": {
+        "group": "Strategy allocation",
+    },
+    "new_money.default_target_position_weight": {
+        "group": "Weights & concentration",
+        "label": "Target weight per company",
+        "help": "Default position size used by the New Money Assistant unless overridden for a specific company.",
+    },
+    "risk.position_weight_amber": {
+        "group": "Weights & concentration",
+        "label": "Company weight alert (amber)",
+    },
+    "risk.position_weight_red": {
+        "group": "Weights & concentration",
+        "label": "Company weight alert (red)",
+    },
+    "risk.sector_weight_alert": {
+        "group": "Weights & concentration",
+        "label": "Sector weight alert",
+    },
+    "planning.default_tranches_pct": {
+        "group": "Entry tranches",
+        "label": "Tranches in normal market",
+        "help": "Split of an entry into three tranches. Must sum to 100%.",
+    },
+    "macro_auto_prudent_tranches": {
+        "group": "Entry tranches",
+        "label": "Switch to prudent tranches on Macro «Tension» or «Panic»",
+        "help": "Macro never changes your settings: it only selects which of your two tranche splits applies.",
+        "choices": {"on": "Yes, automatically", "off": "No, always use standard tranches"},
+    },
+    "planning.stressed_tranches_pct": {
+        "group": "Entry tranches",
+        "label": "Tranches under market stress",
+        "help": "Used when the Macro alert is in «Tension» or «Panic».",
+    },
+    "dividends.default_withholding_rate": {
+        "group": "Dividends & trades",
+        "label": "Dividend withholding tax",
+    },
+    "trades.default_commission_usd": {
+        "group": "Dividends & trades",
+        "label": "Default commission per trade ($)",
+        "help": "Applied automatically when recording buys or sells.",
+    },
+    "trades.price_tolerance_pct": {
+        "group": "Dividends & trades",
+        "label": "Warn if trade price deviates from close by more than",
+        "help": "When logging a buy or sell, the price is checked against that day's close and asks for confirmation if farther away.",
+    },
+    "triggers.market_relative.drawdown_since_deep_pct": {
+        "group": "«Review DEEP» alerts",
+        "label": "Lagging S&P 500 since last DEEP",
+    },
+    "triggers.market_relative.drawdown_30d_pct": {
+        "group": "«Review DEEP» alerts",
+        "label": "Lagging S&P 500 over 30 days",
+    },
+    "triggers.freshness.portfolio_max_days": {
+        "group": "«Review DEEP» alerts",
+        "label": "Analysis freshness in Portfolio (days)",
+    },
+    "triggers.freshness.watchlist_max_days": {
+        "group": "«Review DEEP» alerts",
+        "label": "Analysis freshness in Watchlist (days)",
+    },
+}
 
 LLM_MODES = {
     "skill": "Con LLM, respondido por el asistente de código (cola de peticiones)",
@@ -39,6 +151,10 @@ LLM_MODES = {
 # The assistants of the user's subscription that can answer the DEEP queue (config/llm_agent.json).
 _AGENT_CFG = json.loads((config_dir() / "llm_agent.json").read_text(encoding="utf-8"))
 LLM_AGENTS = {k: v["label"] for k, v in _AGENT_CFG["agents"].items()}
+_EN_SETTING_META["deep_agent"]["choices"] = {
+    k: v.get("label_en") or re.sub(r"\(suscripción de ([^)]+)\)", r"(\1 subscription)", v["label"])
+    for k, v in _AGENT_CFG["agents"].items()
+}
 
 # What only the reading of the documents by an LLM finds: shown wherever the mode without LLM is
 # chosen or its basic sheet is read. (Form 4 insider trades and how much of the 10-K risk text
@@ -151,6 +267,9 @@ def stored() -> Dict[str, Any]:
     return dict(data)
 
 
+i18n.register_persisted_lang_provider(lambda: stored().get("ui_language"))
+
+
 def value(key: str) -> Any:
     """The user's saved value, or the default (config/ or the setting's own)."""
     saved = stored()
@@ -244,6 +363,7 @@ def reset(conn: sqlite3.Connection) -> None:
 def rows() -> List[Dict[str, Any]]:
     """Every setting with its current value and default, for the Ajustes page."""
     saved = stored()
+    is_en = i18n.active_lang() == "en"
     out = []
     for spec in SETTINGS:
         row_spec = dict(spec)
@@ -253,6 +373,11 @@ def rows() -> List[Dict[str, Any]]:
             row_spec["group"] = i18n.t("settings.ui_language.group", default=row_spec["group"])
             row_spec["label"] = i18n.t("settings.ui_language.label", default=row_spec["label"])
             row_spec["help"] = i18n.t("settings.ui_language.help", default=row_spec["help"])
+        elif is_en and row_spec["key"] in _EN_SETTING_META:
+            meta = _EN_SETTING_META[row_spec["key"]]
+            for fld in ("group", "label", "help", "choices"):
+                if fld in meta:
+                    row_spec[fld] = meta[fld]
         if row_spec["kind"] == "strategy_weights":
             row_spec["label"], row_spec["help"] = _strategy_weight_meta()
             active_ids = list(valid_strategy_ids())

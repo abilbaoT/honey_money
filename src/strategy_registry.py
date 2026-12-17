@@ -311,7 +311,8 @@ def strategy_label(strategy_id: Optional[str], conn: Optional[sqlite3.Connection
     """User-facing display name of a strategy (config JSON -> SQLite registry -> title fallback)."""
     raw = (strategy_id or "").strip().upper().replace("-", "_")
     if not raw or raw in ("UNASSIGNED", EXTERNAL_STRATEGY_ID):
-        return EXTERNAL_LABEL
+        from src import i18n
+        return i18n.choose(EXTERNAL_LABEL, "External (no analysis)")
     spec = get_strategy(raw, include_inactive=True)
     if spec is not None:
         return spec.display_name
@@ -356,7 +357,7 @@ def strategy_choices(
         except sqlite3.Error:
             pass
     if include_external:
-        out.append((EXTERNAL_STRATEGY_ID, EXTERNAL_LABEL))
+        out.append((EXTERNAL_STRATEGY_ID, strategy_label(EXTERNAL_STRATEGY_ID)))
     return out
 
 

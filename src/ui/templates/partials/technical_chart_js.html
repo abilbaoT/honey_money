@@ -12,6 +12,9 @@
     chart = LightweightCharts.createChart(container, {
       width: container.clientWidth,
       height: 460,
+      localization: {
+        locale: {{ ('en-US' if current_lang() == 'en' else 'es-ES')|tojson }}
+      },
       layout: {
         background: { type: "solid", color: dark ? "#171c19" : "#ffffff" },
         textColor: dark ? "#cbd5e1" : "#4e4840"

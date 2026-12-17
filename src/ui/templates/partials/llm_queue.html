@@ -1,34 +1,49 @@
 {# State of the AI queue, refreshed by polling: the assistant (src/deep/agent.py) answers it on its own. #}
 {% if compact %}
   {% if not llm_enabled %}
-    <a href="/settings" class="badge bg-secondary-lt text-secondary px-2 py-2 text-decoration-none" title="Modo mecánico activo en Ajustes (sin llamadas al LLM)">
-      Modo mecánico{% if queue %} · {{ queue|length }} en pausa{% endif %}
+    <a href="/settings" class="badge bg-secondary-lt text-secondary px-2 py-2 text-decoration-none" title="{{ _('Modo mecánico activo en Ajustes (sin llamadas al LLM)', 'Mechanical mode active in Settings (no LLM calls)') }}">
+      {{ _('Modo mecánico', 'Mechanical mode') }}{% if queue %} · {{ queue|length }} {{ _('en pausa', 'paused') }}{% endif %}
     </a>
   {% elif queue %}
-    <a href="/jobs" class="badge bg-amber-lt text-amber px-2 py-2 text-decoration-none" title="El asistente LLM está contestando estas peticiones">
-      LLM: {{ queue|length }} en curso
+    <a href="/jobs" class="badge bg-amber-lt text-amber px-2 py-2 text-decoration-none" title="{{ _('El asistente LLM está contestando estas peticiones', 'The LLM assistant is answering these requests') }}">
+      LLM: {{ queue|length }} {{ _('en curso', 'running') }}
     </a>
   {% elif answered %}
-    <a href="/jobs" class="badge bg-blue-lt text-blue px-2 py-2 text-decoration-none" title="Respuestas listas: «Continuar DEEP» las recoge">
-      LLM: {{ answered }} lista(s)
+    <a href="/jobs" class="badge bg-blue-lt text-blue px-2 py-2 text-decoration-none" title="{{ _('Respuestas listas: «Continuar DEEP» las recoge', 'Responses ready: “Resume DEEP” picks them up') }}">
+      LLM: {{ answered }} {{ _('lista(s)', 'ready') }}
     </a>
   {% endif %}
 {% else %}
   {% if not llm_enabled %}
     {% if queue or answered %}
     <div class="alert alert-secondary mb-3">
-      <strong>Modo mecánico (sin LLM) activo en Ajustes.</strong>
-      Hay {{ queue|length }} petición(es) pendiente(s) y {{ answered }} respuesta(s) de sesiones anteriores con LLM en pausa.
-      No se lanzará el asistente hasta que vuelvas a activar el modo con LLM en <a href="/settings">Ajustes</a>.
+      {% if current_lang() == 'en' %}
+        <strong>Mechanical mode (no LLM) active in Settings.</strong>
+        There are {{ queue|length }} pending request(s) and {{ answered }} paused response(s) from previous LLM sessions.
+        The assistant will not launch until you re-enable LLM mode in <a href="/settings">Settings</a>.
+      {% else %}
+        <strong>Modo mecánico (sin LLM) activo en Ajustes.</strong>
+        Hay {{ queue|length }} petición(es) pendiente(s) y {{ answered }} respuesta(s) de sesiones anteriores con LLM en pausa.
+        No se lanzará el asistente hasta que vuelvas a activar el modo con LLM en <a href="/settings">Ajustes</a>.
+      {% endif %}
     </div>
     {% endif %}
   {% elif queue %}
   <div class="alert alert-info mb-3">
-    <strong>El asistente LLM ({{ agent_label }}) tiene {{ queue|length }} petición(es) por contestar.</strong>
-    {% if running %}
-      La tarea en marcha las recogerá sola cuando termine; no hace falta hacer nada.
+    {% if current_lang() == 'en' %}
+      <strong>The LLM assistant ({{ agent_label }}) has {{ queue|length }} request(s) to answer.</strong>
+      {% if running %}
+        The running task will pick them up automatically when finished; no action needed.
+      {% else %}
+        No task is currently running: click “Resume DEEP” or re-run the task that requested them and the assistant will answer them.
+      {% endif %}
     {% else %}
-      No hay ninguna tarea en marcha: pulsa «Continuar DEEP» o vuelve a lanzar la tarea que las pidió y el asistente las contestará.
+      <strong>El asistente LLM ({{ agent_label }}) tiene {{ queue|length }} petición(es) por contestar.</strong>
+      {% if running %}
+        La tarea en marcha las recogerá sola cuando termine; no hace falta hacer nada.
+      {% else %}
+        No hay ninguna tarea en marcha: pulsa «Continuar DEEP» o vuelve a lanzar la tarea que las pidió y el asistente las contestará.
+      {% endif %}
     {% endif %}
     <ul class="mb-0 mt-2 small">
       {% for item in queue[:10] %}
@@ -38,8 +53,13 @@
   </div>
   {% elif answered and not running %}
   <div class="alert alert-primary mb-3">
-    <strong>Hay {{ answered }} respuesta(s) del asistente listas para recoger.</strong>
-    Pulsa «Continuar DEEP» (o vuelve a lanzar la tarea que las pidió) para seguir.
+    {% if current_lang() == 'en' %}
+      <strong>{{ answered }} assistant response(s) ready to collect.</strong>
+      Click “Resume DEEP” (or re-run the task that requested them) to continue.
+    {% else %}
+      <strong>Hay {{ answered }} respuesta(s) del asistente listas para recoger.</strong>
+      Pulsa «Continuar DEEP» (o vuelve a lanzar la tarea que las pidió) para seguir.
+    {% endif %}
   </div>
   {% endif %}
 {% endif %}

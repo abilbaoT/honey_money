@@ -1,5 +1,5 @@
 {% if running_jobs > 0 %}
-<span class="fed-pill fed-pill-amber" style="font-size: 0.72rem; padding: 0.12rem 0.5rem;">{{ running_jobs }} en curso</span>
+<span class="fed-pill fed-pill-amber" style="font-size: 0.72rem; padding: 0.12rem 0.5rem;">{{ running_jobs }} {{ _('en curso', 'running') }}</span>
 {% else %}
 <span class="badge bg-secondary-lt text-secondary">0</span>
 {% endif %}

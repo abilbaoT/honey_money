@@ -200,3 +200,63 @@ def test_ui_language_toggle_and_query_override(tmp_path, monkeypatch):
     assert i18n.active_lang() == "es"
     r_es2 = client.get("/")
     assert '<html lang="es">' in r_es2.text
+
+
+def test_all_web_routes_render_cleanly_in_english_without_spanish_leaks(tmp_path, monkeypatch):
+    from html.parser import HTMLParser
+    import re
+
+    _bind_temp_db(tmp_path, monkeypatch)
+    connect().close()
+    client = TestClient(create_app())
+
+    class _TextExtractor(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.skip = False
+            self.chunks: list[str] = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("script", "style"):
+                self.skip = True
+
+        def handle_endtag(self, tag):
+            if tag in ("script", "style"):
+                self.skip = False
+
+        def handle_data(self, data):
+            if not self.skip:
+                s = data.strip()
+                if s:
+                    self.chunks.append(s)
+
+    accent_re = re.compile(r"[áéíóúñü¿¡ÁÉÍÓÚÑ]")
+    routes = (
+        "/",
+        "/macro",
+        "/fast",
+        "/deep",
+        "/lab",
+        "/technical",
+        "/watchlist",
+        "/portfolio",
+        "/portfolio?tab=dinero-nuevo",
+        "/portfolio?tab=dividendos",
+        "/journal",
+        "/journal?tab=calendario",
+        "/journal?tab=diario",
+        "/track-record",
+        "/settings",
+        "/settings?tab=datos",
+        "/jobs",
+    )
+    for url in routes:
+        sep = "&" if "?" in url else "?"
+        r = client.get(f"{url}{sep}lang=en")
+        assert r.status_code == 200, f"{url} returned {r.status_code}"
+        assert '<html lang="en">' in r.text, f"{url} missing <html lang=\"en\">"
+        p = _TextExtractor()
+        p.feed(r.text)
+        leaks = [c for c in p.chunks if accent_re.search(c) and c not in ("Español", "—")]
+        assert not leaks, f"Untranslated Spanish leak(s) on {url} (EN): {leaks}"
+

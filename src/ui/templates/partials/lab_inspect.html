@@ -1,9 +1,17 @@
 {# HTMX partial: instant rule-by-rule and metric-by-metric X-ray for one company in Lab tab 5. #}
 {% if not query %}
-  <div class="text-secondary small">Introduce un ticker (ej. <code>DECK</code>, <code>META</code>, <code>NVDA</code>) o nombre para inspeccionar su puntuación paso a paso.</div>
+  {% if current_lang() == 'en' %}
+    <div class="text-secondary small">Enter a ticker (e.g., <code>DECK</code>, <code>META</code>, <code>NVDA</code>) or name to inspect its score step by step.</div>
+  {% else %}
+    <div class="text-secondary small">Introduce un ticker (ej. <code>DECK</code>, <code>META</code>, <code>NVDA</code>) o nombre para inspeccionar su puntuación paso a paso.</div>
+  {% endif %}
 {% elif not item %}
   <div class="alert alert-warning py-2 px-3 small mb-0">
-    No se encontró <strong>{{ query }}</strong> en la última evaluación del borrador (comprueba el ticker o lanza «Evaluar ahora»).
+    {% if current_lang() == 'en' %}
+      <strong>{{ query }}</strong> was not found in the latest draft evaluation (check the ticker or run “Evaluate now”).
+    {% else %}
+      No se encontró <strong>{{ query }}</strong> en la última evaluación del borrador (comprueba el ticker o lanza «Evaluar ahora»).
+    {% endif %}
   </div>
 {% else %}
   <div class="border rounded p-3" style="background:var(--hm-surface-subtle);">
@@ -14,53 +22,53 @@
       </div>
       <div class="d-flex flex-wrap gap-2">
         {% if item.passed %}
-          <span class="fed-pill fed-pill-green">Supera filtro</span>
+          <span class="fed-pill fed-pill-green">{{ _('Supera filtro', 'Passed screen') }}</span>
           {% if item.gate == 'auto' %}
-            <span class="fed-pill fed-pill-green">Puerta Automática · {{ item.combined|num(1) }}</span>
+            <span class="fed-pill fed-pill-green">{{ _('Puerta Automática', 'Auto Gate') }} · {{ item.combined|num(1) }}</span>
           {% elif item.gate == 'manual' %}
-            <span class="fed-pill fed-pill-amber">Puerta Manual · {{ item.combined|num(1) }}</span>
+            <span class="fed-pill fed-pill-amber">{{ _('Puerta Manual', 'Manual Gate') }} · {{ item.combined|num(1) }}</span>
           {% else %}
-            <span class="fed-pill fed-pill-none">Bloqueada · {{ item.combined|num(1) }}</span>
+            <span class="fed-pill fed-pill-none">{{ _('Bloqueada', 'Blocked') }} · {{ item.combined|num(1) }}</span>
           {% endif %}
         {% else %}
-          <span class="fed-pill fed-pill-red">Descartada ({{ item.failure_type or 'filtro' }})</span>
+          <span class="fed-pill fed-pill-red">{{ _('Descartada', 'Excluded') }} ({{ item.failure_type or _('filtro', 'screen') }})</span>
         {% endif %}
       </div>
     </div>
 
     {% if not item.passed %}
       <div class="small mb-2">
-        <strong>Motivo del descarte:</strong>
+        <strong>{{ _('Motivo del descarte:', 'Exclusion reason:') }}</strong>
         {% if item.reasons %}
           <ul class="mb-1 ps-3">{% for r in item.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
         {% endif %}
         {% if item.missing %}
-          <div class="text-secondary">Datos ausentes: {{ item.missing|join(', ') }}</div>
+          <div class="text-secondary">{{ _('Datos ausentes:', 'Missing data:') }} {{ item.missing|join(', ') }}</div>
         {% endif %}
       </div>
     {% else %}
       <div class="row g-2 mb-3 small">
         <div class="col-6 col-md-3">
-          <div class="text-secondary">Calidad final</div>
-          <div class="h3 mb-0 num">{{ item.quality|num(1) }} <span class="small text-secondary fw-normal">(bruta {{ item.quality_before_penalties|num(1) }})</span></div>
+          <div class="text-secondary">{{ _('Calidad final', 'Final quality') }}</div>
+          <div class="h3 mb-0 num">{{ item.quality|num(1) }} <span class="small text-secondary fw-normal">({{ _('bruta', 'raw') }} {{ item.quality_before_penalties|num(1) }})</span></div>
         </div>
         <div class="col-6 col-md-3">
-          <div class="text-secondary">Valoración (vProf)</div>
+          <div class="text-secondary">{{ _('Valoración (vProf)', 'Valuation (vProf)') }}</div>
           <div class="h3 mb-0 num">{{ item.valuation|num(1) }} <span class="small text-secondary fw-normal">({{ item.vprof|num(1) }})</span></div>
         </div>
         <div class="col-6 col-md-3">
-          <div class="text-secondary">Nota combinada</div>
+          <div class="text-secondary">{{ _('Nota combinada', 'Combined score') }}</div>
           <div class="h3 mb-0 num">{{ item.combined|num(1) }}</div>
         </div>
         <div class="col-6 col-md-3">
-          <div class="text-secondary">Penalización</div>
+          <div class="text-secondary">{{ _('Penalización', 'Penalty') }}</div>
           <div class="h3 mb-0 num">× {{ item.penalty_factor|num(2) }}</div>
         </div>
       </div>
 
       {% if item.penalties %}
       <div class="alert alert-warning py-1 px-2 small mb-2">
-        <strong>Penalizaciones aplicadas:</strong>
+        <strong>{{ _('Penalizaciones aplicadas:', 'Applied penalties:') }}</strong>
         {% for pen in item.penalties %}{{ pen.id }} (×{{ pen.factor|num(2) }}){% if not loop.last %}, {% endif %}{% endfor %}
       </div>
       {% endif %}
@@ -72,14 +80,14 @@
           <div class="border rounded p-2 bg-body h-100 small">
             <div class="d-flex justify-content-between align-items-center mb-1">
               <strong>{{ pid|replace('_', ' ')|capitalize }}</strong>
-              <span class="badge bg-blue-lt text-blue num">{{ pv.score|num(1) }} (peso {{ (pv.weight * 100)|round(0)|int }} %)</span>
+              <span class="badge bg-blue-lt text-blue num">{{ pv.score|num(1) }} ({{ _('peso', 'weight') }} {{ (pv.weight * 100)|round(0)|int }}{{ _(' %', '%') }})</span>
             </div>
             <table class="table table-sm table-borderless mb-0" style="font-size:0.78rem;">
               <tbody>
                 {% for mid, mv in pv.metrics.items() %}
                 <tr>
                   <td class="ps-0 text-truncate" style="max-width:170px;" title="{{ mid }}">{{ mid }}</td>
-                  <td class="text-end num text-secondary">{{ mv.value|num(3) if mv.value is not none else 'n/d' }}</td>
+                  <td class="text-end num text-secondary">{{ mv.value|num(3) if mv.value is not none else _('n/d', 'n/a') }}</td>
                   <td class="text-end num fw-semibold pe-0">{{ mv.score|num(1) if mv.score is not none else '—' }}</td>
                 </tr>
                 {% endfor %}

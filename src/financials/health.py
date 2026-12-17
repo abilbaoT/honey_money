@@ -356,7 +356,11 @@ def no_model(conn: Optional[sqlite3.Connection] = None) -> str:
     if not config()["review"].get("enabled", True):
         return "the review is disabled (config/data_health.json: review.enabled)"
     if not llm.is_llm_enabled(conn):
-        return "modo mecánico (sin LLM) elegido en Ajustes"
+        from src import i18n
+        return i18n.choose(
+            "modo mecánico (sin LLM) elegido en Ajustes",
+            "mechanical mode (no LLM) selected in Settings",
+        )
     return ""
 
 

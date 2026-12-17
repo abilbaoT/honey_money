@@ -1,6 +1,6 @@
 {% if flash_job %}
 <div class="alert alert-info py-2 px-3 small mb-3">
-  Tarea iniciada en segundo plano: <strong>{{ flash_job }}</strong>
+  {{ _('Tarea iniciada en segundo plano:', 'Background task started:') }} <strong>{{ flash_job }}</strong>
 </div>
 {% endif %}
 
@@ -14,21 +14,21 @@
         </div>
         <div class="d-flex align-items-center gap-2">
           {% if j.status == 'running' %}
-            <span class="fed-pill fed-pill-amber">En curso…</span>
+            <span class="fed-pill fed-pill-amber">{{ _('En curso…', 'Running…') }}</span>
             <form hx-post="/jobs/{{ j.id }}/cancel" hx-target="#jobs-live-panel" hx-swap="innerHTML" class="d-inline">
-              <button type="submit" class="btn btn-sm btn-outline-danger py-0">Cancelar</button>
+              <button type="submit" class="btn btn-sm btn-outline-danger py-0">{{ _('Cancelar', 'Cancel') }}</button>
             </form>
           {% elif j.status == 'done' %}
-            <span class="fed-pill fed-pill-green">Completada</span>
+            <span class="fed-pill fed-pill-green">{{ _('Completada', 'Completed') }}</span>
             {% if j.result_url %}
               <a href="{{ j.result_url }}" class="btn btn-sm btn-outline-primary py-0">
-                {% if j.action in ('deep_single', 'deep_review', 'deep_resume') %}Leer análisis →{% else %}Abrir →{% endif %}
+                {% if j.action in ('deep_single', 'deep_review', 'deep_resume') %}{{ _('Leer análisis →', 'Read analysis →') }}{% else %}{{ _('Abrir →', 'Open →') }}{% endif %}
               </a>
             {% endif %}
           {% elif j.status == 'cancelled' %}
-            <span class="fed-pill fed-pill-none">Cancelada</span>
+            <span class="fed-pill fed-pill-none">{{ _('Cancelada', 'Cancelled') }}</span>
           {% else %}
-            <span class="fed-pill fed-pill-red">Error (código {{ j.return_code }})</span>
+            <span class="fed-pill fed-pill-red">{{ _('Error (código', 'Error (code') }} {{ j.return_code }})</span>
           {% endif %}
           <span class="text-secondary small num">{{ j.started_at }}{% if j.finished_at %} → {{ j.finished_at }}{% endif %}</span>
         </div>
@@ -36,11 +36,11 @@
       {% if j.logs %}
         <div class="job-console" data-job-id="{{ j.id }}">{{ j.logs[-80:]|join('\n') }}</div>
       {% elif j.status == 'running' %}
-        <div class="text-secondary small">Esperando salida del proceso…</div>
+        <div class="text-secondary small">{{ _('Esperando salida del proceso…', 'Waiting for process output…') }}</div>
       {% endif %}
     </div>
     {% endfor %}
   </div>
 {% else %}
-  <div class="text-secondary small">No hay tareas registradas todavía.</div>
+  <div class="text-secondary small">{{ _('No hay tareas registradas todavía.', 'No tasks recorded yet.') }}</div>
 {% endif %}

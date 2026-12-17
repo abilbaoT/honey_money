@@ -22,6 +22,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from src import i18n
 from src.deep import fmt as F
 from src.deep import report as deep_report
 from src.deep import tracking as deep_tracking
@@ -167,7 +168,7 @@ def compute_correlation_matrix(
                     "correlation": c,
                     "observations": int(len(al)),
                     "level": level,
-                    "label": "Correlación muy alta" if level == "red" else "Correlación alta",
+                    "label": i18n.choose("Correlación muy alta", "Very high correlation") if level == "red" else i18n.choose("Correlación alta", "High correlation"),
                 })
     alerts.sort(key=lambda x: (-x["correlation"], x["ticker_a"], x["ticker_b"]))
     return {"tickers": uniq, "matrix": matrix, "alerts": alerts}
@@ -420,7 +421,7 @@ def deep_snapshot_for_pair(
         "risk_level": risk_lvl,
         "fast_quality_fallback": fast_q,
         "tech_status": tp["plan_status"] if tp else None,
-        "tech_status_es": tech_report.STATUS_ES.get(tp["plan_status"], tp["plan_status"]) if tp else None,
+        "tech_status_es": tech_report.status_label(tp["plan_status"]) if tp else None,
         "basic": basic_payload,
     }
 
@@ -730,20 +731,20 @@ def evaluate_watchlist(
 
         zone = "sin_deep"
         zone_color = "none"
-        zone_label = "Sin tesis DEEP"
+        zone_label = i18n.choose("Sin tesis DEEP", "No DEEP thesis")
         if px is not None and eff_ceiling is not None and eff_ceiling > 0:
             if att_hi is not None and px <= att_hi:
-                zone, zone_color, zone_label = "attractive", "green", "En rango atractivo"
+                zone, zone_color, zone_label = "attractive", "green", i18n.choose("En rango atractivo", "In attractive range")
             elif px <= eff_ceiling:
-                zone, zone_color, zone_label = "below_ceiling", "green", "Bajo precio máximo"
+                zone, zone_color, zone_label = "below_ceiling", "green", i18n.choose("Bajo precio máximo", "Below max price")
             elif px <= eff_ceiling * (1.0 + near_pct):
-                zone, zone_color, zone_label = "near_ceiling", "amber", "Cerca del techo"
+                zone, zone_color, zone_label = "near_ceiling", "amber", i18n.choose("Cerca del techo", "Near ceiling")
             else:
-                zone, zone_color, zone_label = "above_ceiling", "red", "Sobre precio máximo"
+                zone, zone_color, zone_label = "above_ceiling", "red", i18n.choose("Sobre precio máximo", "Above max price")
         elif deep.get("has_deep"):
-            zone, zone_color, zone_label = "no_price", "none", "Sin precio reciente"
+            zone, zone_color, zone_label = "no_price", "none", i18n.choose("Sin precio reciente", "No recent price")
         elif deep.get("basic"):
-            zone, zone_color, zone_label = "basic_only", "none", "Ficha básica sin LLM: sin techo"
+            zone, zone_color, zone_label = "basic_only", "none", i18n.choose("Ficha básica sin LLM: sin techo", "Basic no-LLM sheet: no ceiling")
 
         dist_eff = round(px / eff_ceiling - 1.0, 4) if (px is not None and eff_ceiling and eff_ceiling > 0) else None
         max_p_val = deep.get("max_acceptable_price")
@@ -803,8 +804,17 @@ def evaluate_watchlist(
                     "strategy_id": sid,
                     "title": f"{tk} ({strategy_label(sid, conn=conn)}) — {zone_label}",
                     "detail": (
-                        f"Cotiza a {F.price(px)} frente a techo {F.price(eff_ceiling)} "
-                        + (f"(rentabilidad esperada hoy {F.pct(deep['expected_return'])})." if deep.get("expected_return") is not None else ".")
+                        i18n.choose(
+                            f"Cotiza a {F.price(px)} frente a techo {F.price(eff_ceiling)} ",
+                            f"Trades at {F.price(px)} vs ceiling {F.price(eff_ceiling)} ",
+                        )
+                        + (
+                            i18n.choose(
+                                f"(rentabilidad esperada hoy {F.pct(deep['expected_return'])}).",
+                                f"(expected return today {F.pct(deep['expected_return'])}).",
+                            )
+                            if deep.get("expected_return") is not None else "."
+                        )
                     ),
                     "url": f"/company/{tk}?strategy={sid}",
                 })
@@ -814,8 +824,14 @@ def evaluate_watchlist(
                     "severity": "red" if deep["alert_level"] >= 3 else "amber",
                     "ticker": tk,
                     "strategy_id": sid,
-                    "title": f"{tk} (Watchlist) — Alerta DEEP nivel {deep['alert_level']} ({deep['alert_label']})",
-                    "detail": f"Estado de tesis: {thesis_state_word(deep['thesis_state'])}.",
+                    "title": i18n.choose(
+                        f"{tk} (Watchlist) — Alerta DEEP nivel {deep['alert_level']} ({deep['alert_label']})",
+                        f"{tk} (Watchlist) — DEEP alert level {deep['alert_level']} ({deep['alert_label']})",
+                    ),
+                    "detail": i18n.choose(
+                        f"Estado de tesis: {thesis_state_word(deep['thesis_state'])}.",
+                        f"Thesis state: {thesis_state_word(deep['thesis_state'])}.",
+                    ),
                     "url": f"/company/{tk}?strategy={sid}&tab=deep",
                 })
         else:
@@ -1106,8 +1122,14 @@ def evaluate_portfolio(
                 "kind": "concentration_position",
                 "severity": p["concentration_level"],
                 "ticker": p["ticker"],
-                "title": f"{p['ticker']} pesa el {F.pct(w)} de tu capital",
-                "detail": f"Supera el umbral de vigilancia ({F.pct(w_red, 0)} rojo / {F.pct(w_amber, 0)} ámbar) sobre acciones + liquidez.",
+                "title": i18n.choose(
+                    f"{p['ticker']} pesa el {F.pct(w)} de tu capital",
+                    f"{p['ticker']} is {F.pct(w)} of your capital",
+                ),
+                "detail": i18n.choose(
+                    f"Supera el umbral de vigilancia ({F.pct(w_red, 0)} rojo / {F.pct(w_amber, 0)} ámbar) sobre acciones + liquidez.",
+                    f"Exceeds the monitoring threshold ({F.pct(w_red, 0)} red / {F.pct(w_amber, 0)} amber) on stocks + cash.",
+                ),
                 "url": f"/company/{p['ticker']}?strategy={p['strategy_id']}",
             })
 
@@ -1124,8 +1146,14 @@ def evaluate_portfolio(
                 "kind": "above_ceiling",
                 "severity": "amber",
                 "ticker": p["ticker"],
-                "title": f"{p['ticker']} cotiza por encima de su techo de valoración DEEP",
-                "detail": f"Precio actual {F.price(p['price_usd'])} frente a techo {F.price(p['max_acceptable_price'])} ({F.pct(p['distance_to_max_pct'], 1, True)}).",
+                "title": i18n.choose(
+                    f"{p['ticker']} cotiza por encima de su techo de valoración DEEP",
+                    f"{p['ticker']} trades above its DEEP valuation ceiling",
+                ),
+                "detail": i18n.choose(
+                    f"Precio actual {F.price(p['price_usd'])} frente a techo {F.price(p['max_acceptable_price'])} ({F.pct(p['distance_to_max_pct'], 1, True)}).",
+                    f"Current price {F.price(p['price_usd'])} vs ceiling {F.price(p['max_acceptable_price'])} ({F.pct(p['distance_to_max_pct'], 1, True)}).",
+                ),
                 "url": f"/company/{p['ticker']}?strategy={p['strategy_id']}&tab=deep",
             })
         if p["alert_level"] is not None and p["alert_level"] >= 2:
@@ -1133,18 +1161,34 @@ def evaluate_portfolio(
                 "kind": "deep_alert",
                 "severity": "red" if p["alert_level"] >= 3 else "amber",
                 "ticker": p["ticker"],
-                "title": f"{p['ticker']} — Alerta de tesis nivel {p['alert_level']} ({p['alert_label']})",
-                "detail": f"Estado de tesis: {thesis_state_word(p['thesis_state'])}.",
+                "title": i18n.choose(
+                    f"{p['ticker']} — Alerta de tesis nivel {p['alert_level']} ({p['alert_label']})",
+                    f"{p['ticker']} — Thesis alert level {p['alert_level']} ({p['alert_label']})",
+                ),
+                "detail": i18n.choose(
+                    f"Estado de tesis: {thesis_state_word(p['thesis_state'])}.",
+                    f"Thesis state: {thesis_state_word(p['thesis_state'])}.",
+                ),
                 "url": f"/company/{p['ticker']}?strategy={p['strategy_id']}&tab=deep",
             })
         for notice in splits_reg.portfolio_notices(p["cik"], after=p["opened_at"], up_to=as_of):
-            ev_kind = "dividendo en acciones de otra clase" if notice["event_type"] == "other_class_dividend" else "escisión"
+            ev_kind = (
+                i18n.choose("dividendo en acciones de otra clase", "stock dividend of another share class")
+                if notice["event_type"] == "other_class_dividend"
+                else i18n.choose("escisión", "spin-off")
+            )
             alerts.append({
                 "kind": "corporate_action_notice",
                 "severity": "amber",
                 "ticker": p["ticker"],
-                "title": f"{p['ticker']} — Evento corporativo ({ev_kind}) el {notice['effective_date']}",
-                "detail": f"No se multiplican las acciones de {p['ticker']} automáticamente; revisa si recibiste un ticker nuevo.",
+                "title": i18n.choose(
+                    f"{p['ticker']} — Evento corporativo ({ev_kind}) el {notice['effective_date']}",
+                    f"{p['ticker']} — Corporate action ({ev_kind}) on {notice['effective_date']}",
+                ),
+                "detail": i18n.choose(
+                    f"No se multiplican las acciones de {p['ticker']} automáticamente; revisa si recibiste un ticker nuevo.",
+                    f"Shares of {p['ticker']} are not multiplied automatically; check if you received a new ticker.",
+                ),
                 "url": "/portfolio",
             })
 
@@ -1199,8 +1243,14 @@ def evaluate_portfolio(
                 "kind": "concentration_sector",
                 "severity": "amber",
                 "ticker": r["sector"],
-                "title": f"El sector {sector_label(r['sector'])} pesa el {F.pct(r['weight'])} de tu capital",
-                "detail": f"Supera el umbral sectorial del {F.pct(sec_alert, 0)} sobre acciones + liquidez ({r['count']} posiciones).",
+                "title": i18n.choose(
+                    f"El sector {sector_label(r['sector'])} pesa el {F.pct(r['weight'])} de tu capital",
+                    f"Sector {sector_label(r['sector'])} is {F.pct(r['weight'])} of your capital",
+                ),
+                "detail": i18n.choose(
+                    f"Supera el umbral sectorial del {F.pct(sec_alert, 0)} sobre acciones + liquidez ({r['count']} posiciones).",
+                    f"Exceeds the {F.pct(sec_alert, 0)} sector threshold on stocks + cash ({r['count']} positions).",
+                ),
                 "url": "/portfolio",
             })
 
@@ -1224,8 +1274,14 @@ def evaluate_portfolio(
             "kind": "correlation",
             "severity": ca["level"],
             "ticker": f"{ca['ticker_a']}/{ca['ticker_b']}",
-            "title": f"{ca['label']}: {ca['ticker_a']} y {ca['ticker_b']} ({F.num(ca['correlation'], 2)})",
-            "detail": f"Correlación semanal de 2 años sobre {ca['observations']} semanas; riesgo de exposición duplicada.",
+            "title": i18n.choose(
+                f"{ca['label']}: {ca['ticker_a']} y {ca['ticker_b']} ({F.num(ca['correlation'], 2)})",
+                f"{ca['label']}: {ca['ticker_a']} and {ca['ticker_b']} ({F.num(ca['correlation'], 2)})",
+            ),
+            "detail": i18n.choose(
+                f"Correlación semanal de 2 años sobre {ca['observations']} semanas; riesgo de exposición duplicada.",
+                f"2-year weekly correlation over {ca['observations']} weeks; risk of overlapping exposure.",
+            ),
             "url": "/portfolio",
         })
 
@@ -1329,7 +1385,7 @@ def build_opportunity_cost_points(
     for p in portfolio_view.get("open_positions") or []:
         seen_portfolio_pairs.add((p["cik"], p["strategy_id"]))
         if p.get("expected_return") is None:
-            excluded.append({"ticker": p["ticker"], "group": "Portfolio", "reason": "Sin tesis DEEP"})
+            excluded.append({"ticker": p["ticker"], "group": "Portfolio", "reason": i18n.choose("Sin tesis DEEP", "No DEEP thesis")})
             continue
         q = p.get("fast_quality")
         points.append({
@@ -1352,7 +1408,7 @@ def build_opportunity_cost_points(
         if (w["cik"], w["strategy_id"]) in seen_portfolio_pairs:
             continue
         if w.get("expected_return") is None:
-            excluded.append({"ticker": w["ticker"], "group": "Watchlist", "reason": "Sin tesis DEEP"})
+            excluded.append({"ticker": w["ticker"], "group": "Watchlist", "reason": i18n.choose("Sin tesis DEEP", "No DEEP thesis")})
             continue
         q = w.get("fast_quality")
         points.append({

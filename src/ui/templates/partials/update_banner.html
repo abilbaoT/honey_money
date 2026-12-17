@@ -1,7 +1,7 @@
 {% if conflict_msg %}
 <div class="alert alert-warning py-2 px-3 mb-3 small d-flex align-items-center justify-content-between gap-2" data-job-terminal="1">
   <span>{{ conflict_msg }}</span>
-  <a href="/jobs" class="small text-decoration-none flex-shrink-0">Centro de tareas →</a>
+  <a href="/jobs" class="small text-decoration-none flex-shrink-0">{{ _('Centro de tareas →', 'Task center →') }}</a>
 </div>
 {% elif job.status == 'running' %}
 <div class="alert alert-info py-2 px-3 mb-3 d-flex align-items-center justify-content-between gap-2"
@@ -10,34 +10,46 @@
      hx-swap="outerHTML">
   <div class="d-flex align-items-center gap-2 small">
     <span class="spinner-border spinner-border-sm text-primary flex-shrink-0" role="status"></span>
-    <span>Tarea iniciada en segundo plano: <strong>{{ job.label }}</strong> — en curso…</span>
+    {% if current_lang() == 'en' %}
+      <span>Background task started: <strong>{{ job.label }}</strong> — running…</span>
+    {% else %}
+      <span>Tarea iniciada en segundo plano: <strong>{{ job.label }}</strong> — en curso…</span>
+    {% endif %}
   </div>
-  <a href="/jobs" class="small text-decoration-none flex-shrink-0">Ver en Centro de tareas →</a>
+  <a href="/jobs" class="small text-decoration-none flex-shrink-0">{{ _('Ver en Centro de tareas →', 'View in Task center →') }}</a>
 </div>
 {% elif job.status == 'done' %}
 <div class="alert alert-success py-2 px-3 mb-3 d-flex flex-wrap align-items-center justify-content-between gap-2 small" data-job-terminal="1">
-  <span><strong>{{ job.label }}</strong> completada ({{ job.finished_at }}).</span>
+  {% if current_lang() == 'en' %}
+    <span><strong>{{ job.label }}</strong> completed ({{ job.finished_at }}).</span>
+  {% else %}
+    <span><strong>{{ job.label }}</strong> completada ({{ job.finished_at }}).</span>
+  {% endif %}
   <div class="d-flex gap-2">
     {% if job.result_url %}
       <a href="{{ job.result_url }}" class="btn btn-sm btn-success py-0">
-        {% if job.action in ('deep_single', 'deep_review', 'deep_resume') %}Leer análisis →{% else %}Ver resultado →{% endif %}
+        {% if job.action in ('deep_single', 'deep_review', 'deep_resume') %}{{ _('Leer análisis →', 'Read analysis →') }}{% else %}{{ _('Ver resultado →', 'View result →') }}{% endif %}
       </a>
     {% endif %}
-    <a href="/jobs" class="btn btn-sm btn-outline-secondary py-0">Centro de tareas</a>
+    <a href="/jobs" class="btn btn-sm btn-outline-secondary py-0">{{ _('Centro de tareas', 'Task center') }}</a>
   </div>
 </div>
 {% elif job.status == 'cancelled' %}
 <div class="alert alert-secondary py-2 px-3 mb-3 small" data-job-terminal="1">
-  <strong>{{ job.label }}</strong> cancelada ({{ job.finished_at }}).
+  <strong>{{ job.label }}</strong> {{ _('cancelada', 'cancelled') }} ({{ job.finished_at }}).
 </div>
 {% elif job.status == 'error' %}
 <div class="alert alert-danger py-2 px-3 mb-3 d-flex flex-wrap align-items-start justify-content-between gap-2 small" data-job-terminal="1">
   <div class="min-w-0 flex-grow-1">
-    <div><strong>Error en {{ job.label }}</strong> (código {{ job.return_code }}).</div>
+    {% if current_lang() == 'en' %}
+      <div><strong>Error in {{ job.label }}</strong> (code {{ job.return_code }}).</div>
+    {% else %}
+      <div><strong>Error en {{ job.label }}</strong> (código {{ job.return_code }}).</div>
+    {% endif %}
     {% if job.error_summary %}
-      <div class="mt-1 opacity-90" style="word-break:break-word;">Causa: {{ job.error_summary }}</div>
+      <div class="mt-1 opacity-90" style="word-break:break-word;">{{ _('Causa:', 'Cause:') }} {{ job.error_summary }}</div>
     {% endif %}
   </div>
-  <a href="/jobs" class="btn btn-sm btn-outline-danger py-0 flex-shrink-0">Ver registro completo →</a>
+  <a href="/jobs" class="btn btn-sm btn-outline-danger py-0 flex-shrink-0">{{ _('Ver registro completo →', 'View full log →') }}</a>
 </div>
 {% endif %}

@@ -21,6 +21,7 @@ from jinja2 import Undefined
 
 from src.db import connect, resolve_path
 from src.deep import fmt as F
+from src.i18n import choose
 from src.portfolio import store as pf_store
 from src.portfolio.market import industry_label, sector_label
 from src.screening.config.settings import settings
@@ -188,9 +189,9 @@ def _fmt_date(v: Any) -> str:
 
 
 def _fmt_plan_status(v: Any) -> str:
-    from src.technical.report import STATUS_ES
+    from src.technical.report import status_label
 
-    return STATUS_ES.get(str(v or ""), str(v or "—"))
+    return status_label(v)
 
 
 def _to_json_safe(v: Any) -> str:
@@ -262,7 +263,10 @@ def create_app(
                 if "global:update" not in job_manager.active_scopes():
                     job_manager.start(
                         action="update_full",
-                        label="Actualización automática inicial (Macro y seguidas)",
+                        label=choose(
+                            "Actualización automática inicial (Macro y seguidas)",
+                            "Initial automatic update (Macro & tracked)",
+                        ),
                         cli_args=["macro", "--include-tracked"],
                         scope_key="global:update",
                     )
@@ -301,6 +305,7 @@ def create_app(
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.globals["t"] = i18n.t
     templates.env.globals["choose"] = i18n.choose
+    templates.env.globals["_"] = i18n.choose
     templates.env.globals["current_lang"] = i18n.active_lang
     templates.env.globals["supported_langs"] = i18n.SUPPORTED_LANGS
     templates.env.filters["pct"] = _fmt_pct
@@ -314,8 +319,8 @@ def create_app(
     templates.env.filters["state"] = _fmt_state
     templates.env.filters["term_es"] = _fmt_term_es
     templates.env.filters["date_short"] = _fmt_date
-    from src.user_settings import NO_LLM_BLIND_SPOTS
-    templates.env.globals["no_llm_blind_spots"] = NO_LLM_BLIND_SPOTS
+    from src.user_settings import no_llm_blind_spots
+    templates.env.globals["no_llm_blind_spots_fn"] = no_llm_blind_spots
     templates.env.filters["plan_status"] = _fmt_plan_status
     templates.env.filters["pts"] = _fmt_pts
     templates.env.filters["usd"] = _fmt_usd
@@ -339,6 +344,7 @@ def create_app(
             "llm_queue": D.llm_queue_state(job_manager.running_count() > 0),
             "llm_enabled": deep_llm.is_llm_enabled(),
             "llm_mode_label": deep_llm.mode_label(deep_llm.mode()),
+            "no_llm_blind_spots": no_llm_blind_spots(),
             "auto_shutdown_enabled": bool(auto_shutdown),
             "shutdown_enabled": bool(shutdown_enabled or auto_shutdown),
             "demo_mode": is_demo,
@@ -385,9 +391,19 @@ def create_app(
     @app.post("/api/shutdown")
     def api_shutdown():
         if not (shutdown_enabled or auto_shutdown or shutdown_callback is not None):
-            return JSONResponse({"ok": True, "simulated": True, "message": "Cierre simulado en modo de prueba."})
+            return JSONResponse({
+                "ok": True,
+                "simulated": True,
+                "message": choose("Cierre simulado en modo de prueba.", "Simulated shutdown in test mode."),
+            })
         threading.Timer(0.25, _trigger_shutdown).start()
-        return JSONResponse({"ok": True, "message": "Cerrando Honey Money… ya puedes cerrar esta pestaña."})
+        return JSONResponse({
+            "ok": True,
+            "message": choose(
+                "Cerrando Honey Money… ya puedes cerrar esta pestaña.",
+                "Shutting down Honey Money… you can close this tab now.",
+            ),
+        })
 
     # --- Dashboard (2 tabs: Resumen & Desde tu última revisión) ---
     @app.get("/", response_class=HTMLResponse)
@@ -397,7 +413,7 @@ def create_app(
         return templates.TemplateResponse(
             request,
             "dashboard.html",
-            _ctx(request, "dashboard", "Inicio", summary=summary, active_tab=active_tab),
+            _ctx(request, "dashboard", choose("Inicio", "Home"), summary=summary, active_tab=active_tab),
         )
 
     # --- Macro ---
@@ -408,7 +424,7 @@ def create_app(
         return templates.TemplateResponse(
             request,
             "macro.html",
-            _ctx(request, "macro", "Macro y clima de mercado", view=view),
+            _ctx(request, "macro", choose("Macro y clima de mercado", "Macro & market climate"), view=view),
         )
 
     # --- FAST ---
@@ -418,16 +434,16 @@ def create_app(
         return templates.TemplateResponse(
             request,
             "fast.html",
-            _ctx(request, "fast", "FAST · Filtro y puntuación", view=view),
+            _ctx(request, "fast", choose("FAST · Filtro y puntuación", "FAST · Screening & scoring"), view=view),
         )
 
     @app.get("/api/fast/{run_name}/companies")
     def api_fast_companies(run_name: str):
         if not _SAFE_TOKEN.match(run_name):
-            raise HTTPException(status_code=400, detail="Nombre de corte inválido")
+            raise HTTPException(status_code=400, detail=choose("Nombre de corte inválido", "Invalid run name"))
         view = D.load_fast_run_view(run_name=run_name)
         if not view["available"] or view["selected"]["name"] != run_name:
-            raise HTTPException(status_code=404, detail="Corte FAST no encontrado")
+            raise HTTPException(status_code=404, detail=choose("Corte FAST no encontrado", "FAST run not found"))
         return JSONResponse({"companies": view["companies"]})
 
     # --- DEEP ---
@@ -448,7 +464,7 @@ def create_app(
             _ctx(
                 request,
                 "deep",
-                "DEEP · Análisis fundamental",
+                choose("DEEP · Análisis fundamental", "DEEP · Fundamental research"),
                 view=view,
                 all_versions=all_versions,
                 optimism_watch=optimism_watch,
@@ -464,13 +480,31 @@ def create_app(
         try:
             live = [a for a in in_progress_analyses(conn) if a["cik"] == cik and a["strategy_id"].upper() == strategy_id.upper()]
             if any(a.get("running") for a in live):
-                return _redirect_msg("/deep", err=f"{ticker or cik}: el análisis se está ejecutando; espera a que termine o cancela la tarea.")
+                return _redirect_msg(
+                    "/deep",
+                    err=choose(
+                        f"{ticker or cik}: el análisis se está ejecutando; espera a que termine o cancela la tarea.",
+                        f"{ticker or cik}: the analysis is currently running; wait for it to finish or cancel the task.",
+                    ),
+                )
             removed = discard_unfinished(conn, cik, strategy_id)
         finally:
             conn.close()
         if not removed:
-            return _redirect_msg("/deep", err=f"{ticker or cik}: no hay análisis a medias que cancelar.")
-        return _redirect_msg("/deep", msg=f"{ticker or cik} ({D.strategy_label(strategy_id)}): análisis a medias cancelado. Si lo relanzas, empezará de cero.")
+            return _redirect_msg(
+                "/deep",
+                err=choose(
+                    f"{ticker or cik}: no hay análisis a medias que cancelar.",
+                    f"{ticker or cik}: no unfinished analysis to cancel.",
+                ),
+            )
+        return _redirect_msg(
+            "/deep",
+            msg=choose(
+                f"{ticker or cik} ({D.strategy_label(strategy_id)}): análisis a medias cancelado. Si lo relanzas, empezará de cero.",
+                f"{ticker or cik} ({D.strategy_label(strategy_id)}): unfinished analysis cancelled. Re-running it will start from scratch.",
+            ),
+        )
 
     @app.post("/deep/mark-read")
     def deep_mark_read(analysis_ids: str = Form(""), return_to: str = Form("/")):
@@ -503,7 +537,7 @@ def create_app(
         finally:
             conn.close()
         if not row:
-            raise HTTPException(status_code=404, detail="Análisis DEEP no encontrado")
+            raise HTTPException(status_code=404, detail=choose("Análisis DEEP no encontrado", "DEEP analysis not found"))
         tok = (row["ticker"] or row["cik"]).upper()
         view_360 = D.load_company_360_view(
             ticker_or_cik=tok,
@@ -519,7 +553,7 @@ def create_app(
             )
         view = D.load_deep_company_view(analysis_id)
         if not view:
-            raise HTTPException(status_code=404, detail="Análisis DEEP no encontrado")
+            raise HTTPException(status_code=404, detail=choose("Análisis DEEP no encontrado", "DEEP analysis not found"))
         return templates.TemplateResponse(
             request,
             "deep_detail.html",
@@ -530,11 +564,11 @@ def create_app(
     def deep_diff_page(request: Request, analysis_id: int, prev: Optional[int] = None):
         view = D.load_deep_diff_view(analysis_id, prev_analysis_id=prev)
         if not view:
-            raise HTTPException(status_code=404, detail="Análisis DEEP no encontrado")
+            raise HTTPException(status_code=404, detail=choose("Análisis DEEP no encontrado", "DEEP analysis not found"))
         return templates.TemplateResponse(
             request,
             "deep_diff.html",
-            _ctx(request, "deep", f"{view['ticker']} — Diferencias DEEP", view=view),
+            _ctx(request, "deep", choose(f"{view['ticker']} — Diferencias DEEP", f"{view['ticker']} — DEEP diff"), view=view),
         )
 
     @app.post("/deep/{analysis_id}/reconcile")
@@ -549,24 +583,42 @@ def create_app(
                 (analysis_id,),
             ).fetchone()
             if not row:
-                return _redirect_msg("/deep", err="Análisis DEEP no encontrado.")
+                return _redirect_msg("/deep", err=choose("Análisis DEEP no encontrado.", "DEEP analysis not found."))
             pid = prev or REC.previous_analysis_id(conn, row["cik"], row["strategy_id"], analysis_id)
             if not pid:
-                return _redirect_msg(f"/deep/{analysis_id}", err="No existe un análisis anterior de la misma estrategia para comparar.")
+                return _redirect_msg(
+                    f"/deep/{analysis_id}",
+                    err=choose(
+                        "No existe un análisis anterior de la misma estrategia para comparar.",
+                        "There is no previous analysis for the same strategy to compare.",
+                    ),
+                )
             diff = REC.compute_diff(conn, pid, analysis_id)
             if not REC.needs_llm_reconciliation(diff):
-                return _redirect_msg(dest, msg="La comparación numérica no detecta cambios relevantes; no hace falta reconciliación con LLM.")
+                return _redirect_msg(
+                    dest,
+                    msg=choose(
+                        "La comparación numérica no detecta cambios relevantes; no hace falta reconciliación con LLM.",
+                        "Numeric comparison detects no material changes; LLM reconciliation is not needed.",
+                    ),
+                )
             llm_on = deep_llm.is_llm_enabled(conn)
             if not llm_on:
                 REC.reconcile(conn, analysis_id, prev_analysis_id=pid, run_llm=False)
-                return _redirect_msg(dest, msg="Diferencias numéricas actualizadas (modo mecánico activo).")
+                return _redirect_msg(
+                    dest,
+                    msg=choose(
+                        "Diferencias numéricas actualizadas (modo mecánico activo).",
+                        "Numeric differences updated (mechanical mode active).",
+                    ),
+                )
 
             cli_args = ["deep", "reconcile", "--analysis-id", str(analysis_id), "--prev-id", str(pid)]
             scope = f"pair:{row['cik']}:{row['strategy_id']}"
             try:
                 job = job_manager.start(
                     action="deep_reconcile",
-                    label=f"Conciliación DEEP ({row['ticker']})",
+                    label=choose(f"Conciliación DEEP ({row['ticker']})", f"DEEP reconciliation ({row['ticker']})"),
                     cli_args=cli_args,
                     scope_key=scope,
                     cik=row["cik"],
@@ -581,7 +633,13 @@ def create_app(
 
             if request.headers.get("HX-Request"):
                 return templates.TemplateResponse(request, "partials/update_banner.html", {"request": request, "job": job.to_dict()})
-            return _redirect_msg(dest, msg=f"Tarea iniciada en segundo plano: Conciliación DEEP ({row['ticker']}).")
+            return _redirect_msg(
+                dest,
+                msg=choose(
+                    f"Tarea iniciada en segundo plano: Conciliación DEEP ({row['ticker']}).",
+                    f"Background task started: DEEP reconciliation ({row['ticker']}).",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
         finally:
@@ -594,7 +652,7 @@ def create_app(
         return templates.TemplateResponse(
             request,
             "technical.html",
-            _ctx(request, "technical", "Análisis técnico y plan de entrada", view=view),
+            _ctx(request, "technical", choose("Análisis técnico y plan de entrada", "Technical analysis & entry plan"), view=view),
         )
 
     # --- Watchlist (Phase 3) ---
@@ -604,7 +662,7 @@ def create_app(
         return templates.TemplateResponse(
             request,
             "watchlist.html",
-            _ctx(request, "watchlist", "Watchlist · Lista de seguimiento", view=view),
+            _ctx(request, "watchlist", choose("Watchlist · Lista de seguimiento", "Watchlist"), view=view),
         )
 
     @app.post("/watchlist/add")
@@ -631,7 +689,13 @@ def create_app(
                 target_price=_opt_float(target_price),
                 notes=notes,
             )
-            return _redirect_msg(dest, msg=f"{item['ticker']} ({D.strategy_label(item['strategy_id'])}) añadida a Watchlist.")
+            return _redirect_msg(
+                dest,
+                msg=choose(
+                    f"{item['ticker']} ({D.strategy_label(item['strategy_id'])}) añadida a Watchlist.",
+                    f"{item['ticker']} ({D.strategy_label(item['strategy_id'])}) added to Watchlist.",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
         finally:
@@ -646,7 +710,10 @@ def create_app(
         conn = connect()
         try:
             it = pf_store.update_watchlist_item(conn, item_id, target_price=_opt_float(target_price), notes=notes)
-            return _redirect_msg("/watchlist", msg=f"{it['ticker']} actualizada en Watchlist.")
+            return _redirect_msg(
+                "/watchlist",
+                msg=choose(f"{it['ticker']} actualizada en Watchlist.", f"{it['ticker']} updated in Watchlist."),
+            )
         except Exception as exc:
             return _redirect_msg("/watchlist", err=str(exc))
         finally:
@@ -657,7 +724,10 @@ def create_app(
         conn = connect()
         try:
             it = pf_store.archive_watchlist_item(conn, item_id, reason=reason)
-            return _redirect_msg("/watchlist", msg=f"{it['ticker']} archivada de la Watchlist.")
+            return _redirect_msg(
+                "/watchlist",
+                msg=choose(f"{it['ticker']} archivada de la Watchlist.", f"{it['ticker']} archived from Watchlist."),
+            )
         except Exception as exc:
             return _redirect_msg("/watchlist", err=str(exc))
         finally:
@@ -668,7 +738,10 @@ def create_app(
         conn = connect()
         try:
             it = pf_store.reactivate_watchlist_item(conn, item_id)
-            return _redirect_msg("/watchlist", msg=f"{it['ticker']} reactivada en Watchlist.")
+            return _redirect_msg(
+                "/watchlist",
+                msg=choose(f"{it['ticker']} reactivada en Watchlist.", f"{it['ticker']} reactivated in Watchlist."),
+            )
         except Exception as exc:
             return _redirect_msg("/watchlist", err=str(exc))
         finally:
@@ -713,7 +786,7 @@ def create_app(
             _ctx(
                 request,
                 "portfolio",
-                "Cartera",
+                choose("Cartera", "Portfolio"),
                 view=view,
                 alloc_view=alloc_view,
                 active_tab=active_tab,
@@ -726,7 +799,7 @@ def create_app(
     def api_portfolio_autofill(ticker: str, trade_date: Optional[str] = None):
         tk = ticker.strip().upper()
         if not tk or not _SAFE_TICKER.match(tk):
-            raise HTTPException(status_code=400, detail="Ticker inválido")
+            raise HTTPException(status_code=400, detail=choose("Ticker inválido", "Invalid ticker"))
         conn = connect()
         try:
             info = pf_store.lookup_autofill(conn, tk, trade_date=trade_date, online=False)
@@ -805,7 +878,10 @@ def create_app(
                         if max_p_chk is not None and px > float(max_p_chk):
                             return _redirect_msg(
                                 dest,
-                                err=f"{tk_clean} supera su precio máximo aceptable DEEP ({_fmt_usd(max_p_chk)} frente a {_fmt_usd(px)}). No se puede añadir como nueva entrada de estrategia.",
+                                err=choose(
+                                    f"{tk_clean} supera su precio máximo aceptable DEEP ({_fmt_usd(max_p_chk)} frente a {_fmt_usd(px)}). No se puede añadir como nueva entrada de estrategia.",
+                                    f"{tk_clean} exceeds its DEEP maximum acceptable price ({_fmt_usd(max_p_chk)} vs {_fmt_usd(px)}). Cannot be logged as a new strategy entry.",
+                                ),
                             )
                 except ValueError:
                     pass
@@ -818,7 +894,13 @@ def create_app(
                     except Exception:
                         warn = None
                 if warn:
-                    return _redirect_msg(dest, err=warn["message"] + " No se ha registrado: vuelve a enviarla y confirma el aviso.")
+                    return _redirect_msg(
+                        dest,
+                        err=warn["message"] + choose(
+                            " No se ha registrado: vuelve a enviarla y confirma el aviso.",
+                            " Not recorded: submit again and confirm the warning.",
+                        ),
+                    )
             tw_raw = _opt_float(target_weight_pct)
             tw = (tw_raw / 100.0) if tw_raw is not None else None
             comm_opt = _opt_float(commission_usd)
@@ -841,13 +923,23 @@ def create_app(
                 cash_source=cash_source,
             )
             tr = res["trade"]
-            kind_es = "Compra" if tr["trade_type"] == "BUY" else "Venta"
+            kind_lbl = choose(
+                "Compra" if tr["trade_type"] == "BUY" else "Venta",
+                "Buy" if tr["trade_type"] == "BUY" else "Sell",
+            )
             cash_note = ""
             if res.get("new_cash_eur") is not None:
-                cash_note = f" Liquidez actualizada a {_fmt_eur(res['new_cash_eur'], 2)}."
+                cash_note = choose(
+                    f" Liquidez actualizada a {_fmt_eur(res['new_cash_eur'], 2)}.",
+                    f" Cash updated to {_fmt_eur(res['new_cash_eur'], 2)}.",
+                )
+            shares_disp = _fmt_num(tr["shares"], 4).rstrip("0").rstrip(",.")
             return _redirect_msg(
                 dest,
-                msg=f"{kind_es} registrada: {_fmt_num(tr['shares'], 4).rstrip('0').rstrip(',')} acc. de {tr['ticker']} a {_fmt_usd(tr['price_usd'])}.{cash_note}",
+                msg=choose(
+                    f"{kind_lbl} registrada: {shares_disp} acc. de {tr['ticker']} a {_fmt_usd(tr['price_usd'])}.{cash_note}",
+                    f"{kind_lbl} recorded: {shares_disp} sh. of {tr['ticker']} at {_fmt_usd(tr['price_usd'])}.{cash_note}",
+                ),
             )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
@@ -862,8 +954,17 @@ def create_app(
             pos = pf_store.void_trade(conn, trade_id)
             cash_note = ""
             if pos.get("new_cash_eur") is not None:
-                cash_note = f" Liquidez restaurada a {_fmt_eur(pos['new_cash_eur'], 2)}."
-            return _redirect_msg(dest, msg=f"Operación #{trade_id} anulada en {pos['ticker']}.{cash_note}")
+                cash_note = choose(
+                    f" Liquidez restaurada a {_fmt_eur(pos['new_cash_eur'], 2)}.",
+                    f" Cash restored to {_fmt_eur(pos['new_cash_eur'], 2)}.",
+                )
+            return _redirect_msg(
+                dest,
+                msg=choose(
+                    f"Operación #{trade_id} anulada en {pos['ticker']}.{cash_note}",
+                    f"Trade #{trade_id} voided on {pos['ticker']}.{cash_note}",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
         finally:
@@ -874,7 +975,13 @@ def create_app(
         conn = connect()
         try:
             pos = pf_store.assign_position_strategy(conn, position_id, strategy_id)
-            return _redirect_msg("/portfolio", msg=f"Estrategia {D.strategy_label(pos['strategy_id'])} asignada a {pos['ticker']}.")
+            return _redirect_msg(
+                "/portfolio",
+                msg=choose(
+                    f"Estrategia {D.strategy_label(pos['strategy_id'])} asignada a {pos['ticker']}.",
+                    f"Strategy {D.strategy_label(pos['strategy_id'])} assigned to {pos['ticker']}.",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg("/portfolio", err=str(exc))
         finally:
@@ -889,7 +996,13 @@ def create_app(
         conn = connect()
         try:
             sp = pf_store.record_split(conn, ticker, split_date, float(ratio.replace(",", ".")), source="manual")
-            return _redirect_msg("/portfolio", msg=f"Split {sp['ratio']:g}:1 registrado para {sp['ticker']} ({sp['split_date']}).")
+            return _redirect_msg(
+                "/portfolio",
+                msg=choose(
+                    f"Split {sp['ratio']:g}:1 registrado para {sp['ticker']} ({sp['split_date']}).",
+                    f"{sp['ratio']:g}:1 split recorded for {sp['ticker']} ({sp['split_date']}).",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg("/portfolio", err=str(exc))
         finally:
@@ -917,7 +1030,13 @@ def create_app(
                 fx_eurusd=_opt_float(fx_eurusd),
                 online=False,
             )
-            return _redirect_msg("/portfolio", msg=f"Dividendo registrado: {dv['ticker']} ({dv['net_usd']:.2f} $ netos).")
+            return _redirect_msg(
+                "/portfolio",
+                msg=choose(
+                    f"Dividendo registrado: {dv['ticker']} ({dv['net_usd']:.2f} $ netos).",
+                    f"Dividend recorded: {dv['ticker']} (${dv['net_usd']:.2f} net).",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg("/portfolio", err=str(exc))
         finally:
@@ -942,8 +1061,17 @@ def create_app(
                 amount_per_share_usd=_opt_float(amount_per_share_usd),
                 fx_eurusd=_opt_float(fx_eurusd),
             )
-            label = "confirmado" if dv["status"] == "confirmed" else "descartado"
-            return _redirect_msg("/portfolio", msg=f"Dividendo de {dv['ticker']} ({dv['ex_date']}) {label}.")
+            if dv["status"] == "confirmed":
+                msg = choose(
+                    f"Dividendo de {dv['ticker']} ({dv['ex_date']}) confirmado.",
+                    f"Dividend for {dv['ticker']} ({dv['ex_date']}) confirmed.",
+                )
+            else:
+                msg = choose(
+                    f"Dividendo de {dv['ticker']} ({dv['ex_date']}) descartado.",
+                    f"Dividend for {dv['ticker']} ({dv['ex_date']}) dismissed.",
+                )
+            return _redirect_msg("/portfolio", msg=msg)
         except Exception as exc:
             return _redirect_msg("/portfolio", err=str(exc))
         finally:
@@ -957,7 +1085,7 @@ def create_app(
         return templates.TemplateResponse(
             request,
             "settings.html",
-            _ctx(request, "settings", "Ajustes", view=view, user=D.load_user_settings_view(), active_tab=active_tab),
+            _ctx(request, "settings", choose("Ajustes", "Settings"), view=view, user=D.load_user_settings_view(), active_tab=active_tab),
         )
 
     @app.post("/settings/user")
@@ -973,7 +1101,14 @@ def create_app(
                 raw = str(form[k]).strip()
                 values[k] = user_settings.validate(k, raw) if raw else user_settings.default(k)
             changed = user_settings.save(conn, values)
-            return _redirect_msg("/settings", msg=f"Ajustes guardados ({len(changed)} cambiados)." if changed else "Sin cambios.")
+            return _redirect_msg(
+                "/settings",
+                msg=(
+                    choose(f"Ajustes guardados ({len(changed)} cambiados).", f"Settings saved ({len(changed)} changed).")
+                    if changed
+                    else choose("Sin cambios.", "No changes.")
+                ),
+            )
         except ValueError as exc:
             return _redirect_msg("/settings", err=str(exc))
         finally:
@@ -986,7 +1121,10 @@ def create_app(
         conn = connect()
         try:
             user_settings.reset(conn)
-            return _redirect_msg("/settings", msg="Ajustes restablecidos a los valores por defecto.")
+            return _redirect_msg(
+                "/settings",
+                msg=choose("Ajustes restablecidos a los valores por defecto.", "Settings reset to defaults."),
+            )
         finally:
             conn.close()
 
@@ -1010,11 +1148,20 @@ def create_app(
         if job_manager.running_count() > 0:
             return _redirect_msg(
                 "/settings",
-                err="Hay una tarea en curso. Espera a que termine o cancélala antes de restaurar una copia.",
+                err=choose(
+                    "Hay una tarea en curso. Espera a que termine o cancélala antes de restaurar una copia.",
+                    "A task is currently running. Wait for it to finish or cancel it before restoring a backup.",
+                ),
             )
         raw = await backup_file.read()
         if not raw or len(raw) < 100 or not raw.startswith(b"SQLite format 3\x00"):
-            return _redirect_msg("/settings", err="El fichero subido no es una base de datos SQLite válida.")
+            return _redirect_msg(
+                "/settings",
+                err=choose(
+                    "El fichero subido no es una base de datos SQLite válida.",
+                    "The uploaded file is not a valid SQLite database.",
+                ),
+            )
 
         required_tables = {"company", "analysis", "portfolio_position", "watchlist_item"}
         tmp_path: Optional[Path] = None
@@ -1028,7 +1175,13 @@ def create_app(
             try:
                 chk = src_conn.execute("PRAGMA integrity_check").fetchone()
                 if not chk or str(chk[0]).lower() != "ok":
-                    return _redirect_msg("/settings", err="La copia de seguridad está dañada (falló integrity_check).")
+                    return _redirect_msg(
+                        "/settings",
+                        err=choose(
+                            "La copia de seguridad está dañada (falló integrity_check).",
+                            "The backup file is corrupted (integrity_check failed).",
+                        ),
+                    )
                 tables = {
                     str(r[0]) for r in src_conn.execute(
                         "SELECT name FROM sqlite_master WHERE type='table'"
@@ -1038,7 +1191,10 @@ def create_app(
                 if missing:
                     return _redirect_msg(
                         "/settings",
-                        err=f"La copia no corresponde a esta aplicación (faltan tablas: {', '.join(missing)}).",
+                        err=choose(
+                            f"La copia no corresponde a esta aplicación (faltan tablas: {', '.join(missing)}).",
+                            f"This backup does not belong to this application (missing tables: {', '.join(missing)}).",
+                        ),
                     )
 
                 target = db_path()
@@ -1054,7 +1210,10 @@ def create_app(
                     finally:
                         bak_conn.close()
                         cur_conn.close()
-                    safety_note = f" Copia previa guardada en {safety.name}."
+                    safety_note = choose(
+                        f" Copia previa guardada en {safety.name}.",
+                        f" Previous database saved to {safety.name}.",
+                    )
 
                 dst_conn = sqlite3.connect(str(target))
                 try:
@@ -1071,11 +1230,23 @@ def create_app(
                 migrate(c_new)
                 user_settings.clear_caches()
                 st.sync_all_states(c_new)
-            return _redirect_msg("/settings", msg=f"Copia restaurada correctamente.{safety_note}")
+            return _redirect_msg(
+                "/settings",
+                msg=choose(
+                    f"Copia restaurada correctamente.{safety_note}",
+                    f"Backup restored successfully.{safety_note}",
+                ),
+            )
         except sqlite3.DatabaseError as exc:
-            return _redirect_msg("/settings", err=f"No se pudo leer la base de datos: {exc}")
+            return _redirect_msg(
+                "/settings",
+                err=choose(f"No se pudo leer la base de datos: {exc}", f"Could not read the database: {exc}"),
+            )
         except Exception as exc:
-            return _redirect_msg("/settings", err=f"Error al restaurar la copia: {exc}")
+            return _redirect_msg(
+                "/settings",
+                err=choose(f"Error al restaurar la copia: {exc}", f"Error restoring backup: {exc}"),
+            )
         finally:
             if tmp_path is not None:
                 try:
@@ -1105,11 +1276,20 @@ def create_app(
         try:
             result = health.decide(conn, proposal_id, accept=accept, override=override)
             extra = (
-                " Sube la versión de config/financial_data.json: la próxima ejecución volverá a extraer los datos."
+                choose(
+                    " Sube la versión de config/financial_data.json: la próxima ejecución volverá a extraer los datos.",
+                    " Bump the version in config/financial_data.json: the next run will re-extract the data.",
+                )
                 if accept and "financial_data.json" in result
                 else ""
             )
-            return _redirect_msg("/settings", msg=f"Propuesta #{proposal_id}: {result}.{extra}")
+            return _redirect_msg(
+                "/settings",
+                msg=choose(
+                    f"Propuesta #{proposal_id}: {result}.{extra}",
+                    f"Proposal #{proposal_id}: {result}.{extra}",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg("/settings", err=str(exc))
         finally:
@@ -1141,7 +1321,7 @@ def create_app(
             _ctx(
                 request,
                 "journal",
-                "Noticias, calendario y diario",
+                choose("Noticias, calendario y diario", "News, calendar & journal"),
                 view=journal_view,
                 news_view=news_view,
                 active_tab=active_tab,
@@ -1176,8 +1356,16 @@ def create_app(
         conn = connect()
         try:
             ev = update_event_status(conn, event_id, status)
-            lbl = {"read": "marcado como leído", "dismissed": "descartado", "unread": "reabierto", "resolved": "resuelto"}.get(ev["status"], ev["status"])
-            return _redirect_msg(dest, msg=f"Aviso de {ev['ticker']} {lbl}.")
+            lbl = {
+                "read": choose("marcado como leído", "marked as read"),
+                "dismissed": choose("descartado", "dismissed"),
+                "unread": choose("reabierto", "reopened"),
+                "resolved": choose("resuelto", "resolved"),
+            }.get(ev["status"], ev["status"])
+            return _redirect_msg(
+                dest,
+                msg=choose(f"Aviso de {ev['ticker']} {lbl}.", f"Alert for {ev['ticker']} {lbl}."),
+            )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
         finally:
@@ -1191,7 +1379,13 @@ def create_app(
         conn = connect()
         try:
             mark_weekly_reviewed(conn)
-            return _redirect_msg(dest, msg="Revisión semanal registrada. El próximo resumen partirá desde hoy.")
+            return _redirect_msg(
+                dest,
+                msg=choose(
+                    "Revisión semanal registrada. El próximo resumen partirá desde hoy.",
+                    "Weekly review recorded. The next summary will start from today.",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
         finally:
@@ -1230,7 +1424,7 @@ def create_app(
             _ctx(
                 request,
                 "journal",
-                "Noticias, calendario y diario",
+                choose("Noticias, calendario y diario", "News, calendar & journal"),
                 view=view,
                 news_view=news_view,
                 active_tab=active_tab,
@@ -1262,7 +1456,13 @@ def create_app(
                 strategy_id=strategy_id,
                 position_id=pid,
             )
-            return _redirect_msg(dest, msg=f"Nota guardada para {n['ticker']} ({n['note_date']}).")
+            return _redirect_msg(
+                dest,
+                msg=choose(
+                    f"Nota guardada para {n['ticker']} ({n['note_date']}).",
+                    f"Note saved for {n['ticker']} ({n['note_date']}).",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
         finally:
@@ -1276,7 +1476,10 @@ def create_app(
         conn = connect()
         try:
             n = pf_journal.archive_note(conn, note_id)
-            return _redirect_msg(dest, msg=f"Nota de {n['ticker']} archivada.")
+            return _redirect_msg(
+                dest,
+                msg=choose(f"Nota de {n['ticker']} archivada.", f"Note for {n['ticker']} archived."),
+            )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
         finally:
@@ -1297,7 +1500,7 @@ def create_app(
             _ctx(
                 request,
                 "portfolio",
-                "Cartera",
+                choose("Cartera", "Portfolio"),
                 view=view,
                 alloc_view=alloc_view,
                 active_tab="dinero-nuevo",
@@ -1353,10 +1556,22 @@ def create_app(
         raw = q.strip()
         back = _safe_referer_path(request, "/")
         if not raw:
-            return _redirect_msg(back, err="Introduce un ticker, nombre o CIK de una empresa estadounidense (ej. DECK o Deckers).")
+            return _redirect_msg(
+                back,
+                err=choose(
+                    "Introduce un ticker, nombre o CIK de una empresa estadounidense (ej. DECK o Deckers).",
+                    "Enter a US company ticker, name, or CIK (e.g., DECK or Deckers).",
+                ),
+            )
         resolved = D.search_company_token(raw)
         if not resolved:
-            return _redirect_msg(back, err=f"No se encontró ninguna empresa estadounidense para «{raw}».")
+            return _redirect_msg(
+                back,
+                err=choose(
+                    f"No se encontró ninguna empresa estadounidense para «{raw}».",
+                    f"No US company found for “{raw}”.",
+                ),
+            )
         from_slug = _infer_company_slug(request, "", {})
         return RedirectResponse(f"/company/{quote(resolved)}?from={quote(from_slug)}", status_code=303)
 
@@ -1372,7 +1587,13 @@ def create_app(
         tok = ticker_or_cik.strip()
         back = _safe_referer_path(request, "/")
         if not tok or not _SAFE_TICKER.match(tok):
-            return _redirect_msg(back, err=f"«{tok}» no es un ticker ni CIK válido.")
+            return _redirect_msg(
+                back,
+                err=choose(
+                    f"«{tok}» no es un ticker ni CIK válido.",
+                    f"“{tok}” is not a valid ticker or CIK.",
+                ),
+            )
         view = D.load_company_360_view(
             ticker_or_cik=tok,
             strategy_id=strategy or None,
@@ -1380,7 +1601,13 @@ def create_app(
             active_tab=tab,
         )
         if not view:
-            return _redirect_msg(back, err=f"Empresa «{tok.upper()}» no encontrada en el universo estadounidense.")
+            return _redirect_msg(
+                back,
+                err=choose(
+                    f"Empresa «{tok.upper()}» no encontrada en el universo estadounidense.",
+                    f"Company “{tok.upper()}” not found in the US universe.",
+                ),
+            )
         if view.get("active_tab") == "deep" and view.get("selected_analysis_id"):
             from src.monitoring.triggers import mark_deep_read
 
@@ -1390,7 +1617,13 @@ def create_app(
         return templates.TemplateResponse(
             request,
             "company_360.html",
-            _ctx(request, origin_slug, f"{view['ticker']} — Vista 360°", view=view, origin_slug=origin_slug),
+            _ctx(
+                request,
+                origin_slug,
+                choose(f"{view['ticker']} — Vista 360°", f"{view['ticker']} — 360° View"),
+                view=view,
+                origin_slug=origin_slug,
+            ),
         )
 
     @app.post("/company/{ticker_or_cik}/target-weight")
@@ -1406,8 +1639,17 @@ def create_app(
             raw = _opt_float(target_weight_pct)
             tw = (raw / 100.0) if raw is not None else None
             res = pf_store.set_company_target_weight(conn, ticker_or_cik, tw, strategy_id=strategy_id or None)
-            lbl = f"{res['target_weight']*100:.1f} %" if res["target_weight"] is not None else "recomendación por defecto"
-            return _redirect_msg(dest, msg=f"Peso objetivo de {res['ticker']} actualizado a {lbl}.")
+            if res["target_weight"] is not None:
+                lbl = choose(f"{res['target_weight']*100:.1f} %", f"{res['target_weight']*100:.1f}%")
+            else:
+                lbl = choose("recomendación por defecto", "default recommendation")
+            return _redirect_msg(
+                dest,
+                msg=choose(
+                    f"Peso objetivo de {res['ticker']} actualizado a {lbl}.",
+                    f"Target weight for {res['ticker']} updated to {lbl}.",
+                ),
+            )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))
         finally:
@@ -1450,7 +1692,7 @@ def create_app(
             _ctx(
                 request,
                 "track-record",
-                "Registro del motor",
+                choose("Registro del motor", "Engine track record"),
                 active_tab=active_tab,
                 study=study_view,
                 forward=fwd_view,
@@ -1463,7 +1705,7 @@ def create_app(
     def track_record_echarts_asset():
         js_path = STATIC_DIR / "vendor" / "echarts.min.js"
         if not js_path.is_file():
-            raise HTTPException(status_code=404, detail="Recurso no encontrado")
+            raise HTTPException(status_code=404, detail=choose("Recurso no encontrado", "Asset not found"))
         return FileResponse(str(js_path), media_type="application/javascript; charset=utf-8")
 
     @app.get("/track-record/report.{ext}")
@@ -1471,10 +1713,10 @@ def create_app(
         from src.study import track_record as TR
 
         if ext != "html":
-            raise HTTPException(status_code=404, detail="Formato no disponible")
+            raise HTTPException(status_code=404, detail=choose("Formato no disponible", "Format not available"))
         path = TR.study_dir() / "report.html"
         if not path.is_file():
-            raise HTTPException(status_code=404, detail="Informe aún no generado")
+            raise HTTPException(status_code=404, detail=choose("Informe aún no generado", "Report not yet generated"))
         return FileResponse(str(path), media_type="text/html; charset=utf-8")
 
     # --- Upcoming planned modules ---
@@ -1488,7 +1730,7 @@ def create_app(
             return RedirectResponse("/track-record", status_code=303)
         mod = get_module(slug)
         if not mod:
-            raise HTTPException(status_code=404, detail="Módulo no encontrado")
+            raise HTTPException(status_code=404, detail=choose("Módulo no encontrado", "Module not found"))
         return templates.TemplateResponse(
             request,
             "upcoming.html",
@@ -1504,7 +1746,7 @@ def create_app(
             _ctx(
                 request,
                 "jobs",
-                "Centro de tareas",
+                choose("Centro de tareas", "Task center"),
                 jobs=job_manager.list_jobs(),
                 has_running=job_manager.running_count() > 0,
                 **D.llm_queue_state(job_manager.running_count() > 0),
@@ -1565,9 +1807,11 @@ def create_app(
         from src.labels import default_cli_key, normalize_strategy_id, strategy_cli_key
 
         if is_demo:
-            demo_notice = (
+            demo_notice = choose(
                 "Modo demo: las descargas y tareas de red están desactivadas. "
-                "Explora libremente las cuatro empresas ficticias en esta base temporal."
+                "Explora libremente las cuatro empresas ficticias en esta base temporal.",
+                "Demo mode: downloads and network tasks are disabled. "
+                "Freely explore the four fictional companies in this temporary database.",
             )
             if request.headers.get("HX-Request"):
                 return templates.TemplateResponse(
@@ -1585,7 +1829,7 @@ def create_app(
         is_explain = explain in ("1", "true", "on", "yes")
         clean_cutoff = cutoff.strip()
         if clean_cutoff and not re.match(r"^\d{4}-\d{2}-\d{2}$", clean_cutoff):
-            raise HTTPException(status_code=400, detail="Fecha inválida (usa AAAA-MM-DD)")
+            raise HTTPException(status_code=400, detail=choose("Fecha inválida (usa AAAA-MM-DD)", "Invalid date (use YYYY-MM-DD)"))
 
         clean_tickers: List[str] = []
         if ticker.strip():
@@ -1596,7 +1840,7 @@ def create_app(
                         if not strategy or strategy == default_cli_key():
                             strategy = s_part
                     if not _SAFE_TICKER.match(tok):
-                        raise HTTPException(status_code=400, detail=f"Ticker inválido: {tok}")
+                        raise HTTPException(status_code=400, detail=choose(f"Ticker inválido: {tok}", f"Invalid ticker: {tok}"))
                     clean_tickers.append(tok)
 
         eff_strategy = strategy or default_cli_key()
@@ -1624,7 +1868,7 @@ def create_app(
                 cli_args += ["--cutoff", clean_cutoff]
             if is_offline:
                 cli_args.append("--offline")
-            label = "Actualización general (Macro y empresas seguidas)"
+            label = choose("Actualización general (Macro y empresas seguidas)", "Full update (Macro & tracked companies)")
             scope_key = "global:update"
         elif action == "update_fast":
             cli_args = ["update", "--fast"]
@@ -1632,7 +1876,7 @@ def create_app(
                 cli_args += ["--cutoff", clean_cutoff]
             if is_offline:
                 cli_args.append("--offline")
-            label = "Actualización rápida de precios"
+            label = choose("Actualización rápida de precios", "Quick price update")
             scope_key = "global:update"
         elif action == "macro":
             from src.deep import llm as _deep_llm
@@ -1645,11 +1889,14 @@ def create_app(
                 cli_args.append("--offline")
             if use_explain:
                 cli_args.append("--explain")
-            label = "Actualizar Macro" + (" (con LLM)" if use_explain else " (sin LLM)")
+            label = choose(
+                "Actualizar Macro" + (" (con LLM)" if use_explain else " (sin LLM)"),
+                "Update Macro" + (" (with LLM)" if use_explain else " (no LLM)"),
+            )
             scope_key = "global:update"
         elif action == "deep_review":
             if not clean_tickers:
-                raise HTTPException(status_code=400, detail="Indica una empresa para revisar DEEP.")
+                raise HTTPException(status_code=400, detail=choose("Indica una empresa para revisar DEEP.", "Specify a company for DEEP review."))
             job_cik = _resolve_cik(clean_tickers[0])
             cli_args = ["deep", "review", "--only", *clean_tickers]
             if norm_sid:
@@ -1658,7 +1905,10 @@ def create_app(
                 cli_args += ["--cutoff", clean_cutoff]
             if is_offline:
                 cli_args.append("--offline")
-            label = f"Revisar DEEP de {', '.join(clean_tickers)}"
+            label = choose(
+                f"Revisar DEEP de {', '.join(clean_tickers)}",
+                f"Review DEEP for {', '.join(clean_tickers)}",
+            )
             scope_key = f"pair:{job_cik or clean_tickers[0]}:{norm_sid or 'ANY'}"
         elif action == "technical":
             cli_args = ["technical"]
@@ -1673,17 +1923,20 @@ def create_app(
                 cli_args.append("--offline")
             if is_explain:
                 cli_args.append("--explain")
-            label = "Análisis técnico (" + (", ".join(clean_tickers) if clean_tickers else "todas DEEP") + ")"
+            label = choose(
+                "Análisis técnico (" + (", ".join(clean_tickers) if clean_tickers else "todas DEEP") + ")",
+                "Technical analysis (" + (", ".join(clean_tickers) if clean_tickers else "all DEEP") + ")",
+            )
             scope_key = f"pair:{job_cik or clean_tickers[0]}:{norm_sid or 'ANY'}" if clean_tickers else "global:technical"
         elif action == "deep_resume":
             cli_args = ["deep", "resume"]
             if is_offline:
                 cli_args.append("--offline")
-            label = "Continuar DEEP"
+            label = choose("Continuar DEEP", "Resume DEEP")
             scope_key = "global:deep_resume"
         elif action == "deep_single":
             if not clean_tickers:
-                raise HTTPException(status_code=400, detail="Indica una empresa para analizar en DEEP.")
+                raise HTTPException(status_code=400, detail=choose("Indica una empresa para analizar en DEEP.", "Specify a company to analyze in DEEP."))
             job_cik = _resolve_cik(clean_tickers[0])
             all_runs = D.list_fast_runs()
             if run_name and _SAFE_TOKEN.match(run_name):
@@ -1691,7 +1944,7 @@ def create_app(
             else:
                 match = next((r for r in all_runs if r["strategy_id"] == norm_sid), all_runs[0] if all_runs else None)
             if not match:
-                raise HTTPException(status_code=404, detail="No existe ningún corte FAST disponible.")
+                raise HTTPException(status_code=404, detail=choose("No existe ningún corte FAST disponible.", "No FAST run available."))
             run_path = str(resolve_path(match["path"]))
             job_sid = match["strategy_id"]
             cli_args = ["deep", "--run-dir", run_path, "--only", *clean_tickers]
@@ -1701,16 +1954,16 @@ def create_app(
             scope_key = f"pair:{job_cik or clean_tickers[0]}:{job_sid}"
         elif action == "health_review":
             if not run_name or not _SAFE_TOKEN.match(run_name):
-                raise HTTPException(status_code=400, detail="Nombre de corte inválido")
+                raise HTTPException(status_code=400, detail=choose("Nombre de corte inválido", "Invalid run name"))
             all_runs = D.list_fast_runs()
             match = next((r for r in all_runs if r["name"] == run_name), None)
             run_path = str(resolve_path(match["path"])) if match else str(settings.DATA_DIR / "runs" / run_name)
             cli_args = ["health", "--run-dir", run_path, "--review"]
-            label = f"Revisión calidad de datos ({run_name})"
+            label = choose(f"Revisión calidad de datos ({run_name})", f"Data quality review ({run_name})")
             scope_key = f"health:{run_name}"
         elif action == "fast_run":
             if not _SAFE_TOKEN.match(cli_strat):
-                raise HTTPException(status_code=400, detail="Estrategia inválida")
+                raise HTTPException(status_code=400, detail=choose("Estrategia inválida", "Invalid strategy"))
             cli_args = ["run", "--strategy", cli_strat]
             if is_offline:
                 cli_args.append("--offline")
@@ -1721,10 +1974,10 @@ def create_app(
             cli_args = ["study", "compare", "--workers", "6"]
             if is_offline:
                 cli_args.append("--offline")
-            label = "Comparativa histórica de estrategias"
+            label = choose("Comparativa histórica de estrategias", "Historical strategy comparison")
             scope_key = "global:study_compare"
         else:
-            raise HTTPException(status_code=400, detail=f"Acción no soportada: {action}")
+            raise HTTPException(status_code=400, detail=choose(f"Acción no soportada: {action}", f"Unsupported action: {action}"))
 
         try:
             job = job_manager.start(
@@ -1757,7 +2010,13 @@ def create_app(
             from urllib.parse import urlparse
             parsed = urlparse(ref)
             safe_path = parsed.path or "/"
-            return _redirect_msg(safe_path, msg=f"Tarea iniciada en segundo plano: {label}.")
+            return _redirect_msg(
+                safe_path,
+                msg=choose(
+                    f"Tarea iniciada en segundo plano: {label}.",
+                    f"Background task started: {label}.",
+                ),
+            )
         return JSONResponse({"job": job.to_dict()})
 
     @app.post("/jobs/{job_id}/cancel", response_class=HTMLResponse)
@@ -1813,7 +2072,7 @@ def create_app(
             _ctx(
                 request,
                 "lab",
-                "Laboratorio de estrategias",
+                choose("Laboratorio de estrategias", "Strategy Laboratory"),
                 workspace=workspace,
                 catalog=catalog,
                 draft=draft,
@@ -1836,14 +2095,20 @@ def create_app(
     ):
         from src import lab as LAB
 
-        name = display_name.strip() or f"Copia de {source_key}"
+        name = display_name.strip() or choose(f"Copia de {source_key}", f"Copy of {source_key}")
         try:
             d = LAB.create_draft(source_key=source_key, display_name=name, color=color)
         except Exception as exc:
-            return _redirect_msg("/lab", err=f"No se pudo crear el borrador: {exc}")
+            return _redirect_msg(
+                "/lab",
+                err=choose(f"No se pudo crear el borrador: {exc}", f"Could not create draft: {exc}"),
+            )
         return _redirect_msg(
             f"/lab?slug={quote(d['slug'])}&tab=filtro",
-            msg=f"Borrador «{name}» creado. Ajusta el filtro y pulsa «Probar hoy» para ver el embudo real.",
+            msg=choose(
+                f"Borrador «{name}» creado. Ajusta el filtro y pulsa «Probar hoy» para ver el embudo real.",
+                f"Draft “{name}” created. Adjust the filter and click “Test today” to see the live funnel.",
+            ),
         )
 
     @app.post("/lab/{slug}/save-filter")
@@ -1852,7 +2117,7 @@ def create_app(
 
         draft = LAB.load_draft(slug)
         if draft is None:
-            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+            return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         form = await request.form()
         display_name = str(form.get("display_name") or "")
         mcap_min_m = _opt_float(str(form.get("mcap_min_m") or ""))
@@ -1894,10 +2159,19 @@ def create_app(
             LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
             if not v["valid"]:
-                return _redirect_msg(f"/lab?slug={quote(slug)}&tab=filtro", err="Guardado con avisos de validación: " + " | ".join(v["errors"]))
+                return _redirect_msg(
+                    f"/lab?slug={quote(slug)}&tab=filtro",
+                    err=choose("Guardado con avisos de validación: ", "Saved with validation warnings: ") + " | ".join(v["errors"]),
+                )
         except Exception as exc:
             return _redirect_msg(f"/lab?slug={quote(slug)}&tab=filtro", err=str(exc))
-        return _redirect_msg(f"/lab?slug={quote(slug)}&tab=filtro", msg="Filtro (higiene y mandato) guardado en el borrador.")
+        return _redirect_msg(
+            f"/lab?slug={quote(slug)}&tab=filtro",
+            msg=choose(
+                "Filtro (higiene y mandato) guardado en el borrador.",
+                "Filter (hygiene & mandate) saved to draft.",
+            ),
+        )
 
     @app.post("/lab/{slug}/save-scoring")
     async def lab_save_scoring(request: Request, slug: str):
@@ -1905,7 +2179,7 @@ def create_app(
 
         draft = LAB.load_draft(slug)
         if draft is None:
-            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+            return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         form = await request.form()
         try:
             pillars_payload = json.loads(str(form.get("pillars_json") or "[]"))
@@ -1935,10 +2209,22 @@ def create_app(
             LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
             if not v["valid"]:
-                return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", err="Guardado con errores: " + " | ".join(v["errors"]))
+                return _redirect_msg(
+                    f"/lab?slug={quote(slug)}&tab=puntuacion",
+                    err=choose("Guardado con errores: ", "Saved with errors: ") + " | ".join(v["errors"]),
+                )
         except Exception as exc:
-            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", err=f"Error al guardar puntuación: {exc}")
-        return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", msg="Pilares, valoración y puertas guardados en el borrador.")
+            return _redirect_msg(
+                f"/lab?slug={quote(slug)}&tab=puntuacion",
+                err=choose(f"Error al guardar puntuación: {exc}", f"Error saving scoring: {exc}"),
+            )
+        return _redirect_msg(
+            f"/lab?slug={quote(slug)}&tab=puntuacion",
+            msg=choose(
+                "Pilares, valoración y puertas guardados en el borrador.",
+                "Pillars, valuation, and gates saved to draft.",
+            ),
+        )
 
     @app.post("/lab/{slug}/auto-calibrate")
     def lab_auto_calibrate(slug: str, metric_id: str = Form("")):
@@ -1947,15 +2233,24 @@ def create_app(
         try:
             res = LAB.auto_calibrate_curves(slug, metric_id=metric_id.strip() or None)
         except Exception as exc:
-            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", err=f"No se pudo auto-calibrar: {exc}")
+            return _redirect_msg(
+                f"/lab?slug={quote(slug)}&tab=puntuacion",
+                err=choose(f"No se pudo auto-calibrar: {exc}", f"Could not auto-calibrate: {exc}"),
+            )
         if res["count"] == 0:
             return _redirect_msg(
                 f"/lab?slug={quote(slug)}&tab=puntuacion",
-                msg="No había métricas con curva absoluta o mixta para calibrar (las métricas por percentil se calibran solas).",
+                msg=choose(
+                    "No había métricas con curva absoluta o mixta para calibrar (las métricas por percentil se calibran solas).",
+                    "No metrics with absolute or mixed curves to calibrate (percentile metrics self-calibrate).",
+                ),
             )
         return _redirect_msg(
             f"/lab?slug={quote(slug)}&tab=puntuacion",
-            msg=f"Auto-calibradas {res['count']} curva(s) con percentiles reales (P10→P98) del universo.",
+            msg=choose(
+                f"Auto-calibradas {res['count']} curva(s) con percentiles reales (P10→P98) del universo.",
+                f"Auto-calibrated {res['count']} curve(s) using live universe percentiles (P10→P98).",
+            ),
         )
 
     @app.post("/lab/{slug}/save-deep")
@@ -1964,7 +2259,7 @@ def create_app(
 
         draft = LAB.load_draft(slug)
         if draft is None:
-            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+            return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         form = await request.form()
         try:
             LAB.apply_deep_and_exit_edits(
@@ -1992,10 +2287,19 @@ def create_app(
             LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
             if not v["valid"]:
-                return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err="Guardado con errores: " + " | ".join(v["errors"]))
+                return _redirect_msg(
+                    f"/lab?slug={quote(slug)}&tab=deep",
+                    err=choose("Guardado con errores: ", "Saved with errors: ") + " | ".join(v["errors"]),
+                )
         except Exception as exc:
             return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err=str(exc))
-        return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", msg="Perfil DEEP, reglas de salida y perfil Macro guardados.")
+        return _redirect_msg(
+            f"/lab?slug={quote(slug)}&tab=deep",
+            msg=choose(
+                "Perfil DEEP, reglas de salida y perfil Macro guardados.",
+                "DEEP profile, exit rules, and Macro profile saved.",
+            ),
+        )
 
     @app.post("/lab/{slug}/save-json")
     def lab_save_json(slug: str, strategy_json: str = Form(...), deep_json: str = Form(...)):
@@ -2003,17 +2307,29 @@ def create_app(
 
         draft = LAB.load_draft(slug)
         if draft is None:
-            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+            return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         try:
             draft["strategy"] = json.loads(strategy_json)
             draft["deep_profile"] = json.loads(deep_json)
             LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
             if not v["valid"]:
-                return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err="JSON guardado con errores: " + " | ".join(v["errors"]))
+                return _redirect_msg(
+                    f"/lab?slug={quote(slug)}&tab=deep",
+                    err=choose("JSON guardado con errores: ", "JSON saved with errors: ") + " | ".join(v["errors"]),
+                )
         except Exception as exc:
-            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err=f"JSON inválido: {exc}")
-        return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", msg="JSON avanzado (FAST + DEEP) validado y guardado.")
+            return _redirect_msg(
+                f"/lab?slug={quote(slug)}&tab=deep",
+                err=choose(f"JSON inválido: {exc}", f"Invalid JSON: {exc}"),
+            )
+        return _redirect_msg(
+            f"/lab?slug={quote(slug)}&tab=deep",
+            msg=choose(
+                "JSON avanzado (FAST + DEEP) validado y guardado.",
+                "Advanced JSON (FAST + DEEP) validated and saved.",
+            ),
+        )
 
     @app.post("/lab/{slug}/evaluate")
     def lab_evaluate(request: Request, slug: str, sync: int = Form(0), force: int = Form(0), return_tab: str = Form("probar")):
@@ -2021,14 +2337,23 @@ def create_app(
 
         draft = LAB.load_draft(slug)
         if draft is None:
-            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+            return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         v = LAB.validate_draft(draft)
         if not v["valid"]:
-            return _redirect_msg(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err="Corrige primero: " + " | ".join(v["errors"]))
+            return _redirect_msg(
+                f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
+                err=choose("Corrige primero: ", "Fix first: ") + " | ".join(v["errors"]),
+            )
 
         cut = LAB.latest_local_cutoff()
         if not cut:
-            return _redirect_msg(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err="Sin corte local de universo SEC en data/universe/.")
+            return _redirect_msg(
+                f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
+                err=choose(
+                    "Sin corte local de universo SEC en data/universe/.",
+                    "No local SEC universe snapshot in data/universe/.",
+                ),
+            )
 
         cache_file = LAB.lab_cache_dir() / f"screen_{cut}_{LAB._eval_cache_key(draft['strategy'], cut, 0)}.pkl"
         if sync or (cache_file.is_file() and not force):
@@ -2037,7 +2362,10 @@ def create_app(
                 fn = res["funnel"]
                 return _redirect_msg(
                     f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
-                    msg=f"Evaluación completada en {res['elapsed_s']} s: {fn['passed_mandate']} pasan mandato ({fn['auto_selected']} auto / {fn['manual_eligible']} manual).",
+                    msg=choose(
+                        f"Evaluación completada en {res['elapsed_s']} s: {fn['passed_mandate']} pasan mandato ({fn['auto_selected']} auto / {fn['manual_eligible']} manual).",
+                        f"Evaluation completed in {res['elapsed_s']} s: {fn['passed_mandate']} pass mandate ({fn['auto_selected']} auto / {fn['manual_eligible']} manual).",
+                    ),
                 )
             except Exception as exc:
                 return _redirect_msg(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err=str(exc))
@@ -2049,7 +2377,7 @@ def create_app(
         try:
             job = job_manager.start(
                 action="lab_eval",
-                label=f"Laboratorio · evaluar «{slug}» hoy",
+                label=choose(f"Laboratorio · evaluar «{slug}» hoy", f"Lab · evaluate “{slug}” today"),
                 cli_args=cli_args,
                 scope_key=f"lab:eval:{slug}",
                 result_url=f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
@@ -2062,7 +2390,10 @@ def create_app(
             return templates.TemplateResponse(request, "partials/update_banner.html", {"request": request, "job": job.to_dict()})
         return _redirect_msg(
             f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
-            msg="Evaluación iniciada en segundo plano (extrayendo métricas SEC de companyfacts.zip). Recarga al finalizar.",
+            msg=choose(
+                "Evaluación iniciada en segundo plano (extrayendo métricas SEC de companyfacts.zip). Recarga al finalizar.",
+                "Evaluation started in background (extracting SEC metrics from companyfacts.zip). Reload when complete.",
+            ),
         )
 
     @app.get("/lab/{slug}/inspect", response_class=HTMLResponse)
@@ -2082,16 +2413,22 @@ def create_app(
 
         draft = LAB.load_draft(slug)
         if draft is None:
-            return _redirect_msg("/lab", err=f"Borrador «{slug}» no encontrado.")
+            return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         v = LAB.validate_draft(draft)
         if not v["valid"]:
-            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=historico", err="Corrige primero: " + " | ".join(v["errors"]))
+            return _redirect_msg(
+                f"/lab?slug={quote(slug)}&tab=historico",
+                err=choose("Corrige primero: ", "Fix first: ") + " | ".join(v["errors"]),
+            )
 
         clean_mode = "full" if mode == "full" else "quick"
         cli_args = ["lab", "backtest", "--slug", slug, "--mode", clean_mode]
         if rebuild:
             cli_args.append("--rebuild")
-        lbl = f"Laboratorio · {'estudio completo' if clean_mode == 'full' else 'backtest rápido'} «{slug}»"
+        lbl = choose(
+            f"Laboratorio · {'estudio completo' if clean_mode == 'full' else 'backtest rápido'} «{slug}»",
+            f"Lab · {'full study' if clean_mode == 'full' else 'quick backtest'} “{slug}”",
+        )
         try:
             job = job_manager.start(
                 action="lab_backtest",
@@ -2108,7 +2445,10 @@ def create_app(
             return templates.TemplateResponse(request, "partials/update_banner.html", {"request": request, "job": job.to_dict()})
         return _redirect_msg(
             f"/lab?slug={quote(slug)}&tab=historico",
-            msg=f"Tarea iniciada en segundo plano: {lbl}. Puedes seguir su avance en Centro de tareas.",
+            msg=choose(
+                f"Tarea iniciada en segundo plano: {lbl}. Puedes seguir su avance en Centro de tareas.",
+                f"Background task started: {lbl}. You can track progress in the Task center.",
+            ),
         )
 
     @app.post("/lab/{slug}/activate")
@@ -2121,7 +2461,10 @@ def create_app(
             return _redirect_msg(f"/lab?slug={quote(slug)}&tab=estrategias", err=str(exc))
         return _redirect_msg(
             f"/lab?slug={quote(slug)}&tab=estrategias",
-            msg=f"Estrategia «{res['strategy_id']}» activada en la aplicación (FAST, DEEP, Macro, Cartera y Watchlist).",
+            msg=choose(
+                f"Estrategia «{res['strategy_id']}» activada en la aplicación (FAST, DEEP, Macro, Cartera y Watchlist).",
+                f"Strategy “{res['strategy_id']}” activated across the app (FAST, DEEP, Macro, Portfolio & Watchlist).",
+            ),
         )
 
     @app.post("/lab/{slug}/delete")
@@ -2129,7 +2472,7 @@ def create_app(
         from src import lab as LAB
 
         LAB.delete_draft(slug)
-        return _redirect_msg("/lab", msg=f"Borrador «{slug}» eliminado.")
+        return _redirect_msg("/lab", msg=choose(f"Borrador «{slug}» eliminado.", f"Draft “{slug}” deleted."))
 
     @app.post("/lab/strategy/{slug_or_id}/toggle")
     def lab_toggle_strategy(slug_or_id: str, active: int = Form(1)):
@@ -2139,7 +2482,16 @@ def create_app(
             res = LAB.set_strategy_active(slug_or_id, bool(active))
         except Exception as exc:
             return _redirect_msg("/lab", err=str(exc))
-        state_txt = "reactivada" if res["active"] else "archivada (su historial se conserva en SQLite)"
-        return _redirect_msg("/lab", msg=f"Estrategia «{res['strategy_id']}» {state_txt}.")
+        if res["active"]:
+            msg = choose(
+                f"Estrategia «{res['strategy_id']}» reactivada.",
+                f"Strategy “{res['strategy_id']}” reactivated.",
+            )
+        else:
+            msg = choose(
+                f"Estrategia «{res['strategy_id']}» archivada (su historial se conserva en SQLite).",
+                f"Strategy “{res['strategy_id']}” archived (history is preserved in SQLite).",
+            )
+        return _redirect_msg("/lab", msg=msg)
 
     return app

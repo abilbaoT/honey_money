@@ -31,24 +31,24 @@
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
   <div class="d-flex flex-wrap align-items-center gap-2">
     {% if study.available %}
-      <span class="fed-pill fed-pill-none">Estudio v{{ study.meta.study_version }}</span>
-      <span class="text-secondary small num">{{ study.meta.start_date }} → {{ study.meta.end_date }} · {{ study.meta.years|num(2) }} años ({{ study.meta.weeks }} semanas)</span>
+      <span class="fed-pill fed-pill-none">{{ _('Estudio', 'Study') }} v{{ study.meta.study_version }}</span>
+      <span class="text-secondary small num">{{ study.meta.start_date }} → {{ study.meta.end_date }} · {{ study.meta.years|num(2) }} {{ _('años', 'years') }} ({{ study.meta.weeks }} {{ _('semanas', 'weeks') }})</span>
     {% else %}
-      <span class="text-secondary small">Validación histórica y seguimiento real hacia adelante</span>
+      <span class="text-secondary small">{{ _('Validación histórica y seguimiento real hacia adelante', 'Historical validation & live forward tracking') }}</span>
     {% endif %}
   </div>
 </div>
 
 <!-- 3 clean Honey Money tabs -->
-<nav class="hm-tabs" role="tablist" aria-label="Secciones de registro del motor">
+<nav class="hm-tabs" role="tablist" aria-label="{{ _('Secciones de registro del motor', 'Engine track record sections') }}">
   <a href="/track-record?tab=history" class="hm-tab {% if cur_tab == 'history' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'history' else 'false' }}">
-    Resumen histórico
+    {{ _('Resumen histórico', 'Historical summary') }}
   </a>
   <a href="/track-record?tab=methodology" class="hm-tab {% if cur_tab == 'methodology' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'methodology' else 'false' }}">
-    Metodología y sesgos
+    {{ _('Metodología y sesgos', 'Methodology & biases') }}
   </a>
   <a href="/track-record?tab=forward{% if include_controls %}&amp;controls=1{% endif %}" class="hm-tab {% if cur_tab == 'forward' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'forward' else 'false' }}">
-    Seguimiento real
+    {{ _('Seguimiento real', 'Live tracking') }}
     <span class="hm-tab-count">{{ forward.summary.total }}</span>
   </a>
 </nav>
@@ -58,9 +58,13 @@
   {% if not study.available %}
     <div class="card">
       <div class="card-body py-5 text-center">
-        <h3 class="mb-2">Aún no se ha generado la comparativa histórica</h3>
+        <h3 class="mb-2">{{ _('Aún no se ha generado la comparativa histórica', 'Historical comparison has not been generated yet') }}</h3>
         <p class="text-secondary small mb-0">
-          Ejecuta <code>honey_money study compare --offline --workers 6</code> desde la terminal para generar los datos del estudio histórico.
+          {% if current_lang() == 'en' %}
+            Run <code>honey_money study compare --offline --workers 6</code> from the terminal to generate the historical study data.
+          {% else %}
+            Ejecuta <code>honey_money study compare --offline --workers 6</code> desde la terminal para generar los datos del estudio histórico.
+          {% endif %}
         </p>
       </div>
     </div>
@@ -72,59 +76,94 @@
 
     <!-- Prominent in-sample / overfitting disclosure banner -->
     <div class="hm-callout mb-3 small" style="border-left: 3px solid var(--hm-honey, #a66a0f); line-height: 1.55;">
-      <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">
-        Aviso metodológico: estrategias calibradas sobre este histórico (sesgo dentro de muestra / sobreajuste)
-      </div>
-      <div class="text-secondary">
-        Aunque la simulación evita fuga temporal (<em>point-in-time</em>), aplica costes reales y audita empresas desaparecidas,
-        <strong>los filtros, pesos, reglas de deterioro y escalones técnicos de salida de las tres estrategias se han calibrado usando este mismo periodo 2012–2026</strong>.
-        Por tanto, las rentabilidades históricas que ves aquí incorporan necesariamente una parte de <strong>sobreajuste a la muestra pasada</strong> y
-        <strong>no deben tomarse como rentabilidad esperada futura</strong>. Sirven para verificar coherencia económica y comportamiento relativo;
-        la única comprobación genuina fuera de muestra es la pestaña <a href="/track-record?tab=forward" class="fw-semibold">Seguimiento real →</a>.
-      </div>
+      {% if current_lang() == 'en' %}
+        <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">
+          Methodological notice: strategies calibrated on this history (in-sample bias / overfitting)
+        </div>
+        <div class="text-secondary">
+          Although the simulation avoids look-ahead leakage (<em>point-in-time</em>), applies real transaction costs, and audits delisted companies,
+          <strong>the filters, weights, deterioration rules, and technical exit tiers of all three strategies were calibrated using this same 2012–2026 period</strong>.
+          Therefore, the historical returns shown here necessarily incorporate some <strong>in-sample overfitting</strong> and
+          <strong>must not be taken as expected future returns</strong>. They serve to verify economic coherence and relative behavior;
+          the only genuine out-of-sample check is the <a href="/track-record?tab=forward" class="fw-semibold">Live tracking →</a> tab.
+        </div>
+      {% else %}
+        <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">
+          Aviso metodológico: estrategias calibradas sobre este histórico (sesgo dentro de muestra / sobreajuste)
+        </div>
+        <div class="text-secondary">
+          Aunque la simulación evita fuga temporal (<em>point-in-time</em>), aplica costes reales y audita empresas desaparecidas,
+          <strong>los filtros, pesos, reglas de deterioro y escalones técnicos de salida de las tres estrategias se han calibrado usando este mismo periodo 2012–2026</strong>.
+          Por tanto, las rentabilidades históricas que ves aquí incorporan necesariamente una parte de <strong>sobreajuste a la muestra pasada</strong> y
+          <strong>no deben tomarse como rentabilidad esperada futura</strong>. Sirven para verificar coherencia económica y comportamiento relativo;
+          la única comprobación genuina fuera de muestra es la pestaña <a href="/track-record?tab=forward" class="fw-semibold">Seguimiento real →</a>.
+        </div>
+      {% endif %}
     </div>
 
     <!-- Connecting editorial narrative from strategy_comparison study -->
     <div class="card mb-3">
       <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
         <div>
-          <span class="hm-eyebrow">Lectura ejecutiva · 2012–2026</span>
-          <h3 class="card-title m-0">Qué muestra el estudio histórico del motor</h3>
+          <span class="hm-eyebrow">{{ _('Lectura ejecutiva · 2012–2026', 'Executive summary · 2012–2026') }}</span>
+          <h3 class="card-title m-0">{{ _('Qué muestra el estudio histórico del motor', "What the engine's historical study shows") }}</h3>
         </div>
-        <a href="/track-record?tab=methodology" class="btn btn-sm btn-outline-secondary">Metodología y sesgos →</a>
+        <a href="/track-record?tab=methodology" class="btn btn-sm btn-outline-secondary">{{ _('Metodología y sesgos →', 'Methodology & biases →') }}</a>
       </div>
       <div class="card-body small" style="line-height:1.6;">
         <p class="mb-2">
-          Para comprobar la coherencia histórica de las reglas de <strong>Honey Money</strong> antes de usarlas en vivo, se simuló cada viernes entre <strong>{{ study.meta.start_date }}</strong> y <strong>{{ study.meta.end_date }}</strong>
-          ({{ study.meta.years|num(1) }} años) usando únicamente estados financieros presentados en la SEC antes de cada fecha, costes reales por operación y liquidez ociosa real:
-          <strong>{{ study.meta.counts.listed_with_snaps or 0 }}</strong> empresas cotizadas y <strong>{{ study.meta.counts.delisted_with_snaps or 0 }}</strong> desaparecidas auditadas.
+          {% if current_lang() == 'en' %}
+            To verify the historical coherence of <strong>Honey Money</strong>'s rules before using them live, every Friday between <strong>{{ study.meta.start_date }}</strong> and <strong>{{ study.meta.end_date }}</strong>
+            ({{ study.meta.years|num(1) }} years) was simulated using only financial statements filed with the SEC prior to each date, real per-trade costs, and real idle cash:
+            <strong>{{ study.meta.counts.listed_with_snaps or 0 }}</strong> listed companies and <strong>{{ study.meta.counts.delisted_with_snaps or 0 }}</strong> delisted companies audited.
+          {% else %}
+            Para comprobar la coherencia histórica de las reglas de <strong>Honey Money</strong> antes de usarlas en vivo, se simuló cada viernes entre <strong>{{ study.meta.start_date }}</strong> y <strong>{{ study.meta.end_date }}</strong>
+            ({{ study.meta.years|num(1) }} años) usando únicamente estados financieros presentados en la SEC antes de cada fecha, costes reales por operación y liquidez ociosa real:
+            <strong>{{ study.meta.counts.listed_with_snaps or 0 }}</strong> empresas cotizadas y <strong>{{ study.meta.counts.delisted_with_snaps or 0 }}</strong> desaparecidas auditadas.
+          {% endif %}
         </p>
         <div class="row g-3 mt-1">
           <div class="col-md-4">
             <div class="p-3 rounded h-100" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
-              <div class="fw-semibold mb-1" style="color:var(--hm-brand);">1. Política aprobada (reglas calibradas)</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-brand);">{{ _('1. Política aprobada (reglas calibradas)', '1. Approved policy (calibrated rules)') }}</div>
               <div class="text-secondary">
-                Combinar <strong>Value ≥ 85</strong>, <strong>Compounders ≥ 80</strong> (deterioro 2T/ΔQ≥18 + 2 esc. SMA 30s/50s) y <strong>Small Caps ≥ 80</strong> (veto 0r + deterioro ágil 1T + 2 esc. SMA 20s/40s) con reparto por <strong>Bandas Macro</strong>
-                obtiene un <strong>{{ k.a1_macro.cagr|pct(1) }}</strong> anual en A1{% if spy_cagr is not none %} (<strong>{{ (k.a1_macro.cagr - spy_cagr)|pct(1, true) }}</strong> vs S&amp;P 500){% endif %}
-                con menor caída máxima que el índice ({{ k.a1_macro.max_drawdown|pct(1) }} vs {{ spy_dd|pct(1) }}).
+                {% if current_lang() == 'en' %}
+                  Combining <strong>Value ≥ 85</strong>, <strong>Compounders ≥ 80</strong> (2Q deterioration/ΔQ≥18 + 2 tiers SMA 30w/50w), and <strong>Small Caps ≥ 80</strong> (0r veto + agile 1Q deterioration + 2 tiers SMA 20w/40w) with <strong>Macro Bands</strong> allocation
+                  achieves <strong>{{ k.a1_macro.cagr|pct(1) }}</strong> annualized in A1{% if spy_cagr is not none %} (<strong>{{ (k.a1_macro.cagr - spy_cagr)|pct(1, true) }}</strong> vs S&amp;P 500){% endif %}
+                  with a smaller maximum drawdown than the index ({{ k.a1_macro.max_drawdown|pct(1) }} vs {{ spy_dd|pct(1) }}).
+                {% else %}
+                  Combinar <strong>Value ≥ 85</strong>, <strong>Compounders ≥ 80</strong> (deterioro 2T/ΔQ≥18 + 2 esc. SMA 30s/50s) y <strong>Small Caps ≥ 80</strong> (veto 0r + deterioro ágil 1T + 2 esc. SMA 20s/40s) con reparto por <strong>Bandas Macro</strong>
+                  obtiene un <strong>{{ k.a1_macro.cagr|pct(1) }}</strong> anual en A1{% if spy_cagr is not none %} (<strong>{{ (k.a1_macro.cagr - spy_cagr)|pct(1, true) }}</strong> vs S&amp;P 500){% endif %}
+                  con menor caída máxima que el índice ({{ k.a1_macro.max_drawdown|pct(1) }} vs {{ spy_dd|pct(1) }}).
+                {% endif %}
               </div>
             </div>
           </div>
           <div class="col-md-4">
             <div class="p-3 rounded h-100" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
-              <div class="fw-semibold mb-1" style="color:var(--hm-brand);">2. Complementariedad de las 3 estrategias</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-brand);">{{ _('2. Complementariedad de las 3 estrategias', '2. Complementarity of the 3 strategies') }}</div>
               <div class="text-secondary">
-                <strong>Value Investing</strong> amortigua mercados difíciles (2018) y rota por precio/calidad; <strong>Compounders</strong> sostiene negocios ganadores y escalona su salida cuando se sobreextienden;
-                <strong>Small Caps</strong> añade asimetría alcista bajo veto estricto de entrada y salidas ágiles ante ruptura de demanda o margen.
+                {% if current_lang() == 'en' %}
+                  <strong>Value Investing</strong> cushions difficult markets (2018) and rotates on price/quality; <strong>Compounders</strong> holds winning businesses and staggers exits when overextended;
+                  <strong>Small Caps</strong> adds upside asymmetry under a strict entry veto and agile exits when demand or margin breaks.
+                {% else %}
+                  <strong>Value Investing</strong> amortigua mercados difíciles (2018) y rota por precio/calidad; <strong>Compounders</strong> sostiene negocios ganadores y escalona su salida cuando se sobreextienden;
+                  <strong>Small Caps</strong> añade asimetría alcista bajo veto estricto de entrada y salidas ágiles ante ruptura de demanda o margen.
+                {% endif %}
               </div>
             </div>
           </div>
           <div class="col-md-4">
             <div class="p-3 rounded h-100" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
-              <div class="fw-semibold mb-1" style="color:var(--hm-brand);">3. Cómo leer los gráficos de abajo</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-brand);">{{ _('3. Cómo leer los gráficos de abajo', '3. How to read the charts below') }}</div>
               <div class="text-secondary">
-                Usa la barra de controles para comparar <strong>A1 (efectivo esperando en letras BIL)</strong> frente a <strong>A2 (esperando en S&amp;P 500)</strong>,
-                y baja a <em>Detalle por estrategia</em> para contrastar la matriz de reglas calibradas frente a los baselines anteriores.
+                {% if current_lang() == 'en' %}
+                  Use the control bar to compare <strong>A1 (idle cash in BIL T-bills)</strong> vs <strong>A2 (parked in the S&amp;P 500)</strong>,
+                  and scroll down to <em>Detail by strategy</em> to compare the calibrated rule matrix against prior baselines.
+                {% else %}
+                  Usa la barra de controles para comparar <strong>A1 (efectivo esperando en letras BIL)</strong> frente a <strong>A2 (esperando en S&amp;P 500)</strong>,
+                  y baja a <em>Detalle por estrategia</em> para contrastar la matriz de reglas calibradas frente a los baselines anteriores.
+                {% endif %}
               </div>
             </div>
           </div>
@@ -137,39 +176,39 @@
       <div class="card-body py-2 px-3">
         <div class="d-flex flex-wrap align-items-center gap-3">
           <div class="d-flex align-items-center gap-1">
-            <button type="button" class="btn btn-sm btn-outline-secondary tr-rec-chip active" id="btn-rec" title="Política de referencia del estudio histórico: Value ≥ 85, Compounders ≥ 80, Small ≥ 80 con veto DEEP (E2)">
-              Política aprobada
+            <button type="button" class="btn btn-sm btn-outline-secondary tr-rec-chip active" id="btn-rec" title="{{ _('Política de referencia del estudio histórico: Value ≥ 85, Compounders ≥ 80, Small ≥ 80 con veto DEEP (E2)', 'Historical study reference policy: Value ≥ 85, Compounders ≥ 80, Small ≥ 80 with DEEP veto (E2)') }}">
+              {{ _('Política aprobada', 'Approved policy') }}
             </button>
-            {{ info_tip('tr-rec', 'Activa la combinación de referencia del estudio histórico mecánico (Value Investing ≥ 85, Compounders ≥ 80 y Small Caps ≥ 80 con veto automático DEEP E2 y bandas Macro). En el motor FAST en vivo se aplican las puertas de producción configuradas (90/80 en Value y 85/75 en Compounders y Small Caps). Si pulsas un Umbral o Escalón uniforme, pasas a modo exploración.') }}
+            {{ info_tip('tr-rec', _('Activa la combinación de referencia del estudio histórico mecánico (Value Investing ≥ 85, Compounders ≥ 80 y Small Caps ≥ 80 con veto automático DEEP E2 y bandas Macro). En el motor FAST en vivo se aplican las puertas de producción configuradas (90/80 en Value y 85/75 en Compounders y Small Caps). Si pulsas un Umbral o Escalón uniforme, pasas a modo exploración.', 'Activates the reference combination from the mechanical historical study (Value Investing ≥ 85, Compounders ≥ 80, and Small Caps ≥ 80 with automatic DEEP E2 veto and Macro Bands). The live FAST engine applies the configured production gates (90/80 for Value and 85/75 for Compounders and Small Caps). Clicking a uniform Threshold or Tier switches to exploration mode.')) }}
           </div>
           <div class="d-flex align-items-center gap-2">
-            <span class="tr-ctrl-label">Umbral {{ info_tip('tr-th', 'Puntuación mínima FAST para todas las estrategias. Al pulsar un umbral pasas de la política aprobada mixta a ese umbral uniforme.') }}</span>
-            <div class="btn-group btn-group-sm" role="group" id="ctrl-th" aria-label="Umbral FAST">
+            <span class="tr-ctrl-label">{{ _('Umbral', 'Threshold') }} {{ info_tip('tr-th', _('Puntuación mínima FAST para todas las estrategias. Al pulsar un umbral pasas de la política aprobada mixta a ese umbral uniforme.', 'Minimum FAST score for all strategies. Clicking a threshold switches from the mixed approved policy to that uniform threshold.')) }}</span>
+            <div class="btn-group btn-group-sm" role="group" id="ctrl-th" aria-label="{{ _('Umbral FAST', 'FAST threshold') }}">
               <button type="button" class="btn btn-outline-secondary" data-val="80">≥ 80</button>
               <button type="button" class="btn btn-outline-secondary" data-val="85">≥ 85</button>
               <button type="button" class="btn btn-outline-secondary" data-val="90">≥ 90</button>
             </div>
           </div>
           <div class="d-flex align-items-center gap-2">
-            <span class="tr-ctrl-label">Escalón {{ info_tip('tr-esc', 'E1 usa solo el filtro FAST. E2 añade el veto automático de señales rojas de DEEP. E3 aplica también las reglas de salida DEEP mecánicas.') }}</span>
-            <div class="btn-group btn-group-sm" role="group" id="ctrl-esc" aria-label="Escalón de simulación">
-              <button type="button" class="btn btn-outline-secondary" data-val="e1_fast">E1 · Solo FAST</button>
-              <button type="button" class="btn btn-outline-secondary" data-val="e2_deep_entry">E2 · Veto DEEP</button>
-              <button type="button" class="btn btn-outline-secondary" data-val="e3_deep_full">E3 · DEEP completo</button>
+            <span class="tr-ctrl-label">{{ _('Escalón', 'Tier') }} {{ info_tip('tr-esc', _('E1 usa solo el filtro FAST. E2 añade el veto automático de señales rojas de DEEP. E3 aplica también las reglas de salida DEEP mecánicas.', 'E1 uses only the FAST screen. E2 adds the automatic DEEP red-flag veto. E3 also applies mechanical DEEP exit rules.')) }}</span>
+            <div class="btn-group btn-group-sm" role="group" id="ctrl-esc" aria-label="{{ _('Escalón de simulación', 'Simulation tier') }}">
+              <button type="button" class="btn btn-outline-secondary" data-val="e1_fast">{{ _('E1 · Solo FAST', 'E1 · FAST only') }}</button>
+              <button type="button" class="btn btn-outline-secondary" data-val="e2_deep_entry">{{ _('E2 · Veto DEEP', 'E2 · DEEP veto') }}</button>
+              <button type="button" class="btn btn-outline-secondary" data-val="e3_deep_full">{{ _('E3 · DEEP completo', 'E3 · Full DEEP') }}</button>
             </div>
           </div>
           <div class="d-flex align-items-center gap-2">
-            <span class="tr-ctrl-label">Liquidez {{ info_tip('tr-liq', 'Destino del efectivo que queda sin invertir mientras no hay suficientes candidatas (máx. 10 posiciones): A1 lo remunera en letras del Tesoro a corto plazo (BIL, escenario realista) y A2 lo aparca en el S&P 500 (SPY) para medir el puro acierto de selección sin lastre de efectivo.') }}</span>
-            <div class="btn-group btn-group-sm" role="group" id="ctrl-mode" aria-label="Destino de liquidez ociosa">
+            <span class="tr-ctrl-label">{{ _('Liquidez', 'Cash') }} {{ info_tip('tr-liq', _('Destino del efectivo que queda sin invertir mientras no hay suficientes candidatas (máx. 10 posiciones): A1 lo remunera en letras del Tesoro a corto plazo (BIL, escenario realista) y A2 lo aparca en el S&P 500 (SPY) para medir el puro acierto de selección sin lastre de efectivo.', 'Destination for uninvested cash when fewer than 10 candidates qualify: A1 parks it in short-term Treasury bills (BIL, realistic scenario), while A2 parks it in the S&P 500 (SPY) to isolate pure stock-selection skill without cash drag.')) }}</span>
+            <div class="btn-group btn-group-sm" role="group" id="ctrl-mode" aria-label="{{ _('Destino de liquidez ociosa', 'Idle cash destination') }}">
               <button type="button" class="btn btn-primary" data-val="a1">A1 · BIL</button>
               <button type="button" class="btn btn-outline-secondary" data-val="a2">A2 · SPY</button>
             </div>
           </div>
           <div class="d-flex align-items-center gap-2">
-            <span class="tr-ctrl-label">Escala {{ info_tip('tr-scale', 'Escala vertical de las curvas de capital: Logarítmica (recomendada en 15 años, donde una misma subida porcentual ocupa siempre la misma altura) o Lineal (en múltiplos directos de capital inicial).') }}</span>
-            <div class="btn-group btn-group-sm" role="group" id="ctrl-scale" aria-label="Escala vertical">
+            <span class="tr-ctrl-label">{{ _('Escala', 'Scale') }} {{ info_tip('tr-scale', _('Escala vertical de las curvas de capital: Logarítmica (recomendada en 15 años, donde una misma subida porcentual ocupa siempre la misma altura) o Lineal (en múltiplos directos de capital inicial).', 'Vertical scale for equity curves: Logarithmic (recommended over 15 years so equal percentage moves have equal height) or Linear (direct multiples of initial capital).')) }}</span>
+            <div class="btn-group btn-group-sm" role="group" id="ctrl-scale" aria-label="{{ _('Escala vertical', 'Vertical scale') }}">
               <button type="button" class="btn btn-primary" data-val="log">Log</button>
-              <button type="button" class="btn btn-outline-secondary" data-val="value">Lineal</button>
+              <button type="button" class="btn btn-outline-secondary" data-val="value">{{ _('Lineal', 'Linear') }}</button>
             </div>
           </div>
         </div>
@@ -182,7 +221,7 @@
       <div class="col-sm-6 col-xl-3">
         <div class="card h-100">
           <div class="card-body">
-            <div class="subheader">Bandas Macro · A1 (BIL)</div>
+            <div class="subheader">{{ _('Bandas Macro · A1 (BIL)', 'Macro Bands · A1 (BIL)') }}</div>
             <div class="d-flex align-items-baseline gap-2 mt-1">
               <div class="h1 mb-0 num text-success" id="kpi-a1-cagr">{{ k.a1_macro.cagr|pct(1) }}</div>
               <span class="fed-pill fed-pill-green num" id="kpi-a1-vs">
@@ -198,7 +237,7 @@
       <div class="col-sm-6 col-xl-3">
         <div class="card h-100">
           <div class="card-body">
-            <div class="subheader">Bandas Macro · A2 (SPY)</div>
+            <div class="subheader">{{ _('Bandas Macro · A2 (SPY)', 'Macro Bands · A2 (SPY)') }}</div>
             <div class="d-flex align-items-baseline gap-2 mt-1">
               <div class="h1 mb-0 num" style="color:var(--hm-honey, #a66a0f);" id="kpi-a2-cagr">{{ k.a2_macro.cagr|pct(1) }}</div>
               <span class="fed-pill fed-pill-amber num" id="kpi-a2-vs">
@@ -206,7 +245,7 @@
               </span>
             </div>
             <div class="text-secondary small mt-2" id="kpi-a2-sub">
-              Esperando en S&amp;P 500 mientras no hay entrada
+              {{ _('Esperando en S&P 500 mientras no hay entrada', 'Parked in S&P 500 while awaiting entry') }}
             </div>
           </div>
         </div>
@@ -214,7 +253,7 @@
       <div class="col-sm-6 col-xl-3">
         <div class="card h-100">
           <div class="card-body">
-            <div class="subheader" id="kpi-dd-lbl">Caída máxima y Sharpe (A1)</div>
+            <div class="subheader" id="kpi-dd-lbl">{{ _('Caída máxima y Sharpe (A1)', 'Max drawdown & Sharpe (A1)') }}</div>
             <div class="d-flex align-items-baseline gap-2 mt-1">
               <div class="h1 mb-0 num" id="kpi-dd-val">{{ k.a1_macro.max_drawdown|pct(1) }}</div>
               <span class="fed-pill fed-pill-blue num" id="kpi-sharpe">Sharpe {{ k.a1_macro.sharpe|num(2) }}</span>
@@ -228,7 +267,7 @@
       <div class="col-sm-6 col-xl-3">
         <div class="card h-100">
           <div class="card-body">
-            <div class="subheader">Consistencia 5 años vs SPY</div>
+            <div class="subheader">{{ _('Consistencia 5 años vs SPY', '5-year consistency vs SPY') }}</div>
             {% set roll5_a1 = ((k.a1_macro.rolling or {}).get('SPY') or {}).get('5y', {}).get('beat_rate') %}
             {% set roll5_a2 = ((k.a2_macro.rolling or {}).get('SPY') or {}).get('5y', {}).get('beat_rate') %}
             <div class="d-flex align-items-baseline gap-2 mt-1">
@@ -249,8 +288,8 @@
       <div class="col-lg-7">
         <div class="card h-100">
           <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <h3 class="card-title mb-0">Cartera combinada (Bandas Macro) vs índices</h3>
-            <span class="text-secondary small" id="lbl-comb-sub">Política aprobada · base 1,00</span>
+            <h3 class="card-title mb-0">{{ _('Cartera combinada (Bandas Macro) vs índices', 'Combined portfolio (Macro Bands) vs indices') }}</h3>
+            <span class="text-secondary small" id="lbl-comb-sub">{{ _('Política aprobada · base 1,00', 'Approved policy · base 1.00') }}</span>
           </div>
           <div class="card-body">
             <div id="chart-combined-equity" style="height: 360px;"></div>
@@ -260,8 +299,8 @@
       <div class="col-lg-5">
         <div class="card h-100">
           <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <h3 class="card-title mb-0">Caída desde máximos</h3>
-            <span class="text-secondary small" id="lbl-dd-sub">Bandas Macro vs SPY</span>
+            <h3 class="card-title mb-0">{{ _('Caída desde máximos', 'Peak-to-trough drawdown') }}</h3>
+            <span class="text-secondary small" id="lbl-dd-sub">{{ _('Bandas Macro vs SPY', 'Macro Bands vs SPY') }}</span>
           </div>
           <div class="card-body">
             <div id="chart-combined-dd" style="height: 360px;"></div>
@@ -275,8 +314,8 @@
       <div class="col-lg-6">
         <div class="card h-100">
           <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <h3 class="card-title mb-0">Estrategias por separado (base 1,00)</h3>
-            <span class="text-secondary small" id="lbl-strat-sub">Política aprobada · A1</span>
+            <h3 class="card-title mb-0">{{ _('Estrategias por separado (base 1,00)', 'Individual strategies (base 1.00)') }}</h3>
+            <span class="text-secondary small" id="lbl-strat-sub">{{ _('Política aprobada · A1', 'Approved policy · A1') }}</span>
           </div>
           <div class="card-body">
             <div id="chart-strategies-equity" style="height: 320px;"></div>
@@ -286,8 +325,8 @@
       <div class="col-lg-6">
         <div class="card h-100">
           <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <h3 class="card-title mb-0">Rentabilidad por año natural (%)</h3>
-            <span class="text-secondary small">Combinada y estrategias frente a SPY</span>
+            <h3 class="card-title mb-0">{{ _('Rentabilidad por año natural (%)', 'Calendar-year returns (%)') }}</h3>
+            <span class="text-secondary small">{{ _('Combinada y estrategias frente a SPY', 'Combined & individual strategies vs SPY') }}</span>
           </div>
           <div class="card-body">
             <div id="chart-calendar" style="height: 320px;"></div>
@@ -301,8 +340,8 @@
       <div class="col-lg-6">
         <div class="card h-100">
           <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <h3 class="card-title mb-0">Liquidez media en espera (%)</h3>
-            <span class="text-secondary small">Efectivo por estrategia (tope 10 posiciones)</span>
+            <h3 class="card-title mb-0">{{ _('Liquidez media en espera (%)', 'Average idle cash (%)') }}</h3>
+            <span class="text-secondary small">{{ _('Efectivo por estrategia (tope 10 posiciones)', 'Cash by strategy (10-position cap)') }}</span>
           </div>
           <div class="card-body">
             <div id="chart-cash" style="height: 250px;"></div>
@@ -312,8 +351,14 @@
       <div class="col-lg-6">
         <div class="card h-100">
           <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-            <h3 class="card-title mb-0">Pesos dinámicos macro (rebalanceo mensual)</h3>
-            <span class="text-secondary small">{{ study.macro.months_evaluated or 0 }} meses · crédito FRED en {{ study.macro.months_with_oas or 0 }}</span>
+            <h3 class="card-title mb-0">{{ _('Pesos dinámicos macro (rebalanceo mensual)', 'Dynamic macro weights (monthly rebalance)') }}</h3>
+            <span class="text-secondary small">
+              {% if current_lang() == 'en' %}
+                {{ study.macro.months_evaluated or 0 }} months · FRED credit in {{ study.macro.months_with_oas or 0 }}
+              {% else %}
+                {{ study.macro.months_evaluated or 0 }} meses · crédito FRED en {{ study.macro.months_with_oas or 0 }}
+              {% endif %}
+            </span>
           </div>
           <div class="card-body">
             <div id="chart-macro-weights" style="height: 250px;"></div>
@@ -326,22 +371,22 @@
     {% if study.recommended_combined %}
     <div class="card mb-3">
       <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <h3 class="card-title mb-0">Comparativa de políticas aprobadas (Bandas Macro)</h3>
-        <span class="text-secondary small">Rebalanceo mensual según el ciclo macro</span>
+        <h3 class="card-title mb-0">{{ _('Comparativa de políticas aprobadas (Bandas Macro)', 'Approved policy comparison (Macro Bands)') }}</h3>
+        <span class="text-secondary small">{{ _('Rebalanceo mensual según el ciclo macro', 'Monthly rebalance according to the macro cycle') }}</span>
       </div>
       <div class="table-responsive">
         <table class="table table-vcenter table-sm card-table">
           <thead>
             <tr>
-              <th>Combinación de umbrales</th>
-              <th>Modalidad</th>
+              <th>{{ _('Combinación de umbrales', 'Threshold mix') }}</th>
+              <th>{{ _('Modalidad', 'Mode') }}</th>
               <th class="text-end">CAGR</th>
               <th class="text-end">α vs SPY</th>
               <th class="text-end">α 2012–18</th>
               <th class="text-end">α 2019–26</th>
-              <th class="text-end">Caída máx.</th>
+              <th class="text-end">{{ _('Caída máx.', 'Max DD') }}</th>
               <th class="text-end">Sharpe</th>
-              <th class="text-end">5a &gt; SPY</th>
+              <th class="text-end">{{ _('5a > SPY', '5y > SPY') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -355,7 +400,7 @@
                   <tr {% if rk == 'policy_small80' and mk == 'a1' %}class="tr-highlight-row"{% endif %}>
                     <td class="text-nowrap fw-semibold">
                       Value ≥ {{ thm.get('value-investing') }} · Compounders ≥ {{ thm.get('mid-large') }} · Small ≥ {{ thm.get('small') }}
-                      {% if rk == 'policy_small80' and mk == 'a1' %}<span class="fed-pill fed-pill-green ms-1">Activa</span>{% endif %}
+                      {% if rk == 'policy_small80' and mk == 'a1' %}<span class="fed-pill fed-pill-green ms-1">{{ _('Activa', 'Active') }}</span>{% endif %}
                     </td>
                     <td>{{ mlbl }}</td>
                     <td class="text-end fw-bold num">{{ m.cagr|pct(1) }}</td>
@@ -379,8 +424,8 @@
     <div class="card mb-3">
       <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
         <div>
-          <span class="hm-eyebrow">Desglose analítico</span>
-          <h3 class="card-title mb-0">Detalle por estrategia</h3>
+          <span class="hm-eyebrow">{{ _('Desglose analítico', 'Analytical breakdown') }}</span>
+          <h3 class="card-title mb-0">{{ _('Detalle por estrategia', 'Detail by strategy') }}</h3>
         </div>
         <div class="btn-group btn-group-sm" id="ctrl-strat-detail">
           <button type="button" class="btn btn-primary" data-val="value-investing">Value Investing</button>
@@ -392,20 +437,20 @@
         <div id="strat-detail-meta" class="hm-callout mb-4 small"></div>
 
         <!-- Section 1: Escalones (compact 8-column table without horizontal scroll) -->
-        <h4 class="hm-subhead">1. Aporte de cada escalón (FAST → Veto DEEP → DEEP completo)</h4>
+        <h4 class="hm-subhead">{{ _('1. Aporte de cada escalón (FAST → Veto DEEP → DEEP completo)', '1. Contribution of each tier (FAST → DEEP veto → Full DEEP)') }}</h4>
         <p class="small text-secondary mb-3" id="strat-esc-narrative"></p>
         <div class="table-responsive mb-4">
           <table class="table table-sm table-vcenter small" id="tbl-escalones">
             <thead>
               <tr>
-                <th>Escalón</th>
+                <th>{{ _('Escalón', 'Tier') }}</th>
                 <th class="text-end">A1 CAGR</th>
                 <th class="text-end">A2 CAGR</th>
                 <th class="text-end">α SPY</th>
-                <th class="text-end">Caída máx.</th>
+                <th class="text-end">{{ _('Caída máx.', 'Max DD') }}</th>
                 <th class="text-end">Sharpe</th>
-                <th class="text-end">Liq. / Ops</th>
-                <th class="text-end">PME (sin T3)</th>
+                <th class="text-end">{{ _('Liq. / Ops', 'Cash / Trades') }}</th>
+                <th class="text-end">{{ _('PME (sin T3)', 'PME (ex-T3)') }}</th>
               </tr>
             </thead>
             <tbody></tbody>
@@ -413,31 +458,37 @@
         </div>
 
         <!-- Section 2: Exit rules visual comparison chart + collapsible full matrix (Option A) -->
-        <h4 class="hm-subhead">2. Reglas de salida y doble llave (<code>vProf</code> + SMA semanal)</h4>
+        <h4 class="hm-subhead">
+          {% if current_lang() == 'en' %}
+            2. Exit rules &amp; dual trigger (<code>vProf</code> + weekly SMA)
+          {% else %}
+            2. Reglas de salida y doble llave (<code>vProf</code> + SMA semanal)
+          {% endif %}
+        </h4>
         <p class="small text-secondary mb-3" id="strat-exit-narrative"></p>
         <div class="p-3 rounded border mb-3" style="background:var(--hm-surface-subtle);">
           <div class="d-flex flex-wrap justify-content-between align-items-baseline gap-2 mb-1">
-            <span class="small fw-semibold">Comparativa visual · A1 CAGR por regla de salida</span>
-            <span class="text-secondary" style="font-size:0.74rem;">Verde = regla aprobada en estudio · línea discontinua = S&amp;P 500</span>
+            <span class="small fw-semibold">{{ _('Comparativa visual · A1 CAGR por regla de salida', 'Visual comparison · A1 CAGR by exit rule') }}</span>
+            <span class="text-secondary" style="font-size:0.74rem;">{{ _('Verde = regla aprobada en estudio · línea discontinua = S&P 500', 'Green = study-approved rule · dashed line = S&P 500') }}</span>
           </div>
           <div id="chart-exit-matrix" style="height: 215px;"></div>
         </div>
         <details class="q-detail mb-3">
-          <summary><span>Ver tabla detallada de reglas de salida</span></summary>
+          <summary><span>{{ _('Ver tabla detallada de reglas de salida', 'View detailed exit-rule table') }}</span></summary>
           <div class="detail-body p-0">
             <div class="table-responsive">
               <table class="table table-sm table-vcenter mb-0 small" id="tbl-exit-matrix">
                 <thead>
                   <tr>
-                    <th>Regla de entrada y salida</th>
+                    <th>{{ _('Regla de entrada y salida', 'Entry & exit rule') }}</th>
                     <th class="text-end">A1 CAGR</th>
                     <th class="text-end">α SPY</th>
                     <th class="text-end">A2 CAGR</th>
-                    <th class="text-end">Caída máx.</th>
+                    <th class="text-end">{{ _('Caída máx.', 'Max DD') }}</th>
                     <th class="text-end">Sharpe</th>
-                    <th class="text-end">Ops</th>
-                    <th class="text-end">PME (sin T3)</th>
-                    <th class="text-end">Acierto 36m</th>
+                    <th class="text-end">{{ _('Ops', 'Trades') }}</th>
+                    <th class="text-end">{{ _('PME (sin T3)', 'PME (ex-T3)') }}</th>
+                    <th class="text-end">{{ _('Acierto 36m', '36m hit rate') }}</th>
                   </tr>
                 </thead>
                 <tbody></tbody>
@@ -448,7 +499,7 @@
 
         <!-- Section 3 & 4: Collapsible Survivorship stress + Fixed horizon + Best/Worst trades (Option A) -->
         <details class="q-detail mb-3">
-          <summary><span id="hdr-surv">3. Estrés de empresas desaparecidas y control sin regla de salida</span></summary>
+          <summary><span id="hdr-surv">{{ _('3. Estrés de empresas desaparecidas y control sin regla de salida', '3. Delisted-company stress test & no-exit-rule control') }}</span></summary>
           <div class="detail-body">
             <div class="row g-4">
               <div class="col-lg-6">
@@ -457,11 +508,11 @@
                   <table class="table table-sm table-vcenter mb-0 small" id="tbl-surv">
                     <thead>
                       <tr>
-                        <th>Hipótesis en desaparecidas</th>
+                        <th>{{ _('Hipótesis en desaparecidas', 'Delisted assumption') }}</th>
                         <th class="text-end">A1 CAGR</th>
                         <th class="text-end">A2 CAGR</th>
-                        <th class="text-end">Caída máx.</th>
-                        <th class="text-end">Ent.</th>
+                        <th class="text-end">{{ _('Caída máx.', 'Max DD') }}</th>
+                        <th class="text-end">{{ _('Ent.', 'Entries') }}</th>
                       </tr>
                     </thead>
                     <tbody></tbody>
@@ -469,15 +520,15 @@
                 </div>
               </div>
               <div class="col-lg-6">
-                <div class="small fw-semibold mb-2">Control sin regla de salida (mantener 1, 3 y 5 años)</div>
+                <div class="small fw-semibold mb-2">{{ _('Control sin regla de salida (mantener 1, 3 y 5 años)', 'No-exit-rule control (hold 1, 3, and 5 years)') }}</div>
                 <div class="table-responsive">
                   <table class="table table-sm table-vcenter mb-0 small" id="tbl-fixed-horizons">
                     <thead>
                       <tr>
-                        <th>Horizonte</th>
-                        <th class="text-end">Ops</th>
-                        <th class="text-end">Medio</th>
-                        <th class="text-end">Mediana</th>
+                        <th>{{ _('Horizonte', 'Horizon') }}</th>
+                        <th class="text-end">{{ _('Ops', 'Trades') }}</th>
+                        <th class="text-end">{{ _('Medio', 'Mean') }}</th>
+                        <th class="text-end">{{ _('Mediana', 'Median') }}</th>
                         <th class="text-end">&gt; SPY</th>
                         <th class="text-end">PME</th>
                       </tr>
@@ -491,14 +542,14 @@
         </details>
 
         <details class="q-detail mb-0">
-          <summary><span id="hdr-trades">4. Mejores y peores operaciones del estudio</span></summary>
+          <summary><span id="hdr-trades">{{ _('4. Mejores y peores operaciones del estudio', '4. Best and worst trades in the study') }}</span></summary>
           <div class="detail-body">
-            <p class="small text-secondary mb-2">Muestra real de entradas históricas del escalón seleccionado (incluye posiciones abiertas al cierre del estudio).</p>
+            <p class="small text-secondary mb-2">{{ _('Muestra real de entradas históricas del escalón seleccionado (incluye posiciones abiertas al cierre del estudio).', 'Real sample of historical entries for the selected tier (includes open positions at study end).') }}</p>
             <div class="row g-3">
               <div class="col-md-6">
                 <div class="table-responsive">
                   <table class="table table-sm table-vcenter small mb-0" id="tbl-top-trades">
-                    <thead><tr><th>Top ganadoras</th><th>Entrada</th><th class="text-end">Retorno</th></tr></thead>
+                    <thead><tr><th>{{ _('Top ganadoras', 'Top winners') }}</th><th>{{ _('Entrada', 'Entry') }}</th><th class="text-end">{{ _('Retorno', 'Return') }}</th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
@@ -506,7 +557,7 @@
               <div class="col-md-6">
                 <div class="table-responsive">
                   <table class="table table-sm table-vcenter small mb-0" id="tbl-worst-trades">
-                    <thead><tr><th>Peores operaciones</th><th>Entrada</th><th class="text-end">Retorno</th></tr></thead>
+                    <thead><tr><th>{{ _('Peores operaciones', 'Worst trades') }}</th><th>{{ _('Entrada', 'Entry') }}</th><th class="text-end">{{ _('Retorno', 'Return') }}</th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
@@ -520,18 +571,18 @@
     <!-- Collapsible reference indices table (folded from standalone HTML report) -->
     <details class="card mb-3">
       <summary class="card-header d-flex justify-content-between align-items-center" style="cursor:pointer;">
-        <span class="card-title mb-0">Referencia de índices y bonos en el mismo periodo (2012–2026)</span>
-        <span class="text-secondary small">Desplegar ▾</span>
+        <span class="card-title mb-0">{{ _('Referencia de índices y bonos en el mismo periodo (2012–2026)', 'Benchmark indices & bonds over the same period (2012–2026)') }}</span>
+        <span class="text-secondary small">{{ _('Desplegar ▾', 'Expand ▾') }}</span>
       </summary>
       <div class="table-responsive">
         <table class="table table-sm table-vcenter card-table small" id="tbl-benchmarks">
           <thead>
             <tr>
-              <th>Índice</th>
+              <th>{{ _('Índice', 'Index') }}</th>
               <th class="text-end">CAGR</th>
-              <th class="text-end">Volatilidad</th>
+              <th class="text-end">{{ _('Volatilidad', 'Volatility') }}</th>
               <th class="text-end">Sharpe</th>
-              <th class="text-end">Caída máx.</th>
+              <th class="text-end">{{ _('Caída máx.', 'Max DD') }}</th>
               <th class="text-end">2018</th>
               <th class="text-end">2020</th>
               <th class="text-end">2022</th>
@@ -548,7 +599,11 @@
   {% if not study.available %}
     <div class="card">
       <div class="card-body py-5 text-center text-secondary">
-        Aún no hay un estudio histórico generado. Ejecuta <code>honey_money study compare --offline --workers 6</code> desde la terminal.
+        {% if current_lang() == 'en' %}
+          No historical study has been generated yet. Run <code>honey_money study compare --offline --workers 6</code> from the terminal.
+        {% else %}
+          Aún no hay un estudio histórico generado. Ejecuta <code>honey_money study compare --offline --workers 6</code> desde la terminal.
+        {% endif %}
       </div>
     </div>
   {% else %}
@@ -556,9 +611,19 @@
       <div class="col-lg-6">
         <div class="card h-100">
           <div class="card-header">
-            <h3 class="card-title mb-0">Cómo se ha hecho el estudio</h3>
+            <h3 class="card-title mb-0">{{ _('Cómo se ha hecho el estudio', 'How the study was built') }}</h3>
           </div>
           <div class="card-body small">
+            {% if current_lang() == 'en' %}
+            <ul class="mb-3 ps-3">
+              <li class="mb-2"><strong>No look-ahead bias (strict <em>point-in-time</em>):</strong> accounting data comes from official SEC filings and enters calculations only from the filing date of each <code>10-K</code> or <code>10-Q</code>.</li>
+              <li class="mb-2"><strong>Weekly sweep (every Friday):</strong> analyzes <strong>{{ study.meta.counts.listed_with_snaps or 0 }}</strong> listed companies with accounting history and <strong>{{ study.meta.counts.delisted_with_snaps or 0 }}</strong> delisted companies from {{ study.meta.start_date }} to {{ study.meta.end_date }} ({{ study.meta.weeks }} weeks).</li>
+              <li class="mb-2"><strong>Prices &amp; dividends:</strong> returns computed using dividend-adjusted closes (reinvested) and 40-, 50-, and 100-week moving averages using split-adjusted closes from local Yahoo Finance cache.</li>
+              <li class="mb-2"><strong>Costs &amp; realistic portfolio:</strong> max 10 positions (10% per slot, up to 3 new entries per week), 13-week cooldown after exit, per-trade cost of <strong>0.15%</strong> for Value &amp; Compounders, <strong>0.40%</strong> for Small Cap, and <strong>0.15%</strong> for monthly combined rebalancing.</li>
+              <li class="mb-2"><strong>Deflated historical size:</strong> market-cap thresholds are scaled backward by the <code>SPY</code> level on each date so current micro caps are not mixed with 2012 mid caps.</li>
+              <li class="mb-0"><strong>Valuation among profitable peers (<code>vProf</code>):</strong> the price percentile that triggers the overextension rule compares only companies with positive operating income.</li>
+            </ul>
+            {% else %}
             <ul class="mb-3 ps-3">
               <li class="mb-2"><strong>Sin mirar al futuro (<em>point-in-time</em> estricto):</strong> los datos contables salen de los ficheros oficiales de la SEC y solo entran en el cálculo a partir de la fecha en que se presentó cada <code>10-K</code> o <code>10-Q</code>.</li>
               <li class="mb-2"><strong>Barrido semanal (cada viernes):</strong> se analizan <strong>{{ study.meta.counts.listed_with_snaps or 0 }}</strong> empresas cotizadas con historia contable y <strong>{{ study.meta.counts.delisted_with_snaps or 0 }}</strong> desaparecidas desde {{ study.meta.start_date }} hasta {{ study.meta.end_date }} ({{ study.meta.weeks }} semanas).</li>
@@ -567,11 +632,12 @@
               <li class="mb-2"><strong>Tamaño histórico deflactado:</strong> los límites de capitalización se ajustan hacia atrás al nivel del <code>SPY</code> en cada fecha para no mezclar micro caps actuales con medianas de 2012.</li>
               <li class="mb-0"><strong>Valoración entre rentables (<code>vProf</code>):</strong> el percentil de precio que activa la llave de sobreextensión compara solo empresas con beneficio operativo positivo.</li>
             </ul>
-            <h4 class="subheader mb-2">Reglas operativas del estudio</h4>
+            {% endif %}
+            <h4 class="subheader mb-2">{{ _('Reglas operativas del estudio', 'Study operating rules') }}</h4>
             <div class="table-responsive">
               <table class="table table-sm table-bordered mb-0" style="table-layout:auto;">
                 <thead>
-                  <tr><th>Estrategia</th><th>FAST</th><th>Veto DEEP</th><th>Salida</th></tr>
+                  <tr><th>{{ _('Estrategia', 'Strategy') }}</th><th>FAST</th><th>{{ _('Veto DEEP', 'DEEP Veto') }}</th><th>{{ _('Salida', 'Exit') }}</th></tr>
                 </thead>
                 <tbody>
                   {% for sk in ('value-investing', 'mid-large', 'small') %}
@@ -581,10 +647,15 @@
                       <tr>
                         <td class="fw-semibold">{{ (s.meta or {}).get('label', sk) }}<br/><span class="text-secondary" style="font-size:0.72rem;">v{{ s.strategy_version }} · DEEP {{ s.deep_version }}</span></td>
                         <td class="num text-nowrap">≥ {{ ep.get('threshold', '—') }}</td>
-                        <td>{% if ep.get('entry_veto_any_red') %}0 letales{% else %}&lt; 2 críticas{% endif %}</td>
+                        <td>{% if ep.get('entry_veto_any_red') %}{{ _('0 letales', '0 lethal') }}{% else %}{{ _('< 2 críticas', '< 2 critical') }}{% endif %}</td>
                         <td style="white-space:normal;">
                           {% if ep.get('exit_mode') == 'fast_combined' %}<code>combined &lt; 75</code>
-                          {% elif ep.get('exit_mode') == 'fast_quality' %}Calidad + <code>vProf &lt; {{ ep.get('val_expensive_below', 0)|num(0) }}</code> + SMA {{ ep.get('sma_weeks', 40) }}s
+                          {% elif ep.get('exit_mode') == 'fast_quality' %}
+                            {% if current_lang() == 'en' %}
+                              Quality + <code>vProf &lt; {{ ep.get('val_expensive_below', 0)|num(0) }}</code> + {{ ep.get('sma_weeks', 40) }}w SMA
+                            {% else %}
+                              Calidad + <code>vProf &lt; {{ ep.get('val_expensive_below', 0)|num(0) }}</code> + SMA {{ ep.get('sma_weeks', 40) }}s
+                            {% endif %}
                           {% else %}{{ ep.get('exit_mode') }}{% endif %}
                         </td>
                       </tr>
@@ -600,43 +671,66 @@
       <div class="col-lg-6">
         <div class="card h-100" style="border-left: 3px solid var(--hm-honey, #a66a0f);">
           <div class="card-header">
-            <h3 class="card-title mb-0">Qué no cuadra y salvedades honestas</h3>
+            <h3 class="card-title mb-0">{{ _('Qué no cuadra y salvedades honestas', 'What does not add up & honest caveats') }}</h3>
           </div>
           <div class="card-body small">
             <div class="mb-3">
-              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">1. Sesgo dentro de muestra / sobreajuste (2012–2026)</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">{{ _('1. Sesgo dentro de muestra / sobreajuste (2012–2026)', '1. In-sample bias / overfitting (2012–2026)') }}</div>
               <p class="mb-0 text-secondary">
-                {{ study.meta.calibration_note or "Los filtros, pesos, reglas de deterioro y escalones técnicos de salida se han calibrado sobre este mismo periodo 2012–2026; por tanto, los retornos históricos incluyen sobreajuste dentro de muestra y no representan rentabilidad esperada futura. La validación real fuera de muestra es la pestaña «Seguimiento real»." }}
+                {% if current_lang() == 'en' %}
+                  Filters, weights, deterioration rules, and technical exit tiers were calibrated over this same 2012–2026 period; therefore, historical returns include in-sample overfitting and do not represent expected future returns. True out-of-sample validation lives in the "Live tracking" tab.
+                {% else %}
+                  {{ study.meta.calibration_note or "Los filtros, pesos, reglas de deterioro y escalones técnicos de salida se han calibrado sobre este mismo periodo 2012–2026; por tanto, los retornos históricos incluyen sobreajuste dentro de muestra y no representan rentabilidad esperada futura. La validación real fuera de muestra es la pestaña «Seguimiento real»." }}
+                {% endif %}
               </p>
             </div>
             <div class="mb-3">
-              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">2. Empresas desaparecidas (especialmente en Small Cap)</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">{{ _('2. Empresas desaparecidas (especialmente en Small Cap)', '2. Delisted companies (especially in Small Cap)') }}</div>
               {% set sv_v = study.caveat_surv.get('value-investing', {}) %}
               {% set sv_m = study.caveat_surv.get('mid-large', {}) %}
               {% set sv_s = study.caveat_surv.get('small', {}) %}
               <p class="mb-0 text-secondary">
-                Yahoo Finance no conserva el precio histórico de empresas excluidas de bolsa. Si imponemos una pérdida severa del <strong>−50&nbsp;% a todas</strong> las detectadas en SEC (aunque muchas fueron adquisiciones/OPAs sanas):
-                <strong>Value ≥ 85</strong> ({{ sv_v.get('primary_count', 0) }} casos, {{ sv_v.get('healthy_proxy', 0) }} sanas) pasa de {{ sv_v.get('base_a1_cagr')|pct(1) }} a <strong>{{ sv_v.get('stress_m50_a1_cagr')|pct(1) }}</strong>;
-                <strong>Compounders ≥ 80</strong> ({{ sv_m.get('primary_count', 0) }} casos) de {{ sv_m.get('base_a1_cagr')|pct(1) }} a <strong>{{ sv_m.get('stress_m50_a1_cagr')|pct(1) }}</strong>;
-                y <strong>Small ≥ 80</strong> ({{ sv_s.get('primary_count', 0) }} casos) de {{ sv_s.get('base_a1_cagr')|pct(1) }} a <strong>{{ sv_s.get('stress_m50_a1_cagr')|pct(1) }}</strong>.
+                {% if current_lang() == 'en' %}
+                  Yahoo Finance does not retain price history for delisted companies. If we impose a severe <strong>−50% loss on all</strong> delisted cases detected in SEC filings (even though many were healthy acquisitions/buyouts):
+                  <strong>Value ≥ 85</strong> ({{ sv_v.get('primary_count', 0) }} cases, {{ sv_v.get('healthy_proxy', 0) }} healthy) goes from {{ sv_v.get('base_a1_cagr')|pct(1) }} to <strong>{{ sv_v.get('stress_m50_a1_cagr')|pct(1) }}</strong>;
+                  <strong>Compounders ≥ 80</strong> ({{ sv_m.get('primary_count', 0) }} cases) from {{ sv_m.get('base_a1_cagr')|pct(1) }} to <strong>{{ sv_m.get('stress_m50_a1_cagr')|pct(1) }}</strong>;
+                  and <strong>Small ≥ 80</strong> ({{ sv_s.get('primary_count', 0) }} cases) from {{ sv_s.get('base_a1_cagr')|pct(1) }} to <strong>{{ sv_s.get('stress_m50_a1_cagr')|pct(1) }}</strong>.
+                {% else %}
+                  Yahoo Finance no conserva el precio histórico de empresas excluidas de bolsa. Si imponemos una pérdida severa del <strong>−50&nbsp;% a todas</strong> las detectadas en SEC (aunque muchas fueron adquisiciones/OPAs sanas):
+                  <strong>Value ≥ 85</strong> ({{ sv_v.get('primary_count', 0) }} casos, {{ sv_v.get('healthy_proxy', 0) }} sanas) pasa de {{ sv_v.get('base_a1_cagr')|pct(1) }} a <strong>{{ sv_v.get('stress_m50_a1_cagr')|pct(1) }}</strong>;
+                  <strong>Compounders ≥ 80</strong> ({{ sv_m.get('primary_count', 0) }} casos) de {{ sv_m.get('base_a1_cagr')|pct(1) }} a <strong>{{ sv_m.get('stress_m50_a1_cagr')|pct(1) }}</strong>;
+                  y <strong>Small ≥ 80</strong> ({{ sv_s.get('primary_count', 0) }} casos) de {{ sv_s.get('base_a1_cagr')|pct(1) }} a <strong>{{ sv_s.get('stress_m50_a1_cagr')|pct(1) }}</strong>.
+                {% endif %}
               </p>
             </div>
             <div class="mb-3">
-              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">3. Picos puntuales en el filtro mecánico</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">{{ _('3. Picos puntuales en el filtro mecánico', '3. One-off spikes in the mechanical filter') }}</div>
               <p class="mb-0 text-secondary">
-                El filtro de crecimiento frena rebotes bruscos, pero no bloquea estímulos prolongados que ya contaminaron la media de 3 años (casos reales <strong>CTRN</strong> −73&nbsp;% y <strong>VMD</strong> −16&nbsp;% en 2021). Por eso DEEP incorpora la alerta de <strong>«margen en pico»</strong> y la lectura cualitativa de informes SEC.
+                {% if current_lang() == 'en' %}
+                  The growth screen dampens sharp rebounds, but cannot block prolonged stimulus windfalls that already contaminated the 3-year average (real cases <strong>CTRN</strong> −73% and <strong>VMD</strong> −16% in 2021). That is why DEEP includes the <strong>"peak margin"</strong> alert and qualitative SEC filing review.
+                {% else %}
+                  El filtro de crecimiento frena rebotes bruscos, pero no bloquea estímulos prolongados que ya contaminaron la media de 3 años (casos reales <strong>CTRN</strong> −73&nbsp;% y <strong>VMD</strong> −16&nbsp;% en 2021). Por eso DEEP incorpora la alerta de <strong>«margen en pico»</strong> y la lectura cualitativa de informes SEC.
+                {% endif %}
               </p>
             </div>
             <div class="mb-3">
-              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">4. Diferencia entre DEEP mecánico y DEEP con LLM</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">{{ _('4. Diferencia entre DEEP mecánico y DEEP con LLM', '4. Difference between mechanical DEEP and LLM-assisted DEEP') }}</div>
               <p class="mb-0 text-secondary">
-                Este estudio solo simula la capa numérica automática de DEEP. No puede simular la lectura de <code>10-K/10-Q</code>, la triangulación ciega de crecimiento ni el bloque de fragilidades estructurales (patentes, moda, regulación pública).
+                {% if current_lang() == 'en' %}
+                  This study only simulates DEEP's automatic numerical layer. It cannot simulate reading <code>10-K/10-Q</code> filings, blind growth triangulation, or the structural-fragility block (patents, fads, public regulation).
+                {% else %}
+                  Este estudio solo simula la capa numérica automática de DEEP. No puede simular la lectura de <code>10-K/10-Q</code>, la triangulación ciega de crecimiento ni el bloque de fragilidades estructurales (patentes, moda, regulación pública).
+                {% endif %}
               </p>
             </div>
             <div class="mb-0">
-              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">5. Cobertura parcial del diferencial de crédito (OAS)</div>
+              <div class="fw-semibold mb-1" style="color:var(--hm-honey, #a66a0f);">{{ _('5. Cobertura parcial del diferencial de crédito (OAS)', '5. Partial coverage of the credit spread (OAS)') }}</div>
               <p class="mb-0 text-secondary">
-                La serie histórica de crédito OAS de FRED está disponible en {{ study.macro.months_with_oas or 0 }} de {{ study.macro.months_evaluated or 0 }} meses (desde diciembre de 2023). Antes de esa fecha, las bandas dinámicas macro operan con el resto de indicadores.
+                {% if current_lang() == 'en' %}
+                  The historical FRED OAS credit-spread series is available in {{ study.macro.months_with_oas or 0 }} of {{ study.macro.months_evaluated or 0 }} months (since December 2023). Prior to that date, dynamic macro bands operate using the remaining indicators.
+                {% else %}
+                  La serie histórica de crédito OAS de FRED está disponible en {{ study.macro.months_with_oas or 0 }} de {{ study.macro.months_evaluated or 0 }} meses (desde diciembre de 2023). Antes de esa fecha, las bandas dinámicas macro operan con el resto de indicadores.
+                {% endif %}
               </p>
             </div>
           </div>
@@ -647,16 +741,16 @@
     {% if study.excluded_signals %}
     <div class="card mb-3">
       <div class="card-header">
-        <h3 class="card-title mb-0">Señales DEEP excluidas del estudio</h3>
+        <h3 class="card-title mb-0">{{ _('Señales DEEP excluidas del estudio', 'DEEP signals excluded from the study') }}</h3>
       </div>
       <div class="table-responsive">
         <table class="table table-sm table-vcenter card-table">
           <thead>
             <tr>
-              <th>Señal</th>
-              <th>Tipo</th>
-              <th>Estrategias</th>
-              <th>Motivo de exclusión</th>
+              <th>{{ _('Señal', 'Signal') }}</th>
+              <th>{{ _('Tipo', 'Type') }}</th>
+              <th>{{ _('Estrategias', 'Strategies') }}</th>
+              <th>{{ _('Motivo de exclusión', 'Reason for exclusion') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -679,19 +773,19 @@
     {% if study.recommended_combined %}
     <details class="card mb-3">
       <summary class="card-header d-flex justify-content-between align-items-center" style="cursor:pointer;">
-        <span class="card-title mb-0">Anexo: comparativa con pesos fijos</span>
-        <span class="text-secondary small">Desplegar ▾</span>
+        <span class="card-title mb-0">{{ _('Anexo: comparativa con pesos fijos', 'Appendix: fixed-weight comparison') }}</span>
+        <span class="text-secondary small">{{ _('Desplegar ▾', 'Expand ▾') }}</span>
       </summary>
       <div class="table-responsive">
         <table class="table table-vcenter table-sm card-table">
           <thead>
             <tr>
-              <th>Combinación</th>
-              <th>Modalidad</th>
-              <th>Asignación</th>
+              <th>{{ _('Combinación', 'Combination') }}</th>
+              <th>{{ _('Modalidad', 'Mode') }}</th>
+              <th>{{ _('Asignación', 'Allocation') }}</th>
               <th class="text-end">CAGR</th>
               <th class="text-end">α vs SPY</th>
-              <th class="text-end">Caída máx.</th>
+              <th class="text-end">{{ _('Caída máx.', 'Max DD') }}</th>
               <th class="text-end">Sharpe</th>
             </tr>
           </thead>
@@ -730,13 +824,18 @@
   {% set cs = calibration.summary %}
   <div class="hm-callout mb-3 small">
     <div>
-      <strong>Auditoría sin sesgo de supervivencia:</strong> cada selección FAST queda congelada con su fecha de corte, puntuación y precio, se analice después o no.
-      Si una misma empresa cumple los criterios de más de una estrategia, aparece una fila por cada estrategia con su peso independiente.
+      {% if current_lang() == 'en' %}
+        <strong>Survivorship-bias-free audit:</strong> every FAST selection is frozen with its cutoff date, score, and price, whether analyzed later or not.
+        If the same company meets the criteria of more than one strategy, one row appears per strategy with its independent weight.
+      {% else %}
+        <strong>Auditoría sin sesgo de supervivencia:</strong> cada selección FAST queda congelada con su fecha de corte, puntuación y precio, se analice después o no.
+        Si una misma empresa cumple los criterios de más de una estrategia, aparece una fila por cada estrategia con su peso independiente.
+      {% endif %}
     </div>
     {% if fs.total == 0 %}
-      <div class="text-secondary mt-1">Todavía no hay selecciones reales registradas.</div>
+      <div class="text-secondary mt-1">{{ _('Todavía no hay selecciones reales registradas.', 'No live selections recorded yet.') }}</div>
     {% elif fs.recent_sample %}
-      <div class="text-secondary mt-1">Los retornos serán significativos tras varios trimestres.</div>
+      <div class="text-secondary mt-1">{{ _('Los retornos serán significativos tras varios trimestres.', 'Returns will become meaningful after several quarters.') }}</div>
     {% endif %}
   </div>
 
@@ -744,30 +843,42 @@
   <div class="row row-cards mb-3">
     <div class="col-sm-6 col-xl-3">
       <div class="card h-100"><div class="card-body">
-        <div class="subheader">Selecciones registradas</div>
+        <div class="subheader">{{ _('Selecciones registradas', 'Recorded selections') }}</div>
         <div class="h1 mb-0 num" id="fwd-kpi-total">{{ fs.total }}</div>
-        <div class="text-secondary small mt-1" id="fwd-kpi-deep">{{ fs.done_deep }} con ficha DEEP terminada</div>
+        <div class="text-secondary small mt-1" id="fwd-kpi-deep">{{ fs.done_deep }} {{ _('con ficha DEEP terminada', 'with completed DEEP report') }}</div>
       </div></div>
     </div>
     <div class="col-sm-6 col-xl-3">
       <div class="card h-100"><div class="card-body">
-        <div class="subheader">Retorno medio acumulado</div>
+        <div class="subheader">{{ _('Retorno medio acumulado', 'Mean cumulative return') }}</div>
         <div class="h1 mb-0 num {% if fs.avg_return is not none %}{% if fs.avg_return >= 0 %}text-success{% else %}text-danger{% endif %}{% endif %}" id="fwd-kpi-ret">{{ fs.avg_return|pct(1, true) }}</div>
-        <div class="text-secondary small mt-1 num" id="fwd-kpi-med">Mediana: {{ fs.median_return|pct(1, true) }} ({{ fs.with_price }} con precio)</div>
+        <div class="text-secondary small mt-1 num" id="fwd-kpi-med">
+          {% if current_lang() == 'en' %}
+            Median: {{ fs.median_return|pct(1, true) }} ({{ fs.with_price }} priced)
+          {% else %}
+            Mediana: {{ fs.median_return|pct(1, true) }} ({{ fs.with_price }} con precio)
+          {% endif %}
+        </div>
       </div></div>
     </div>
     <div class="col-sm-6 col-xl-3">
       <div class="card h-100"><div class="card-body">
-        <div class="subheader">Exceso medio vs S&amp;P 500</div>
+        <div class="subheader">{{ _('Exceso medio vs S&P 500', 'Mean excess vs S&P 500') }}</div>
         <div class="h1 mb-0 num {% if fs.avg_excess_spy is not none %}{% if fs.avg_excess_spy >= 0 %}text-success{% else %}text-danger{% endif %}{% endif %}" id="fwd-kpi-exc">{{ fs.avg_excess_spy|pct(1, true) }}</div>
-        <div class="text-secondary small mt-1">Misma ventana exacta que cada corte</div>
+        <div class="text-secondary small mt-1">{{ _('Misma ventana exacta que cada corte', 'Exact same window as each cutoff') }}</div>
       </div></div>
     </div>
     <div class="col-sm-6 col-xl-3">
       <div class="card h-100"><div class="card-body">
-        <div class="subheader">% superando al SPY</div>
+        <div class="subheader">{{ _('% superando al SPY', '% beating SPY') }}</div>
         <div class="h1 mb-0 num" id="fwd-kpi-beat">{{ fs.beat_spy_pct|pct(0) }}</div>
-        <div class="text-secondary small mt-1">Último cierre SPY: {{ forward.spy_price_date or "sin caché" }}</div>
+        <div class="text-secondary small mt-1">
+          {% if current_lang() == 'en' %}
+            Last SPY close: {{ forward.spy_price_date or "no cache" }}
+          {% else %}
+            Último cierre SPY: {{ forward.spy_price_date or "sin caché" }}
+          {% endif %}
+        </div>
       </div></div>
     </div>
   </div>
@@ -775,22 +886,22 @@
   <!-- Filter bar: strategy + time-range -->
   <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
     <div class="d-flex flex-wrap align-items-center gap-2">
-      <div class="btn-group btn-group-sm" role="group" aria-label="Filtrar por estrategia">
-        <a class="btn {% if not forward.strategy_filter %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/track-record?tab=forward{% if include_controls %}&amp;controls=1{% endif %}">Todas</a>
+      <div class="btn-group btn-group-sm" role="group" aria-label="{{ _('Filtrar por estrategia', 'Filter by strategy') }}">
+        <a class="btn {% if not forward.strategy_filter %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/track-record?tab=forward{% if include_controls %}&amp;controls=1{% endif %}">{{ _('Todas', 'All') }}</a>
         {% for st_item in forward.strategies %}
           <a class="btn {% if forward.strategy_filter == st_item.strategy_id %}btn-primary{% else %}btn-outline-secondary{% endif %}" href="/track-record?tab=forward&amp;strategy={{ st_item.strategy_id }}{% if include_controls %}&amp;controls=1{% endif %}">{{ st_item.label }}</a>
         {% endfor %}
       </div>
-      <div class="btn-group btn-group-sm" role="group" id="ctrl-fwd-range" aria-label="Ventana temporal">
-        <button type="button" class="btn btn-primary" data-days="0">Todo</button>
-        <button type="button" class="btn btn-outline-secondary" data-days="365">1 año</button>
-        <button type="button" class="btn btn-outline-secondary" data-days="180">6 meses</button>
-        <button type="button" class="btn btn-outline-secondary" data-days="90">90 días</button>
+      <div class="btn-group btn-group-sm" role="group" id="ctrl-fwd-range" aria-label="{{ _('Ventana temporal', 'Time window') }}">
+        <button type="button" class="btn btn-primary" data-days="0">{{ _('Todo', 'All') }}</button>
+        <button type="button" class="btn btn-outline-secondary" data-days="365">{{ _('1 año', '1 year') }}</button>
+        <button type="button" class="btn btn-outline-secondary" data-days="180">{{ _('6 meses', '6 months') }}</button>
+        <button type="button" class="btn btn-outline-secondary" data-days="90">{{ _('90 días', '90 days') }}</button>
       </div>
     </div>
     {% if forward.control_count > 0 %}
       <a class="btn btn-sm btn-outline-secondary" href="/track-record?tab=forward{% if forward.strategy_filter %}&amp;strategy={{ forward.strategy_filter }}{% endif %}{% if not include_controls %}&amp;controls=1{% endif %}">
-        {% if include_controls %}Ocultar controles ({{ forward.control_count }}){% else %}Mostrar controles ({{ forward.control_count }}){% endif %}
+        {% if include_controls %}{{ _('Ocultar controles', 'Hide controls') }} ({{ forward.control_count }}){% else %}{{ _('Mostrar controles', 'Show controls') }} ({{ forward.control_count }}){% endif %}
       </a>
     {% endif %}
   </div>
@@ -799,8 +910,8 @@
   {% if forward['items'] %}
   <div class="card mb-3" id="card-fwd-chart">
     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <h3 class="card-title mb-0">Retorno por selección frente al S&amp;P 500 (%)</h3>
-      <span class="text-secondary small">Misma fecha de corte para cada empresa</span>
+      <h3 class="card-title mb-0">{{ _('Retorno por selección frente al S&P 500 (%)', 'Return per selection vs S&P 500 (%)') }}</h3>
+      <span class="text-secondary small">{{ _('Misma fecha de corte para cada empresa', 'Same cutoff date for each company') }}</span>
     </div>
     <div class="card-body py-2">
       <div id="chart-forward-vs-spy" style="height: 240px;"></div>
@@ -811,21 +922,21 @@
   <!-- Frozen selections table (Cortes FAST guardados en BD removed intentionally) -->
   <div class="card mb-4">
     <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <h3 class="card-title mb-0">Historial congelado de selecciones</h3>
-      <span class="text-secondary small" id="fwd-row-count">{{ forward['items']|length }} filas</span>
+      <h3 class="card-title mb-0">{{ _('Historial congelado de selecciones', 'Frozen selection log') }}</h3>
+      <span class="text-secondary small" id="fwd-row-count">{{ forward['items']|length }} {{ _('filas', 'rows') }}</span>
     </div>
     <div class="table-responsive">
       <table class="table table-vcenter table-sm card-table" id="tbl-forward">
         <thead>
           <tr>
-            <th>Corte</th>
-            <th>Empresa</th>
-            <th>Estrategia</th>
+            <th>{{ _('Corte', 'Cutoff') }}</th>
+            <th>{{ _('Empresa', 'Company') }}</th>
+            <th>{{ _('Estrategia', 'Strategy') }}</th>
             <th class="text-end">FAST</th>
             <th>DEEP</th>
-            <th class="text-end">Est. DEEP</th>
-            <th class="text-end">Precio (corte → hoy)</th>
-            <th class="text-end">Retorno</th>
+            <th class="text-end">{{ _('Est. DEEP', 'DEEP Est.') }}</th>
+            <th class="text-end">{{ _('Precio (corte → hoy)', 'Price (cutoff → today)') }}</th>
+            <th class="text-end">{{ _('Retorno', 'Return') }}</th>
             <th class="text-end">vs SPY</th>
           </tr>
         </thead>
@@ -852,7 +963,7 @@
               {% elif it.analysis_id %}
                 <span class="fed-pill fed-pill-amber">{{ it.analysis_stage|term_es }}</span>
               {% else %}
-                <span class="fed-pill fed-pill-none">Solo FAST</span>
+                <span class="fed-pill fed-pill-none">{{ _('Solo FAST', 'FAST only') }}</span>
               {% endif %}
             </td>
             <td class="text-end num">{{ it.weighted_return|pct(1) }}</td>
@@ -868,7 +979,7 @@
           </tr>
           {% else %}
           <tr class="fwd-empty-row">
-            <td colspan="9" class="text-center text-secondary py-4">Sin selecciones registradas para este filtro.</td>
+            <td colspan="9" class="text-center text-secondary py-4">{{ _('Sin selecciones registradas para este filtro.', 'No selections recorded for this filter.') }}</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -880,37 +991,37 @@
   <details class="card mb-3" id="calibracion" {% if calibration.closed or cs.interim_y1_count > 0 %}open{% endif %}>
     <summary class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2" style="cursor:pointer;">
       <div class="d-flex flex-wrap align-items-center gap-2">
-        <span class="card-title mb-0">Calibración de proyecciones DEEP</span>
-        <span onclick="event.stopPropagation();">{{ info_tip('tr-cal', 'Contrasta los ingresos, el margen FCF − SBC y las 3 vías independientes de crecimiento frente a los estados financieros reales publicados en la SEC. Los periodos cerrados miden el error exacto; los avances en curso (1/4–3/4 T) son informativos y no se mezclan con el marcador cerrado.') }}</span>
+        <span class="card-title mb-0">{{ _('Calibración de proyecciones DEEP', 'DEEP projection calibration') }}</span>
+        <span onclick="event.stopPropagation();">{{ info_tip('tr-cal', _('Contrasta los ingresos, el margen FCF − SBC y las 3 vías independientes de crecimiento frente a los estados financieros reales publicados en la SEC. Los periodos cerrados miden el error exacto; los avances en curso (1/4–3/4 T) son informativos y no se mezclan con el marcador cerrado.', 'Compares projected revenue, FCF − SBC margin, and the 3 independent growth pathways against actual SEC filings. Closed periods measure exact error; interim progress (1/4–3/4 Q) is informational and not mixed into the closed scorecard.')) }}</span>
         {% if cs.closed_count > 0 %}
-          <span class="fed-pill fed-pill-green num">{{ cs.closed_count }} cerrados · {{ cs.pending_count }} pendientes</span>
+          <span class="fed-pill fed-pill-green num">{{ cs.closed_count }} {{ _('cerrados', 'closed') }} · {{ cs.pending_count }} {{ _('pendientes', 'pending') }}</span>
         {% else %}
-          <span class="fed-pill fed-pill-none num">0 cerrados · {{ cs.pending_count }} pendientes</span>
+          <span class="fed-pill fed-pill-none num">0 {{ _('cerrados', 'closed') }} · {{ cs.pending_count }} {{ _('pendientes', 'pending') }}</span>
         {% endif %}
         {% if cs.interim_y1_count > 0 %}
-          <span class="fed-pill fed-pill-blue num">{{ cs.interim_y1_count }} con avance en curso</span>
+          <span class="fed-pill fed-pill-blue num">{{ cs.interim_y1_count }} {{ _('con avance en curso', 'with interim progress') }}</span>
         {% endif %}
       </div>
-      <span class="text-secondary small">Desplegar ▾</span>
+      <span class="text-secondary small">{{ _('Desplegar ▾', 'Expand ▾') }}</span>
     </summary>
     <div class="card-body">
       {% if calibration.closed %}
         <div class="row g-3 mb-3">
           <div class="col-lg-7">
-            <div class="small fw-semibold mb-2">Error de proyección por periodo cerrado (real − normal)</div>
+            <div class="small fw-semibold mb-2">{{ _('Error de proyección por periodo cerrado (real − normal)', 'Projection error by closed period (actual − base)') }}</div>
             <div id="chart-calibration" style="height: 240px;"></div>
           </div>
           <div class="col-lg-5">
-            <div class="small fw-semibold mb-2">Precisión por vía de crecimiento (periodos cerrados)</div>
+            <div class="small fw-semibold mb-2">{{ _('Precisión por vía de crecimiento (periodos cerrados)', 'Accuracy by growth pathway (closed periods)') }}</div>
             <div class="table-responsive">
               <table class="table table-sm table-vcenter small mb-0">
                 <thead>
                   <tr>
-                    <th>Vía</th>
+                    <th>{{ _('Vía', 'Pathway') }}</th>
                     <th class="text-end">N</th>
                     <th class="text-end">MAE</th>
-                    <th class="text-end">Sesgo med.</th>
-                    <th class="text-end">Más cerca</th>
+                    <th class="text-end">{{ _('Sesgo med.', 'Med. bias') }}</th>
+                    <th class="text-end">{{ _('Más cerca', 'Closest') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -929,7 +1040,7 @@
               </table>
             </div>
             <div class="text-secondary mt-2" style="font-size: 0.72rem;">
-              Sesgo negativo = la vía fue optimista; positivo = prudente. Todas las vías se comparan en el mismo horizonte exacto (0 → Año t).
+              {{ _('Sesgo negativo = la vía fue optimista; positivo = prudente. Todas las vías se comparan en el mismo horizonte exacto (0 → Año t).', 'Negative bias = pathway was optimistic; positive = conservative. All pathways are compared over the exact same horizon (0 → Year t).') }}
             </div>
           </div>
         </div>
@@ -939,13 +1050,13 @@
             <thead>
               <tr>
                 <th>Ticker</th>
-                <th>Estrategia</th>
-                <th>Año / Cierre</th>
-                <th class="text-end">Ingr. normal → real (M$)</th>
-                <th class="text-end">Error ingr.</th>
-                <th class="text-end">Margen normal → real</th>
-                <th class="text-end">Crec. real vs vías (N / V1 / V2 / V3)</th>
-                <th>Sesgo</th>
+                <th>{{ _('Estrategia', 'Strategy') }}</th>
+                <th>{{ _('Año / Cierre', 'Year / Close') }}</th>
+                <th class="text-end">{{ _('Ingr. normal → real (M$)', 'Base → actual rev. ($M)') }}</th>
+                <th class="text-end">{{ _('Error ingr.', 'Rev. error') }}</th>
+                <th class="text-end">{{ _('Margen normal → real', 'Base → actual margin') }}</th>
+                <th class="text-end">{{ _('Crec. real vs vías (N / V1 / V2 / V3)', 'Actual growth vs pathways (B / V1 / V2 / V3)') }}</th>
+                <th>{{ _('Sesgo', 'Bias') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -954,7 +1065,7 @@
                 <td><a href="/deep/{{ r.analysis_id }}" class="fw-bold text-decoration-none">{{ r.ticker }}</a></td>
                 <td>{{ r.strategy_label }}</td>
                 <td class="text-nowrap num">
-                  <div>A{{ r.year }} · {{ r.period_end }}</div>
+                  <div>{{ _('A', 'Y') }}{{ r.year }} · {{ r.period_end }}</div>
                   <div class="text-secondary" style="font-size:0.7rem;">
                     {% if r.actual_source %}{{ r.actual_source }}{% endif %}{% if r.actual_end and r.actual_end != r.period_end %} ({{ r.actual_end }}){% endif %}{% if r.fiscal_year_end_label %} · FY {{ r.fiscal_year_end_label }}{% endif %}
                   </div>
@@ -970,9 +1081,9 @@
                   <div class="text-secondary" style="font-size:0.7rem;">{{ r.margin_error_pts|pct(1, true) }}</div>
                 </td>
                 <td class="text-end num text-nowrap">
-                  <div><strong>{{ r.actual_cagr|pct(1, true) if r.actual_cagr is not none else "—" }}</strong> real</div>
+                  <div><strong>{{ r.actual_cagr|pct(1, true) if r.actual_cagr is not none else "—" }}</strong> {{ _('real', 'actual') }}</div>
                   <div class="text-secondary" style="font-size:0.7rem;">
-                    <span class="{% if r.closest_pathway == 'base' %}fw-bold text-body{% endif %}">N {{ r.base_cagr|pct(1) if r.base_cagr is not none else "—" }}</span> ·
+                    <span class="{% if r.closest_pathway == 'base' %}fw-bold text-body{% endif %}">{{ _('N', 'B') }} {{ r.base_cagr|pct(1) if r.base_cagr is not none else "—" }}</span> ·
                     <span class="{% if r.closest_pathway == 'v1' %}fw-bold text-body{% endif %}">V1 {{ r.v1_cagr|pct(1) if r.v1_cagr is not none else "—" }}</span> ·
                     <span class="{% if r.closest_pathway == 'v2' %}fw-bold text-body{% endif %}">V2 {{ r.v2_cagr|pct(1) if r.v2_cagr is not none else "—" }}</span> ·
                     <span class="{% if r.closest_pathway == 'v3' %}fw-bold text-body{% endif %}">V3 {{ r.v3_cagr|pct(1) if r.v3_cagr is not none else "—" }}</span>
@@ -990,28 +1101,34 @@
         </div>
       {% else %}
         <div class="small text-secondary mb-3">
-          Aún no ha vencido ningún ejercicio proyectado en los análisis DEEP reales
-          {% if cs.next_period_end %}(el primer Año 1 cierra el <strong class="num">{{ cs.next_period_end }}</strong>){% endif %}.
-          Cuando se publiquen los nuevos informes en la SEC, esta tabla se completará automáticamente sin repetir llamadas al LLM.
+          {% if current_lang() == 'en' %}
+            No projected fiscal year from live DEEP analyses has matured yet
+            {% if cs.next_period_end %}(the first Year 1 closes on <strong class="num">{{ cs.next_period_end }}</strong>){% endif %}.
+            Once new SEC filings are published, this table will populate automatically without re-running LLM calls.
+          {% else %}
+            Aún no ha vencido ningún ejercicio proyectado en los análisis DEEP reales
+            {% if cs.next_period_end %}(el primer Año 1 cierra el <strong class="num">{{ cs.next_period_end }}</strong>){% endif %}.
+            Cuando se publiquen los nuevos informes en la SEC, esta tabla se completará automáticamente sin repetir llamadas al LLM.
+          {% endif %}
         </div>
       {% endif %}
 
       {% if calibration.pending_y1 %}
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-          <div class="small fw-semibold">Próximos cierres de Año 1 pendientes de comprobación</div>
-          <div class="text-secondary" style="font-size:0.72rem;">V1 = Abajo arriba · V2 = Modelo calibrado · V3 = Análogos históricos</div>
+          <div class="small fw-semibold">{{ _('Próximos cierres de Año 1 pendientes de comprobación', 'Upcoming Year 1 closes pending verification') }}</div>
+          <div class="text-secondary" style="font-size:0.72rem;">{{ _('V1 = Abajo arriba · V2 = Modelo calibrado · V3 = Análogos históricos', 'V1 = Bottom-up · V2 = Calibrated model · V3 = Historical analogs') }}</div>
         </div>
         <div class="table-responsive">
           <table class="table table-sm table-vcenter small mb-0">
             <thead>
               <tr>
                 <th>Ticker</th>
-                <th>Estrategia</th>
-                <th>Cierre Año 1 / Calendario</th>
-                <th class="text-end">Ingr. B / N / A (M$)</th>
-                <th class="text-end">Crec. A1 (N · V1 / V2 / V3)</th>
-                <th class="text-end">Margen N</th>
-                <th class="text-end">Avance en curso / Restante</th>
+                <th>{{ _('Estrategia', 'Strategy') }}</th>
+                <th>{{ _('Cierre Año 1 / Calendario', 'Year 1 Close / Calendar') }}</th>
+                <th class="text-end">{{ _('Ingr. B / N / A (M$)', 'Rev. Bear / Base / Bull ($M)') }}</th>
+                <th class="text-end">{{ _('Crec. A1 (N · V1 / V2 / V3)', 'Y1 Growth (B · V1 / V2 / V3)') }}</th>
+                <th class="text-end">{{ _('Margen N', 'Base Margin') }}</th>
+                <th class="text-end">{{ _('Avance en curso / Restante', 'Interim progress / Remaining') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -1023,7 +1140,7 @@
                   <div>{{ r.period_end }}</div>
                   {% if r.fiscal_year_end_label %}
                     <div class="text-secondary" style="font-size:0.7rem;">
-                      FY {{ r.fiscal_year_end_label }} · {% if r.aligns_fiscal_year %}cierre anual{% else %}ventana TTM{% endif %}
+                      FY {{ r.fiscal_year_end_label }} · {% if r.aligns_fiscal_year %}{{ _('cierre anual', 'annual close') }}{% else %}{{ _('ventana TTM', 'TTM window') }}{% endif %}
                     </div>
                   {% endif %}
                 </td>
@@ -1045,11 +1162,11 @@
                   {% if r.interim %}
                     {% set itm = r.interim %}
                     <div>
-                      <span class="fed-pill fed-pill-blue">{{ itm.quarters_elapsed }}/4 T{% if itm.is_fiscal_close %} · 10-K{% endif %}</span>
+                      <span class="fed-pill fed-pill-blue">{{ itm.quarters_elapsed }}/4 {{ _('T', 'Q') }}{% if itm.is_fiscal_close %} · 10-K{% endif %}</span>
                       <span class="ms-1 fw-semibold">{{ itm.cum_growth_vs_start|pct(1, true) if itm.cum_growth_vs_start is not none else "—" }}</span>
                     </div>
                     <div class="text-secondary" style="font-size:0.7rem;">
-                      a {{ itm.latest_end }}{% if itm.ttm_margin is not none %} · mgn {{ itm.ttm_margin|pct(1) }}{% endif %}{% if r.days_to_close is not none %} · {{ r.days_to_close }} d{% endif %}
+                      {{ _('a', 'as of') }} {{ itm.latest_end }}{% if itm.ttm_margin is not none %} · mgn {{ itm.ttm_margin|pct(1) }}{% endif %}{% if r.days_to_close is not none %} · {{ r.days_to_close }} d{% endif %}
                     </div>
                   {% else %}
                     <span>{{ r.days_to_close ~ ' d' if r.days_to_close is not none else "—" }}</span>
@@ -1084,10 +1201,12 @@
   };
   var charts = {};
 
+  var IS_EN = {{ 'true' if current_lang() == 'en' else 'false' }};
+  var L = function(es, en) { return IS_EN ? en : es; };
   var ESC_LABELS = {
-    "e1_fast": "E1 · Solo FAST",
-    "e2_deep_entry": "E2 · Veto DEEP",
-    "e3_deep_full": "E3 · DEEP completo"
+    "e1_fast": L("E1 · Solo FAST", "E1 · FAST only"),
+    "e2_deep_entry": L("E2 · Veto DEEP", "E2 · DEEP gate"),
+    "e3_deep_full": L("E3 · DEEP completo", "E3 · Full DEEP")
   };
 
   function tc() {
@@ -1131,12 +1250,13 @@
     if (v === null || v === undefined || isNaN(v)) return "—";
     var p = Number(v) * 100;
     var s = (signed && p >= 0 ? "+" : "") + p.toFixed(dec === undefined ? 1 : dec);
-    return s.replace(".", ",") + " %";
+    return IS_EN ? (s + "%") : (s.replace(".", ",") + " %");
   }
 
   function fmtNum(v, dec) {
     if (v === null || v === undefined || isNaN(v)) return "—";
-    return Number(v).toFixed(dec === undefined ? 2 : dec).replace(".", ",");
+    var s = Number(v).toFixed(dec === undefined ? 2 : dec);
+    return IS_EN ? s : s.replace(".", ",");
   }
 
   function escHtml(s) {
@@ -1232,7 +1352,7 @@
     if (o1.alpha_12_18 != null || o1.alpha_19_26 != null) {
       setText("kpi-a1-sub", "α 2012–18: " + fmtPct(o1.alpha_12_18, 1, true) + " · α 2019–26: " + fmtPct(o1.alpha_19_26, 1, true));
     } else {
-      setText("kpi-a1-sub", "Umbral ≥ " + state.th + " · " + (ESC_LABELS[state.esc] || state.esc));
+      setText("kpi-a1-sub", L("Umbral ≥ ", "Threshold ≥ ") + state.th + " · " + (ESC_LABELS[state.esc] || state.esc));
     }
 
     setText("kpi-a2-cagr", fmtPct(m2.cagr, 1));
@@ -1242,9 +1362,9 @@
       vs2.textContent = d2 != null ? (fmtPct(d2, 1, true) + " vs SPY") : "—";
       vs2.className = "fed-pill num " + (d2 != null && d2 >= 0 ? "fed-pill-amber" : "fed-pill-red");
     }
-    setText("kpi-a2-sub", state.useRec ? "Esperando en S&P 500 · política aprobada" : ("Esperando en S&P 500 · ≥ " + state.th));
+    setText("kpi-a2-sub", state.useRec ? L("Esperando en S&P 500 · política aprobada", "Waiting in S&P 500 · approved policy") : (L("Esperando en S&P 500 · ≥ ", "Waiting in S&P 500 · ≥ ") + state.th));
 
-    setText("kpi-dd-lbl", "Caída máxima y Sharpe (" + state.mode.toUpperCase() + ")");
+    setText("kpi-dd-lbl", L("Caída máxima y Sharpe (", "Max drawdown & Sharpe (") + state.mode.toUpperCase() + ")");
     setText("kpi-dd-val", fmtPct(activeM.max_drawdown, 1));
     setText("kpi-sharpe", "Sharpe " + fmtNum(activeM.sharpe, 2));
     var ddSub = document.getElementById("kpi-dd-sub");
@@ -1268,9 +1388,9 @@
     var lblSub = document.getElementById("lbl-comb-sub");
     if (lblSub) {
       if (info.source === "recommended") {
-        lblSub.textContent = "Política aprobada (V ≥ " + info.ths["value-investing"] + ", C ≥ " + info.ths["mid-large"] + ", S ≥ " + info.ths["small"] + ") · " + state.mode.toUpperCase();
+        lblSub.textContent = L("Política aprobada", "Approved policy") + " (V ≥ " + info.ths["value-investing"] + ", C ≥ " + info.ths["mid-large"] + ", S ≥ " + info.ths["small"] + ") · " + state.mode.toUpperCase();
       } else {
-        lblSub.textContent = "Umbral ≥ " + state.th + " · " + (ESC_LABELS[state.esc] || state.esc) + " · " + state.mode.toUpperCase();
+        lblSub.textContent = L("Umbral ≥ ", "Threshold ≥ ") + state.th + " · " + (ESC_LABELS[state.esc] || state.esc) + " · " + state.mode.toUpperCase();
       }
     }
 
@@ -1280,7 +1400,7 @@
       var series = [];
       if (macNav) {
         series.push({
-          name: "Bandas Macro",
+          name: L("Bandas Macro", "Macro Bands"),
           type: "line",
           showSymbol: false,
           data: macNav,
@@ -1297,7 +1417,7 @@
         tooltip: {
           trigger: "axis",
           backgroundColor: col.tooltipBg, borderColor: col.tooltipBorder, textStyle: { color: col.text },
-          valueFormatter: function(v) { return v == null ? "—" : Number(v).toFixed(2).replace(".", ",") + "×"; }
+          valueFormatter: function(v) { return v == null ? "—" : fmtNum(v, 2) + "×"; }
         },
         legend: { top: 0, type: "scroll", itemGap: 12, textStyle: { color: col.text, fontSize: 11 } },
         grid: { left: 56, right: 16, top: 40, bottom: 26 },
@@ -1306,7 +1426,7 @@
           type: state.scale === "log" ? "log" : "value",
           min: state.scale === "log" ? 0.6 : null,
           scale: true,
-          axisLabel: { color: col.text, formatter: function(v) { return Number(v).toFixed(1).replace(".", ",") + "×"; } },
+          axisLabel: { color: col.text, formatter: function(v) { return fmtNum(v, 1) + "×"; } },
           splitLine: { lineStyle: { color: col.grid } }
         },
         series: series
@@ -1326,14 +1446,14 @@
         });
       }
       var ddSeries = [];
-      if (macDd) ddSeries.push({ name: "Bandas Macro", type: "line", showSymbol: false, data: macDd, lineStyle: { width: 2.2, color: col.emerald }, areaStyle: { color: col.emeraldArea }, itemStyle: { color: col.emerald } });
+      if (macDd) ddSeries.push({ name: L("Bandas Macro", "Macro Bands"), type: "line", showSymbol: false, data: macDd, lineStyle: { width: 2.2, color: col.emerald }, areaStyle: { color: col.emeraldArea }, itemStyle: { color: col.emerald } });
       if (spyDd) ddSeries.push({ name: "SPY", type: "line", showSymbol: false, data: spyDd, lineStyle: { width: 1.5, type: "dashed", color: col.danger }, itemStyle: { color: col.danger } });
       cDd.setOption({
         backgroundColor: "transparent",
         tooltip: {
           trigger: "axis",
           backgroundColor: col.tooltipBg, borderColor: col.tooltipBorder, textStyle: { color: col.text },
-          valueFormatter: function(v) { return v == null ? "—" : Number(v).toFixed(1).replace(".", ",") + " %"; }
+          valueFormatter: function(v) { return v == null ? "—" : fmtNum(v, 1) + (IS_EN ? "%" : " %"); }
         },
         legend: { top: 0, textStyle: { color: col.text, fontSize: 11 } },
         grid: { left: 48, right: 16, top: 38, bottom: 26 },
@@ -1355,8 +1475,8 @@
     var lbl = document.getElementById("lbl-strat-sub");
     if (lbl) {
       lbl.textContent = state.useRec
-        ? ("Política aprobada (reglas calibradas) · " + state.mode.toUpperCase())
-        : ("Umbral ≥ " + state.th + " · " + (ESC_LABELS[activeEsc] || activeEsc) + " · " + state.mode.toUpperCase());
+        ? (L("Política aprobada (reglas calibradas) · ", "Approved policy (calibrated rules) · ") + state.mode.toUpperCase())
+        : (L("Umbral ≥ ", "Threshold ≥ ") + state.th + " · " + (ESC_LABELS[activeEsc] || activeEsc) + " · " + state.mode.toUpperCase());
     }
 
     var eqSeries = [];
@@ -1387,7 +1507,7 @@
         tooltip: {
           trigger: "axis",
           backgroundColor: col.tooltipBg, borderColor: col.tooltipBorder, textStyle: { color: col.text },
-          valueFormatter: function(v) { return v == null ? "—" : Number(v).toFixed(2).replace(".", ",") + "×"; }
+          valueFormatter: function(v) { return v == null ? "—" : fmtNum(v, 2) + "×"; }
         },
         legend: { top: 0, textStyle: { color: col.text, fontSize: 11 } },
         grid: { left: 48, right: 16, top: 38, bottom: 26 },
@@ -1396,7 +1516,7 @@
           type: state.scale === "log" ? "log" : "value",
           min: state.scale === "log" ? 0.5 : null,
           scale: true,
-          axisLabel: { color: col.text, formatter: function(v) { return Number(v).toFixed(1).replace(".", ",") + "×"; } },
+          axisLabel: { color: col.text, formatter: function(v) { return fmtNum(v, 1) + "×"; } },
           splitLine: { lineStyle: { color: col.grid } }
         },
         series: eqSeries
@@ -1410,7 +1530,7 @@
         tooltip: {
           trigger: "axis",
           backgroundColor: col.tooltipBg, borderColor: col.tooltipBorder, textStyle: { color: col.text },
-          valueFormatter: function(v) { return v == null ? "—" : Number(v).toFixed(1).replace(".", ",") + " %"; }
+          valueFormatter: function(v) { return v == null ? "—" : fmtNum(v, 1) + (IS_EN ? "%" : " %"); }
         },
         legend: { top: 0, textStyle: { color: col.text, fontSize: 11 } },
         grid: { left: 44, right: 16, top: 34, bottom: 24 },
@@ -1445,14 +1565,14 @@
       tooltip: {
         trigger: "axis", axisPointer: { type: "shadow" },
         backgroundColor: col.tooltipBg, borderColor: col.tooltipBorder, textStyle: { color: col.text },
-        valueFormatter: function(v) { return v == null ? "—" : (v >= 0 ? "+" : "") + Number(v).toFixed(1).replace(".", ",") + " %"; }
+        valueFormatter: function(v) { return v == null ? "—" : (v >= 0 ? "+" : "") + fmtNum(v, 1) + (IS_EN ? "%" : " %"); }
       },
       legend: { top: 0, type: "scroll", itemGap: 10, textStyle: { color: col.text, fontSize: 11 } },
       grid: { left: 48, right: 14, top: 40, bottom: 26 },
       xAxis: { type: "category", data: years, axisLabel: { color: col.text, fontSize: 10 }, axisLine: { lineStyle: { color: col.grid } } },
       yAxis: { type: "value", axisLabel: { color: col.text, formatter: "{value}%" }, splitLine: { lineStyle: { color: col.grid } } },
       series: [
-        { name: "Bandas Macro", type: "bar", data: toArr(macCal), itemStyle: { color: col.emerald } },
+        { name: L("Bandas Macro", "Macro Bands"), type: "bar", data: toArr(macCal), itemStyle: { color: col.emerald } },
         { name: "Value", type: "bar", data: toArr(sCal("value-investing")), itemStyle: { color: col.blue } },
         { name: "Compounders", type: "bar", data: toArr(sCal("mid-large")), itemStyle: { color: "#0ea5e9" } },
         { name: "Small", type: "bar", data: toArr(sCal("small")), itemStyle: { color: col.honey } },
@@ -1475,7 +1595,7 @@
       tooltip: {
         trigger: "axis",
         backgroundColor: col.tooltipBg, borderColor: col.tooltipBorder, textStyle: { color: col.text },
-        valueFormatter: function(v) { return Number(v).toFixed(1).replace(".", ",") + " %"; }
+        valueFormatter: function(v) { return fmtNum(v, 1) + (IS_EN ? "%" : " %"); }
       },
       legend: { top: 0, textStyle: { color: col.text, fontSize: 11 } },
       grid: { left: 44, right: 16, top: 34, bottom: 24 },
@@ -1495,30 +1615,48 @@
     var ep = s.exit_policy || {};
     var activeTh = getStratTh(state.strat);
     var activeEsc = getStratEsc();
-    var escLbl = (state.useRec && s.approved_policy) ? "Política aprobada (calibrada)" : (ESC_LABELS[activeEsc] || activeEsc);
+    var escLbl = (state.useRec && s.approved_policy) ? L("Política aprobada (calibrada)", "Approved policy (calibrated)") : (ESC_LABELS[activeEsc] || activeEsc);
 
     var metaEl = document.getElementById("strat-detail-meta");
     if (metaEl) {
       metaEl.innerHTML =
         "<strong>" + escHtml((s.meta || {}).label || state.strat) + "</strong> · " +
         "FAST <code>v" + escHtml(s.strategy_version) + "</code> · DEEP <code>v" + escHtml(s.deep_version) + "</code> · " +
-        "Coste <strong>" + fmtNum((s.meta || {}).cost_bps || 0, 0) + " pb</strong> · " +
-        "Mostrando umbral <strong>≥ " + escHtml(activeTh) + "</strong> · <strong>" + escHtml(escLbl) + "</strong>" +
+        L("Coste ", "Cost ") + "<strong>" + fmtNum((s.meta || {}).cost_bps || 0, 0) + L(" pb", " bps") + "</strong> · " +
+        L("Mostrando umbral ", "Showing threshold ") + "<strong>≥ " + escHtml(activeTh) + "</strong> · <strong>" + escHtml(escLbl) + "</strong>" +
         (ep.note ? "<br/><span class='text-secondary'>" + escHtml(ep.note) + "</span>" : "");
     }
 
     var STRAT_NARRATIVES = {
       "value-investing": {
-        esc: "En Value Investing (umbral ≥ 85), el filtro FAST selecciona negocios rentables a múltiplos contenidos con poca liquidez ociosa (6,6 %); añadir el veto DEEP mantiene la consistencia a 5 años (83 %), aunque su margen sobre SPY es moderado (+1,7 pp/año) y aporta sobre todo descorrelación.",
-        exit: "La regla aprobada (combined < 75) funciona mejor en Value que esperar deterioro profundo: al ser empresas descontadas, rotar cuando el precio recupera su valor o cae la puntuación captura mejor el ciclo."
+        esc: L(
+          "En Value Investing (umbral ≥ 85), el filtro FAST selecciona negocios rentables a múltiplos contenidos con poca liquidez ociosa (6,6 %); añadir el veto DEEP mantiene la consistencia a 5 años (83 %), aunque su margen sobre SPY es moderado (+1,7 pp/año) y aporta sobre todo descorrelación.",
+          "In Value Investing (threshold ≥ 85), the FAST filter selects profitable businesses at reasonable multiples with low idle cash (6.6%); adding the DEEP gate preserves 5-year consistency (83%), though its edge over SPY is moderate (+1.7 pp/yr) and its main value is diversification."
+        ),
+        exit: L(
+          "La regla aprobada (combined < 75) funciona mejor en Value que esperar deterioro profundo: al ser empresas descontadas, rotar cuando el precio recupera su valor o cae la puntuación captura mejor el ciclo.",
+          "The approved rule (combined < 75) works better in Value than waiting for deep deterioration: for discounted stocks, rotating when price re-rates or score fades captures the cycle better."
+        )
       },
       "mid-large": {
-        esc: "En Compounders (umbral ≥ 80), ampliar el corte de 85 a 80 reduce la liquidez ociosa y eleva el compuesto anual manteniendo una consistencia del 100 % a 5 años frente a SPY y PME positivo incluso excluyendo el Top 3 (1,11).",
-        exit: "La política calibrada combina deterioro persistente 2T o caída brusca de calidad ≥ 18 pts desde entrada con la salida técnica en 2 escalones semanales cuando vProf < 35 (50 % bajo SMA 30s y 50 % bajo SMA 50s). Ver matriz inferior frente a los baselines de 1 escalón."
+        esc: L(
+          "En Compounders (umbral ≥ 80), ampliar el corte de 85 a 80 reduce la liquidez ociosa y eleva el compuesto anual manteniendo una consistencia del 100 % a 5 años frente a SPY y PME positivo incluso excluyendo el Top 3 (1,11).",
+          "In Compounders (threshold ≥ 80), lowering the cutoff from 85 to 80 reduces idle cash and raises annual compounding while keeping 100% 5-year beat rate vs SPY and positive PME even excluding the Top 3 (1.11)."
+        ),
+        exit: L(
+          "La política calibrada combina deterioro persistente 2T o caída brusca de calidad ≥ 18 pts desde entrada con la salida técnica en 2 escalones semanales cuando vProf < 35 (50 % bajo SMA 30s y 50 % bajo SMA 50s). Ver matriz inferior frente a los baselines de 1 escalón.",
+          "The calibrated policy combines 2Q persistent deterioration or sharp ≥ 18 pt quality drop from entry with a 2-step weekly technical exit when vProf < 35 (50% below 30w SMA and 50% below 50w SMA). See matrix below vs 1-step baselines."
+        )
       },
       "small": {
-        esc: "En Small & Micro Caps (umbral ≥ 80), el veto estricto de entrada (0 rojas en las 3 alertas letales) filtra balances frágiles antes de entrar y bate con holgura a IWM (+9,0 pp/año en A1), aunque en 2019–2026 sufrió un 33,6 % de liquidez media en BIL y fuerte sensibilidad al estrés de desaparecidas.",
-        exit: "La política calibrada suma a S2 una salida ágil en 1T (doble confirmación de demanda + margen/caja o guarda de solvencia/dilución) y 2 escalones técnicos semanales cuando vProf < 50 (60 % bajo SMA 20s y 40 % bajo SMA 40s)."
+        esc: L(
+          "En Small & Micro Caps (umbral ≥ 80), el veto estricto de entrada (0 rojas en las 3 alertas letales) filtra balances frágiles antes de entrar y bate con holgura a IWM (+9,0 pp/año en A1), aunque en 2019–2026 sufrió un 33,6 % de liquidez media en BIL y fuerte sensibilidad al estrés de desaparecidas.",
+          "In Small & Micro Caps (threshold ≥ 80), the strict entry gate (0 reds across the 3 lethal alerts) filters fragile balance sheets upfront and beats IWM comfortably (+9.0 pp/yr in A1), though 2019–2026 carried 33.6% average cash in BIL and strong sensitivity to delisting stress."
+        ),
+        exit: L(
+          "La política calibrada suma a S2 una salida ágil en 1T (doble confirmación de demanda + margen/caja o guarda de solvencia/dilución) y 2 escalones técnicos semanales cuando vProf < 50 (60 % bajo SMA 20s y 40 % bajo SMA 40s).",
+          "The calibrated policy adds a 1Q agile exit (dual demand + margin/cash confirmation or solvency/dilution guard) to S2, plus 2 weekly technical steps when vProf < 50 (60% below 20w SMA and 40% below 40w SMA)."
+        )
       }
     };
     var sn = STRAT_NARRATIVES[state.strat] || { esc: "", exit: "" };
@@ -1529,14 +1667,14 @@
 
     var thMap = (s.thresholds || {})[activeTh] || {};
 
-    // 1. Escalones (+ política aprobada calibrada cuando está activa)
+    // 1. Tiers (+ calibrated approved policy when active)
     var tbEsc = document.querySelector("#tbl-escalones tbody");
     if (tbEsc) {
       var escRows = ["e1_fast", "e2_deep_entry", "e3_deep_full"].map(function(eid) {
         return { key: eid, label: ESC_LABELS[eid] || eid, blk: thMap[eid], hl: (!state.useRec || !s.approved_policy) && eid === activeEsc };
       });
       if (s.approved_policy && String(s.approved_policy.threshold) === String(activeTh)) {
-        escRows.push({ key: "approved_policy", label: "★ Política aprobada (calibrada)", blk: s.approved_policy, hl: Boolean(state.useRec) });
+        escRows.push({ key: "approved_policy", label: L("★ Política aprobada (calibrada)", "★ Approved policy (calibrated)"), blk: s.approved_policy, hl: Boolean(state.useRec) });
       }
       tbEsc.innerHTML = escRows.map(function(item) {
         var b = item.blk;
@@ -1564,7 +1702,7 @@
     var emRows = (s.exit_matrix || {})[activeTh] || (s.exit_matrix || {})[String(ep.threshold || "80")] || [];
     if (tbEm) {
       if (!emRows.length) {
-        tbEm.innerHTML = "<tr><td colspan='9' class='text-center text-secondary py-3'>No se evalúa matriz de salidas para umbral ≥ " + escHtml(activeTh) + " (muy pocas operaciones).</td></tr>";
+        tbEm.innerHTML = "<tr><td colspan='9' class='text-center text-secondary py-3'>" + L("No se evalúa matriz de salidas para umbral ≥ ", "Exit matrix not evaluated for threshold ≥ ") + escHtml(activeTh) + L(" (muy pocas operaciones).", " (too few trades).") + "</td></tr>";
       } else {
         tbEm.innerHTML = emRows.map(function(r) {
           var isRef = (r.label || "").indexOf("ref. aprobada") >= 0;
@@ -1601,7 +1739,7 @@
             formatter: function(params) {
               var idx = params[0].dataIndex;
               var r = emRows[idx];
-              return "<strong>" + escHtml(r.label) + "</strong><br/>A1 CAGR: <strong>" + fmtPct(r.a1_cagr) + "</strong> (α SPY " + fmtPct(r.a1_alpha_spy, 1, true) + ")<br/>Caída máx.: " + fmtPct(r.a1_max_dd) + " · Sharpe " + fmtNum(r.a1_sharpe, 2);
+              return "<strong>" + escHtml(r.label) + "</strong><br/>A1 CAGR: <strong>" + fmtPct(r.a1_cagr) + "</strong> (α SPY " + fmtPct(r.a1_alpha_spy, 1, true) + ")<br/>" + L("Caída máx.: ", "Max DD: ") + fmtPct(r.a1_max_dd) + " · Sharpe " + fmtNum(r.a1_sharpe, 2);
             }
           },
           grid: { left: 12, right: 48, top: 34, bottom: 24, containLabel: true },
@@ -1616,11 +1754,11 @@
                 itemStyle: { color: isRef ? col.emerald : col.muted, opacity: isRef ? 0.95 : 0.65, borderRadius: [0, 4, 4, 0] }
               };
             }),
-            label: { show: true, position: "right", fontSize: 11, color: col.text, formatter: function(p) { return String(p.value).replace(".", ",") + " %"; } },
+            label: { show: true, position: "right", fontSize: 11, color: col.text, formatter: function(p) { return fmtNum(p.value, 1) + (IS_EN ? "%" : " %"); } },
             markLine: spyCagrPct ? {
               symbol: "none", silent: true,
               lineStyle: { color: col.honey, type: "dashed", width: 1.5 },
-              label: { formatter: "SPY " + String(spyCagrPct).replace(".", ",") + " %", color: col.honey, fontSize: 11, fontWeight: 600, position: "start", distance: 6 },
+              label: { formatter: "SPY " + fmtNum(spyCagrPct, 1) + (IS_EN ? "%" : " %"), color: col.honey, fontSize: 11, fontWeight: 600, position: "start", distance: 6 },
               data: [{ xAxis: spyCagrPct }]
             } : undefined
           }]
@@ -1628,7 +1766,7 @@
       }
     }
 
-    // 3. Survivorship + Fixed horizons + 4. Top/Worst trades — reacts dynamically to Política aprobada or E1 / E2 / E3!
+    // 3. Survivorship + Fixed horizons + 4. Top/Worst trades — reacts dynamically to Approved policy or E1 / E2 / E3!
     var escBlock = getStratBlk(state.strat) || thMap[activeEsc] || thMap["e2_deep_entry"] || {};
     var tbFh = document.querySelector("#tbl-fixed-horizons tbody");
     if (tbFh) {
@@ -1637,28 +1775,29 @@
       tbFh.innerHTML = hKeys.map(function(k) {
         var o = fh[k];
         var spyB = (o.benchmarks || {}).SPY || {};
+        var hLbl = IS_EN ? k.replace("y", " year" + (k === "1y" ? "" : "s")) : k.replace("y", " año" + (k === "1y" ? "" : "s"));
         return "<tr>" +
-          "<td class='fw-semibold'>" + escHtml(k.replace("y", " año" + (k === "1y" ? "" : "s"))) + "</td>" +
+          "<td class='fw-semibold'>" + escHtml(hLbl) + "</td>" +
           "<td class='text-end num'>" + (o.n_trades != null ? o.n_trades : "—") + "</td>" +
           "<td class='text-end num fw-semibold'>" + fmtPct(o.mean_return, 1, true) + "</td>" +
           "<td class='text-end num'>" + fmtPct(o.median_return, 1, true) + "</td>" +
           "<td class='text-end num'>" + fmtPct(spyB.beat_rate, 0) + "</td>" +
           "<td class='text-end num'>" + fmtNum(spyB.pme, 2) + "</td>" +
         "</tr>";
-      }).join("") || "<tr><td colspan='6' class='text-secondary text-center'>Sin datos de control</td></tr>";
+      }).join("") || "<tr><td colspan='6' class='text-secondary text-center'>" + L("Sin datos de control", "No control data") + "</td></tr>";
     }
     var hdrSurv = document.getElementById("hdr-surv");
-    if (hdrSurv) hdrSurv.textContent = "3. Estrés de empresas desaparecidas (" + escLbl + ")";
+    if (hdrSurv) hdrSurv.textContent = L("3. Estrés de empresas desaparecidas (", "3. Delisted company stress (") + escLbl + ")";
     var hdrTr = document.getElementById("hdr-trades");
-    if (hdrTr) hdrTr.textContent = "4. Mejores y peores operaciones (" + escLbl + ")";
+    if (hdrTr) hdrTr.textContent = L("4. Mejores y peores operaciones (", "4. Best and worst trades (") + escLbl + ")";
 
     var surv = escBlock.survivorship || {};
     var sumEl = document.getElementById("surv-summary");
     if (sumEl) {
-      sumEl.textContent = "Desaparecidas elegibles: " + (surv.primary_count || 0) +
-        " (sanas/posibles OPAs: " + (surv.primary_healthy_proxy || 0) +
-        ", deterioradas: " + (surv.primary_distressed_proxy || 0) +
-        ", sin clasificar: " + (surv.primary_unknown_proxy || 0) + ").";
+      sumEl.textContent = L("Desaparecidas elegibles: ", "Eligible delisted: ") + (surv.primary_count || 0) +
+        L(" (sanas/posibles OPAs: ", " (healthy / likely M&A: ") + (surv.primary_healthy_proxy || 0) +
+        L(", deterioradas: ", ", distressed: ") + (surv.primary_distressed_proxy || 0) +
+        L(", sin clasificar: ", ", unclassified: ") + (surv.primary_unknown_proxy || 0) + ").";
     }
     var tbSurv = document.querySelector("#tbl-surv tbody");
     if (tbSurv) {
@@ -1667,13 +1806,13 @@
       tbSurv.innerHTML = keys.map(function(k) {
         var o = st[k];
         return "<tr>" +
-          "<td>Retorno <code>" + escHtml(k) + "</code> en todas</td>" +
+          "<td>" + L("Retorno ", "Return ") + "<code>" + escHtml(k) + "</code>" + L(" en todas", " on all") + "</td>" +
           "<td class='text-end fw-semibold num'>" + fmtPct(o.a1_cagr) + "</td>" +
           "<td class='text-end num'>" + fmtPct(o.a2_cagr) + "</td>" +
           "<td class='text-end num'>" + fmtPct(o.a1_max_drawdown) + "</td>" +
           "<td class='text-end num'>" + (o.a1_delisted_entered != null ? o.a1_delisted_entered : 0) + "</td>" +
         "</tr>";
-      }).join("") || "<tr><td colspan='5' class='text-secondary text-center'>Sin desaparecidas en este umbral.</td></tr>";
+      }).join("") || "<tr><td colspan='5' class='text-secondary text-center'>" + L("Sin desaparecidas en este umbral.", "No delisted companies at this threshold.") + "</td></tr>";
     }
 
     var fillTrades = function(sel, arr) {
@@ -1683,11 +1822,11 @@
         var r = t.net_return;
         var c = r >= 0 ? "text-success" : "text-danger";
         return "<tr>" +
-          "<td><strong>" + escHtml(t.ticker) + "</strong>" + (t.open ? " <span class='fed-pill fed-pill-blue ms-1'>abierta</span>" : "") + "</td>" +
+          "<td><strong>" + escHtml(t.ticker) + "</strong>" + (t.open ? " <span class='fed-pill fed-pill-blue ms-1'>" + L("abierta", "open") + "</span>" : "") + "</td>" +
           "<td class='text-secondary small text-nowrap num'>" + escHtml((t.entry_date || "").slice(0, 10)) + "</td>" +
           "<td class='text-end fw-semibold num " + c + "'>" + fmtPct(r, 0, true) + "</td>" +
         "</tr>";
-      }).join("") || "<tr><td colspan='3' class='text-secondary text-center'>Sin operaciones</td></tr>";
+      }).join("") || "<tr><td colspan='3' class='text-secondary text-center'>" + L("Sin operaciones", "No trades") + "</td></tr>";
     };
     fillTrades("#tbl-top-trades", escBlock.trades_sample_top);
     fillTrades("#tbl-worst-trades", escBlock.trades_sample_worst);
@@ -1699,9 +1838,9 @@
     var bms = DATA.benchmarks || {};
     var order = ["SPY", "QQQ", "RSP", "VTV", "IJR", "IWM", "IEF", "BIL", "SHY"];
     var labels = {
-      SPY: "S&P 500 (SPY)", QQQ: "Nasdaq-100 (QQQ)", RSP: "S&P 500 Igual Peso (RSP)",
-      VTV: "Value EE. UU. (VTV)", IJR: "S&P 600 SmallCap (IJR)", IWM: "Russell 2000 (IWM)",
-      IEF: "Bonos EE. UU. 7–10a (IEF)", BIL: "Letras Tesoro 1–3m (BIL)", SHY: "Bonos Tesoro 1–3a (SHY)"
+      SPY: "S&P 500 (SPY)", QQQ: "Nasdaq-100 (QQQ)", RSP: L("S&P 500 Igual Peso (RSP)", "S&P 500 Equal Weight (RSP)"),
+      VTV: L("Value EE. UU. (VTV)", "US Value (VTV)"), IJR: "S&P 600 SmallCap (IJR)", IWM: "Russell 2000 (IWM)",
+      IEF: L("Bonos EE. UU. 7–10a (IEF)", "US Treasuries 7–10y (IEF)"), BIL: L("Letras Tesoro 1–3m (BIL)", "T-Bills 1–3m (BIL)"), SHY: L("Bonos Tesoro 1–3a (SHY)", "US Treasuries 1–3y (SHY)")
     };
     tb.innerHTML = order.filter(function(k) { return bms[k] && bms[k].metrics; }).map(function(k) {
       var m = bms[k].metrics || {};
@@ -1778,6 +1917,8 @@
 {% elif active_tab == 'forward' %}
 <script>
 (function() {
+  var IS_EN = {{ 'true' if current_lang() == 'en' else 'false' }};
+  var L = function(es, en) { return IS_EN ? en : es; };
   var fwdChart = null;
   var calChart = null;
   var activeDays = 0;
@@ -1786,7 +1927,7 @@
     if (v === null || v === undefined || isNaN(v)) return "—";
     var p = Number(v) * 100;
     var s = (signed && p >= 0 ? "+" : "") + p.toFixed(dec === undefined ? 1 : dec);
-    return s.replace(".", ",") + " %";
+    return IS_EN ? (s + "%") : (s.replace(".", ",") + " %");
   }
 
   function median(arr) {
@@ -1814,7 +1955,7 @@
     allRows.forEach(function(r) { r.style.display = visSet.has(r) ? "" : "none"; });
 
     var countEl = document.getElementById("fwd-row-count");
-    if (countEl) countEl.textContent = visible.length + " fila" + (visible.length === 1 ? "" : "s");
+    if (countEl) countEl.textContent = visible.length + (IS_EN ? (" row" + (visible.length === 1 ? "" : "s")) : (" fila" + (visible.length === 1 ? "" : "s")));
 
     var deepDone = 0;
     var rets = [];
@@ -1850,12 +1991,12 @@
     var elExc = document.getElementById("fwd-kpi-exc");
     var elBeat = document.getElementById("fwd-kpi-beat");
     if (elTotal) elTotal.textContent = String(visible.length);
-    if (elDeep) elDeep.textContent = deepDone + " con ficha DEEP terminada";
+    if (elDeep) elDeep.textContent = deepDone + L(" con ficha DEEP terminada", " with completed DEEP sheet");
     if (elRet) {
       elRet.textContent = fmtPct(avgRet, 1, true);
       elRet.className = "h1 mb-0 num " + (avgRet == null ? "" : (avgRet >= 0 ? "text-success" : "text-danger"));
     }
-    if (elMed) elMed.textContent = "Mediana: " + fmtPct(medRet, 1, true) + " (" + rets.length + " con precio)";
+    if (elMed) elMed.textContent = L("Mediana: ", "Median: ") + fmtPct(medRet, 1, true) + " (" + rets.length + L(" con precio)", " with price)");
     if (elExc) {
       elExc.textContent = fmtPct(avgExc, 1, true);
       elExc.className = "h1 mb-0 num " + (avgExc == null ? "" : (avgExc >= 0 ? "text-success" : "text-danger"));
@@ -1886,7 +2027,7 @@
       backgroundColor: "transparent",
       tooltip: {
         trigger: "axis", axisPointer: { type: "shadow" },
-        valueFormatter: function(v) { return v == null ? "—" : (v >= 0 ? "+" : "") + Number(v).toFixed(1).replace(".", ",") + " %"; }
+        valueFormatter: function(v) { return v == null ? "—" : (v >= 0 ? "+" : "") + (IS_EN ? Number(v).toFixed(1) + "%" : Number(v).toFixed(1).replace(".", ",") + " %"); }
       },
       legend: { top: 0, textStyle: { color: text, fontSize: 11 } },
       grid: { left: 46, right: 16, top: 34, bottom: 38 },
@@ -1894,11 +2035,11 @@
       yAxis: { type: "value", axisLabel: { color: text, formatter: "{value}%" }, splitLine: { lineStyle: { color: grid } } },
       series: [
         {
-          name: "Selección",
+          name: L("Selección", "Selection"),
           type: "bar",
           data: retPts.map(function(v) { return { value: v, itemStyle: { color: v >= 0 ? emerald : danger } }; })
         },
-        { name: "SPY (misma ventana)", type: "bar", data: spyPts, itemStyle: { color: spyCol, opacity: 0.7 } }
+        { name: L("SPY (misma ventana)", "SPY (same window)"), type: "bar", data: spyPts, itemStyle: { color: spyCol, opacity: 0.7 } }
       ]
     });
   }
@@ -1920,8 +2061,8 @@
       xAxis: { type: "category", data: CAL_ROWS.map(function(r) { return r.label; }), axisLabel: { color: text, fontSize: 10 }, axisLine: { lineStyle: { color: grid } } },
       yAxis: { type: "value", axisLabel: { color: text, formatter: "{value}%" }, splitLine: { lineStyle: { color: grid } } },
       series: [
-        { name: "Error ingresos (%)", type: "bar", data: CAL_ROWS.map(function(r) { return r.rev_err; }), itemStyle: { color: dark ? "#60a5fa" : "#2563eb" } },
-        { name: "Error margen FCF−SBC (pp)", type: "bar", data: CAL_ROWS.map(function(r) { return r.margin_err; }), itemStyle: { color: dark ? "#f5b841" : "#a66a0f" } }
+        { name: L("Error ingresos (%)", "Revenue error (%)"), type: "bar", data: CAL_ROWS.map(function(r) { return r.rev_err; }), itemStyle: { color: dark ? "#60a5fa" : "#2563eb" } },
+        { name: L("Error margen FCF−SBC (pp)", "FCF−SBC margin error (pp)"), type: "bar", data: CAL_ROWS.map(function(r) { return r.margin_err; }), itemStyle: { color: dark ? "#f5b841" : "#a66a0f" } }
       ]
     });
   }

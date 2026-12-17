@@ -832,6 +832,8 @@ def list_watchlist_eligible_pairs(conn: sqlite3.Connection, as_of: Optional[str]
 
 def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> List[Dict[str, Any]]:
     """Closed catalog of 6 non-nagging user tasks; every item links to its single execution page."""
+    from src import i18n
+
     today = _today_iso(as_of)
     fcfg = freshness_config()
     vers = active_versions()
@@ -847,14 +849,20 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
             "kind": "macro_update",
             "priority": 1,
             "severity": "amber",
-            "title": "Ejecutar Actualización general (Macro y empresas seguidas)",
+            "title": i18n.choose(
+                "Ejecutar Actualización general (Macro y empresas seguidas)",
+                "Run General Update (Macro & tracked companies)",
+            ),
             "detail": (
-                "Todavía no hay corte Macro registrado."
+                i18n.choose("Todavía no hay corte Macro registrado.", "No Macro snapshot recorded yet.")
                 if macro_row is None
-                else f"El último corte Macro tiene {macro_age} días (recomendado cada {fcfg['macro_max_days']} días)."
+                else i18n.choose(
+                    f"El último corte Macro tiene {macro_age} días (recomendado cada {fcfg['macro_max_days']} días).",
+                    f"The latest Macro snapshot is {macro_age} days old (recommended every {fcfg['macro_max_days']} days).",
+                )
             ),
             "url": "/macro",
-            "cta": "Ir a Macro",
+            "cta": i18n.choose("Ir a Macro", "Go to Macro"),
         })
 
     # 2. Actualizar FAST de <Estrategia> if stale (> 45d), version outdated, or suggested by Macro
@@ -868,34 +876,47 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
                 "priority": 2,
                 "severity": "blue",
                 "strategy_id": sid,
-                "title": f"Lanzar FAST de {lbl}",
-                "detail": f"Aún no existe ningún corte FAST guardado para {lbl}.",
+                "title": i18n.choose(f"Lanzar FAST de {lbl}", f"Run FAST for {lbl}"),
+                "detail": i18n.choose(
+                    f"Aún no existe ningún corte FAST guardado para {lbl}.",
+                    f"No saved FAST run for {lbl} yet.",
+                ),
                 "url": "/fast",
-                "cta": "Ir a FAST",
+                "cta": i18n.choose("Ir a FAST", "Go to FAST"),
             })
             continue
         age = _days_between(fr["data_cutoff"], today)
         ver_old = version_outdated(fr["strategy_version"], vers["fast"].get(sid))
         reasons = []
         if age is not None and age > fcfg["fast_max_days"]:
-            reasons.append(f"el último corte tiene {age} días (máx. {fcfg['fast_max_days']})")
+            reasons.append(i18n.choose(
+                f"el último corte tiene {age} días (máx. {fcfg['fast_max_days']})",
+                f"the latest cutoff is {age} days old (max {fcfg['fast_max_days']})",
+            ))
         if ver_old:
-            reasons.append(f"hay una nueva versión de la estrategia (v{vers['fast'].get(sid)})")
+            reasons.append(i18n.choose(
+                f"hay una nueva versión de la estrategia (v{vers['fast'].get(sid)})",
+                f"there is a new strategy version (v{vers['fast'].get(sid)})",
+            ))
         if sid in macro_suggested_strats and (
             fr["data_cutoff"] < transition["cutoff"]
             or (fr["data_cutoff"] == transition["cutoff"] and fr["imported_at"] < transition["created_at"])
         ):
-            reasons.append("cambió el nivel de alerta Macro y subió el peso orientativo de esta estrategia")
+            reasons.append(i18n.choose(
+                "cambió el nivel de alerta Macro y subió el peso orientativo de esta estrategia",
+                "the Macro alert level changed and this strategy's indicative weight increased",
+            ))
         if reasons:
+            conj = i18n.choose(" y ", " and ")
             tasks.append({
                 "kind": "run_fast",
                 "priority": 2,
                 "severity": "amber" if (ver_old or (age or 0) > fcfg["fast_max_days"]) else "blue",
                 "strategy_id": sid,
-                "title": f"Actualizar FAST de {lbl}",
-                "detail": "Conviene rehacer el filtro porque " + " y ".join(reasons) + ".",
+                "title": i18n.choose(f"Actualizar FAST de {lbl}", f"Refresh FAST for {lbl}"),
+                "detail": i18n.choose("Conviene rehacer el filtro porque ", "Worth re-running the screen because ") + conj.join(reasons) + ".",
                 "url": "/fast",
-                "cta": "Ir a FAST",
+                "cta": i18n.choose("Ir a FAST", "Go to FAST"),
             })
 
     # 3 & 4 & 5. Per-company tasks from company_strategy_state (targeted queries: avoid hydrating 1,300+ rows)
@@ -923,14 +944,23 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
                 "cik": s["cik"],
                 "ticker": s["ticker"],
                 "strategy_id": s["strategy_id"],
-                "title": f"Revisar DEEP de {s['ticker']} ({s['strategy_label']})",
+                "title": i18n.choose(
+                    f"Revisar DEEP de {s['ticker']} ({s['strategy_label']})",
+                    f"Review DEEP for {s['ticker']} ({s['strategy_label']})",
+                ),
                 "detail": (
-                    f"Análisis DEEP caducado ({s['freshness']['deep_age_days']} días)."
+                    i18n.choose(
+                        f"Análisis DEEP caducado ({s['freshness']['deep_age_days']} días).",
+                        f"DEEP analysis expired ({s['freshness']['deep_age_days']} days old).",
+                    )
                     if s["freshness"]["deep_expired"]
-                    else "Hay disparadores objetivos abiertos sobre esta empresa."
+                    else i18n.choose(
+                        "Hay disparadores objetivos abiertos sobre esta empresa.",
+                        "There are open objective triggers on this company.",
+                    )
                 ),
                 "url": f"/deep/{s['current_analysis_id']}",
-                "cta": "Abrir DEEP",
+                "cta": i18n.choose("Abrir DEEP", "Open DEEP"),
             })
         elif s["can_run_technical"] and not s["current_technical_plan_id"]:
             # 2-stage Watchlist harmony: skip nagging for Technical when price is clearly above DEEP ceiling (> +5%)
@@ -969,23 +999,38 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
                     "cik": s["cik"],
                     "ticker": s["ticker"],
                     "strategy_id": s["strategy_id"],
-                    "title": f"Análisis técnico de {s['ticker']} ({s['strategy_label']})",
-                    "detail": "DEEP completado y cerca o bajo precio máximo. El análisis técnico propone los tramos de entrada.",
+                    "title": i18n.choose(
+                        f"Análisis técnico de {s['ticker']} ({s['strategy_label']})",
+                        f"Technical analysis for {s['ticker']} ({s['strategy_label']})",
+                    ),
+                    "detail": i18n.choose(
+                        "DEEP completado y cerca o bajo precio máximo. El análisis técnico propone los tramos de entrada.",
+                        "DEEP complete and near or below max price. Technical analysis outlines staged entry tranches.",
+                    ),
                     "url": f"/technical?ticker={s['ticker']}&strategy={s['strategy_id']}",
-                    "cta": "Ir a Análisis técnico",
+                    "cta": i18n.choose("Ir a Análisis técnico", "Go to Technical"),
                 })
 
     if new_deep_candidates:
         sample = ", ".join(f"{c['ticker']} ({c['strategy_label']})" for c in new_deep_candidates[:4])
-        extra = f" y {len(new_deep_candidates) - 4} más" if len(new_deep_candidates) > 4 else ""
+        extra = (
+            i18n.choose(f" y {len(new_deep_candidates) - 4} más", f" and {len(new_deep_candidates) - 4} more")
+            if len(new_deep_candidates) > 4 else ""
+        )
         tasks.append({
             "kind": "run_deep",
             "priority": 3,
             "severity": "blue",
-            "title": f"Analizar DEEP ({len(new_deep_candidates)} candidata(s) FAST)",
-            "detail": f"Seleccionadas automáticamente sin DEEP aún: {sample}{extra}.",
+            "title": i18n.choose(
+                f"Analizar DEEP ({len(new_deep_candidates)} candidata(s) FAST)",
+                f"Run DEEP ({len(new_deep_candidates)} FAST candidate(s))",
+            ),
+            "detail": i18n.choose(
+                f"Seleccionadas automáticamente sin DEEP aún: {sample}{extra}.",
+                f"Auto-selected without DEEP yet: {sample}{extra}.",
+            ),
             "url": "/fast",
-            "cta": "Ver candidatas en FAST",
+            "cta": i18n.choose("Ver candidatas en FAST", "View candidates in FAST"),
         })
 
     # 5b. Overextension technical-exit tasks for open Portfolio positions (vProf < threshold -> run/check Technical)
@@ -1027,12 +1072,15 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
                 "ticker": tk,
                 "strategy_id": sid,
                 "title": (
-                    f"Revisar salida definitiva de {tk} ({lbl})"
-                    if is_final else f"Revisar 1.er escalón de salida de {tk} ({lbl})"
+                    i18n.choose(f"Revisar salida definitiva de {tk} ({lbl})", f"Review final exit for {tk} ({lbl})")
+                    if is_final else i18n.choose(f"Revisar 1.er escalón de salida de {tk} ({lbl})", f"Review 1st exit step for {tk} ({lbl})")
                 ),
-                "detail": ovr["title"] or "Sobreextensión con señal técnica de salida activada.",
+                "detail": ovr["title"] or i18n.choose(
+                    "Sobreextensión con señal técnica de salida activada.",
+                    "Overextension with technical exit signal triggered.",
+                ),
                 "url": f"/company/{tk}?strategy={sid}&tab=tecnico" if has_fresh_tech else f"/technical?ticker={tk}&strategy={sid}",
-                "cta": "Ver salida en Técnico" if has_fresh_tech else "Actualizar Técnico",
+                "cta": i18n.choose("Ver salida en Técnico", "View exit in Technical") if has_fresh_tech else i18n.choose("Actualizar Técnico", "Refresh Technical"),
             })
         elif not has_fresh_tech:
             vprof_v = pl.get("vprof")
@@ -1045,12 +1093,13 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
                 "cik": ovr["cik"],
                 "ticker": tk,
                 "strategy_id": sid,
-                "title": f"Análisis técnico de salida de {tk} ({lbl})",
-                "detail": (
-                    f"Valoración exigente{vp_txt} en cartera. Ejecuta el análisis técnico para fijar los 2 escalones de salida por tendencia."
+                "title": i18n.choose(f"Análisis técnico de salida de {tk} ({lbl})", f"Technical exit analysis for {tk} ({lbl})"),
+                "detail": i18n.choose(
+                    f"Valoración exigente{vp_txt} en cartera. Ejecuta el análisis técnico para fijar los 2 escalones de salida por tendencia.",
+                    f"Stretched valuation{vp_txt} in portfolio. Run technical analysis to set the 2 trend exit steps.",
                 ),
                 "url": f"/technical?ticker={tk}&strategy={sid}",
-                "cta": "Ir a Análisis técnico",
+                "cta": i18n.choose("Ir a Análisis técnico", "Go to Technical"),
             })
 
     # 6. Volatility notice linking to Watchlist when Macro alert >= 2 (Tensión / Pánico)
@@ -1061,10 +1110,16 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
                 "kind": "review_watchlist",
                 "priority": 2,
                 "severity": "red" if int(macro_row["alert_level"]) >= 3 else "amber",
-                "title": f"Volatilidad alta ({macro_row['alert_label']})",
-                "detail": f"El mercado está tenso; consulta tus {wl_cnt} empresa(s) en Watchlist por si alguna ha bajado a precio atractivo.",
+                "title": i18n.choose(
+                    f"Volatilidad alta ({macro_row['alert_label']})",
+                    f"Elevated volatility ({macro_row['alert_label']})",
+                ),
+                "detail": i18n.choose(
+                    f"El mercado está tenso; consulta tus {wl_cnt} empresa(s) en Watchlist por si alguna ha bajado a precio atractivo.",
+                    f"The market is stressed; check your {wl_cnt} Watchlist company(ies) in case any entered attractive range.",
+                ),
                 "url": "/watchlist",
-                "cta": "Abrir Watchlist",
+                "cta": i18n.choose("Abrir Watchlist", "Open Watchlist"),
             })
 
     _sev_rank = {"red": 0, "amber": 1, "blue": 2, "green": 3, "none": 4}

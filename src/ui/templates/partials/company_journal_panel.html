@@ -5,8 +5,8 @@
   <div class="col-lg-8">
     <div class="card">
       <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <h3 class="card-title m-0">Línea temporal completa</h3>
-        <a href="/journal?ticker={{ view.ticker }}" class="btn btn-sm btn-outline-secondary">Abrir Diario global →</a>
+        <h3 class="card-title m-0">{{ _('Línea temporal completa', 'Full timeline') }}</h3>
+        <a href="/journal?ticker={{ view.ticker }}" class="btn btn-sm btn-outline-secondary">{{ _('Abrir Diario global →', 'Open global Journal →') }}</a>
       </div>
       <div class="card-body">
         {% if view.timeline %}
@@ -25,12 +25,12 @@
               </div>
               <div class="d-flex align-items-center gap-2 flex-shrink-0">
                 {% if ev.url %}
-                  <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm py-0 px-2 btn-outline-secondary">Ver →</a>
+                  <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm py-0 px-2 btn-outline-secondary">{{ _('Ver →', 'View →') }}</a>
                 {% endif %}
                 {% if ev.note_id %}
                 <form method="post" action="/journal/note/{{ ev.note_id }}/archive" class="d-inline">
                   <input type="hidden" name="return_to" value="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=diario" />
-                  <button type="submit" class="btn btn-sm py-0 px-1 btn-ghost-secondary" title="Archivar nota">Archivar</button>
+                  <button type="submit" class="btn btn-sm py-0 px-1 btn-ghost-secondary" title="{{ _('Archivar nota', 'Archive note') }}">{{ _('Archivar', 'Archive') }}</button>
                 </form>
                 {% endif %}
               </div>
@@ -42,36 +42,54 @@
             {% set sn = ev.snapshot %}
             <details class="mt-2 border rounded p-2" style="background:var(--hm-surface-subtle);">
               <summary class="small fw-semibold" style="cursor: pointer;">
-                Foto congelada de tesis el día de la entrada ({{ sn.trade_date }})
-                {% if sn.has_deep %}
-                  · Valor est. {{ sn.weighted_value_usd|usd(2) }} · Rent. esp. entrada {{ sn.expected_return_at_entry|pct(1) }}
+                {% if current_lang() == 'en' %}
+                  Frozen thesis snapshot on entry day ({{ sn.trade_date }})
+                  {% if sn.has_deep %}
+                    · Est. value {{ sn.weighted_value_usd|usd(2) }} · Entry exp. return {{ sn.expected_return_at_entry|pct(1) }}
+                  {% else %}
+                    · No DEEP thesis on that date
+                  {% endif %}
                 {% else %}
-                  · Sin tesis DEEP en esa fecha
+                  Foto congelada de tesis el día de la entrada ({{ sn.trade_date }})
+                  {% if sn.has_deep %}
+                    · Valor est. {{ sn.weighted_value_usd|usd(2) }} · Rent. esp. entrada {{ sn.expected_return_at_entry|pct(1) }}
+                  {% else %}
+                    · Sin tesis DEEP en esa fecha
+                  {% endif %}
                 {% endif %}
               </summary>
               <div class="small mt-2">
                 {% if sn.has_deep %}
-                  {% if sn.thesis_headline %}<div class="mb-1"><strong>Tesis congelada:</strong> {{ sn.thesis_headline }}</div>{% endif %}
+                  {% if sn.thesis_headline %}<div class="mb-1"><strong>{{ _('Tesis congelada:', 'Frozen thesis:') }}</strong> {{ sn.thesis_headline }}</div>{% endif %}
                   <div class="num text-secondary mb-1">
-                    Análisis #{{ sn.analysis_id }} (corte {{ sn.deep_cutoff }}) ·
-                    Entrada: {{ sn.entry_price_usd|usd(2) }} ·
-                    Techo DEEP: {{ sn.max_acceptable_price_usd|usd(2) }} ·
-                    Rango: {{ sn.bear_mid_usd|usd(0) }} / {{ sn.base_mid_usd|usd(0) }} / {{ sn.bull_mid_usd|usd(0) }} ·
-                    Estado: {{ sn.thesis_state_at_entry }} (N{{ sn.alert_level_at_entry }})
-                    {% if sn.strengths_summary %} · Fortalezas {{ sn.strengths_summary }}{% endif %}
+                    {% if current_lang() == 'en' %}
+                      Analysis #{{ sn.analysis_id }} (cutoff {{ sn.deep_cutoff }}) ·
+                      Entry: {{ sn.entry_price_usd|usd(2) }} ·
+                      DEEP ceiling: {{ sn.max_acceptable_price_usd|usd(2) }} ·
+                      Range: {{ sn.bear_mid_usd|usd(0) }} / {{ sn.base_mid_usd|usd(0) }} / {{ sn.bull_mid_usd|usd(0) }} ·
+                      State: {{ sn.thesis_state_at_entry }} (L{{ sn.alert_level_at_entry }})
+                      {% if sn.strengths_summary %} · Strengths {{ sn.strengths_summary }}{% endif %}
+                    {% else %}
+                      Análisis #{{ sn.analysis_id }} (corte {{ sn.deep_cutoff }}) ·
+                      Entrada: {{ sn.entry_price_usd|usd(2) }} ·
+                      Techo DEEP: {{ sn.max_acceptable_price_usd|usd(2) }} ·
+                      Rango: {{ sn.bear_mid_usd|usd(0) }} / {{ sn.base_mid_usd|usd(0) }} / {{ sn.bull_mid_usd|usd(0) }} ·
+                      Estado: {{ sn.thesis_state_at_entry }} (N{{ sn.alert_level_at_entry }})
+                      {% if sn.strengths_summary %} · Fortalezas {{ sn.strengths_summary }}{% endif %}
+                    {% endif %}
                   </div>
                   {% if sn.milestones %}
                   <div class="mt-1">
-                    <strong>Hitos y reglas vigentes ese día ({{ sn.milestones|length }}):</strong>
+                    <strong>{{ _('Hitos y reglas vigentes ese día', 'Active milestones and rules that day') }} ({{ sn.milestones|length }}):</strong>
                     <ul class="mb-0 ps-3">
                       {% for ms in sn.milestones %}
-                        <li>[{{ ms.kind }} · {{ ms.status_at_entry }}] {{ ms.description|clean_text }}{% if ms.deadline %} (límite {{ ms.deadline }}){% endif %}</li>
+                        <li>[{{ ms.kind }} · {{ ms.status_at_entry }}] {{ ms.description|clean_text }}{% if ms.deadline %} ({{ _('límite', 'deadline') }} {{ ms.deadline }}){% endif %}</li>
                       {% endfor %}
                     </ul>
                   </div>
                   {% endif %}
                 {% else %}
-                  <div class="text-secondary">Entrada registrada sin análisis DEEP activo en esa fecha.</div>
+                  <div class="text-secondary">{{ _('Entrada registrada sin análisis DEEP activo en esa fecha.', 'Entry recorded without an active DEEP analysis on that date.') }}</div>
                 {% endif %}
                 {% if sn.macro_context_line %}
                   <div class="text-secondary mt-1 fst-italic">{{ sn.macro_context_line }}</div>
@@ -84,7 +102,11 @@
         </ul>
         {% else %}
         <div class="small text-secondary">
-          Aún no hay eventos registrados para {{ view.ticker }}. En cuanto registres una operación, nota o análisis DEEP, su historial quedará documentado aquí automáticamente desde el día 1.
+          {% if current_lang() == 'en' %}
+            No events recorded for {{ view.ticker }} yet. As soon as you log a trade, note, or DEEP analysis, its history will be documented here automatically from day 1.
+          {% else %}
+            Aún no hay eventos registrados para {{ view.ticker }}. En cuanto registres una operación, nota o análisis DEEP, su historial quedará documentado aquí automáticamente desde el día 1.
+          {% endif %}
         </div>
         {% endif %}
       </div>
@@ -94,7 +116,7 @@
   <!-- Right column: Add Note + Closed Post-Sale -->
   <div class="col-lg-4">
     <div class="card mb-3">
-      <div class="card-header"><h3 class="card-title m-0">Añadir nota</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Añadir nota', 'Add note') }}</h3></div>
       <div class="card-body">
         <form method="post" action="/journal/note" class="d-flex flex-column gap-2">
           <input type="hidden" name="ticker" value="{{ view.ticker }}" />
@@ -103,11 +125,11 @@
           <input type="hidden" name="return_to" value="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=diario" />
           <div class="row g-2">
             <div class="col-6">
-              <label class="form-label small mb-1">Fecha</label>
+              <label class="form-label small mb-1">{{ _('Fecha', 'Date') }}</label>
               <input type="date" name="note_date" value="{{ view.today_iso }}" class="form-control form-control-sm" required />
             </div>
             <div class="col-6">
-              <label class="form-label small mb-1">Etiqueta</label>
+              <label class="form-label small mb-1">{{ _('Etiqueta', 'Tag') }}</label>
               <select name="tag" class="form-select form-select-sm">
                 {% for nt in view.note_tags %}
                   <option value="{{ nt.id }}">{{ nt.label }}</option>
@@ -116,23 +138,27 @@
             </div>
           </div>
           <div>
-            <textarea name="content" rows="3" class="form-control form-control-sm" placeholder="Qué ves hoy, qué riesgo te preocupa o por qué mantienes/ajustas tu tesis…" required></textarea>
+            <textarea name="content" rows="3" class="form-control form-control-sm" placeholder="{{ _('Qué ves hoy, qué riesgo te preocupa o por qué mantienes/ajustas tu tesis…', 'What you see today, what risk concerns you, or why you are keeping/adjusting your thesis…') }}" required></textarea>
           </div>
-          <button type="submit" class="btn btn-sm btn-primary align-self-end">Guardar nota</button>
+          <button type="submit" class="btn btn-sm btn-primary align-self-end">{{ _('Guardar nota', 'Save note') }}</button>
         </form>
       </div>
     </div>
 
     <div class="card mb-3">
       <div class="card-body py-2 px-3 small d-flex align-items-center justify-content-between gap-2">
-        <span class="text-secondary">Los hitos e invalidaciones DEEP están centralizados en <strong>Seguimiento</strong>.</span>
-        <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=seguimiento" class="btn btn-sm btn-outline-secondary py-0 flex-shrink-0">Abrir →</a>
+        {% if current_lang() == 'en' %}
+          <span class="text-secondary">DEEP milestones and invalidation rules are centralized in <strong>Tracking</strong>.</span>
+        {% else %}
+          <span class="text-secondary">Los hitos e invalidaciones DEEP están centralizados en <strong>Seguimiento</strong>.</span>
+        {% endif %}
+        <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=seguimiento" class="btn btn-sm btn-outline-secondary py-0 flex-shrink-0">{{ _('Abrir →', 'Open →') }}</a>
       </div>
     </div>
 
     {% if view.company_closed %}
     <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">Posiciones cerradas anteriores (post-venta)</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Posiciones cerradas anteriores (post-venta)', 'Previous closed positions (post-exit)') }}</h3></div>
       <div class="card-body d-flex flex-column gap-2 small">
         {% for cp in view.company_closed %}
         <div class="border rounded p-2">
@@ -140,11 +166,17 @@
             <strong>{{ cp.opened_at }} → {{ cp.closed_at }}</strong>
             <span class="fed-pill fed-pill-{{ cp.outcome.color }}">{{ cp.outcome.label }}</span>
           </div>
-          <div class="text-secondary">Motivo: <strong>{{ cp.exit_reason_label }}</strong> · {{ cp.strategy_label }}</div>
+          <div class="text-secondary">{{ _('Motivo:', 'Reason:') }} <strong>{{ cp.exit_reason_label }}</strong> · {{ cp.strategy_label }}</div>
           <div class="num mt-1">
-            Realizada: <strong>{{ cp.return_eur|pct(1, true) }} EUR</strong> ({{ cp.total_pl_eur|eur(2, true) }}) ·
-            Post-venta hoy: <strong>{{ cp.post_now.stock_return|pct(1, true) }}</strong>
-            (vs S&amp;P 500: {{ cp.post_now.excess_vs_spy|pct(1, true) }})
+            {% if current_lang() == 'en' %}
+              Realized: <strong>{{ cp.return_eur|pct(1, true) }} EUR</strong> ({{ cp.total_pl_eur|eur(2, true) }}) ·
+              Post-exit today: <strong>{{ cp.post_now.stock_return|pct(1, true) }}</strong>
+              (vs S&amp;P 500: {{ cp.post_now.excess_vs_spy|pct(1, true) }})
+            {% else %}
+              Realizada: <strong>{{ cp.return_eur|pct(1, true) }} EUR</strong> ({{ cp.total_pl_eur|eur(2, true) }}) ·
+              Post-venta hoy: <strong>{{ cp.post_now.stock_return|pct(1, true) }}</strong>
+              (vs S&amp;P 500: {{ cp.post_now.excess_vs_spy|pct(1, true) }})
+            {% endif %}
           </div>
         </div>
         {% endfor %}

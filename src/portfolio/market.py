@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 import httpx
 import pandas as pd
 
+from src import i18n
 from src.db import upsert
 from src.portfolio.config import load
 from src.screening.config.settings import settings
@@ -66,6 +67,12 @@ FF12_LABELS = {
     "Shops": "Comercio y servicios", "Hlth": "Salud", "Money": "Finanzas", "Other": "Otros",
 }
 
+FF12_LABELS_EN = {
+    "NoDur": "Consumer Non-Durables", "Durbl": "Consumer Durables", "Manuf": "Industrials", "Enrgy": "Energy",
+    "Chems": "Chemicals", "BusEq": "Technology", "Telcm": "Telecommunications", "Utils": "Utilities",
+    "Shops": "Wholesale & Retail", "Hlth": "Healthcare", "Money": "Financials", "Other": "Other",
+}
+
 
 # Spanish names of the Fama-French 48 industries, keyed by the English name stored with each company
 # (config/industries_ff48.json keeps the English names: DEEP prompts use them).
@@ -92,13 +99,18 @@ FF48_LABELS = {
 
 
 def industry_label(ff48: Optional[str]) -> str:
-    """Spanish name of a Fama-French 48 industry (the stored name itself when unknown)."""
-    return FF48_LABELS.get(str(ff48 or ""), str(ff48 or ""))
+    """Localized name of a Fama-French 48 industry."""
+    raw = str(ff48 or "")
+    if i18n.active_lang() == "en":
+        return "Other" if raw == "Almost Nothing" else raw
+    return FF48_LABELS.get(raw, raw)
 
 
 def sector_label(ff12: Optional[str]) -> str:
-    """Spanish name of a Fama-French 12 industry code (the code itself when unknown)."""
-    return FF12_LABELS.get(str(ff12 or "Other"), str(ff12))
+    """Localized name of a Fama-French 12 industry code."""
+    key = str(ff12 or "Other")
+    table = FF12_LABELS_EN if i18n.active_lang() == "en" else FF12_LABELS
+    return table.get(key, key)
 
 
 def classify_sic(sic: Optional[str]) -> Tuple[str, str]:

@@ -19,6 +19,7 @@ import sqlite3
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from src import i18n
 from src.monitoring.config import load as load_mon_cfg
 from src.screening.config.settings import settings
 
@@ -29,6 +30,13 @@ _SEASON_LABELS: Dict[str, str] = {
     "05-31": "temporada trimestral Q1",
     "08-31": "temporada trimestral Q2",
     "11-30": "temporada trimestral Q3",
+}
+
+_SEASON_LABELS_EN: Dict[str, str] = {
+    "03-15": "annual 10-K season (Q4)",
+    "05-31": "Q1 quarterly season",
+    "08-31": "Q2 quarterly season",
+    "11-30": "Q3 quarterly season",
 }
 
 
@@ -248,7 +256,8 @@ def _latest_completed_season(today: date, close_dates: List[str]) -> Tuple[Optio
                 m, d = (int(x) for x in str(mmdd).split("-"))
                 dt = date(yr, m, d)
                 if dt <= today:
-                    cands.append((dt, _SEASON_LABELS.get(mmdd, f"temporada ({mmdd})")))
+                    lbl_map = _SEASON_LABELS_EN if i18n.active_lang() == "en" else _SEASON_LABELS
+                    cands.append((dt, lbl_map.get(mmdd, i18n.choose(f"temporada ({mmdd})", f"season ({mmdd})"))))
             except Exception:
                 continue
     if not cands:
@@ -325,15 +334,21 @@ def fast_refresh_recommendation(
             cur_lvl = int(latest_macro["alert_level"] or 0)
             prev_lvl = int(prev_macro["alert_level"] or 0) if prev_macro is not None else None
             if prev_lvl is not None and cur_lvl != prev_lvl:
-                cur_lbl = latest_macro["alert_label"] or f"nivel {cur_lvl}"
-                msg = f"Cambió el nivel Macro a «{cur_lbl}» desde el corte FAST del {last_cut_s}"
+                cur_lbl = latest_macro["alert_label"] or i18n.choose(f"nivel {cur_lvl}", f"level {cur_lvl}")
+                msg = i18n.choose(
+                    f"Cambió el nivel Macro a «{cur_lbl}» desde el corte FAST del {last_cut_s}",
+                    f"Macro level changed to «{cur_lbl}» since FAST cutoff {last_cut_s}",
+                )
                 s_reasons.append(msg)
                 if msg not in headline_reasons:
                     headline_reasons.append(msg)
 
         # Signal 2: A US earnings season closed after the last FAST cutoff
         if use_season and last_season_d is not None and last_cut_d < last_season_d:
-            msg = f"Cerró la {last_season_lbl} ({last_season_d.isoformat()}) con nuevos resultados SEC"
+            msg = i18n.choose(
+                f"Cerró la {last_season_lbl} ({last_season_d.isoformat()}) con nuevos resultados SEC",
+                f"The {last_season_lbl} closed ({last_season_d.isoformat()}) with new SEC filings",
+            )
             s_reasons.append(msg)
             if msg not in headline_reasons:
                 headline_reasons.append(msg)
@@ -341,7 +356,10 @@ def fast_refresh_recommendation(
         # Signal 3: Age fallback (> max_fast_age_days)
         age_days = (today - last_cut_d).days
         if not s_reasons and age_days > max_age:
-            msg = f"Han pasado {age_days} días desde el último corte FAST ({last_cut_s})"
+            msg = i18n.choose(
+                f"Han pasado {age_days} días desde el último corte FAST ({last_cut_s})",
+                f"{age_days} days have elapsed since the last FAST cutoff ({last_cut_s})",
+            )
             s_reasons.append(msg)
             if msg not in headline_reasons:
                 headline_reasons.append(msg)

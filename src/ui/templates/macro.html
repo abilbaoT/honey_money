@@ -9,7 +9,7 @@
         <input type="hidden" name="years" value="{{ view.years }}" />
         <select name="cutoff" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
           {% for c in view.cutoffs %}
-            <option value="{{ c }}" {% if c == view.selected %}selected{% endif %}>Corte {{ c }}</option>
+            <option value="{{ c }}" {% if c == view.selected %}selected{% endif %}>{{ _('Corte', 'Cutoff') }} {{ c }}</option>
           {% endfor %}
         </select>
       </form>
@@ -18,14 +18,14 @@
   <div class="d-flex flex-wrap align-items-center gap-2">
     {% set global_busy = active_scopes.get('global:update') %}
     {% if not llm_enabled %}
-      <span class="fed-pill fed-pill-none small">Modo mecánico (lectura narrativa requiere LLM)</span>
+      <span class="fed-pill fed-pill-none small">{{ _('Modo mecánico (lectura narrativa requiere LLM)', 'Mechanical mode (narrative reading requires LLM)') }}</span>
     {% endif %}
     <form hx-post="/jobs/run" hx-target="#macro-job-status" hx-swap="innerHTML" class="d-inline">
       <input type="hidden" name="action" value="macro" />
       <input type="hidden" name="inline_banner" value="1" />
       <button type="submit" class="btn btn-sm btn-primary" {% if global_busy %}disabled{% endif %}
-              title="Actualiza el informe Macro ({% if llm_enabled %}con lectura LLM{% else %}sin LLM{% endif %})">
-        {% if global_busy %}Actualizando…{% else %}Actualizar Macro{% if llm_enabled %} (con LLM){% endif %}{% endif %}
+              title="{{ _('Actualiza el informe Macro', 'Updates the Macro report') }} ({% if llm_enabled %}{{ _('con lectura LLM', 'with LLM reading') }}{% else %}{{ _('sin LLM', 'without LLM') }}{% endif %})">
+        {% if global_busy %}{{ _('Actualizando…', 'Updating…') }}{% else %}{{ _('Actualizar Macro', 'Update Macro') }}{% if llm_enabled %} {{ _('(con LLM)', '(with LLM)') }}{% endif %}{% endif %}
       </button>
     </form>
   </div>
@@ -34,7 +34,7 @@
 <div id="macro-job-status" class="mb-2"></div>
 
 {% if not view.available %}
-  <div class="card"><div class="card-body text-secondary">Todavía no hay informes macro guardados. Pulsa <strong>Actualizar Macro</strong> para generar el primero.</div></div>
+  <div class="card"><div class="card-body text-secondary">{% if current_lang() == 'en' %}No macro reports saved yet. Click <strong>Update Macro</strong> to generate the first one.{% else %}Todavía no hay informes macro guardados. Pulsa <strong>Actualizar Macro</strong> para generar el primero.{% endif %}</div></div>
 {% else %}
 {% set s = view.snap %}
 
@@ -47,7 +47,7 @@
 <div class="row row-deck row-cards mb-3">
   <div class="col-sm-6 col-lg-2">
     <div class="hm-kpi">
-      <div class="hm-kpi-label">Bono EE. UU. 10A</div>
+      <div class="hm-kpi-label">{{ _('Bono EE. UU. 10A', 'US 10Y Treasury') }}</div>
       <div class="hm-kpi-value" style="font-size:1.35rem;">{{ s.rates.us10y.value|pts(2) }}</div>
       {% set percentile = s.rates.us10y.get('percentile_hist') %}
       <div class="hm-kpi-sub num">3m: {{ s.rates.us10y.change_3m|num(2, true) }} pts · p{{ (percentile * 100)|round(0)|int if percentile is not none else '—' }}</div>
@@ -55,14 +55,14 @@
   </div>
   <div class="col-sm-6 col-lg-2">
     <div class="hm-kpi">
-      <div class="hm-kpi-label">Tipo real 10A</div>
+      <div class="hm-kpi-label">{{ _('Tipo real 10A', '10Y Real Yield') }}</div>
       <div class="hm-kpi-value" style="font-size:1.35rem;">{{ s.rates.us10y_real.value|pts(2) }}</div>
-      <div class="hm-kpi-sub">Nivel: <strong>{{ s.rates.level|state }}</strong></div>
+      <div class="hm-kpi-sub">{{ _('Nivel:', 'Level:') }} <strong>{{ s.rates.level|state }}</strong></div>
     </div>
   </div>
   <div class="col-sm-6 col-lg-2">
     <div class="hm-kpi">
-      <div class="hm-kpi-label">Crédito HY OAS</div>
+      <div class="hm-kpi-label">{{ _('Crédito HY OAS', 'HY Credit OAS') }}</div>
       <div class="hm-kpi-value" style="font-size:1.35rem;">{{ s.credit.hy_oas.value|pts(2) }}</div>
       <div class="hm-kpi-sub">
         <span class="fed-pill {% if s.credit.sharp_widening %}fed-pill-amber{% elif s.credit.state in ('tenso','estres') %}fed-pill-red{% else %}fed-pill-green{% endif %}">
@@ -74,8 +74,8 @@
   <div class="col-sm-6 col-lg-2">
     <div class="hm-kpi">
       <div class="hm-kpi-label">
-        Curva 10A − 2A
-        {{ info_tip('tip-macro-curve', 'Indicador solo informativo sobre la pendiente de tipos; no altera automáticamente los pesos ni activa alertas.') }}
+        {{ _('Curva 10A − 2A', '10Y − 2Y Curve') }}
+        {{ info_tip('tip-macro-curve', _('Indicador solo informativo sobre la pendiente de tipos; no altera automáticamente los pesos ni activa alertas.', 'Informational indicator on the yield curve slope only; it does not automatically change weights or trigger alerts.')) }}
       </div>
       <div class="hm-kpi-value" style="font-size:1.35rem;">{{ s.curve.curve_10y_2y.value|pts(2, true) }}</div>
       <div class="hm-kpi-sub">{{ s.curve.state|state|capitalize }}</div>
@@ -92,7 +92,7 @@
     <div class="hm-kpi">
       <div class="hm-kpi-label">SPY vs SMA200</div>
       <div class="hm-kpi-value" style="font-size:1.35rem;">{{ s.tactical.spy.value|usd(1) }}</div>
-      <div class="hm-kpi-sub num">52s: {{ s.tactical.spy_drawdown_52w|pct(1, true) }} · {{ 'sobre' if s.tactical.spy_above_sma200 else 'bajo' }} media de 200 sesiones</div>
+      <div class="hm-kpi-sub num">{{ _('52s:', '52w:') }} {{ s.tactical.spy_drawdown_52w|pct(1, true) }} · {{ _('sobre', 'above') if s.tactical.spy_above_sma200 else _('bajo', 'below') }} {{ _('media de 200 sesiones', '200-day moving average') }}</div>
     </div>
   </div>
 </div>
@@ -102,23 +102,23 @@
 <div class="card mb-3">
   <div class="card-header d-flex align-items-center justify-content-between">
     <div>
-      <span class="hm-eyebrow">Interpretación del escenario</span>
-      <h3 class="card-title m-0">Lectura narrativa e hitos de cambio</h3>
+      <span class="hm-eyebrow">{{ _('Interpretación del escenario', 'Scenario interpretation') }}</span>
+      <h3 class="card-title m-0">{{ _('Lectura narrativa e hitos de cambio', 'Narrative reading & key shift triggers') }}</h3>
     </div>
-    <span class="fed-pill fed-pill-green" style="font-size:0.7rem;">Lectura con LLM</span>
+    <span class="fed-pill fed-pill-green" style="font-size:0.7rem;">{{ _('Lectura con LLM', 'LLM reading') }}</span>
   </div>
   <div class="card-body">
     <p class="mb-4" style="line-height:1.6;">{{ s.llm_commentary.plain_reading }}</p>
 
     {% if s.llm_commentary.events_and_risks %}
-    <h4 class="hm-subhead">Focos de riesgo e impacto en mercado</h4>
+    <h4 class="hm-subhead">{{ _('Focos de riesgo e impacto en mercado', 'Risk drivers & market impact') }}</h4>
     <div class="d-flex flex-column gap-2 mb-4">
       {% for ev in s.llm_commentary.events_and_risks %}
       {% set n_src = ev.evidence|length %}
       <details class="q-detail mb-0">
         <summary>
           <span>{{ ev.event }}</span>
-          <span class="fed-pill fed-pill-none ms-2" style="font-size:0.7rem;">{{ n_src }} {{ 'fuente' if n_src == 1 else 'fuentes' }}</span>
+          <span class="fed-pill fed-pill-none ms-2" style="font-size:0.7rem;">{{ n_src }} {{ _('fuente', 'source') if n_src == 1 else _('fuentes', 'sources') }}</span>
         </summary>
         <div class="detail-body">
           <p class="mb-2">{{ ev.why_it_matters }}</p>
@@ -136,7 +136,7 @@
     {% endif %}
 
     {% if s.llm_commentary.scenario_triggers %}
-    <h4 class="hm-subhead">Qué cambiaría el diagnóstico</h4>
+    <h4 class="hm-subhead">{{ _('Qué cambiaría el diagnóstico', 'What would change the assessment') }}</h4>
     <ul class="mb-0">
       {% for tr in s.llm_commentary.scenario_triggers %}
         <li class="mb-1">{{ tr }}</li>
@@ -151,7 +151,7 @@
 <div class="row row-cards mb-3">
   <div class="col-lg-5">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Orientación para dinero nuevo</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Orientación para dinero nuevo', 'Guidance for new cash') }}</h3></div>
       <div class="card-body">
         {% for key, w in s.allocation.suggested_weights.items() %}
           {% set bw = s.allocation.base_weights.get(key, 0) %}
@@ -182,7 +182,7 @@
           {% endfor %}
         </ul>
         <details class="small">
-          <summary class="text-secondary" style="cursor:pointer;">Ver explicación detallada</summary>
+          <summary class="text-secondary" style="cursor:pointer;">{{ _('Ver explicación detallada', 'View detailed explanation') }}</summary>
           <ul class="text-secondary ps-3 mt-2 mb-0">
             {% for r in macro_reasons %}<li class="mb-1">{{ r }}</li>{% endfor %}
           </ul>
@@ -193,11 +193,15 @@
   </div>
   <div class="col-lg-7">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Lectura del entorno</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Lectura del entorno', 'Environment reading') }}</h3></div>
       <div class="card-body">
-        <p class="mb-2"><strong>Tipos ({{ s.rates.level|state }}):</strong> {{ s.rates.implication }}</p>
-        <p class="mb-2"><strong>Crédito ({{ s.credit.state|state }}):</strong> {{ s.credit.implication }}</p>
+        <p class="mb-2"><strong>{{ _('Tipos', 'Rates') }} ({{ s.rates.level|state }}):</strong> {{ s.rates.implication }}</p>
+        <p class="mb-2"><strong>{{ _('Crédito', 'Credit') }} ({{ s.credit.state|state }}):</strong> {{ s.credit.implication }}</p>
+        {% if current_lang() == 'en' %}
+        <p class="mb-0 text-secondary small"><strong>Curve:</strong> {{ s.curve.note }} · Reference hurdle rate: <span class="num">{{ s.rates.hurdle_rate_pct|pts(1) }}</span> (spread vs 10Y: <span class="num">{{ s.rates.spread_vs_hurdle_pts|num(2) }} pts</span>).</p>
+        {% else %}
         <p class="mb-0 text-secondary small"><strong>Curva:</strong> {{ s.curve.note }} · Tasa exigida de referencia: <span class="num">{{ s.rates.hurdle_rate_pct|pts(1) }}</span> (diferencial vs 10A: <span class="num">{{ s.rates.spread_vs_hurdle_pts|num(2) }} pts</span>).</p>
+        {% endif %}
       </div>
     </div>
   </div>
@@ -206,14 +210,14 @@
 <!-- Interactive Apache ECharts + interval selector scoped directly to the charts -->
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 mt-1" id="macro-charts">
   <div>
-    <span class="hm-eyebrow">Series históricas</span>
-    <h3 class="hm-section-title m-0" style="font-size:1.04rem;">Evolución de los indicadores</h3>
+    <span class="hm-eyebrow">{{ _('Series históricas', 'Historical series') }}</span>
+    <h3 class="hm-section-title m-0" style="font-size:1.04rem;">{{ _('Evolución de los indicadores', 'Indicator history') }}</h3>
   </div>
   <div class="d-flex align-items-center gap-2">
-    <span class="small text-secondary">Intervalo:</span>
-    <div class="btn-group btn-group-sm" role="group" aria-label="Intervalo temporal de los gráficos">
+    <span class="small text-secondary">{{ _('Intervalo:', 'Timeframe:') }}</span>
+    <div class="btn-group btn-group-sm" role="group" aria-label="{{ _('Intervalo temporal de los gráficos', 'Chart timeframe') }}">
       {% for y in (1, 3, 5, 10) %}
-        <a href="/macro?cutoff={{ view.selected }}&years={{ y }}#macro-charts" class="btn {% if view.years == y %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ y }}A</a>
+        <a href="/macro?cutoff={{ view.selected }}&years={{ y }}#macro-charts" class="btn {% if view.years == y %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ y }}{{ _('A', 'Y') }}</a>
       {% endfor %}
     </div>
   </div>
@@ -221,25 +225,25 @@
 <div class="row row-cards mb-3">
   <div class="col-lg-6">
     <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">Tipos de interés · Bono 10A vs Real 10A (%)</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Tipos de interés · Bono 10A vs Real 10A (%)', 'Interest rates · US 10Y vs 10Y Real (%)') }}</h3></div>
       <div class="card-body"><div id="chart-rates" class="echart-box"></div></div>
     </div>
   </div>
   <div class="col-lg-6">
     <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">Diferenciales de crédito · High Yield vs BBB (%)</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Diferenciales de crédito · High Yield vs BBB (%)', 'Credit spreads · High Yield vs BBB (%)') }}</h3></div>
       <div class="card-body"><div id="chart-credit" class="echart-box"></div></div>
     </div>
   </div>
   <div class="col-lg-6">
     <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">Volatilidad · VIX vs VIX3M</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Volatilidad · VIX vs VIX3M', 'Volatility · VIX vs VIX3M') }}</h3></div>
       <div class="card-body"><div id="chart-vix" class="echart-box"></div></div>
     </div>
   </div>
   <div class="col-lg-6">
     <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">S&amp;P 500 (SPY) y media de 200 sesiones</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('S&P 500 (SPY) y media de 200 sesiones', 'S&P 500 (SPY) and 200-day SMA') }}</h3></div>
       <div class="card-body"><div id="chart-spy" class="echart-box"></div></div>
     </div>
   </div>
@@ -295,8 +299,8 @@
     instances.forEach(function(item) { item.chart.dispose(); });
     instances = [];
     makeLineChart("chart-rates", [
-      { name: "Bono 10A", data: CHARTS_DATA.rates.us10y, color: "#166534" },
-      { name: "Real 10A (TIPS)", data: CHARTS_DATA.rates.real10y, color: "#b47818", dashed: true }
+      { name: {{ _('Bono 10A', 'US 10Y')|tojson }}, data: CHARTS_DATA.rates.us10y, color: "#166534" },
+      { name: {{ _('Real 10A (TIPS)', '10Y Real (TIPS)')|tojson }}, data: CHARTS_DATA.rates.real10y, color: "#b47818", dashed: true }
     ], "%");
     makeLineChart("chart-credit", [
       { name: "High Yield OAS", data: CHARTS_DATA.credit.hy, color: "#b42318" },

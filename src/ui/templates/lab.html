@@ -14,26 +14,30 @@
       <div>
         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
           <h2 class="m-0">
-            {% if draft %}{{ meta.get('display_name') or strat.strategy_id }}{% else %}Laboratorio de estrategias{% endif %}
+            {% if draft %}{{ meta.get('display_name') or strat.strategy_id }}{% else %}{{ _('Laboratorio de estrategias', 'Strategy Lab') }}{% endif %}
           </h2>
           {% if draft %}
             {% if draft.published %}
-              <span class="fed-pill fed-pill-green">Activa en la app</span>
+              <span class="fed-pill fed-pill-green">{{ _('Activa en la app', 'Active in app') }}</span>
             {% else %}
-              <span class="fed-pill fed-pill-amber">Borrador local</span>
+              <span class="fed-pill fed-pill-amber">{{ _('Borrador local', 'Local draft') }}</span>
             {% endif %}
             {% if validation and validation.valid %}
-              <span class="fed-pill fed-pill-blue">Esquema válido</span>
+              <span class="fed-pill fed-pill-blue">{{ _('Esquema válido', 'Valid schema') }}</span>
             {% elif validation %}
-              <span class="fed-pill fed-pill-red">{{ validation.errors|length }} error(es)</span>
+              <span class="fed-pill fed-pill-red">{{ validation.errors|length }} {{ _('error(es)', 'error(s)') }}</span>
             {% endif %}
           {% endif %}
         </div>
         <div class="text-secondary small">
           {% if draft %}
-            ID <code>{{ strat.strategy_id }}</code> · v{{ strat.strategy_version }} · Base: {{ draft.source_strategy_id or 'personalizada' }} · Corte local: {{ latest_cutoff or 'sin datos' }}
+            {% if current_lang() == 'en' %}
+              ID <code>{{ strat.strategy_id }}</code> · v{{ strat.strategy_version }} · Base: {{ draft.source_strategy_id or 'custom' }} · Local cutoff: {{ latest_cutoff or 'no data' }}
+            {% else %}
+              ID <code>{{ strat.strategy_id }}</code> · v{{ strat.strategy_version }} · Base: {{ draft.source_strategy_id or 'personalizada' }} · Corte local: {{ latest_cutoff or 'sin datos' }}
+            {% endif %}
           {% else %}
-            Diseña, calibra con datos reales, prueba hoy y valida históricamente (2012–2026) estrategias fundamentales propias sin tocar código.
+            {{ _('Diseña, calibra con datos reales, prueba hoy y valida históricamente (2012–2026) estrategias fundamentales propias sin tocar código.', 'Design, calibrate with real data, test today, and historically validate (2012–2026) your own fundamental strategies without touching code.') }}
           {% endif %}
         </div>
       </div>
@@ -42,12 +46,12 @@
       <div class="d-flex flex-wrap align-items-center gap-2">
         <form hx-post="/lab/{{ draft.slug }}/evaluate" hx-target="#lab-job-banner" hx-swap="innerHTML" method="post" action="/lab/{{ draft.slug }}/evaluate" class="d-inline">
           <input type="hidden" name="return_tab" value="{{ active_tab if active_tab in ('filtro','puntuacion','probar') else 'probar' }}" />
-          <button type="submit" class="btn btn-sm btn-outline-primary">Probar hoy</button>
+          <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Probar hoy', 'Test today') }}</button>
         </form>
         <form method="post" action="/lab/{{ draft.slug }}/activate" class="d-inline"
-              onsubmit="return confirm('¿Activar «{{ meta.get('display_name') or strat.strategy_id }}» en toda la aplicación? Se escribirán los ficheros JSON de FAST y DEEP en config/.');">
+              onsubmit="return confirm('{% if current_lang() == 'en' %}Activate «{{ meta.get('display_name') or strat.strategy_id }}» across the entire application? FAST and DEEP JSON files will be written to config/.{% else %}¿Activar «{{ meta.get('display_name') or strat.strategy_id }}» en toda la aplicación? Se escribirán los ficheros JSON de FAST y DEEP en config/.{% endif %}');">
           <button type="submit" class="btn btn-sm btn-success" {% if validation and not validation.valid %}disabled{% endif %}>
-            {% if draft.published %}Actualizar en la app{% else %}Activar en la app{% endif %}
+            {% if draft.published %}{{ _('Actualizar en la app', 'Update in app') }}{% else %}{{ _('Activar en la app', 'Activate in app') }}{% endif %}
           </button>
         </form>
       </div>
@@ -56,7 +60,7 @@
 
     {% if validation and validation.errors %}
     <div class="alert alert-danger py-2 px-3 small mt-3 mb-0">
-      <strong>Errores de validación:</strong>
+      <strong>{{ _('Errores de validación:', 'Validation errors:') }}</strong>
       <ul class="mb-0 ps-3">{% for e in validation.errors %}<li>{{ e }}</li>{% endfor %}</ul>
     </div>
     {% elif validation and validation.warnings %}
@@ -71,34 +75,34 @@
 
 <!-- 6-Tab Single-Row Navigation (aria-current="page" per Modern Web Guidance) -->
 {% set slug_q = ('&slug=' ~ selected_slug) if selected_slug else '' %}
-<nav class="hm-tabs" aria-label="Secciones del Laboratorio">
+<nav class="hm-tabs" aria-label="{{ _('Secciones del Laboratorio', 'Lab sections') }}">
   <a class="hm-tab {% if active_tab == 'estrategias' %}active{% endif %}"
      href="/lab?tab=estrategias{{ slug_q }}" {% if active_tab == 'estrategias' %}aria-current="page"{% endif %}>
-    1. Estrategias <span class="hm-tab-count">{{ workspace.installed|length }}</span>
+    {{ _('1. Estrategias', '1. Strategies') }} <span class="hm-tab-count">{{ workspace.installed|length }}</span>
   </a>
   {% if draft %}
   <a class="hm-tab {% if active_tab == 'filtro' %}active{% endif %}"
      href="/lab?tab=filtro{{ slug_q }}" {% if active_tab == 'filtro' %}aria-current="page"{% endif %}>
-    2. Filtro
+    {{ _('2. Filtro', '2. Filter') }}
     {% if ev %}<span class="hm-tab-count num">{{ ev.funnel.passed_mandate }}</span>{% endif %}
   </a>
   <a class="hm-tab {% if active_tab == 'puntuacion' %}active{% endif %}"
      href="/lab?tab=puntuacion{{ slug_q }}" {% if active_tab == 'puntuacion' %}aria-current="page"{% endif %}>
-    3. Puntuación
+    {{ _('3. Puntuación', '3. Scoring') }}
     <span class="hm-tab-count">{{ (strat.quality.pillars or {})|length }}</span>
   </a>
   <a class="hm-tab {% if active_tab == 'deep' %}active{% endif %}"
      href="/lab?tab=deep{{ slug_q }}" {% if active_tab == 'deep' %}aria-current="page"{% endif %}>
-    4. DEEP y Salidas
+    {{ _('4. DEEP y Salidas', '4. DEEP & Exits') }}
   </a>
   <a class="hm-tab {% if active_tab == 'probar' %}active{% endif %}"
      href="/lab?tab=probar{{ slug_q }}" {% if active_tab == 'probar' %}aria-current="page"{% endif %}>
-    5. Probar hoy
+    {{ _('5. Probar hoy', '5. Test today') }}
     {% if ev %}<span class="hm-tab-count num">{{ ev.funnel.auto_selected }}</span>{% endif %}
   </a>
   <a class="hm-tab {% if active_tab == 'historico' %}active{% endif %}"
      href="/lab?tab=historico{{ slug_q }}" {% if active_tab == 'historico' %}aria-current="page"{% endif %}>
-    6. Histórico
+    {{ _('6. Histórico', '6. History') }}
     {% if bt %}<span class="hm-tab-count num">{{ bt.escalones.e1_fast.a1.cagr|pct(1) }}</span>{% endif %}
   </a>
   {% endif %}
@@ -109,28 +113,28 @@
 <div class="row row-cards mb-3">
   <div class="col-lg-5">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Crear nueva estrategia (clonar plantilla)</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Crear nueva estrategia (clonar plantilla)', 'Create new strategy (clone template)') }}</h3></div>
       <div class="card-body">
         <form method="post" action="/lab/new">
           <div class="mb-3">
-            <label for="lab-new-name" class="form-label small fw-semibold">Nombre de tu estrategia</label>
+            <label for="lab-new-name" class="form-label small fw-semibold">{{ _('Nombre de tu estrategia', 'Strategy name') }}</label>
             <input id="lab-new-name" type="text" name="display_name" required maxlength="40"
-                   placeholder="Ej. Calidad con I+D, Dividendos crecientes…" class="form-control form-control-sm" />
+                   placeholder="{{ _('Ej. Calidad con I+D, Dividendos crecientes…', 'e.g. Quality with R&D, Growing Dividends…') }}" class="form-control form-control-sm" />
           </div>
           <div class="mb-3">
-            <label for="lab-new-src" class="form-label small fw-semibold">Plantilla base (FAST + perfil DEEP)</label>
+            <label for="lab-new-src" class="form-label small fw-semibold">{{ _('Plantilla base (FAST + perfil DEEP)', 'Base template (FAST + DEEP profile)') }}</label>
             <select id="lab-new-src" name="source_key" class="form-select form-select-sm">
               {% for tpl in catalog.templates %}
                 <option value="{{ tpl.key }}">{{ tpl.label }} ({{ tpl.strategy_id }})</option>
               {% endfor %}
             </select>
-            <div class="form-hint">Se copia toda la estructura FAST y el perfil DEEP (motor calibrado de crecimiento y margen FCF − SBC incluido) como borrador aislado.</div>
+            <div class="form-hint">{{ _('Se copia toda la estructura FAST y el perfil DEEP (motor calibrado de crecimiento y margen FCF − SBC incluido) como borrador aislado.', 'Copies the full FAST structure and DEEP profile (calibrated growth engine and FCF − SBC margin included) as an isolated draft.') }}</div>
           </div>
           <div class="mb-3">
-            <label for="lab-new-color" class="form-label small fw-semibold">Color identificativo</label>
+            <label for="lab-new-color" class="form-label small fw-semibold">{{ _('Color identificativo', 'Accent color') }}</label>
             <input id="lab-new-color" type="color" name="color" value="#7c3aed" class="form-control form-control-color form-control-sm" />
           </div>
-          <button type="submit" class="btn btn-primary btn-sm w-100">+ Crear borrador y empezar a editar</button>
+          <button type="submit" class="btn btn-primary btn-sm w-100">{{ _('+ Crear borrador y empezar a editar', '+ Create draft and start editing') }}</button>
         </form>
       </div>
     </div>
@@ -139,8 +143,8 @@
   <div class="col-lg-7">
     <div class="card h-100">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <h3 class="card-title m-0">Tus borradores en el Laboratorio</h3>
-        <span class="text-secondary small">Guardados en <code>data/lab/</code> hasta que los actives</span>
+        <h3 class="card-title m-0">{{ _('Tus borradores en el Laboratorio', 'Your Lab drafts') }}</h3>
+        <span class="text-secondary small">{% if current_lang() == 'en' %}Saved in <code>data/lab/</code> until activated{% else %}Guardados en <code>data/lab/</code> hasta que los actives{% endif %}</span>
       </div>
       <div class="card-body">
         {% if workspace.drafts %}
@@ -152,20 +156,24 @@
                 <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{{ dr.color }};"></span>
                 <strong>{{ dr.display_name }}</strong>
                 <span class="badge bg-secondary-lt text-secondary">{{ dr.slug }}</span>
-                {% if dr.published %}<span class="fed-pill fed-pill-green">Activa</span>{% endif %}
-                {% if dr.has_eval %}<span class="fed-pill fed-pill-blue">Probada hoy</span>{% endif %}
-                {% if dr.has_backtest %}<span class="fed-pill fed-pill-green">Con histórico</span>{% endif %}
+                {% if dr.published %}<span class="fed-pill fed-pill-green">{{ _('Activa', 'Active') }}</span>{% endif %}
+                {% if dr.has_eval %}<span class="fed-pill fed-pill-blue">{{ _('Probada hoy', 'Tested today') }}</span>{% endif %}
+                {% if dr.has_backtest %}<span class="fed-pill fed-pill-green">{{ _('Con histórico', 'Backtested') }}</span>{% endif %}
               </div>
               <div class="text-secondary small">
-                {{ dr.pillars_count }} pilares · Calidad {{ ((dr.quality_exp or 0.7) * 100)|round(0)|int }} % · Puerta ≥ {{ dr.auto_threshold }} · Macro: {{ dr.macro_profile }}
+                {% if current_lang() == 'en' %}
+                  {{ dr.pillars_count }} pillars · Quality {{ ((dr.quality_exp or 0.7) * 100)|round(0)|int }} % · Gate ≥ {{ dr.auto_threshold }} · Macro: {{ dr.macro_profile }}
+                {% else %}
+                  {{ dr.pillars_count }} pilares · Calidad {{ ((dr.quality_exp or 0.7) * 100)|round(0)|int }} % · Puerta ≥ {{ dr.auto_threshold }} · Macro: {{ dr.macro_profile }}
+                {% endif %}
               </div>
             </div>
             <div class="d-flex gap-1">
-              <a href="/lab?slug={{ dr.slug }}&tab=filtro" class="btn btn-sm btn-primary">Editar</a>
-              <a href="/lab?slug={{ dr.slug }}&tab=probar" class="btn btn-sm btn-outline-primary">Probar</a>
+              <a href="/lab?slug={{ dr.slug }}&tab=filtro" class="btn btn-sm btn-primary">{{ _('Editar', 'Edit') }}</a>
+              <a href="/lab?slug={{ dr.slug }}&tab=probar" class="btn btn-sm btn-outline-primary">{{ _('Probar', 'Test') }}</a>
               <form method="post" action="/lab/{{ dr.slug }}/delete" class="d-inline"
-                    onsubmit="return confirm('¿Eliminar el borrador «{{ dr.display_name }}»?');">
-                <button type="submit" class="btn btn-sm btn-outline-danger">Borrar</button>
+                    onsubmit="return confirm('{% if current_lang() == 'en' %}Delete draft «{{ dr.display_name }}»?{% else %}¿Eliminar el borrador «{{ dr.display_name }}»?{% endif %}');">
+                <button type="submit" class="btn btn-sm btn-outline-danger">{{ _('Borrar', 'Delete') }}</button>
               </form>
             </div>
           </div>
@@ -173,7 +181,7 @@
         </div>
         {% else %}
         <div class="text-secondary small">
-          Todavía no has creado ningún borrador. Crea uno a la izquierda o clona cualquiera de tus estrategias activas abajo.
+          {{ _('Todavía no has creado ningún borrador. Crea uno a la izquierda o clona cualquiera de tus estrategias activas abajo.', 'You have not created any drafts yet. Create one on the left or clone any of your active strategies below.') }}
         </div>
         {% endif %}
       </div>
@@ -182,18 +190,18 @@
 </div>
 
 <div class="card">
-  <div class="card-header"><h3 class="card-title m-0">Estrategias instaladas en la aplicación</h3></div>
+  <div class="card-header"><h3 class="card-title m-0">{{ _('Estrategias instaladas en la aplicación', 'Installed strategies in the application') }}</h3></div>
   <div class="table-responsive">
     <table class="table table-sm table-vcenter card-table small mb-0">
       <thead>
         <tr>
-          <th>Estrategia</th>
-          <th>Estado</th>
-          <th class="text-end">Cap. (M$)</th>
-          <th class="text-end">Peso Calidad / Precio</th>
-          <th class="text-end">Puerta Auto / Manual</th>
-          <th>Perfil Macro</th>
-          <th class="text-end">Acciones</th>
+          <th>{{ _('Estrategia', 'Strategy') }}</th>
+          <th>{{ _('Estado', 'Status') }}</th>
+          <th class="text-end">{{ _('Cap. (M$)', 'Mkt Cap ($M)') }}</th>
+          <th class="text-end">{{ _('Peso Calidad / Precio', 'Quality / Price Weight') }}</th>
+          <th class="text-end">{{ _('Puerta Auto / Manual', 'Auto / Manual Gate') }}</th>
+          <th>{{ _('Perfil Macro', 'Macro Profile') }}</th>
+          <th class="text-end">{{ _('Acciones', 'Actions') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -209,7 +217,7 @@
             </div>
           </td>
           <td>
-            {% if st.active %}<span class="fed-pill fed-pill-green">Activa</span>{% else %}<span class="fed-pill fed-pill-none">Archivada</span>{% endif %}
+            {% if st.active %}<span class="fed-pill fed-pill-green">{{ _('Activa', 'Active') }}</span>{% else %}<span class="fed-pill fed-pill-none">{{ _('Archivada', 'Archived') }}</span>{% endif %}
           </td>
           <td class="text-end num">
             {{ st.mcap_min_m|num(0) if st.mcap_min_m is not none else '0' }} – {{ st.mcap_max_m|num(0) if st.mcap_max_m is not none else '∞' }}
@@ -220,13 +228,13 @@
           <td class="text-end text-nowrap">
             <form method="post" action="/lab/new" class="d-inline">
               <input type="hidden" name="source_key" value="{{ st.cli_key }}" />
-              <input type="hidden" name="display_name" value="Copia de {{ st.short }}" />
-              <button type="submit" class="btn btn-sm btn-outline-primary py-0 px-2">Clonar</button>
+              <input type="hidden" name="display_name" value="{{ _('Copia de ', 'Copy of ') }}{{ st.short }}" />
+              <button type="submit" class="btn btn-sm btn-outline-primary py-0 px-2">{{ _('Clonar', 'Clone') }}</button>
             </form>
             {% if not st.is_builtin %}
             <form method="post" action="/lab/strategy/{{ st.strategy_id }}/toggle" class="d-inline">
               <input type="hidden" name="active" value="{{ 0 if st.active else 1 }}" />
-              <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2">{{ 'Archivar' if st.active else 'Reactivar' }}</button>
+              <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2">{{ _('Archivar', 'Archive') if st.active else _('Reactivar', 'Reactivate') }}</button>
             </form>
             {% endif %}
           </td>
@@ -245,30 +253,30 @@
   <div class="col-lg-8">
     <form method="post" action="/lab/{{ draft.slug }}/save-filter" class="card">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <h3 class="card-title m-0">Universo, higiene y reglas de mandato</h3>
+        <h3 class="card-title m-0">{{ _('Universo, higiene y reglas de mandato', 'Universe, hygiene & mandate rules') }}</h3>
         <label class="form-check form-switch m-0 small">
           <input type="checkbox" class="form-check-input" id="toggle-all-metrics-filter" />
-          <span class="form-check-label">Catálogo completo ({{ catalog.total_count }})</span>
+          <span class="form-check-label">{{ _('Catálogo completo', 'Full catalog') }} ({{ catalog.total_count }})</span>
         </label>
       </div>
       <div class="card-body">
         <div class="row g-3 mb-3">
           <div class="col-md-4">
-            <label for="f-name" class="form-label small fw-semibold">Nombre visible</label>
+            <label for="f-name" class="form-label small fw-semibold">{{ _('Nombre visible', 'Display name') }}</label>
             <input id="f-name" type="text" name="display_name" value="{{ meta.get('display_name') or strat.strategy_id }}" class="form-control form-control-sm" />
           </div>
           <div class="col-6 col-md-4">
-            <label for="f-mmin" class="form-label small fw-semibold">Cap. mínima (M$)</label>
-            <input id="f-mmin" type="number" step="50" min="0" name="mcap_min_m" value="{{ (mcap[0] / 1e6)|round(0)|int if mcap[0] else '' }}" placeholder="Sin mínimo" class="form-control form-control-sm num" />
+            <label for="f-mmin" class="form-label small fw-semibold">{{ _('Cap. mínima (M$)', 'Min mkt cap ($M)') }}</label>
+            <input id="f-mmin" type="number" step="50" min="0" name="mcap_min_m" value="{{ (mcap[0] / 1e6)|round(0)|int if mcap[0] else '' }}" placeholder="{{ _('Sin mínimo', 'No minimum') }}" class="form-control form-control-sm num" />
           </div>
           <div class="col-6 col-md-4">
-            <label for="f-mmax" class="form-label small fw-semibold">Cap. máxima (M$)</label>
-            <input id="f-mmax" type="number" step="500" min="0" name="mcap_max_m" value="{{ (mcap[1] / 1e6)|round(0)|int if mcap[1] else '' }}" placeholder="Sin máximo" class="form-control form-control-sm num" />
+            <label for="f-mmax" class="form-label small fw-semibold">{{ _('Cap. máxima (M$)', 'Max mkt cap ($M)') }}</label>
+            <input id="f-mmax" type="number" step="500" min="0" name="mcap_max_m" value="{{ (mcap[1] / 1e6)|round(0)|int if mcap[1] else '' }}" placeholder="{{ _('Sin máximo', 'No maximum') }}" class="form-control form-control-sm num" />
           </div>
         </div>
 
         <fieldset class="mb-3">
-          <legend class="form-label small fw-semibold mb-2">Perfiles sectoriales excluidos</legend>
+          <legend class="form-label small fw-semibold mb-2">{{ _('Perfiles sectoriales excluidos', 'Excluded sector profiles') }}</legend>
           <div class="d-flex flex-wrap gap-3 small">
             {% for sp in catalog.sector_profiles %}
             <label class="form-check m-0">
@@ -280,24 +288,24 @@
           </div>
           <label class="form-check mt-2 small">
             <input type="checkbox" class="form-check-input" name="exclude_foreign" value="1" {% if hyg.get('exclude_foreign_issuers', True) %}checked{% endif %} />
-            <span class="form-check-label">Excluir emisores extranjeros (solo 10-K / US-GAAP domésticos)</span>
+            <span class="form-check-label">{{ _('Excluir emisores extranjeros (solo 10-K / US-GAAP domésticos)', 'Exclude foreign issuers (domestic 10-K / US-GAAP only)') }}</span>
           </label>
         </fieldset>
 
         <div class="border-top pt-3">
           <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
             <div>
-              <strong class="small">Reglas obligatorias del mandato</strong>
-              <span class="text-secondary small ms-1">(deben cumplirse todas)</span>
+              <strong class="small">{{ _('Reglas obligatorias del mandato', 'Mandatory mandate rules') }}</strong>
+              <span class="text-secondary small ms-1">{{ _('(deben cumplirse todas)', '(all must be satisfied)') }}</span>
             </div>
-            <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-rule">+ Añadir regla</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-rule">{{ _('+ Añadir regla', '+ Add rule') }}</button>
           </div>
           {% if has_complex_rules %}
           <div class="alert alert-info py-1 px-2 small mb-2 d-flex align-items-center justify-content-between">
-            <span>Esta plantilla incluye reglas condicionales avanzadas (p. ej. por perfil sectorial o supervivencia).</span>
+            <span>{{ _('Esta plantilla incluye reglas condicionales avanzadas (p. ej. por perfil sectorial o supervivencia).', 'This template includes advanced conditional rules (e.g. by sector profile or survivability).') }}</span>
             <label class="form-check m-0 ms-2 text-nowrap">
               <input type="checkbox" class="form-check-input" name="keep_complex_rules" value="1" checked />
-              <span class="form-check-label">Conservarlas</span>
+              <span class="form-check-label">{{ _('Conservarlas', 'Keep them') }}</span>
             </label>
           </div>
           {% endif %}
@@ -313,45 +321,51 @@
                 </select>
               </div>
               <div class="col-4 col-md-2">
-                <input type="number" step="any" name="rule_value" value="{{ rl.value }}" class="form-control form-control-sm num" title="En ratios usa decimal: 0.10 = 10 %" />
+                <input type="number" step="any" name="rule_value" value="{{ rl.value }}" class="form-control form-control-sm num" title="{{ _('En ratios usa decimal: 0.10 = 10 %', 'Use decimals for ratios: 0.10 = 10%') }}" />
               </div>
               <div class="col-4 col-md-2">
-                <select name="rule_if_missing" class="form-select form-select-sm" title="Si falta el dato">
-                  <option value="insufficient" {% if rl.if_missing == 'insufficient' %}selected{% endif %}>Si falta: insuficiente</option>
-                  <option value="fail" {% if rl.if_missing == 'fail' %}selected{% endif %}>Si falta: descartar</option>
-                  <option value="pass" {% if rl.if_missing == 'pass' %}selected{% endif %}>Si falta: dejar pasar</option>
+                <select name="rule_if_missing" class="form-select form-select-sm" title="{{ _('Si falta el dato', 'If data is missing') }}">
+                  <option value="insufficient" {% if rl.if_missing == 'insufficient' %}selected{% endif %}>{{ _('Si falta: insuficiente', 'If missing: insufficient') }}</option>
+                  <option value="fail" {% if rl.if_missing == 'fail' %}selected{% endif %}>{{ _('Si falta: descartar', 'If missing: fail') }}</option>
+                  <option value="pass" {% if rl.if_missing == 'pass' %}selected{% endif %}>{{ _('Si falta: dejar pasar', 'If missing: pass') }}</option>
                 </select>
               </div>
               <div class="col-md-2 d-flex gap-1">
                 <input type="hidden" name="rule_reason" value="{{ rl.reason }}" />
-                <button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">Quitar</button>
+                <button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">{{ _('Quitar', 'Remove') }}</button>
               </div>
             </div>
             {% endfor %}
           </div>
-          <div class="form-hint mt-2">Nota: en ratios porcentuales escribe en decimal (por ejemplo <code>0.10</code> para 10 %, <code>0.05</code> para 5 %, <code>3.0</code> para 3×).</div>
+          <div class="form-hint mt-2">
+            {% if current_lang() == 'en' %}
+              Note: enter percentage ratios as decimals (e.g. <code>0.10</code> for 10%, <code>0.05</code> for 5%, <code>3.0</code> for 3×).
+            {% else %}
+              Nota: en ratios porcentuales escribe en decimal (por ejemplo <code>0.10</code> para 10 %, <code>0.05</code> para 5 %, <code>3.0</code> para 3×).
+            {% endif %}
+          </div>
         </div>
       </div>
       <div class="card-footer d-flex justify-content-end gap-2">
-        <button type="submit" class="btn btn-primary btn-sm">Guardar filtro</button>
+        <button type="submit" class="btn btn-primary btn-sm">{{ _('Guardar filtro', 'Save filter') }}</button>
       </div>
     </form>
   </div>
 
   <div class="col-lg-4">
     <div class="card mb-3">
-      <div class="card-header"><h3 class="card-title m-0">Embudo real en vivo</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Embudo real en vivo', 'Live real funnel') }}</h3></div>
       <div class="card-body small">
         {% if ev %}
           {% set fn = ev.funnel %}
           {% set base_n = fn.total_sec if fn.total_sec > 0 else 1 %}
           {% for lbl, val, col in (
-            ('Emisores SEC', fn.total_sec, '#64748b'),
-            ('Con datos XBRL', fn.with_facts, '#475569'),
-            ('Superan Higiene', fn.passed_hygiene, '#0284c7'),
-            ('Superan Mandato', fn.passed_mandate, '#2563eb'),
-            ('Puerta Automática DEEP', fn.auto_selected, '#16a34a'),
-            ('Puerta Manual DEEP', fn.manual_eligible, '#d97706')
+            (_('Emisores SEC', 'SEC issuers'), fn.total_sec, '#64748b'),
+            (_('Con datos XBRL', 'With XBRL data'), fn.with_facts, '#475569'),
+            (_('Superan Higiene', 'Pass Hygiene'), fn.passed_hygiene, '#0284c7'),
+            (_('Superan Mandato', 'Pass Mandate'), fn.passed_mandate, '#2563eb'),
+            (_('Puerta Automática DEEP', 'Automatic DEEP Gate'), fn.auto_selected, '#16a34a'),
+            (_('Puerta Manual DEEP', 'Manual DEEP Gate'), fn.manual_eligible, '#d97706')
           ) %}
           <div class="mb-2">
             <div class="d-flex justify-content-between"><span>{{ lbl }}</span><strong class="num">{{ val }}</strong></div>
@@ -362,15 +376,25 @@
           {% endfor %}
           {% if fn.top_failures %}
           <div class="border-top pt-2 mt-2">
-            <div class="fw-semibold mb-1">Principales filtros que descartan:</div>
+            <div class="fw-semibold mb-1">{{ _('Principales filtros que descartan:', 'Top filtering reasons:') }}</div>
             <ul class="ps-3 mb-0">
               {% for f in fn.top_failures[:5] %}<li>{{ f.reason }} <span class="text-secondary num">({{ f.count }})</span></li>{% endfor %}
             </ul>
           </div>
           {% endif %}
-          <div class="text-secondary mt-2" style="font-size:0.74rem;">Corte {{ ev.cutoff }} · calculado en {{ ev.elapsed_s }} s{% if ev.used_cache %} (caché){% endif %}.</div>
+          <div class="text-secondary mt-2" style="font-size:0.74rem;">
+            {% if current_lang() == 'en' %}
+              Cutoff {{ ev.cutoff }} · computed in {{ ev.elapsed_s }} s{% if ev.used_cache %} (cache){% endif %}.
+            {% else %}
+              Corte {{ ev.cutoff }} · calculado en {{ ev.elapsed_s }} s{% if ev.used_cache %} (caché){% endif %}.
+            {% endif %}
+          </div>
         {% else %}
-          <p class="text-secondary">Guarda tus cambios y pulsa <strong>Probar hoy</strong> arriba para ver cuántas empresas reales sobreviven a cada filtro.</p>
+          {% if current_lang() == 'en' %}
+            <p class="text-secondary">Save your changes and click <strong>Test today</strong> above to see how many real companies pass each filter.</p>
+          {% else %}
+            <p class="text-secondary">Guarda tus cambios y pulsa <strong>Probar hoy</strong> arriba para ver cuántas empresas reales sobreviven a cada filtro.</p>
+          {% endif %}
         {% endif %}
       </div>
     </div>
@@ -382,17 +406,23 @@
 <div class="card mb-3">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
-      <h3 class="card-title m-0">Pilares de calidad, calibración y valoración</h3>
-      <div class="text-secondary small">Elige cómo puntuar cada variable: <strong>Percentil automático</strong> (sin curvas), <strong>Curva absoluta</strong> (auto-calibrable en 1 clic con percentiles reales) o <strong>Mixta</strong>.</div>
+      <h3 class="card-title m-0">{{ _('Pilares de calidad, calibración y valoración', 'Quality pillars, calibration & valuation') }}</h3>
+      <div class="text-secondary small">
+        {% if current_lang() == 'en' %}
+          Choose how to score each metric: <strong>Auto percentile</strong> (no curves), <strong>Absolute curve</strong> (1-click auto-calibration with real percentiles), or <strong>Blended</strong>.
+        {% else %}
+          Elige cómo puntuar cada variable: <strong>Percentil automático</strong> (sin curvas), <strong>Curva absoluta</strong> (auto-calibrable en 1 clic con percentiles reales) o <strong>Mixta</strong>.
+        {% endif %}
+      </div>
     </div>
     <div class="d-flex flex-wrap gap-2 align-items-center">
       <label class="form-check form-switch m-0 small">
         <input type="checkbox" class="form-check-input" id="toggle-all-metrics-score" />
-        <span class="form-check-label">Catálogo completo ({{ catalog.total_count }})</span>
+        <span class="form-check-label">{{ _('Catálogo completo', 'Full catalog') }} ({{ catalog.total_count }})</span>
       </label>
       <form method="post" action="/lab/{{ draft.slug }}/auto-calibrate" class="d-inline">
-        <button type="submit" class="btn btn-sm btn-outline-success" title="Rellena los puntos 0→100 con P10, P25, P50, P75, P90 y P98 reales del universo">
-          Auto-calibrar curvas (P10→P98)
+        <button type="submit" class="btn btn-sm btn-outline-success" title="{{ _('Rellena los puntos 0→100 con P10, P25, P50, P75, P90 y P98 reales del universo', 'Fills 0→100 points using real P10, P25, P50, P75, P90, and P98 universe percentiles') }}">
+          {{ _('Auto-calibrar curvas (P10→P98)', 'Auto-calibrate curves (P10→P98)') }}
         </button>
       </form>
     </div>
@@ -403,17 +433,17 @@
     <div class="card-body">
       <!-- Quality pillars interactive container -->
       <div class="d-flex justify-content-between align-items-center mb-2">
-        <strong class="small">Pilares de calidad (los pesos se normalizan a 100 %)</strong>
+        <strong class="small">{{ _('Pilares de calidad (los pesos se normalizan a 100 %)', 'Quality pillars (weights normalize to 100%)') }}</strong>
         <div class="d-flex align-items-center gap-2">
-          <label for="peer-group-sel" class="small text-secondary m-0">Grupo de pares (percentil):</label>
+          <label for="peer-group-sel" class="small text-secondary m-0">{{ _('Grupo de pares (percentil):', 'Peer group (percentile):') }}</label>
           <select id="peer-group-sel" name="peer_group_by" class="form-select form-select-sm" style="width:auto;">
             {% set cur_pg = (strat.quality.get('peers') or {}).get('group_by', 'industry') %}
-            <option value="industry" {% if cur_pg == 'industry' %}selected{% endif %}>Sector (FF12)</option>
-            <option value="business_model" {% if cur_pg == 'business_model' %}selected{% endif %}>Modelo de negocio</option>
-            <option value="profile" {% if cur_pg == 'profile' %}selected{% endif %}>Perfil sectorial</option>
-            <option value="none" {% if cur_pg == 'none' %}selected{% endif %}>Todo el universo</option>
+            <option value="industry" {% if cur_pg == 'industry' %}selected{% endif %}>{{ _('Sector (FF12)', 'Sector (FF12)') }}</option>
+            <option value="business_model" {% if cur_pg == 'business_model' %}selected{% endif %}>{{ _('Modelo de negocio', 'Business model') }}</option>
+            <option value="profile" {% if cur_pg == 'profile' %}selected{% endif %}>{{ _('Perfil sectorial', 'Sector profile') }}</option>
+            <option value="none" {% if cur_pg == 'none' %}selected{% endif %}>{{ _('Todo el universo', 'Entire universe') }}</option>
           </select>
-          <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-pillar">+ Añadir pilar</button>
+          <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-pillar">{{ _('+ Añadir pilar', '+ Add pillar') }}</button>
         </div>
       </div>
 
@@ -423,14 +453,14 @@
       <div class="row row-cards border-top pt-3">
         <div class="col-lg-6">
           <div class="d-flex justify-content-between align-items-center mb-2">
-            <strong class="small">Valoración (ratios de precio / EV)</strong>
-            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="btn-add-yield">+ Añadir ratio</button>
+            <strong class="small">{{ _('Valoración (ratios de precio / EV)', 'Valuation (price / EV ratios)') }}</strong>
+            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="btn-add-yield">{{ _('+ Añadir ratio', '+ Add ratio') }}</button>
           </div>
           <div id="yields-editor" class="d-flex flex-column gap-2 mb-3"></div>
 
-          <strong class="small d-block mb-2">Penalizaciones contables y suelo de calidad</strong>
+          <strong class="small d-block mb-2">{{ _('Penalizaciones contables y suelo de calidad', 'Accounting penalties & quality floor') }}</strong>
           <div class="row g-2 mb-2 align-items-center small">
-            <div class="col-auto"><label for="pen-floor" class="m-0">Suelo multiplicador:</label></div>
+            <div class="col-auto"><label for="pen-floor" class="m-0">{{ _('Suelo multiplicador:', 'Multiplier floor:') }}</label></div>
             <div class="col-3"><input id="pen-floor" type="number" step="0.05" min="0.1" max="1.0" name="penalty_floor" value="{{ strat.penalties.floor }}" class="form-control form-control-sm num" /></div>
           </div>
           {% set active_sigs = [] %}
@@ -446,31 +476,31 @@
         </div>
 
         <div class="col-lg-6">
-          <strong class="small d-block mb-2">Combinación Calidad vs Valoración y puertas FAST → DEEP</strong>
+          <strong class="small d-block mb-2">{{ _('Combinación Calidad vs Valoración y puertas FAST → DEEP', 'Quality vs Valuation blend & FAST → DEEP gates') }}</strong>
           {% set sel = strat.selection %}
           <div class="border rounded p-3" style="background:var(--hm-surface-subtle);">
             <div class="mb-3">
               <div class="d-flex justify-content-between small mb-1">
-                <span>Peso Calidad (<strong id="q-exp-lbl" class="num">{{ (sel.quality_exponent * 100)|round(0)|int }} %</strong>)</span>
-                <span>Valoración (<strong id="v-exp-lbl" class="num">{{ ((1 - sel.quality_exponent) * 100)|round(0)|int }} %</strong>)</span>
+                <span>{{ _('Peso Calidad', 'Quality Weight') }} (<strong id="q-exp-lbl" class="num">{{ (sel.quality_exponent * 100)|round(0)|int }} %</strong>)</span>
+                <span>{{ _('Valoración', 'Valuation') }} (<strong id="v-exp-lbl" class="num">{{ ((1 - sel.quality_exponent) * 100)|round(0)|int }} %</strong>)</span>
               </div>
               <input type="range" id="q-exp-slider" name="quality_exponent" min="0.20" max="0.90" step="0.05" value="{{ sel.quality_exponent }}" class="form-range" />
             </div>
             <div class="row g-2 small">
               <div class="col-6 col-md-3">
-                <label class="form-label mb-1">Calidad mín.</label>
+                <label class="form-label mb-1">{{ _('Calidad mín.', 'Min quality') }}</label>
                 <input type="number" step="1" min="0" max="100" name="min_quality" value="{{ sel.min_quality }}" class="form-control form-control-sm num" />
               </div>
               <div class="col-6 col-md-3">
-                <label class="form-label mb-1">Puerta Auto</label>
+                <label class="form-label mb-1">{{ _('Puerta Auto', 'Auto Gate') }}</label>
                 <input type="number" step="1" min="20" max="100" name="auto_threshold" value="{{ sel.auto_threshold }}" class="form-control form-control-sm num" />
               </div>
               <div class="col-6 col-md-3">
-                <label class="form-label mb-1">Puerta Manual</label>
+                <label class="form-label mb-1">{{ _('Puerta Manual', 'Manual Gate') }}</label>
                 <input type="number" step="1" min="0" max="100" name="manual_threshold" value="{{ sel.manual_threshold }}" class="form-control form-control-sm num" />
               </div>
               <div class="col-6 col-md-3">
-                <label class="form-label mb-1">Tope Auto</label>
+                <label class="form-label mb-1">{{ _('Tope Auto', 'Auto Cap') }}</label>
                 <input type="number" step="1" min="1" max="50" name="max_auto_companies" value="{{ sel.max_auto_companies }}" class="form-control form-control-sm num" />
               </div>
             </div>
@@ -479,18 +509,24 @@
       </div>
     </div>
     <div class="card-footer d-flex justify-content-end gap-2">
-      <button type="submit" class="btn btn-primary btn-sm">Guardar puntuación FAST</button>
+      <button type="submit" class="btn btn-primary btn-sm">{{ _('Guardar puntuación FAST', 'Save FAST scoring') }}</button>
     </div>
   </form>
 </div>
 
 {% if ev and ev.distributions %}
 <div class="card">
-  <div class="card-header"><h3 class="card-title m-0">Distribución real en el universo ({{ ev.funnel.passed_hygiene }} empresas · corte {{ ev.cutoff }})</h3></div>
+  <div class="card-header"><h3 class="card-title m-0">
+    {% if current_lang() == 'en' %}
+      Real universe distribution ({{ ev.funnel.passed_hygiene }} companies · cutoff {{ ev.cutoff }})
+    {% else %}
+      Distribución real en el universo ({{ ev.funnel.passed_hygiene }} empresas · corte {{ ev.cutoff }})
+    {% endif %}
+  </h3></div>
   <div class="table-responsive">
     <table class="table table-sm table-vcenter card-table small mb-0">
       <thead>
-        <tr><th>Métrica</th><th class="text-end">Cobertura</th><th class="text-end">P10</th><th class="text-end">P25</th><th class="text-end">Mediana (P50)</th><th class="text-end">P75</th><th class="text-end">P90</th><th class="text-end">P98</th></tr>
+        <tr><th>{{ _('Métrica', 'Metric') }}</th><th class="text-end">{{ _('Cobertura', 'Coverage') }}</th><th class="text-end">P10</th><th class="text-end">P25</th><th class="text-end">{{ _('Mediana (P50)', 'Median (P50)') }}</th><th class="text-end">P75</th><th class="text-end">P90</th><th class="text-end">P98</th></tr>
       </thead>
       <tbody>
         {% for mid, dist in ev.distributions.items() %}
@@ -521,45 +557,49 @@
   <div class="row row-cards mb-3">
     <div class="col-lg-4">
       <div class="card h-100">
-        <div class="card-header"><h3 class="card-title m-0">1. Perfil DEEP y valoración</h3></div>
+        <div class="card-header"><h3 class="card-title m-0">{{ _('1. Perfil DEEP y valoración', '1. DEEP profile & valuation') }}</h3></div>
         <div class="card-body small">
           <div class="alert alert-info py-1 px-2 mb-3">
-            Reutiliza automáticamente el motor calibrado de crecimiento y margen <strong>FCF − SBC</strong> (sin curva S) y las 10 preguntas verificadas.
+            {% if current_lang() == 'en' %}
+              Automatically reuses the calibrated growth and <strong>FCF − SBC</strong> margin engine (no S-curve) and the 10 verified questions.
+            {% else %}
+              Reutiliza automáticamente el motor calibrado de crecimiento y margen <strong>FCF − SBC</strong> (sin curva S) y las 10 preguntas verificadas.
+            {% endif %}
           </div>
           <div class="mb-2">
-            <label class="form-label mb-1 fw-semibold">Cambiar plantilla base de 10 preguntas</label>
+            <label class="form-label mb-1 fw-semibold">{{ _('Cambiar plantilla base de 10 preguntas', 'Change base 10-question template') }}</label>
             <select name="deep_template_key" class="form-select form-select-sm">
-              <option value="">Mantener actual ({{ draft.source_strategy_id or 'actual' }})</option>
+              <option value="">{{ _('Mantener actual', 'Keep current') }} ({{ draft.source_strategy_id or _('actual', 'current') }})</option>
               {% for tpl in catalog.templates %}
-                <option value="{{ tpl.key }}">Adoptar plantilla {{ tpl.label }}</option>
+                <option value="{{ tpl.key }}">{{ _('Adoptar plantilla', 'Adopt template') }} {{ tpl.label }}</option>
               {% endfor %}
             </select>
           </div>
           <div class="row g-2 mb-2">
             <div class="col-6">
-              <label class="form-label mb-1 fw-semibold">Tasa exigida (%)</label>
+              <label class="form-label mb-1 fw-semibold">{{ _('Tasa exigida (%)', 'Required rate (%)') }}</label>
               <input type="number" step="0.5" min="5" max="20" name="discount_rate_pct" value="{{ ((sc_dp.get('discount_rate') or 0.10) * 100)|round(1) }}" class="form-control form-control-sm num" />
             </div>
             <div class="col-6">
-              <label class="form-label mb-1 fw-semibold">Crec. terminal (%)</label>
+              <label class="form-label mb-1 fw-semibold">{{ _('Crec. terminal (%)', 'Terminal growth (%)') }}</label>
               <input type="number" step="0.25" min="1" max="5" name="terminal_growth_pct" value="{{ ((sc_dp.get('terminal_growth') or 0.025) * 100)|round(2) }}" class="form-control form-control-sm num" />
             </div>
           </div>
           <div class="mb-2">
-            <label class="form-label mb-1 fw-semibold">Peligro principal (etiqueta)</label>
-            <input type="text" name="danger_short_label" value="{{ fr_dp.get('danger_short_label', 'Riesgo principal') }}" class="form-control form-control-sm" />
+            <label class="form-label mb-1 fw-semibold">{{ _('Peligro principal (etiqueta)', 'Primary danger (label)') }}</label>
+            <input type="text" name="danger_short_label" value="{{ fr_dp.get('danger_short_label', _('Riesgo principal', 'Primary risk')) }}" class="form-control form-control-sm" />
           </div>
           <div class="mb-2">
-            <label class="form-label mb-1 fw-semibold">Foco de lectura de tesis (para LLM)</label>
+            <label class="form-label mb-1 fw-semibold">{{ _('Foco de lectura de tesis (para LLM)', 'Thesis reading focus (for LLM)') }}</label>
             <textarea name="strategy_focus" rows="4" class="form-control form-control-sm">{{ tp_dp.get('strategy_focus', '') }}</textarea>
           </div>
           <label class="form-check mb-1">
             <input type="checkbox" class="form-check-input" name="show_no_growth_bar" value="1" {% if sc_dp.get('show_no_growth_bar', True) %}checked{% endif %} />
-            <span class="form-check-label">Mostrar valor sin crecimiento en escenarios</span>
+            <span class="form-check-label">{{ _('Mostrar valor sin crecimiento en escenarios', 'Show no-growth value in scenarios') }}</span>
           </label>
           <label class="form-check">
             <input type="checkbox" class="form-check-input" name="use_deep_entry_veto" value="1" {% if strat.get('use_deep_entry_veto') %}checked{% endif %} />
-            <span class="form-check-label">Activar veto estricto FAST por alertas letales</span>
+            <span class="form-check-label">{{ _('Activar veto estricto FAST por alertas letales', 'Enable strict FAST veto on lethal alerts') }}</span>
           </label>
         </div>
       </div>
@@ -567,13 +607,13 @@
 
     <div class="col-lg-4">
       <div class="card h-100">
-        <div class="card-header"><h3 class="card-title m-0">2. Reglas de salida en cartera</h3></div>
+        <div class="card-header"><h3 class="card-title m-0">{{ _('2. Reglas de salida en cartera', '2. Portfolio exit rules') }}</h3></div>
         <div class="card-body small">
           <div class="mb-3">
-            <label class="form-label mb-1 fw-semibold">Salida por deterioro fundamental</label>
+            <label class="form-label mb-1 fw-semibold">{{ _('Salida por deterioro fundamental', 'Fundamental deterioration exit') }}</label>
             <select name="deterioration_mode" class="form-select form-select-sm">
-              <option value="combined_below" {% if em.get('deterioration_mode') == 'combined_below' %}selected{% endif %}>Nota combinada FAST baja de umbral (estilo Value)</option>
-              <option value="quality_or_mandate" {% if em.get('deterioration_mode', 'quality_or_mandate') == 'quality_or_mandate' %}selected{% endif %}>Calidad bajo mínimo o pérdida de mandato (Compounder/Small)</option>
+              <option value="combined_below" {% if em.get('deterioration_mode') == 'combined_below' %}selected{% endif %}>{{ _('Nota combinada FAST baja de umbral (estilo Value)', 'FAST combined score drops below threshold (Value style)') }}</option>
+              <option value="quality_or_mandate" {% if em.get('deterioration_mode', 'quality_or_mandate') == 'quality_or_mandate' %}selected{% endif %}>{{ _('Calidad bajo mínimo o pérdida de mandato (Compounder/Small)', 'Quality below minimum or mandate loss (Compounder/Small)') }}</option>
             </select>
           </div>
           <div class="row g-2 mb-3">
@@ -582,19 +622,19 @@
               <input type="number" step="1" name="combined_below" value="{{ em.get('combined_below', 75) }}" class="form-control form-control-sm num" />
             </div>
             <div class="col-4">
-              <label class="form-label mb-1">Cortes S2</label>
+              <label class="form-label mb-1">{{ _('Cortes S2', 'S2 Cutoffs') }}</label>
               <input type="number" step="1" min="1" max="4" name="deterioration_persist_runs" value="{{ em.get('deterioration_persist_runs', 2) }}" class="form-control form-control-sm num" />
             </div>
             <div class="col-4">
-              <label class="form-label mb-1">Caída Q ≥</label>
-              <input type="number" step="1" name="quality_drop_from_entry" value="{{ em.get('quality_drop_from_entry', '') }}" placeholder="ej. 18" class="form-control form-control-sm num" />
+              <label class="form-label mb-1">{{ _('Caída Q ≥', 'Q Drop ≥') }}</label>
+              <input type="number" step="1" name="quality_drop_from_entry" value="{{ em.get('quality_drop_from_entry', '') }}" placeholder="{{ _('ej. 18', 'e.g. 18') }}" class="form-control form-control-sm num" />
             </div>
           </div>
 
           <div class="border-top pt-3">
             <label class="form-check mb-2 fw-semibold">
               <input type="checkbox" class="form-check-input" name="enable_overextension" value="1" {% if em.get('overextension_vprof_below') %}checked{% endif %} />
-              <span class="form-check-label">Salida por sobreextensión (2 escalones semanales)</span>
+              <span class="form-check-label">{{ _('Salida por sobreextensión (2 escalones semanales)', 'Overextension exit (2 weekly tiers)') }}</span>
             </label>
             <div class="row g-2">
               <div class="col-6">
@@ -602,15 +642,15 @@
                 <input type="number" step="1" name="overextension_vprof_below" value="{{ em.get('overextension_vprof_below', 35) }}" class="form-control form-control-sm num" />
               </div>
               <div class="col-6">
-                <label class="form-label mb-1">Escalón 1 (%)</label>
+                <label class="form-label mb-1">{{ _('Escalón 1 (%)', 'Tier 1 (%)') }}</label>
                 <input type="number" step="5" min="25" max="80" name="overextension_split_first_pct" value="{{ ((em.get('overextension_exit_split') or [0.5, 0.5])[0] * 100)|round(0)|int }}" class="form-control form-control-sm num" />
               </div>
               <div class="col-6">
-                <label class="form-label mb-1">SMA Escalón 1 (sem)</label>
+                <label class="form-label mb-1">{{ _('SMA Escalón 1 (sem)', 'Tier 1 SMA (wks)') }}</label>
                 <input type="number" step="5" min="10" max="40" name="overextension_step1_sma_weeks" value="{{ em.get('overextension_step1_sma_weeks', 30) }}" class="form-control form-control-sm num" />
               </div>
               <div class="col-6">
-                <label class="form-label mb-1">SMA Escalón 2 (sem)</label>
+                <label class="form-label mb-1">{{ _('SMA Escalón 2 (sem)', 'Tier 2 SMA (wks)') }}</label>
                 <input type="number" step="5" min="20" max="60" name="overextension_sma_weeks" value="{{ em.get('overextension_sma_weeks', 50) }}" class="form-control form-control-sm num" />
               </div>
             </div>
@@ -621,15 +661,15 @@
 
     <div class="col-lg-4">
       <div class="card h-100">
-        <div class="card-header"><h3 class="card-title m-0">3. Entrada técnica y perfil Macro</h3></div>
+        <div class="card-header"><h3 class="card-title m-0">{{ _('3. Entrada técnica y perfil Macro', '3. Technical entry & Macro profile') }}</h3></div>
         <div class="card-body small">
           <div class="mb-3">
-            <label class="form-label mb-1 fw-semibold">Caducidad de tramos pendientes (semanas)</label>
+            <label class="form-label mb-1 fw-semibold">{{ _('Caducidad de tramos pendientes (semanas)', 'Pending tranche expiry (weeks)') }}</label>
             <input type="number" step="1" min="2" max="16" name="entry_tranche_expiry_weeks" value="{{ em.get('entry_tranche_expiry_weeks', 8) }}" class="form-control form-control-sm num" />
-            <div class="form-hint">Calibración empírica: 4 sem en Compounders, 8 sem en Value y Small Caps.</div>
+            <div class="form-hint">{{ _('Calibración empírica: 4 sem en Compounders, 8 sem en Value y Small Caps.', 'Empirical calibration: 4 wks for Compounders, 8 wks for Value & Small Caps.') }}</div>
           </div>
           <div class="mb-3">
-            <label class="form-label mb-1 fw-semibold">Perfil en Macro y Dinero Nuevo</label>
+            <label class="form-label mb-1 fw-semibold">{{ _('Perfil en Macro y Dinero Nuevo', 'Macro & New Money profile') }}</label>
             <select name="macro_profile" class="form-select form-select-sm">
               {% for mp in catalog.macro_profiles %}
                 <option value="{{ mp.key }}" {% if mp.key == meta.get('macro_profile', 'quality_growth') %}selected{% endif %}>{{ mp.label }}</option>
@@ -637,7 +677,7 @@
             </select>
           </div>
           <div class="mb-3">
-            <label class="form-label mb-1 fw-semibold">Índice de referencia</label>
+            <label class="form-label mb-1 fw-semibold">{{ _('Índice de referencia', 'Benchmark index') }}</label>
             <select name="benchmark" class="form-select form-select-sm">
               {% for bk in ('SPY', 'IWM', 'QQQ') %}
                 <option value="{{ bk }}" {% if bk == meta.get('benchmark', 'SPY') %}selected{% endif %}>{{ bk }}</option>
@@ -646,7 +686,7 @@
           </div>
         </div>
         <div class="card-footer d-flex justify-content-end">
-          <button type="submit" class="btn btn-primary btn-sm">Guardar DEEP y salidas</button>
+          <button type="submit" class="btn btn-primary btn-sm">{{ _('Guardar DEEP y salidas', 'Save DEEP & exits') }}</button>
         </div>
       </div>
     </div>
@@ -655,7 +695,7 @@
 
 <!-- Collapsible raw JSON editor for power users -->
 <details class="q-detail">
-  <summary><span>Editor JSON avanzado (FAST y perfil DEEP completos)</span></summary>
+  <summary><span>{{ _('Editor JSON avanzado (FAST y perfil DEEP completos)', 'Advanced JSON editor (full FAST & DEEP profile)') }}</span></summary>
   <div class="detail-body">
     <form method="post" action="/lab/{{ draft.slug }}/save-json">
       <div class="row g-3 mb-2">
@@ -668,7 +708,7 @@
           <textarea name="deep_json" rows="16" class="form-control font-monospace" style="font-size:0.75rem;">{{ dp|tojson(indent=2) }}</textarea>
         </div>
       </div>
-      <button type="submit" class="btn btn-sm btn-outline-primary">Validar y guardar JSON</button>
+      <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Validar y guardar JSON', 'Validate & save JSON') }}</button>
     </form>
   </div>
 </details>
@@ -679,19 +719,31 @@
   <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div class="small">
       {% if ev %}
-        <strong>Última evaluación:</strong> corte <span class="num">{{ ev.cutoff }}</span> · {{ ev.elapsed_s }} s
-        {% if ev.used_cache %}<span class="badge bg-green-lt text-green ms-1">Desde caché</span>{% else %}<span class="badge bg-blue-lt text-blue ms-1">Extraída de companyfacts.zip</span>{% endif %}
-        {% if ev.new_metrics_from_companyfacts %}
-          <div class="text-secondary mt-1">Métricas nuevas extraídas de SEC: <code>{{ ev.new_metrics_from_companyfacts|join(', ') }}</code></div>
+        {% if current_lang() == 'en' %}
+          <strong>Last evaluation:</strong> cutoff <span class="num">{{ ev.cutoff }}</span> · {{ ev.elapsed_s }} s
+          {% if ev.used_cache %}<span class="badge bg-green-lt text-green ms-1">From cache</span>{% else %}<span class="badge bg-blue-lt text-blue ms-1">Extracted from companyfacts.zip</span>{% endif %}
+          {% if ev.new_metrics_from_companyfacts %}
+            <div class="text-secondary mt-1">New metrics extracted from SEC: <code>{{ ev.new_metrics_from_companyfacts|join(', ') }}</code></div>
+          {% endif %}
+        {% else %}
+          <strong>Última evaluación:</strong> corte <span class="num">{{ ev.cutoff }}</span> · {{ ev.elapsed_s }} s
+          {% if ev.used_cache %}<span class="badge bg-green-lt text-green ms-1">Desde caché</span>{% else %}<span class="badge bg-blue-lt text-blue ms-1">Extraída de companyfacts.zip</span>{% endif %}
+          {% if ev.new_metrics_from_companyfacts %}
+            <div class="text-secondary mt-1">Métricas nuevas extraídas de SEC: <code>{{ ev.new_metrics_from_companyfacts|join(', ') }}</code></div>
+          {% endif %}
         {% endif %}
       {% else %}
-        Pulsa <strong>Evaluar ahora</strong> para filtrar y puntuar todo el universo estadounidense con tu borrador actual.
+        {% if current_lang() == 'en' %}
+          Click <strong>Evaluate now</strong> to screen and score the entire U.S. universe with your current draft.
+        {% else %}
+          Pulsa <strong>Evaluar ahora</strong> para filtrar y puntuar todo el universo estadounidense con tu borrador actual.
+        {% endif %}
       {% endif %}
     </div>
     <form hx-post="/lab/{{ draft.slug }}/evaluate" hx-target="#lab-job-banner" hx-swap="innerHTML" method="post" action="/lab/{{ draft.slug }}/evaluate" class="d-flex gap-2">
       <input type="hidden" name="return_tab" value="probar" />
-      <button type="submit" class="btn btn-sm btn-primary">Evaluar ahora</button>
-      <button type="submit" name="force" value="1" class="btn btn-sm btn-outline-secondary" title="Ignora el caché de extracción">Forzar recálculo</button>
+      <button type="submit" class="btn btn-sm btn-primary">{{ _('Evaluar ahora', 'Evaluate now') }}</button>
+      <button type="submit" name="force" value="1" class="btn btn-sm btn-outline-secondary" title="{{ _('Ignora el caché de extracción', 'Ignores extraction cache') }}">{{ _('Forzar recálculo', 'Force recalculate') }}</button>
     </form>
   </div>
 </div>
@@ -701,11 +753,11 @@
 <div class="row row-cards mb-3">
   <div class="col-lg-5">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Embudo actual</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Embudo actual', 'Current funnel') }}</h3></div>
       <div class="card-body small">
         <div class="row g-2 text-center">
-          <div class="col-4"><div class="text-secondary">Higiene</div><div class="h2 num mb-0">{{ ev.funnel.passed_hygiene }}</div></div>
-          <div class="col-4"><div class="text-secondary">Mandato</div><div class="h2 num mb-0 text-primary">{{ ev.funnel.passed_mandate }}</div></div>
+          <div class="col-4"><div class="text-secondary">{{ _('Higiene', 'Hygiene') }}</div><div class="h2 num mb-0">{{ ev.funnel.passed_hygiene }}</div></div>
+          <div class="col-4"><div class="text-secondary">{{ _('Mandato', 'Mandate') }}</div><div class="h2 num mb-0 text-primary">{{ ev.funnel.passed_mandate }}</div></div>
           <div class="col-4"><div class="text-secondary">Auto / Manual</div><div class="h2 num mb-0 text-success">{{ ev.funnel.auto_selected }} <span class="fs-5 text-warning">/ {{ ev.funnel.manual_eligible }}</span></div></div>
         </div>
       </div>
@@ -713,7 +765,7 @@
   </div>
   <div class="col-lg-7">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Solapamiento del Top 20 con tus estrategias activas</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Solapamiento del Top 20 con tus estrategias activas', 'Top 20 overlap with your active strategies') }}</h3></div>
       <div class="card-body small">
         {% if ev.overlap %}
         <div class="row g-2">
@@ -721,16 +773,16 @@
           <div class="col-md-4">
             <div class="border rounded p-2 h-100">
               <div class="fw-semibold">{{ ov.label }}</div>
-              <div class="h3 mb-1 num">{{ ov.overlap_pct|num(0) }} % <span class="small text-secondary fw-normal">({{ ov.shared_count }} emp.)</span></div>
+              <div class="h3 mb-1 num">{{ ov.overlap_pct|num(0) }} % <span class="small text-secondary fw-normal">({{ ov.shared_count }} {{ _('emp.', 'cos.') }})</span></div>
               <div class="text-secondary text-truncate" style="font-size:0.74rem;" title="{{ ov.shared_tickers|join(', ') }}">
-                {{ ov.shared_tickers|join(', ') if ov.shared_tickers else 'Sin coincidencias (100 % nuevas)' }}
+                {{ ov.shared_tickers|join(', ') if ov.shared_tickers else _('Sin coincidencias (100 % nuevas)', 'No overlap (100% new)') }}
               </div>
             </div>
           </div>
           {% endfor %}
         </div>
         {% else %}
-        <div class="text-secondary">Sin cortes FAST previos en SQLite para comparar solapamiento.</div>
+        <div class="text-secondary">{{ _('Sin cortes FAST previos en SQLite para comparar solapamiento.', 'No prior FAST cutoffs in SQLite to compare overlap.') }}</div>
         {% endif %}
       </div>
     </div>
@@ -740,10 +792,10 @@
 <!-- Individual Company X-Ray Inspector -->
 <div class="card mb-3">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title m-0">Inspector de empresa («¿Por qué saca esta nota o falla el filtro?»)</h3>
+    <h3 class="card-title m-0">{{ _('Inspector de empresa («¿Por qué saca esta nota o falla el filtro?»)', 'Company inspector ("Why does it get this score or fail the filter?")') }}</h3>
     <form hx-get="/lab/{{ draft.slug }}/inspect" hx-target="#lab-inspect-result" hx-swap="innerHTML" class="d-flex gap-2">
-      <input type="search" name="q" value="{{ inspect_query }}" placeholder="Ticker o nombre (ej. DECK, META, NVDA)" class="form-control form-control-sm" style="width:240px;" />
-      <button type="submit" class="btn btn-sm btn-outline-primary">Inspeccionar</button>
+      <input type="search" name="q" value="{{ inspect_query }}" placeholder="{{ _('Ticker o nombre (ej. DECK, META, NVDA)', 'Ticker or name (e.g. DECK, META, NVDA)') }}" class="form-control form-control-sm" style="width:240px;" />
+      <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Inspeccionar', 'Inspect') }}</button>
     </form>
   </div>
   <div class="card-body" id="lab-inspect-result">
@@ -756,21 +808,27 @@
 
 <!-- Top 30 Selected Companies Table -->
 <div class="card">
-  <div class="card-header"><h3 class="card-title m-0">Top 30 empresas seleccionadas hoy (corte {{ ev.cutoff }})</h3></div>
+  <div class="card-header"><h3 class="card-title m-0">
+    {% if current_lang() == 'en' %}
+      Top 30 selected companies today (cutoff {{ ev.cutoff }})
+    {% else %}
+      Top 30 empresas seleccionadas hoy (corte {{ ev.cutoff }})
+    {% endif %}
+  </h3></div>
   {% if ev.top_companies %}
   <div class="table-responsive">
     <table class="table table-sm table-vcenter card-table small mb-0">
       <thead>
         <tr>
           <th>#</th>
-          <th>Empresa</th>
-          <th>Sector</th>
-          <th>Puerta</th>
-          <th class="text-end">Calidad</th>
-          <th class="text-end">Valoración</th>
+          <th>{{ _('Empresa', 'Company') }}</th>
+          <th>{{ _('Sector', 'Sector') }}</th>
+          <th>{{ _('Puerta', 'Gate') }}</th>
+          <th class="text-end">{{ _('Calidad', 'Quality') }}</th>
+          <th class="text-end">{{ _('Valoración', 'Valuation') }}</th>
           <th class="text-end">vProf</th>
-          <th class="text-end">Combinada</th>
-          <th class="text-end">Detalle</th>
+          <th class="text-end">{{ _('Combinada', 'Combined') }}</th>
+          <th class="text-end">{{ _('Detalle', 'Detail') }}</th>
         </tr>
       </thead>
       <tbody>
@@ -781,7 +839,7 @@
           <td class="text-secondary">{{ co.sector }}</td>
           <td>
             <span class="fed-pill fed-pill-{{ 'green' if co.gate == 'auto' else ('amber' if co.gate == 'manual' else 'none') }}">
-              {{ 'Automática' if co.gate == 'auto' else ('Manual' if co.gate == 'manual' else 'Bloqueada') }}
+              {{ _('Automática', 'Automatic') if co.gate == 'auto' else (_('Manual', 'Manual') if co.gate == 'manual' else _('Bloqueada', 'Blocked')) }}
             </span>
           </td>
           <td class="text-end num">{{ co.quality|num(1) }}</td>
@@ -792,7 +850,7 @@
             <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2"
                     hx-get="/lab/{{ draft.slug }}/inspect?q={{ co.ticker }}"
                     hx-target="#lab-inspect-result" hx-swap="innerHTML">
-              Ver nota
+              {{ _('Ver nota', 'View score') }}
             </button>
           </td>
         </tr>
@@ -801,7 +859,7 @@
     </table>
   </div>
   {% else %}
-  <div class="card-body text-secondary small">Ninguna empresa ha superado el filtro actual. Relaja el mandato en la pestaña 2.</div>
+  <div class="card-body text-secondary small">{{ _('Ninguna empresa ha superado el filtro actual. Relaja el mandato en la pestaña 2.', 'No company passed the current filter. Relax the mandate in tab 2.') }}</div>
   {% endif %}
 </div>
 {% endif %}
@@ -811,20 +869,28 @@
 <div class="card mb-3">
   <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-3">
     <div class="small">
-      <strong>Simulación semanal histórica (2012–2026)</strong> sobre precios locales (Yahoo cacheados) y <code>companyfacts.zip</code>.
-      <div class="text-secondary">
-        <strong>Modo rápido:</strong> universo cotizado + Solo FAST (ideal para iterar).
-        <strong>Modo completo:</strong> incluye empresas excluidas de bolsa (<em>delisted</em>) y DEEP mecánico sin sesgo de supervivencia.
-      </div>
+      {% if current_lang() == 'en' %}
+        <strong>Historical weekly simulation (2012–2026)</strong> using local prices (cached Yahoo) and <code>companyfacts.zip</code>.
+        <div class="text-secondary">
+          <strong>Quick mode:</strong> listed universe + FAST-only (ideal for iterating).
+          <strong>Full mode:</strong> includes delisted companies and mechanical DEEP without survivorship bias.
+        </div>
+      {% else %}
+        <strong>Simulación semanal histórica (2012–2026)</strong> sobre precios locales (Yahoo cacheados) y <code>companyfacts.zip</code>.
+        <div class="text-secondary">
+          <strong>Modo rápido:</strong> universo cotizado + Solo FAST (ideal para iterar).
+          <strong>Modo completo:</strong> incluye empresas excluidas de bolsa (<em>delisted</em>) y DEEP mecánico sin sesgo de supervivencia.
+        </div>
+      {% endif %}
     </div>
     <div class="d-flex flex-wrap gap-2">
       <form hx-post="/lab/{{ draft.slug }}/backtest" hx-target="#lab-job-banner" hx-swap="innerHTML" method="post" action="/lab/{{ draft.slug }}/backtest" class="d-inline">
         <input type="hidden" name="mode" value="quick" />
-        <button type="submit" class="btn btn-sm btn-primary">Lanzar backtest rápido</button>
+        <button type="submit" class="btn btn-sm btn-primary">{{ _('Lanzar backtest rápido', 'Run quick backtest') }}</button>
       </form>
       <form hx-post="/lab/{{ draft.slug }}/backtest" hx-target="#lab-job-banner" hx-swap="innerHTML" method="post" action="/lab/{{ draft.slug }}/backtest" class="d-inline">
         <input type="hidden" name="mode" value="full" />
-        <button type="submit" class="btn btn-sm btn-outline-primary">Lanzar estudio completo</button>
+        <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Lanzar estudio completo', 'Run full study') }}</button>
       </form>
     </div>
   </div>
@@ -836,30 +902,48 @@
 <div class="row row-deck row-cards mb-3">
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
-      <div class="subheader">CAGR anual (A1 · liquidez BIL)</div>
+      <div class="subheader">{{ _('CAGR anual (A1 · liquidez BIL)', 'Annual CAGR (A1 · BIL cash)') }}</div>
       <div class="h2 mb-1 num text-success">{{ a1.cagr|pct(1) }}</div>
-      <div class="small text-secondary num">A2 (liquidez SPY): <strong>{{ a2.cagr|pct(1) }}</strong> · SPY: {{ bt.spy.cagr|pct(1) }}</div>
+      <div class="small text-secondary num">
+        {% if current_lang() == 'en' %}
+          A2 (SPY cash): <strong>{{ a2.cagr|pct(1) }}</strong> · SPY: {{ bt.spy.cagr|pct(1) }}
+        {% else %}
+          A2 (liquidez SPY): <strong>{{ a2.cagr|pct(1) }}</strong> · SPY: {{ bt.spy.cagr|pct(1) }}
+        {% endif %}
+      </div>
     </div></div>
   </div>
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
-      <div class="subheader">Alfa anual vs SPY</div>
+      <div class="subheader">{{ _('Alfa anual vs SPY', 'Annual alpha vs SPY') }}</div>
       <div class="h2 mb-1 num {% if (a1.alpha_spy or 0) >= 0 %}text-success{% else %}text-danger{% endif %}">{{ a1.alpha_spy|pct(1, true) }}</div>
       <div class="small text-secondary num">12–18: {{ a1.alpha_12_18|pct(1, true) }} · 19–26: {{ a1.alpha_19_26|pct(1, true) }}</div>
     </div></div>
   </div>
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
-      <div class="subheader">Caída máxima y Sharpe</div>
+      <div class="subheader">{{ _('Caída máxima y Sharpe', 'Max drawdown & Sharpe') }}</div>
       <div class="h2 mb-1 num text-danger">{{ a1.max_drawdown|pct(1) }}</div>
-      <div class="small text-secondary num">Sharpe <strong>{{ a1.sharpe|num(2) }}</strong> (SPY {{ bt.spy.sharpe|num(2) }}) · 5a bate SPY: {{ a1.beat_5y_spy|pct(0) }}</div>
+      <div class="small text-secondary num">
+        {% if current_lang() == 'en' %}
+          Sharpe <strong>{{ a1.sharpe|num(2) }}</strong> (SPY {{ bt.spy.sharpe|num(2) }}) · 5y beats SPY: {{ a1.beat_5y_spy|pct(0) }}
+        {% else %}
+          Sharpe <strong>{{ a1.sharpe|num(2) }}</strong> (SPY {{ bt.spy.sharpe|num(2) }}) · 5a bate SPY: {{ a1.beat_5y_spy|pct(0) }}
+        {% endif %}
+      </div>
     </div></div>
   </div>
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
-      <div class="subheader">Actividad y periodo</div>
-      <div class="h2 mb-1 num">{{ a1.avg_positions|num(1) }} <span class="fs-5 text-secondary">emp.</span></div>
-      <div class="small text-secondary num">Rotación {{ a1.annual_turnover|pct(0) }}/año · {{ bt.period.start[:4] }}–{{ bt.period.end[:4] }} ({{ bt.mode }})</div>
+      <div class="subheader">{{ _('Actividad y periodo', 'Activity & period') }}</div>
+      <div class="h2 mb-1 num">{{ a1.avg_positions|num(1) }} <span class="fs-5 text-secondary">{{ _('emp.', 'cos.') }}</span></div>
+      <div class="small text-secondary num">
+        {% if current_lang() == 'en' %}
+          Turnover {{ a1.annual_turnover|pct(0) }}/yr · {{ bt.period.start[:4] }}–{{ bt.period.end[:4] }} ({{ bt.mode }})
+        {% else %}
+          Rotación {{ a1.annual_turnover|pct(0) }}/año · {{ bt.period.start[:4] }}–{{ bt.period.end[:4] }} ({{ bt.mode }})
+        {% endif %}
+      </div>
     </div></div>
   </div>
 </div>
@@ -867,28 +951,28 @@
 <div class="row row-cards mb-3">
   <div class="col-lg-7">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Evolución de 1 $ invertido (A1 / A2 vs SPY)</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Evolución de 1 $ invertido (A1 / A2 vs SPY)', 'Growth of $1 invested (A1 / A2 vs SPY)') }}</h3></div>
       <div class="card-body"><div id="chart-lab-nav" class="echart-box"></div></div>
     </div>
   </div>
   <div class="col-lg-5">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Caída desde máximos (Drawdown)</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Caída desde máximos (Drawdown)', 'Peak-to-trough drawdown') }}</h3></div>
       <div class="card-body"><div id="chart-lab-dd" class="echart-box"></div></div>
     </div>
   </div>
 </div>
 
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title m-0">Comparativa frente a SPY y estrategias de referencia (Solo FAST · A1)</h3></div>
+  <div class="card-header"><h3 class="card-title m-0">{{ _('Comparativa frente a SPY y estrategias de referencia (Solo FAST · A1)', 'Comparison vs SPY & reference strategies (FAST-only · A1)') }}</h3></div>
   <div class="table-responsive">
     <table class="table table-sm table-vcenter card-table small mb-0">
       <thead>
-        <tr><th>Estrategia</th><th class="text-end">CAGR</th><th class="text-end">Alfa vs SPY</th><th class="text-end">Caída máx.</th><th class="text-end">Sharpe</th><th class="text-end">5a bate SPY</th><th class="text-end">Pos. medias</th></tr>
+        <tr><th>{{ _('Estrategia', 'Strategy') }}</th><th class="text-end">CAGR</th><th class="text-end">{{ _('Alfa vs SPY', 'Alpha vs SPY') }}</th><th class="text-end">{{ _('Caída máx.', 'Max DD') }}</th><th class="text-end">Sharpe</th><th class="text-end">{{ _('5a bate SPY', '5y beats SPY') }}</th><th class="text-end">{{ _('Pos. medias', 'Avg pos.') }}</th></tr>
       </thead>
       <tbody>
         <tr style="background:var(--hm-surface-subtle);">
-          <td><strong>{{ bt.display_name }} (Laboratorio)</strong></td>
+          <td><strong>{{ bt.display_name }} ({{ _('Laboratorio', 'Lab') }})</strong></td>
           <td class="text-end num fw-bold">{{ a1.cagr|pct(1) }}</td>
           <td class="text-end num fw-bold">{{ a1.alpha_spy|pct(1, true) }}</td>
           <td class="text-end num">{{ a1.max_drawdown|pct(1) }}</td>
@@ -899,7 +983,7 @@
         <tr>
           <td>SPY (S&amp;P 500)</td>
           <td class="text-end num">{{ bt.spy.cagr|pct(1) }}</td>
-          <td class="text-end num">0,0 %</td>
+          <td class="text-end num">{{ _('0,0 %', '0.0%') }}</td>
           <td class="text-end num">{{ bt.spy.max_drawdown|pct(1) }}</td>
           <td class="text-end num">{{ bt.spy.sharpe|num(2) }}</td>
           <td class="text-end num">—</td>
@@ -922,7 +1006,11 @@
 </div>
 {% else %}
 <div class="card"><div class="card-body text-secondary small">
-  Todavía no se ha ejecutado un estudio histórico para este borrador. Pulsa <strong>Lanzar backtest rápido</strong> arriba para simularlo sobre 2012–2026.
+  {% if current_lang() == 'en' %}
+    No historical study has been run for this draft yet. Click <strong>Run quick backtest</strong> above to simulate it over 2012–2026.
+  {% else %}
+    Todavía no se ha ejecutado un estudio histórico para este borrador. Pulsa <strong>Lanzar backtest rápido</strong> arriba para simularlo sobre 2012–2026.
+  {% endif %}
 </div></div>
 {% endif %}
 {% endif %}
@@ -931,12 +1019,14 @@
 {% block scripts %}
 <script>
 (function() {
+  var IS_EN = {{ 'true' if current_lang() == 'en' else 'false' }};
+  var L = function(es, en) { return IS_EN ? en : es; };
   var CATALOG = {{ catalog|tojson_safe|safe }};
   var STRAT = {{ (draft.strategy if draft else None)|tojson_safe|safe }};
   var BT = {{ (draft.last_backtest if draft else None)|tojson_safe|safe }};
 
   function populateMetricSelect(sel, selectedVal, showAll, onlyMarketRatio) {
-    var html = '<option value="">— Elegir variable —</option>';
+    var html = '<option value="">' + L("— Elegir variable —", "— Choose metric —") + '</option>';
     CATALOG.families.forEach(function(fam) {
       var list = (CATALOG.by_family[fam.key] || []).filter(function(it) {
         if (onlyMarketRatio && !(it.window === "MARKET" && it.unit === "RATIO")) return false;
@@ -987,9 +1077,11 @@
           '</select></div>' +
           '<div class="col-4 col-md-2"><input type="number" step="any" name="rule_value" value="0.05" class="form-control form-control-sm num" /></div>' +
           '<div class="col-4 col-md-2"><select name="rule_if_missing" class="form-select form-select-sm">' +
-            '<option value="insufficient">Si falta: insuficiente</option><option value="fail">Si falta: descartar</option><option value="pass">Si falta: dejar pasar</option>' +
+            '<option value="insufficient">' + L("Si falta: insuficiente", "If missing: insufficient") + '</option>' +
+            '<option value="fail">' + L("Si falta: descartar", "If missing: fail") + '</option>' +
+            '<option value="pass">' + L("Si falta: dejar pasar", "If missing: pass") + '</option>' +
           '</select></div>' +
-          '<div class="col-md-2"><input type="hidden" name="rule_reason" value="" /><button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">Quitar</button></div>';
+          '<div class="col-md-2"><input type="hidden" name="rule_reason" value="" /><button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">' + L("Quitar", "Remove") + '</button></div>';
         rulesList.appendChild(row);
         populateMetricSelect(row.querySelector(".lab-metric-select"), "", !!(filterAllChk && filterAllChk.checked), false);
       });
@@ -1064,15 +1156,15 @@
               '<div class="input-group input-group-sm" style="width:110px;"><input type="number" class="form-control num p-w" value="' + p.weight + '" min="1" max="100" /><span class="input-group-text">%</span></div>' +
             '</div>' +
             '<div class="d-flex gap-1">' +
-              '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 btn-add-m">+ Métrica</button>' +
-              '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-p">Quitar pilar</button>' +
+              '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 btn-add-m">' + L("+ Métrica", "+ Metric") + '</button>' +
+              '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-p">' + L("Quitar pilar", "Remove pillar") + '</button>' +
             '</div>' +
           '</div><div class="m-list d-flex flex-column gap-2"></div>';
         card.querySelector(".p-id").addEventListener("input", function(e){ p.id = e.target.value; });
         card.querySelector(".p-w").addEventListener("input", function(e){ p.weight = parseFloat(e.target.value) || 0; });
         card.querySelector(".btn-del-p").addEventListener("click", function(){ pillarsState.splice(pi, 1); renderPillars(); });
         card.querySelector(".btn-add-m").addEventListener("click", function(){
-          p.metrics.push({ id: "nueva_metrica", catalog_metric: "rnd_intensity_ttm", aggregate: "recency_mean", weight: 25, normalization: "peer", higher_is_better: true, absolute_weight: 0.5, curve: [[0,0],[0.2,100]] });
+          p.metrics.push({ id: L("nueva_metrica", "new_metric"), catalog_metric: "rnd_intensity_ttm", aggregate: "recency_mean", weight: 25, normalization: "peer", higher_is_better: true, absolute_weight: 0.5, curve: [[0,0],[0.2,100]] });
           renderPillars();
         });
 
@@ -1087,16 +1179,16 @@
             '<div class="col-6 col-md-2"><select class="form-select form-select-sm m-agg" ' + (isSeries ? '' : 'disabled') + '>' +
               CATALOG.aggregates.map(function(a){ return '<option value="'+a.key+'"'+(a.key===m.aggregate?' selected':'')+'>'+a.label+'</option>'; }).join("") +
             '</select></div>' +
-            '<div class="col-6 col-md-1"><input type="number" class="form-control form-control-sm num m-w" value="' + m.weight + '" title="Peso en el pilar (%)" /></div>' +
+            '<div class="col-6 col-md-1"><input type="number" class="form-control form-control-sm num m-w" value="' + m.weight + '" title="' + L("Peso en el pilar (%)", "Weight in pillar (%)") + '" /></div>' +
             '<div class="col-6 col-md-2"><select class="form-select form-select-sm m-norm">' +
-              '<option value="peer"'+(m.normalization==='peer'?' selected':'')+'>Percentil (auto)</option>' +
-              '<option value="absolute"'+(m.normalization==='absolute'?' selected':'')+'>Curva absoluta</option>' +
-              '<option value="blend"'+(m.normalization==='blend'?' selected':'')+'>Mixta (curva+pares)</option>' +
+              '<option value="peer"'+(m.normalization==='peer'?' selected':'')+'>' + L("Percentil (auto)", "Percentile (auto)") + '</option>' +
+              '<option value="absolute"'+(m.normalization==='absolute'?' selected':'')+'>' + L("Curva absoluta", "Absolute curve") + '</option>' +
+              '<option value="blend"'+(m.normalization==='blend'?' selected':'')+'>' + L("Mixta (curva+pares)", "Blended (curve+peers)") + '</option>' +
             '</select></div>' +
             '<div class="col-6 col-md-3">' +
               (m.normalization === 'peer'
-                ? '<select class="form-select form-select-sm m-hib"><option value="1"'+(m.higher_is_better?' selected':'')+'>Más alto = mejor</option><option value="0"'+(!m.higher_is_better?' selected':'')+'>Más bajo = mejor</option></select>'
-                : '<input type="text" class="form-control form-control-sm font-monospace m-curve" style="font-size:0.72rem;" value="' + fmtCurve(m.curve) + '" title="Puntos x:nota separados por comas" />') +
+                ? '<select class="form-select form-select-sm m-hib"><option value="1"'+(m.higher_is_better?' selected':'')+'>' + L("Más alto = mejor", "Higher = better") + '</option><option value="0"'+(!m.higher_is_better?' selected':'')+'>' + L("Más bajo = mejor", "Lower = better") + '</option></select>'
+                : '<input type="text" class="form-control form-control-sm font-monospace m-curve" style="font-size:0.72rem;" value="' + fmtCurve(m.curve) + '" title="' + L("Puntos x:nota separados por comas", "Comma-separated x:score points") + '" />') +
             '</div>' +
             '<div class="col-md-1 text-end"><button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-m">×</button></div>';
 
@@ -1145,7 +1237,7 @@
     renderYields();
     if (scoreAllChk) scoreAllChk.addEventListener("change", renderPillars);
     document.getElementById("btn-add-pillar").addEventListener("click", function(){
-      pillarsState.push({ id: "nuevo_pilar", weight: 20, metrics: [{ id: "roa", catalog_metric: "roa", aggregate: "recency_mean", weight: 100, normalization: "peer", higher_is_better: true, absolute_weight: 0.5, curve: [[0,0],[0.2,100]] }] });
+      pillarsState.push({ id: L("nuevo_pilar", "new_pillar"), weight: 20, metrics: [{ id: "roa", catalog_metric: "roa", aggregate: "recency_mean", weight: 100, normalization: "peer", higher_is_better: true, absolute_weight: 0.5, curve: [[0,0],[0.2,100]] }] });
       renderPillars();
     });
     document.getElementById("btn-add-yield").addEventListener("click", function(){
@@ -1184,7 +1276,7 @@
         legend: { top: 0, textStyle: { color: tc.text } },
         grid: { left: 12, right: 18, top: 36, bottom: 26, containLabel: true },
         xAxis: { type: "category", data: dates, axisLabel: { color: tc.text } },
-        yAxis: { type: "value", scale: true, axisLabel: { color: tc.text, formatter: "{value} $" }, splitLine: { lineStyle: { color: tc.grid } } },
+        yAxis: { type: "value", scale: true, axisLabel: { color: tc.text, formatter: IS_EN ? "${value}" : "{value} $" }, splitLine: { lineStyle: { color: tc.grid } } },
         series: [
           { name: BT.display_name + " (A1)", type: "line", showSymbol: false, data: a1.series.nav, lineStyle: { width: 2.5, color: "#2563eb" }, itemStyle: { color: "#2563eb" } },
           { name: BT.display_name + " (A2)", type: "line", showSymbol: false, data: a2.series.nav, lineStyle: { width: 1.8, type: "dashed", color: "#16a34a" }, itemStyle: { color: "#16a34a" } },
@@ -1199,7 +1291,7 @@
         legend: { top: 0, textStyle: { color: tc.text } },
         grid: { left: 12, right: 18, top: 36, bottom: 26, containLabel: true },
         xAxis: { type: "category", data: dates, axisLabel: { color: tc.text } },
-        yAxis: { type: "value", axisLabel: { color: tc.text, formatter: function(v){ return (v * 100).toFixed(0) + " %"; } }, splitLine: { lineStyle: { color: tc.grid } } },
+        yAxis: { type: "value", axisLabel: { color: tc.text, formatter: function(v){ return (v * 100).toFixed(0) + (IS_EN ? "%" : " %"); } }, splitLine: { lineStyle: { color: tc.grid } } },
         series: [
           { name: BT.display_name, type: "line", showSymbol: false, areaStyle: { opacity: 0.16 }, data: a1.series.dd, lineStyle: { width: 2, color: "#dc2626" }, itemStyle: { color: "#dc2626" } },
           { name: "SPY", type: "line", showSymbol: false, data: BT.spy.series.dd, lineStyle: { width: 1.5, color: "#64748b" }, itemStyle: { color: "#64748b" } }

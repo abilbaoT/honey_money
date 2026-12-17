@@ -20,7 +20,7 @@ from functools import lru_cache
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Iterator, Optional, Tuple
+from typing import Any, Callable, Dict, Iterator, Optional, Tuple
 
 from src.paths import config_dir
 
@@ -29,6 +29,13 @@ DEFAULT_LANG: str = "es"
 LANGUAGE_CHOICES: Dict[str, str] = {"es": "Español", "en": "English"}
 
 _LANG_CTX: ContextVar[Optional[str]] = ContextVar("honey_money_lang", default=None)
+_PERSISTED_LANG_PROVIDER: Optional[Callable[[], Optional[str]]] = None
+
+
+def register_persisted_lang_provider(fn: Callable[[], Optional[str]]) -> None:
+    """Register a callback returning the user's persisted `ui_language` setting (keeps i18n a leaf module)."""
+    global _PERSISTED_LANG_PROVIDER
+    _PERSISTED_LANG_PROVIDER = fn
 
 
 def normalize_lang(raw: Optional[str]) -> Optional[str]:
@@ -52,14 +59,13 @@ def active_lang(lang: Optional[str] = None) -> str:
     env_val = normalize_lang(os.getenv("HONEY_MONEY_LANG"))
     if env_val:
         return env_val
-    try:
-        from src import user_settings
-
-        saved = normalize_lang(user_settings.stored().get("ui_language"))
-        if saved:
-            return saved
-    except Exception:
-        pass
+    if _PERSISTED_LANG_PROVIDER is not None:
+        try:
+            saved = normalize_lang(_PERSISTED_LANG_PROVIDER())
+            if saved:
+                return saved
+        except Exception:
+            pass
     return DEFAULT_LANG
 
 

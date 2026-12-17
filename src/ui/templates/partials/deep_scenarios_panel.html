@@ -7,55 +7,61 @@
   {% set b = deep.basic %}
   {% set mv = b.get('mechanical_valuation') %}
   <div class="alert alert-warning py-2 px-3 small mb-3">
-    <strong>Escenarios mecánicos (sin LLM · fiabilidad baja):</strong>
-    calculados en Python a partir de tasas base históricas (P25 / P50 / P75) y probabilidades dinámicas (Opción A).
-    No incluyen lectura documental ni supuestos narrativos.
+    {% if current_lang() == 'en' %}
+      <strong>Mechanical scenarios (no LLM · low reliability):</strong>
+      computed in Python from historical base rates (P25 / P50 / P75) and dynamic probabilities (Option A).
+      Does not include filing review or qualitative assumptions.
+    {% else %}
+      <strong>Escenarios mecánicos (sin LLM · fiabilidad baja):</strong>
+      calculados en Python a partir de tasas base históricas (P25 / P50 / P75) y probabilidades dinámicas (Opción A).
+      No incluyen lectura documental ni supuestos narrativos.
+    {% endif %}
   </div>
   {% if mv %}
   <div class="row row-deck row-cards mb-3">
     <div class="col-6 col-lg-3">
       <div class="card"><div class="card-body p-3">
-        <div class="subheader">Techo aceptable DEEP</div>
+        <div class="subheader">{{ _('Techo aceptable DEEP', 'DEEP acceptable ceiling') }}</div>
         <div class="h2 mb-1 num text-danger">{{ mv.max_acceptable_price|usd(2) }}</div>
-        <div class="small text-secondary num">Valor ponderado: {{ mv.weighted_value|usd(2) }}</div>
+        <div class="small text-secondary num">{{ _('Valor ponderado:', 'Weighted value:') }} {{ mv.weighted_value|usd(2) }}</div>
       </div></div>
     </div>
     <div class="col-6 col-lg-3">
       <div class="card"><div class="card-body p-3">
-        <div class="subheader">Rent. esperada ponderada</div>
+        <div class="subheader">{{ _('Rent. esperada ponderada', 'Weighted expected return') }}</div>
         <div class="h2 mb-1 num">{{ (dl.expected_return if dl is defined and dl and dl.has_deep else mv.weighted_return)|pct(1) }}</div>
-        <div class="small text-secondary">Al corte ({{ b.cutoff }}): {{ mv.weighted_return|pct(1) }}</div>
+        <div class="small text-secondary">{{ _('Al corte', 'At cutoff') }} ({{ b.cutoff }}): {{ mv.weighted_return|pct(1) }}</div>
       </div></div>
     </div>
     <div class="col-6 col-lg-3">
       <div class="card"><div class="card-body p-3">
-        <div class="subheader">Qué crecimiento descuenta</div>
+        <div class="subheader">{{ _('Qué crecimiento descuenta', 'Growth priced in') }}</div>
         <div class="h2 mb-1 num">{{ b.reverse_dcf_growth|pct(1) if b.reverse_dcf_growth is not none else '—' }}</div>
-        <div class="small text-secondary">Crec. anual a 5 años implícito en {{ b.price|usd(2) }}</div>
+        <div class="small text-secondary">{{ _('Crec. anual a 5 años implícito en', '5-year annual growth implied at') }} {{ b.price|usd(2) }}</div>
       </div></div>
     </div>
     <div class="col-6 col-lg-3">
       <div class="card"><div class="card-body p-3">
-        <div class="subheader">Valor sin crecimiento</div>
+        <div class="subheader">{{ _('Valor sin crecimiento', 'No-growth value') }}</div>
         <div class="h2 mb-1 num">{{ b.no_growth_value_per_share|usd(2) if b.no_growth_value_per_share is not none else '—' }}</div>
-        <div class="small text-secondary num">Margen seg.: {{ b.no_growth_margin_of_safety|pct(0, true) }}</div>
+        <div class="small text-secondary num">{{ _('Margen seg.:', 'Margin of safety:') }} {{ b.no_growth_margin_of_safety|pct(0, true) }}</div>
       </div></div>
     </div>
   </div>
   <div class="card mb-3">
     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <h3 class="card-title m-0">Escenarios mecánicos (P25 / P50 / P75)</h3>
-      <span class="text-secondary small">{{ mv.base_rate_bucket or 'comparables' }} ({{ mv.base_rate_n or 0 }} casos){% if mv.probability_basis %} · {{ mv.probability_basis }}{% endif %}</span>
+      <h3 class="card-title m-0">{{ _('Escenarios mecánicos (P25 / P50 / P75)', 'Mechanical scenarios (P25 / P50 / P75)') }}</h3>
+      <span class="text-secondary small">{{ mv.base_rate_bucket or _('comparables', 'comparables') }} ({{ mv.base_rate_n or 0 }} {{ _('casos', 'cases') }}){% if mv.probability_basis %} · {{ mv.probability_basis }}{% endif %}</span>
     </div>
     <div class="card-body">
       {% if mv.scenarios %}
       <div class="table-responsive">
         <table class="table table-sm mb-0 small">
           <thead>
-            <tr><th>Escenario</th><th class="text-end">Prob.</th><th class="text-end">Crec. 5a</th><th class="text-end">Margen FCF−SBC</th><th class="text-end">Rango valor</th><th class="text-end">Rent. impl.</th></tr>
+            <tr><th>{{ _('Escenario', 'Scenario') }}</th><th class="text-end">{{ _('Prob.', 'Prob.') }}</th><th class="text-end">{{ _('Crec. 5a', '5y Growth') }}</th><th class="text-end">{{ _('Margen FCF−SBC', 'FCF−SBC Margin') }}</th><th class="text-end">{{ _('Rango valor', 'Value range') }}</th><th class="text-end">{{ _('Rent. impl.', 'Impl. return') }}</th></tr>
           </thead>
           <tbody>
-            {% for key, lbl in (('bear', 'Bajista (P25)'), ('base', 'Normal (P50)'), ('bull', 'Alcista (P75)')) %}
+            {% for key, lbl in (('bear', _('Bajista (P25)', 'Bear (P25)')), ('base', _('Normal (P50)', 'Base (P50)')), ('bull', _('Alcista (P75)', 'Bull (P75)'))) %}
               {% if key in mv.scenarios %}
               {% set sc = mv.scenarios[key] %}
               <tr>
@@ -76,7 +82,7 @@
   </div>
   {% else %}
   <div class="card mb-3"><div class="card-body text-secondary small">
-    Este análisis mecánico no dispone de escenarios DCF calculables (faltan datos suficientes de flujo de caja o comparables).
+    {{ _('Este análisis mecánico no dispone de escenarios DCF calculables (faltan datos suficientes de flujo de caja o comparables).', 'This mechanical analysis has no computable DCF scenarios (insufficient cash flow or comparable data).') }}
   </div></div>
   {% endif %}
 
@@ -86,38 +92,38 @@
   <div class="row row-deck row-cards mb-3">
     <div class="col-6 col-lg-3">
       <div class="card"><div class="card-body p-3">
-        <div class="subheader">Valor ponderado y techo</div>
+        <div class="subheader">{{ _('Valor ponderado y techo', 'Weighted value & ceiling') }}</div>
         <div class="h2 mb-1 num">{{ sm.weighted_value|usd(2) }}</div>
         <div class="small text-secondary num">
-          Techo aceptable: <strong class="text-danger">{{ sm.max_acceptable_price|usd(2) }}</strong>
+          {{ _('Techo aceptable:', 'Acceptable ceiling:') }} <strong class="text-danger">{{ sm.max_acceptable_price|usd(2) }}</strong>
         </div>
         {% if live_price_usd is defined and live_price_usd is not none %}
-          <div class="small text-secondary num">Hoy {{ live_price_usd|usd(2) }} · corte {{ sm.price_cutoff|usd(2) }}</div>
+          <div class="small text-secondary num">{{ _('Hoy', 'Today') }} {{ live_price_usd|usd(2) }} · {{ _('corte', 'cutoff') }} {{ sm.price_cutoff|usd(2) }}</div>
         {% else %}
-          <div class="small text-secondary num">Precio corte ({{ sm.cutoff }}): {{ sm.price_cutoff|usd(2) }}</div>
+          <div class="small text-secondary num">{{ _('Precio corte', 'Cutoff price') }} ({{ sm.cutoff }}): {{ sm.price_cutoff|usd(2) }}</div>
         {% endif %}
       </div></div>
     </div>
     <div class="col-6 col-lg-3">
       <div class="card"><div class="card-body p-3">
-        <div class="subheader">Rentabilidad implícita</div>
+        <div class="subheader">{{ _('Rentabilidad implícita', 'Implied return') }}</div>
         {% set live_ret = dl.expected_return if (dl is defined and dl and dl.has_deep and dl.expected_return is not none) else sm.weighted_return %}
         {% set live_col = dl.expected_return_color if (dl is defined and dl and dl.has_deep) else deep.weighted_return_color %}
         <div class="h2 mb-1 num {% if live_col == 'green' %}text-success{% elif live_col == 'amber' %}text-warning{% elif live_col == 'red' %}text-danger{% endif %}">
           {{ live_ret|pct(1) }}
         </div>
         <div class="small text-secondary num">
-          Al corte ({{ sm.cutoff }}): <strong>{{ sm.weighted_return|pct(1) }}</strong>
-          {% if sm.discount_rate is not none %} · tasa {{ sm.discount_rate|pct(0) }}{% endif %}
+          {{ _('Al corte', 'At cutoff') }} ({{ sm.cutoff }}): <strong>{{ sm.weighted_return|pct(1) }}</strong>
+          {% if sm.discount_rate is not none %} · {{ _('tasa', 'rate') }} {{ sm.discount_rate|pct(0) }}{% endif %}
         </div>
         {% if sm.mos_weighted is not none %}
-          <div class="small text-secondary num">Margen seg. pond.: {{ sm.mos_weighted|pct(0, true) }}</div>
+          <div class="small text-secondary num">{{ _('Margen seg. pond.:', 'Weighted MoS:') }} {{ sm.mos_weighted|pct(0, true) }}</div>
         {% endif %}
       </div></div>
     </div>
     <div class="col-6 col-lg-3">
       <div class="card"><div class="card-body p-3">
-        <div class="subheader">Qué descuenta el precio</div>
+        <div class="subheader">{{ _('Qué descuenta el precio', 'What the price implies') }}</div>
         {% set r_mid = sm.reverse_by_rate[1] if (sm.reverse_by_rate and sm.reverse_by_rate|length > 1) else (sm.reverse_by_rate[0] if sm.reverse_by_rate else None) %}
         <div class="h2 mb-1 num">{{ r_mid.growth|pct(1) if r_mid and r_mid.growth is not none else '—' }}</div>
         {% if sm.reverse_by_rate %}
@@ -125,18 +131,18 @@
             {% for rr in sm.reverse_by_rate %}{{ rr.rate|pct(0) }}: {{ rr.growth|pct(1) }}{% if not loop.last %} · {% endif %}{% endfor %}
           </div>
         {% endif %}
-        <div class="small text-secondary">Crec. anual a 5a exigido (DCF inverso)</div>
+        <div class="small text-secondary">{{ _('Crec. anual a 5a exigido (DCF inverso)', 'Required 5y annual growth (reverse DCF)') }}</div>
       </div></div>
     </div>
     <div class="col-6 col-lg-3">
       <div class="card"><div class="card-body p-3">
-        <div class="subheader">Valor sin crecimiento y partida</div>
+        <div class="subheader">{{ _('Valor sin crecimiento y partida', 'No-growth value & baseline') }}</div>
         <div class="h2 mb-1 num">{{ sm.no_growth_value|usd(2) if sm.no_growth_value is not none else '—' }}</div>
         {% if sm.mos_no_growth is not none %}
-          <div class="small text-secondary num">Margen seg. sin crec.: {{ sm.mos_no_growth|pct(0, true) }}</div>
+          <div class="small text-secondary num">{{ _('Margen seg. sin crec.:', 'No-growth MoS:') }} {{ sm.mos_no_growth|pct(0, true) }}</div>
         {% endif %}
         {% if sm.base_margin_fcf_sbc is not none %}
-          <div class="small text-secondary num">Base FCF−SBC: {{ sm.base_margin_fcf_sbc|pct(1) }}{% if sm.base_as_of %} ({{ sm.base_as_of }}){% endif %}</div>
+          <div class="small text-secondary num">{{ _('Base FCF−SBC:', 'FCF−SBC baseline:') }} {{ sm.base_margin_fcf_sbc|pct(1) }}{% if sm.base_as_of %} ({{ sm.base_as_of }}){% endif %}</div>
         {% endif %}
       </div></div>
     </div>
@@ -146,9 +152,9 @@
   <!-- Main Scenarios Table + Interactive Charts -->
   <div class="card mb-3">
     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <h3 class="card-title m-0">Escenarios, sensibilidad y proyección a 5 años</h3>
+      <h3 class="card-title m-0">{{ _('Escenarios, sensibilidad y proyección a 5 años', 'Scenarios, sensitivity & 5-year projection') }}</h3>
       {% if sm.probability_basis %}
-        <span class="text-secondary small">Probabilidades: {{ sm.probability_basis }}</span>
+        <span class="text-secondary small">{{ _('Probabilidades:', 'Probabilities:') }} {{ sm.probability_basis }}</span>
       {% endif %}
     </div>
     <div class="card-body">
@@ -157,35 +163,35 @@
           {{ deep.scenario_table_html|safe }}
         </div>
       {% else %}
-        <div class="text-secondary small mb-3">No hay tabla de escenarios calculada para este análisis.</div>
+        <div class="text-secondary small mb-3">{{ _('No hay tabla de escenarios calculada para este análisis.', 'No scenario table computed for this analysis.') }}</div>
       {% endif %}
 
       <div class="row row-cards">
         <div class="col-lg-6">
           <div class="border rounded p-3 h-100">
-            <div class="fw-bold small mb-1">Escenarios frente al precio</div>
-            <div class="text-secondary small mb-2">Rango por tasa ±1 punto, valor medio y precio de referencia</div>
+            <div class="fw-bold small mb-1">{{ _('Escenarios frente al precio', 'Scenarios vs. price') }}</div>
+            <div class="text-secondary small mb-2">{{ _('Rango por tasa ±1 punto, valor medio y precio de referencia', 'Range by ±1 pt discount rate, midpoint value & reference price') }}</div>
             <div id="chart-deep-scenarios" class="echart-box"></div>
           </div>
         </div>
         <div class="col-lg-6">
           <div class="border rounded p-3 h-100">
-            <div class="fw-bold small mb-1">Sensibilidad del escenario normal</div>
-            <div class="text-secondary small mb-2">Impacto en valor al mover cada supuesto (azul = palanca principal)</div>
+            <div class="fw-bold small mb-1">{{ _('Sensibilidad del escenario normal', 'Base-case sensitivity') }}</div>
+            <div class="text-secondary small mb-2">{{ _('Impacto en valor al mover cada supuesto (azul = palanca principal)', 'Value impact when moving each assumption (blue = key driver)') }}</div>
             <div id="chart-deep-sensitivity" class="echart-box"></div>
           </div>
         </div>
         <div class="col-lg-6">
           <div class="border rounded p-3 h-100">
-            <div class="fw-bold small mb-1">Proyección de ingresos a 5 años</div>
-            <div class="text-secondary small mb-2">Evolución en millones de dólares (M$) por escenario</div>
+            <div class="fw-bold small mb-1">{{ _('Proyección de ingresos a 5 años', '5-year revenue projection') }}</div>
+            <div class="text-secondary small mb-2">{{ _('Evolución en millones de dólares (M$) por escenario', 'Trajectory in millions of dollars ($M) by scenario') }}</div>
             <div id="chart-deep-projection" class="echart-box-sm"></div>
           </div>
         </div>
         <div class="col-lg-6">
           <div class="border rounded p-3 h-100">
-            <div class="fw-bold small mb-1">Flujo de caja libre (FCF − SBC) y margen</div>
-            <div class="text-secondary small mb-2">Caja libre en M$ por escenario y margen FCF − SBC (%) del escenario normal</div>
+            <div class="fw-bold small mb-1">{{ _('Flujo de caja libre (FCF − SBC) y margen', 'Free cash flow (FCF − SBC) & margin') }}</div>
+            <div class="text-secondary small mb-2">{{ _('Caja libre en M$ por escenario y margen FCF − SBC (%) del escenario normal', 'Free cash flow in $M by scenario and base-case FCF − SBC margin (%)') }}</div>
             <div id="chart-deep-fcf-margin" class="echart-box-sm"></div>
           </div>
         </div>
@@ -197,20 +203,20 @@
   <!-- Year-by-year A1..A5 curve across scenarios -->
   <div class="card mb-3">
     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <h3 class="card-title m-0">Curva anual proyectada (Año 1 a Año 5)</h3>
-      <span class="text-secondary small">Ingresos, crecimiento interanual, margen FCF − SBC y BPA por escenario</span>
+      <h3 class="card-title m-0">{{ _('Curva anual proyectada (Año 1 a Año 5)', 'Projected annual curve (Year 1 to Year 5)') }}</h3>
+      <span class="text-secondary small">{{ _('Ingresos, crecimiento interanual, margen FCF − SBC y BPA por escenario', 'Revenue, YoY growth, FCF − SBC margin & EPS by scenario') }}</span>
     </div>
     <div class="table-responsive">
       <table class="table table-sm table-vcenter card-table small mb-0">
         <thead>
           <tr>
-            <th>Año</th>
-            <th class="text-end">Bajista · Ing. (Crec.)</th>
-            <th class="text-end">Normal · Ing. (Crec.)</th>
-            <th class="text-end">Normal · Margen FCF−SBC</th>
-            <th class="text-end">Normal · FCF−SBC</th>
-            <th class="text-end">Normal · BPA</th>
-            <th class="text-end">Alcista · Ing. (Crec.)</th>
+            <th>{{ _('Año', 'Year') }}</th>
+            <th class="text-end">{{ _('Bajista · Ing. (Crec.)', 'Bear · Rev. (Gr.)') }}</th>
+            <th class="text-end">{{ _('Normal · Ing. (Crec.)', 'Base · Rev. (Gr.)') }}</th>
+            <th class="text-end">{{ _('Normal · Margen FCF−SBC', 'Base · FCF−SBC Margin') }}</th>
+            <th class="text-end">{{ _('Normal · FCF−SBC', 'Base · FCF−SBC') }}</th>
+            <th class="text-end">{{ _('Normal · BPA', 'Base · EPS') }}</th>
+            <th class="text-end">{{ _('Alcista · Ing. (Crec.)', 'Bull · Rev. (Gr.)') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -219,18 +225,18 @@
           {% set s_n = yr.scenarios.get('base') or {} %}
           {% set s_u = yr.scenarios.get('bull') or {} %}
           <tr>
-            <td class="num fw-semibold">Año {{ yr.year }}{% if yr.period_end %} <span class="text-secondary fw-normal">({{ yr.period_end[:7] }})</span>{% endif %}</td>
+            <td class="num fw-semibold">{{ _('Año', 'Year') }} {{ yr.year }}{% if yr.period_end %} <span class="text-secondary fw-normal">({{ yr.period_end[:7] }})</span>{% endif %}</td>
             <td class="text-end num">
-              {% if s_b.get('revenue_m') is not none %}{{ s_b.revenue_m|num(0) }} M$ <span class="text-secondary">({{ s_b.growth|pct(1) }})</span>{% else %}—{% endif %}
+              {% if s_b.get('revenue_m') is not none %}{{ ('$' ~ (s_b.revenue_m|num(0)) ~ 'M') if current_lang() == 'en' else ((s_b.revenue_m|num(0)) ~ ' M$') }} <span class="text-secondary">({{ s_b.growth|pct(1) }})</span>{% else %}—{% endif %}
             </td>
             <td class="text-end num fw-semibold">
-              {% if s_n.get('revenue_m') is not none %}{{ s_n.revenue_m|num(0) }} M$ <span class="text-secondary fw-normal">({{ s_n.growth|pct(1) }})</span>{% else %}—{% endif %}
+              {% if s_n.get('revenue_m') is not none %}{{ ('$' ~ (s_n.revenue_m|num(0)) ~ 'M') if current_lang() == 'en' else ((s_n.revenue_m|num(0)) ~ ' M$') }} <span class="text-secondary fw-normal">({{ s_n.growth|pct(1) }})</span>{% else %}—{% endif %}
             </td>
             <td class="text-end num">{{ s_n.fcf_margin|pct(1) if s_n.get('fcf_margin') is not none else '—' }}</td>
-            <td class="text-end num">{% if s_n.get('cash_flow_m') is not none %}{{ s_n.cash_flow_m|num(0) }} M${% else %}—{% endif %}</td>
+            <td class="text-end num">{% if s_n.get('cash_flow_m') is not none %}{{ ('$' ~ (s_n.cash_flow_m|num(0)) ~ 'M') if current_lang() == 'en' else ((s_n.cash_flow_m|num(0)) ~ ' M$') }}{% else %}—{% endif %}</td>
             <td class="text-end num">{{ s_n.eps|usd(2) if s_n.get('eps') is not none else '—' }}</td>
             <td class="text-end num">
-              {% if s_u.get('revenue_m') is not none %}{{ s_u.revenue_m|num(0) }} M$ <span class="text-secondary">({{ s_u.growth|pct(1) }})</span>{% else %}—{% endif %}
+              {% if s_u.get('revenue_m') is not none %}{{ ('$' ~ (s_u.revenue_m|num(0)) ~ 'M') if current_lang() == 'en' else ((s_u.revenue_m|num(0)) ~ ' M$') }} <span class="text-secondary">({{ s_u.growth|pct(1) }})</span>{% else %}—{% endif %}
             </td>
           </tr>
           {% endfor %}
@@ -240,15 +246,15 @@
     {% set tm = sd.get('terminal_margins') or {} %}
     {% if tm %}
     <div class="card-footer small text-secondary d-flex flex-wrap gap-3">
-      <span><strong>Tramo terminal (Años 6–10):</strong></span>
+      <span><strong>{{ _('Tramo terminal (Años 6–10):', 'Terminal phase (Years 6–10):') }}</strong></span>
       {% for k in ('bear', 'base', 'bull') %}
         {% if k in tm %}
         {% set t = tm[k] %}
         <span class="num">
           <strong>{{ t.label }}:</strong>
           {% if t.terminal_growth is not none %}g<sub>∞</sub> {{ t.terminal_growth|pct(1) }}{% endif %}
-          {% if t.margin_terminal is not none %} · margen A10 {{ t.margin_terminal|pct(1) }}{% endif %}
-          {% if t.half_life_years is not none %} · semivida {{ t.half_life_years|num(1) }}a{% endif %}
+          {% if t.margin_terminal is not none %} · {{ _('margen A10', 'Y10 margin') }} {{ t.margin_terminal|pct(1) }}{% endif %}
+          {% if t.half_life_years is not none %} · {{ _('semivida', 'half-life') }} {{ t.half_life_years|num(1) }}{{ _('a', 'y') }}{% endif %}
         </span>
         {% endif %}
       {% endfor %}
@@ -261,15 +267,15 @@
   <!-- Contrast of Growth & Margin Pathways -->
   <div class="card mb-3">
     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-      <h3 class="card-title m-0">Contraste de vías de crecimiento y margen</h3>
+      <h3 class="card-title m-0">{{ _('Contraste de vías de crecimiento y margen', 'Growth & margin pathways comparison') }}</h3>
       {% set disc = sd.get('discrepancy') or {} %}
       {% if disc.pts_2y is not none or disc.pts_5y is not none %}
         <span class="fed-pill {% if disc.high %}fed-pill-amber{% else %}fed-pill-none{% endif %} num">
-          Discrepancia{% if disc.pts_2y is not none %} 2a: {{ disc.pts_2y|num(1) }} pts{% endif %}{% if disc.pts_5y is not none %} · 5a: {{ disc.pts_5y|num(1) }} pts{% endif %}
+          {{ _('Discrepancia', 'Discrepancy') }}{% if disc.pts_2y is not none %} {{ _('2a:', '2y:') }} {{ disc.pts_2y|num(1) }} pts{% endif %}{% if disc.pts_5y is not none %} · {{ _('5a:', '5y:') }} {{ disc.pts_5y|num(1) }} pts{% endif %}
         </span>
       {% elif disc.pts_legacy is not none %}
         <span class="fed-pill {% if disc.high %}fed-pill-amber{% else %}fed-pill-none{% endif %} num">
-          Discrepancia entre vías: {{ disc.pts_legacy|num(1) }} pts
+          {{ _('Discrepancia entre vías:', 'Pathways discrepancy:') }} {{ disc.pts_legacy|num(1) }} pts
         </span>
       {% endif %}
     </div>
@@ -277,12 +283,12 @@
       <table class="table table-sm table-vcenter card-table small mb-0">
         <thead>
           <tr>
-            <th>Vía de estimación</th>
-            <th class="text-end">Año 1</th>
-            <th class="text-end">CAGR 2a</th>
-            <th class="text-end">CAGR 5a (P25–P75)</th>
-            <th class="text-end">Margen FCF−SBC</th>
-            <th>Referencia</th>
+            <th>{{ _('Vía de estimación', 'Estimation pathway') }}</th>
+            <th class="text-end">{{ _('Año 1', 'Year 1') }}</th>
+            <th class="text-end">{{ _('CAGR 2a', '2y CAGR') }}</th>
+            <th class="text-end">{{ _('CAGR 5a (P25–P75)', '5y CAGR (P25–P75)') }}</th>
+            <th class="text-end">{{ _('Margen FCF−SBC', 'FCF−SBC Margin') }}</th>
+            <th>{{ _('Referencia', 'Reference') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -318,7 +324,7 @@
 
   {% if deep.one_offs_html and show_scenarios_kpi_strip|default(False) %}
   <div class="card mb-3">
-    <div class="card-header"><h3 class="card-title m-0">Extraordinarios quitados del margen de partida</h3></div>
+    <div class="card-header"><h3 class="card-title m-0">{{ _('Extraordinarios quitados del margen de partida', 'One-offs removed from starting margin') }}</h3></div>
     <div class="card-body small">{{ deep.one_offs_html|safe }}</div>
   </div>
   {% endif %}
