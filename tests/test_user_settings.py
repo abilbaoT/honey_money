@@ -116,3 +116,19 @@ def test_macro_tranche_switch_can_be_turned_off(db):
     off = allocator.evaluate_new_money(db, 1000.0, "EUR", pf, wl, {}, snap, as_of="2026-12-01")
     assert off["macro"]["is_stressed"] is False
     assert off["macro"]["tranche_scheme_pct"] == tech_cfg.load()["planning"]["default_tranches_pct"]
+
+
+def test_a_change_made_by_another_process_is_seen_after_the_recheck_window(db, monkeypatch):
+    """Reads within half a second reuse the last check; a later read sees what another process saved."""
+    clock = [1000.0]
+    monkeypatch.setattr(user_settings.time, "monotonic", lambda: clock[0])
+    user_settings.save(db, {"cash_eur": 100.0})
+    assert user_settings.value("cash_eur") == 100.0
+    other = connect(user_settings.db_path())
+    other.execute("UPDATE user_setting SET value = '250.0' WHERE key = 'cash_eur'")
+    other.commit()
+    other.close()
+    clock[0] += 0.1
+    assert user_settings.value("cash_eur") == 100.0
+    clock[0] += 1.0
+    assert user_settings.value("cash_eur") == 250.0

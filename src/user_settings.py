@@ -10,6 +10,7 @@ import json
 import math
 import re
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -232,6 +233,10 @@ def _now() -> str:
 
 
 _STORED_CACHE: Optional[tuple] = None
+# A page reads the settings thousands of times (every translated label asks for the language): the file is
+# checked again at most every _RECHECK_S seconds. Saving here clears the cache at once.
+_RECHECK_S = 0.5
+_LAST_CHECK: Optional[tuple] = None   # (path, monotonic time of the last file check)
 
 
 def _db_file_sig(p: Path) -> tuple:
@@ -247,12 +252,17 @@ def stored() -> Dict[str, Any]:
     """Saved overrides {key: value}; empty when the database or the table does not exist yet.
     Opens the database read-only so reading a config never creates or migrates it.
     Memoized by `(path, mtime, size, wal_mtime, wal_size)` to avoid opening dozens of connections per request."""
-    global _STORED_CACHE
+    global _STORED_CACHE, _LAST_CHECK
     p = db_path()
+    now = time.monotonic()
+    if (_STORED_CACHE is not None and _LAST_CHECK is not None and _LAST_CHECK[0] == str(p)
+            and now - _LAST_CHECK[1] < _RECHECK_S):
+        return dict(_STORED_CACHE[1])
     if not p.is_file():
         _STORED_CACHE = None
         return {}
     sig = _db_file_sig(p)
+    _LAST_CHECK = (str(p), now)
     if _STORED_CACHE is not None and _STORED_CACHE[0] == sig:
         return dict(_STORED_CACHE[1])
     try:
@@ -401,8 +411,9 @@ def rows() -> List[Dict[str, Any]]:
 
 def clear_caches() -> None:
     """Config loaders cache their file; drop those caches so a saved setting applies at once."""
-    global _STORED_CACHE
+    global _STORED_CACHE, _LAST_CHECK
     _STORED_CACHE = None
+    _LAST_CHECK = None
     from src.macro import config as mac
     from src.monitoring import config as mon
     from src.portfolio import config as pf
