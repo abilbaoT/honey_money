@@ -7,13 +7,15 @@
   {% set b = deep.basic %}
   {% set mv = b.get('mechanical_valuation') %}
   <div class="alert alert-warning py-2 px-3 small mb-3">
-    {% if current_lang() == 'en' %}
+    {% if not mv %}
+      {{ _('No hay datos suficientes para calcular los escenarios.', 'Insufficient data to calculate scenarios.') }}
+    {% elif current_lang() == 'en' %}
       <strong>Mechanical scenarios (no LLM · low reliability):</strong>
-      computed in Python from historical base rates (P25 / P50 / P75) and dynamic probabilities (Option A).
+      computed in Python from {{ 'the calibrated model' if mv.source == 'growth_model' else 'historical base rates' }} (P25 / P50 / P75) and dynamic probabilities (Option A).
       Does not include filing review or qualitative assumptions.
     {% else %}
       <strong>Escenarios mecánicos (sin LLM · fiabilidad baja):</strong>
-      calculados en Python a partir de tasas base históricas (P25 / P50 / P75) y probabilidades dinámicas (Opción A).
+      calculados en Python a partir {{ 'del modelo calibrado' if mv.source == 'growth_model' else 'de tasas base históricas' }} (P25 / P50 / P75) y probabilidades dinámicas (Opción A).
       No incluyen lectura documental ni supuestos narrativos.
     {% endif %}
   </div>

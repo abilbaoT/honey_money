@@ -11,13 +11,12 @@ import logging
 import os
 import sqlite3
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 import requests
 
 from src.db import upsert
-from src.deep import llm
 from src.deep.validate import check_forbidden
 from src.deep.collect import cache_dir
 from src.deep.config import load, prompt
@@ -66,9 +65,9 @@ def headlines(ticker: str, cutoff: str, online: bool) -> Optional[List[Dict[str,
     for rows in months:
         taken = 0
         for x in sorted(rows, key=lambda x: -x.get("datetime", 0)):
-            d = date.fromtimestamp(x.get("datetime", 0)).isoformat()
+            d = datetime.fromtimestamp(x.get("datetime", 0), timezone.utc).date().isoformat()
             h = (x.get("headline") or "").strip()
-            if d > cutoff or not h or h.lower() in seen or taken >= per_month:
+            if not first.isoformat() <= d <= cutoff or not h or h.lower() in seen or taken >= per_month:
                 continue
             seen.add(h.lower())
             taken += 1
@@ -81,10 +80,13 @@ def check(answer: Dict[str, Any], ids: set) -> List[str]:
     from src.contracts import NEWS_TONES, normalize_tone
 
     errors = []
-    if "overall" in answer:
-        ov = normalize_tone(answer.get("overall"))
-        if ov:
-            answer["overall"] = ov
+    ov = normalize_tone(answer.get("overall"))
+    if not ov or not isinstance(answer.get("themes"), list):
+        errors.append("Falta el tono general o la lista de temas")
+    else:
+        answer["overall"] = ov
+    if answer.get("summary") and not answer.get("themes"):
+        errors.append("Resumen sin titulares citados")
     for i, t in enumerate(answer.get("themes") or []):
         tn = normalize_tone(t.get("tone"))
         if tn not in NEWS_TONES:
@@ -97,22 +99,27 @@ def check(answer: Dict[str, Any], ids: set) -> List[str]:
     return errors + check_forbidden(answer)
 
 
-def tone(conn: sqlite3.Connection, aid: int, company: str, ticker: str, cutoff: str, online: bool) -> str:
-    """'skipped' (no key or no news), 'waiting' (LLM) or 'done'; the result goes to the argument table."""
-    rows = headlines(ticker, cutoff, online)
+def tone(conn: sqlite3.Connection, aid: int, company: str, ticker: str, cutoff: str, online: bool, *, rows=None) -> str:
+    """Optional context. Exclude stale or invalid summaries without blocking the analysis."""
+    if rows is None:
+        rows = headlines(ticker, cutoff, online)
     if not rows:
+        conn.execute("DELETE FROM argument WHERE analysis_id=? AND kind='news'", (aid,))
+        conn.commit()
         return "skipped"
-    if conn.execute("SELECT 1 FROM argument WHERE analysis_id=? AND kind='news'", (aid,)).fetchone():
-        return "done"
     lines = "\n".join(f"{r['id']} [{r['date']} · {r['source']}] {r['headline']}" + (f" — {r['summary']}" if r["summary"] else "")
                       for r in rows)
     user = prompt("news.md").format(company=company, ticker=ticker, cutoff=cutoff, n=len(rows), headlines=lines)
-    key, answer = llm.ask(conn, f"news:{ticker}", prompt("news_system.md"), user)
+    from src.deep.argue import ask_valid
+    key, answer, errors = ask_valid(conn, f"news:{ticker}", user, lambda a: check(a, {r["id"] for r in rows}),
+                                    "news_system.md", optional=True)
     if answer is None:
         return "waiting"
-    errors = check(answer, {r["id"] for r in rows})
-    answer["headlines"] = {r["id"]: r for r in rows}
+    if errors:
+        answer = {}
+    else:
+        answer["headlines"] = {r["id"]: r for r in rows}
     upsert(conn, "argument", {"analysis_id": aid, "kind": "news", "llm_key": key, "content": answer,
                               "valid": int(not errors), "errors": errors}, ["analysis_id", "kind"])
     conn.commit()
-    return "done"
+    return "invalid" if errors else "done"

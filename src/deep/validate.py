@@ -39,7 +39,8 @@ def _num(s: str) -> float:
 def _claims(node: Any, path: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
     """Every object that carries (or should carry) evidence."""
     if isinstance(node, dict):
-        if "evidence" in node:
+        if ("evidence" in node or path in ("scenarios.bear", "scenarios.base", "scenarios.bull")
+                or (path and any(node.get(k) for k in TEXT_KEYS if k != "description"))):
             yield path, node
         for k, v in node.items():
             yield from _claims(v, f"{path}.{k}" if path else k)
@@ -51,26 +52,22 @@ def _claims(node: Any, path: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
 class Pack:
     """The evidence a thesis may cite: facts and read data {F<n>|D<n>: (statement, quote)}, signals
     {S:<name>: value} and news headlines {N<n>} (only in market_view; they carry no numbers).
-    `sources` ({F<n>: document text}) lets a number of the reader's statement count only if the
-    document itself has it; without it, only the numbers of the literal quote count. `details`
+    Only the literal quote can substantiate a percentage. `details`
     ({S:<name>: text written by Python}) adds the numbers of a signal's detail (e.g. the industry median)."""
 
     def __init__(self, facts: Dict[str, Tuple[str, str]], signals: Dict[str, Optional[float]],
-                 sources: Optional[Dict[str, str]] = None, details: Optional[Dict[str, str]] = None,
+                 details: Optional[Dict[str, str]] = None,
                  news: Optional[set] = None):
         self.news = news or set()
         self.facts = facts
         self.signals = signals
-        self.sources = sources or {}
         self.details = details or {}
 
     def numbers_of(self, ref: str) -> List[float]:
         if ref in self.facts:
-            s, q = self.facts[ref]
-            nums = [_num(x) for x in NUM.findall(q)]
-            src = self.sources.get(ref, "")
-            nums += [_num(x) for x in NUM.findall(s) if src and re.search(rf"(?<![\d.,]){re.escape(x)}(?![\d])", src)]
-            return nums
+            _, q = self.facts[ref]
+            return [_num(x) for x in PCT.findall(q)] + [
+                _num(x) / 100 for x in re.findall(r"(-?\d+(?:[.,]\d+)?)\s*(?:basis points|bps)\b", q, re.I)]
         v = self.signals.get(ref)
         return ([v * 100, v] if v is not None else []) + [_num(x) for x in NUM.findall(self.details.get(ref, ""))]
 
@@ -108,7 +105,7 @@ def check_claims(content: Dict[str, Any], pack: Pack) -> List[str]:
     errors = []
     for path, claim in _claims(content):
         ev = claim.get("evidence") or []
-        if not ev:
+        if not isinstance(ev, list) or not ev or not all(isinstance(e, str) for e in ev):
             errors.append(f"{path}: afirmación sin evidencia")
             continue
         news_ok = path.startswith("market_view")

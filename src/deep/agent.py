@@ -107,7 +107,7 @@ def _answer_request(name: str, exe: str, model: str, req: Path, skill: str, env:
     response = req.with_name(req.name.replace(".request.json", ".response.json"))
     try:
         item = json.loads(req.read_text(encoding="utf-8"))
-    except FileNotFoundError:
+    except (FileNotFoundError, ValueError):
         return None  # The job was cancelled or another worker already consumed the request.
     text = ("Las reglas de contenido de deep-llm figuran abajo. La petición completa se entrega aquí. "
             "Devuelve un solo objeto JSON como mensaje final. No leas ni escribas archivos ni ejecutes herramientas. "
@@ -122,9 +122,7 @@ def _answer_request(name: str, exe: str, model: str, req: Path, skill: str, env:
             if proc.returncode:
                 return f"{req.name}: error {proc.returncode}; detalle en {log}"
             answer = llm.parse_json(output.read_text(encoding="utf-8-sig"))
-            if not isinstance(answer, dict):
-                return f"{req.name}: la respuesta debe ser un objeto JSON; detalle en {log}"
-            if req.is_file() and not response.exists():
+            if req.is_file() and json.loads(req.read_text(encoding="utf-8")) == item and not response.exists():
                 output.write_text(json.dumps(answer, ensure_ascii=False), encoding="utf-8")
                 output.replace(response)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -132,12 +130,12 @@ def _answer_request(name: str, exe: str, model: str, req: Path, skill: str, env:
     return None
 
 
-def answer_queue(echo: Callable[[str], None] = print) -> int:
+def answer_queue(echo: Callable[[str], None] = print, *, requests: Optional[set[Path]] = None) -> int:
     """Runs the chosen assistant on the unanswered requests (cheap model for light stages, better
     model for the rest). Returns how many new answers it wrote."""
     if not llm.is_llm_enabled():
         return 0
-    todo = unanswered()
+    todo = [p for p in unanswered() if requests is None or p in requests]
     if not todo:
         return 0
     name = chosen()
@@ -149,14 +147,21 @@ def answer_queue(echo: Callable[[str], None] = print) -> int:
         return 0
     groups: Dict[str, List[Path]] = {"light": [], "strong": []}
     for p in todo:
-        stage = json.loads(p.read_text(encoding="utf-8")).get("stage", "")
+        try:
+            item = json.loads(p.read_text(encoding="utf-8"))
+            stage = item["stage"]
+            if not all(isinstance(item[k], str) for k in ("stage", "system", "user")):
+                raise ValueError
+        except (OSError, ValueError, KeyError, TypeError):
+            echo(f"Petición ilegible: {p.name}")
+            continue
         groups[tier(stage)].append(p)
-    env = {k: v for k, v in os.environ.items() if k not in spec["strip_env"]}
+    strip = {k for a in cfg["agents"].values() for k in a["strip_env"]}
+    env = {k: v for k, v in os.environ.items() if k not in strip}
     log_dir = llm.queue_dir().parent / "agent_logs"
     log_dir.mkdir(parents=True, exist_ok=True)
-    before = len(todo)
     for level, files in groups.items():
-        if not files:
+        if not files or not llm.is_llm_enabled():
             continue
         model = spec["models"][level]
         echo(f"{spec['label']} ({model}) contesta {len(files)} petición(es)…")
@@ -182,10 +187,12 @@ def answer_queue(echo: Callable[[str], None] = print) -> int:
                 code = res.returncode
             except subprocess.TimeoutExpired:
                 code = "tiempo agotado"
+            except OSError as exc:
+                code = type(exc).__name__
         if code != 0:
             echo(f"  {spec['label']} terminó con error ({code}); detalle en {log}")
-    done = before - len(unanswered())
-    echo(f"  {done} de {before} peticiones contestadas.")
+    done = sum(p.with_name(p.name.replace(".request.", ".response.")).is_file() for p in todo)
+    echo(f"  {done} de {len(todo)} peticiones contestadas.")
     return done
 
 
@@ -200,11 +207,20 @@ def run_until_answered(step: Callable[[], None], echo: Callable[[str], None] = p
     max_rounds = int(cfg["max_rounds"])
     max_zero_retries = int(cfg["max_zero_retries"])
     zero_streak = 0
-    step()
+    def run_step() -> set[Path]:
+        pending: set[Path] = set()
+        token = llm.requested.set(pending)
+        try:
+            step()
+        finally:
+            llm.requested.reset(token)
+        return pending
+
+    pending = run_step()
     for _ in range(max_rounds):
-        if not llm.is_llm_enabled() or not unanswered():
+        if not pending or not llm.is_llm_enabled():
             return
-        answered_now = answer_queue(echo)
+        answered_now = answer_queue(echo, requests=pending)
         if answered_now > 0:
             zero_streak = 0
         else:
@@ -213,6 +229,6 @@ def run_until_answered(step: Callable[[], None], echo: Callable[[str], None] = p
                 echo(f"El asistente no contestó nuevas peticiones tras {zero_streak} intentos; se detiene la cola.")
                 return
             echo(f"  Reintentando automáticamente ({zero_streak}/{max_zero_retries}) las peticiones pendientes…")
-        step()
-    if unanswered():
-        echo(f"Quedan {len(unanswered())} peticiones tras {max_rounds} vueltas; vuelve a lanzar la tarea.")
+        pending = run_step()
+    if pending:
+        echo(f"Quedan {len(pending)} peticiones tras {max_rounds} vueltas; vuelve a lanzar la tarea.")

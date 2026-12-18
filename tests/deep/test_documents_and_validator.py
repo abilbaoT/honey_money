@@ -50,6 +50,123 @@ def test_quote_must_be_literal():
     assert not D.quote_in("Revenue", text)          # too short to be a citation
 
 
+def test_offline_never_fills_missing_sec_files_and_links_to_exhibit(tmp_path, monkeypatch):
+    import pytest
+    from src import db
+    from src.deep import collect
+
+    conn = db.connect(tmp_path / "c.db")
+    monkeypatch.setattr(collect, "cache_dir", lambda: tmp_path)
+    monkeypatch.setattr(collect, "fetch_sec_bytes", lambda url: pytest.fail(url))
+    with pytest.raises(RuntimeError):
+        collect.filings("0001", False)
+    row = dict(form="8-K", items="2.02, 5.02", accessionNumber="acc", filingDate="2026-01-05",
+               reportDate="2026-01-03", primaryDocument="body.htm")
+    monkeypatch.setattr(collect, "filings", lambda *a, **k: [row, row])
+    folder = tmp_path / "filings" / "acc"
+    folder.mkdir(parents=True)
+    (folder / "body.htm").write_text("The auditor resigned yesterday.")
+    assert collect.collect(conn, "0001", "2026-01-05", False) == ["acc:BODY"]
+    (folder / "acc-index.html").write_text('<tr><td>EX-99.1</td><td><a href="press.htm">Press</a></td></tr>')
+    (folder / "press.htm").write_text("We expect $100 million in revenue.")
+    assert sorted(collect.collect(conn, "0001", "2026-01-05", False)) == ["acc:BODY", "acc:EX99"]
+    urls = dict(conn.execute("SELECT id,url FROM document"))
+    assert urls["acc:EX99"].endswith("/press.htm") and urls["acc:BODY"].endswith("/body.htm")
+
+
+def test_select_orders_and_deduplicates_before_limits_and_keeps_amendments():
+    from src.deep.collect import select
+
+    def row(form, day, period):
+        return dict(form=form, accessionNumber=day, filingDate=day, reportDate=period, items="")
+
+    base = row("10-K", "2026-02-02", "2025-12-31")
+    q = row("10-Q", "2026-05-01", "2026-03-31")
+    amendment = row("10-Q/A", "2026-05-04", "2026-03-31")
+    future = row("10-Q", "2026-07-30", "2026-06-30")
+    chosen = select([base, base, q, amendment, future], "2026-05-04")
+    assert sorted(r["form"] for r in chosen) == ["10-K", "10-Q", "10-Q/A"]
+    assert select([q], "2026-05-04")[0]["form"] == "10-Q"
+
+
+def test_guidance_conflict_uses_latest_available_at_cutoff(monkeypatch):
+    from src.deep import stated
+
+    def guidance(day, low):
+        return {"fields": {"metric": "revenue", "fiscal_year": 2026, "low": low}, "filed_at": day,
+                "quote": f"Revenue of ${low}", "url": day}
+    monkeypatch.setattr(stated, "data", lambda *a, **k: [guidance("2026-01-02", 110),
+                                                        guidance("2026-01-01", 100), guidance("2026-01-03", 120)])
+    monkeypatch.setattr(stated, "fiscal_years", lambda *a: {2026: "2026-12-31"})
+    monkeypatch.setattr(stated, "actual", lambda *a: None)
+    result, = stated.guidance_check(None, [], None, "1", "2026-01-02")
+    assert result["low"] == 110 and result["url"] == "2026-01-02"
+
+
+def test_evidence_limits_and_verification(tmp_path):
+    from src import db
+    from src.deep import argue, read, report
+
+    conn = db.connect(tmp_path / "e.db")
+    quote = "Sales increased by 10% and operating expenses were $25 million."
+    text = tmp_path / "source.txt"
+    text.write_text(quote)
+    for doc, cik, filed in [("a", "1", "2026-01-01"), ("b", "2", "2026-01-01"), ("c", "1", "2026-01-02")]:
+        conn.execute("INSERT INTO document (id,cik,form,filed_at,text_path) VALUES (?,?,'10-K',?,?)",
+                     (doc, cik, filed, str(text)))
+        read._store_facts(conn, doc, read.reading_version(), 0, quote, {
+            "facts": [{"statement": "Ventas +10%", "quote": quote},
+                      {"statement": "Ventas +25%", "quote": quote},
+                      {"statement": "Ventas +11%", "quote": "Sales increased by 11%"}],
+            "data": [{"kind": "one_off", "fields": {"amount_usd": x}, "quote": quote}
+                     for x in (25e6, 25e9, 10e6)]})
+    ev = argue.evidence(conn, 1, "1", "2026-01-01", ["a", "b", "c"])
+    assert set(ev["pack"].facts) == {"F1", "D1"}
+    assert validate.check_claims({"text": "Ventas +25%", "evidence": ["F1"]}, ev["pack"])
+    assert report.cited_row(conn, {"cik": "1", "cutoff": "2026-01-01"}, "F4") is None
+    conn.execute("UPDATE fact SET verified=1 WHERE id=2")
+    assert report._unconfirmed(conn, {"a": {"cik": "1", "cutoff": "2026-01-01"},
+        "the": {"evidence": ["F1", "D1", "F2"]}, "anti": {}, "narrative": {"q1": {"template": "{F4} {D3.amount_usd}"}}}
+    ) == ["D3", "F2", "F4"]
+
+
+def test_changed_numbers_reach_the_reader_even_when_prose_is_unchanged(tmp_path):
+    from src import db
+    from src.deep import read
+
+    conn = db.connect(tmp_path / "read.db")
+    for doc, amount in (("prior", 10), ("now", 12)):
+        text = tmp_path / f"{doc}.txt"
+        text.write_text(f"Same heading\nRevenue increased by {amount}% over last year.")
+        conn.execute("INSERT INTO document (id,cik,form,filed_at,text_path,prior_id) VALUES (?,?,'10-K',?,?,?)",
+                     (doc, "1", "2026-01-01", str(text), "prior" if doc == "now" else None))
+    conn.execute("INSERT INTO reading VALUES ('prior',?,0,'k','done','2026-01-01')", (read.reading_version(),))
+    text.with_suffix(".changes.json").write_text('["same"]')
+    chunks, _ = read.plan(conn, conn.execute("SELECT * FROM document WHERE id='now'").fetchone())
+    assert chunks == ["Revenue increased by 12% over last year."]
+
+
+def test_missing_support_cannot_bypass_validation_by_omitting_evidence():
+    for claim in ({"moat": {"why": "dominant"}}, {"objections": [{"material": True, "objection": "risk"}]},
+                  {"scenarios": {"bull": {"narrative": "growth"}}}, {"scenarios": {"base": {"fcf_margin": .25}}}):
+        assert validate.check_claims(claim, PACK)
+    assert validate.check_claims({"summary": "x", "evidence": "F1"}, PACK)
+
+
+def test_language_has_its_own_readings_and_analysis(tmp_path):
+    from src import db, i18n
+    from src.deep import read, run
+
+    conn = db.connect(tmp_path / "lang.db")
+    def keys():
+        return read.reading_version(), run._inputs_key(conn, 1, "2026-11-22", [], {})
+    with i18n.language_context("en"):
+        en = keys()
+    with i18n.language_context("es"):
+        es = keys()
+    assert en[0] != es[0] and en[1] != es[1]
+
+
 def test_chunks_respect_size():
     parts = D.chunks(["a" * 40, "b" * 40, "c" * 40], 85)
     assert parts == ["a" * 40 + "\n" + "b" * 40, "c" * 40]
@@ -155,10 +272,9 @@ def test_same_prompt_is_never_asked_twice(tmp_path, monkeypatch):
     assert conn.execute("SELECT COUNT(*) FROM llm_call").fetchone()[0] == 1
 
 
-def test_statement_numbers_count_only_if_the_document_has_them():
+def test_statement_numbers_must_appear_in_the_cited_quote():
     facts = {"F1": ("El coste subió un 24% y el margen un 99%", "Cost of subscription revenue consists of hosting")}
-    doc = "Subscription $ 633 $ 510 24 % $ 1,759"
-    pack = validate.Pack(facts, {}, {"F1": doc})
+    pack = validate.Pack({"F1": (facts["F1"][0], "Subscription $ 633 $ 510 24 % $ 1,759")}, {})
     assert validate.check_claims({"summary": "subió un 24.0%", "evidence": ["F1"]}, pack) == []
     assert validate.check_claims({"summary": "subió un 99%", "evidence": ["F1"]}, pack)
     assert validate.check_claims({"summary": "subió un 24%", "evidence": ["F1"]}, validate.Pack(facts, {}))

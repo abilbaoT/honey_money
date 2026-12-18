@@ -617,6 +617,6 @@ def write(conn: sqlite3.Connection, aid: int, d, vals: Dict[str, str], answers, 
     key, answer, errors = ask_valid(conn, f"write:{d['a']['ticker']}", user,
                                     lambda a: check(a, vals, cites, colors, slowdown=slow, verdict=verdict, profile=prof),
                                     "write_system.md")
-    if answer is not None:
+    if answer is not None and not errors:
         store(conn, aid, answer, key, not errors, profile=prof)
     return answer, errors

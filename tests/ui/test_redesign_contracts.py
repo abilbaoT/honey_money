@@ -203,6 +203,26 @@ def test_annual_capex_proration_fallback_and_quarterly_untouched():
     assert not deep_numbers.has_starting_point(cf_stale)
 
 
+def test_cancel_only_prunes_new_requests_from_the_cancelled_worker(tmp_path, monkeypatch):
+    import json
+    from src import db
+    from src.ui import jobs
+    from src.deep import llm
+
+    path = tmp_path / "isolated.db"
+    db.connect(path).close()
+    monkeypatch.setattr(jobs, "db_path", lambda: path)
+    monkeypatch.setattr(jobs, "connect", lambda: db.connect(path))
+    monkeypatch.setattr(llm, "queue_dir", lambda: tmp_path)
+    job = jobs.Job("1", "deep", "A", "A", "deep", _worker_pid=123, _pre_queue_reqs={"old.request.json"})
+    for key, pid in (("old", 123), ("own", 123), ("other", 456)):
+        (tmp_path / f"{key}.request.json").write_text(json.dumps({"pid": pid}))
+        (tmp_path / f"{key}.response.json").write_text("{}")
+    jobs.JobManager()._cleanup_queue_files(job, drop_new_requests=True)
+    assert {p.name for p in tmp_path.glob("*.json")} == {
+        f"{key}.{kind}.json" for key in ("old", "other") for kind in ("request", "response")}
+
+
 def test_prune_orphan_queue_files_and_agent_retry(tmp_path: Path, monkeypatch):
     q = tmp_path / "deep" / "queue"
     q.mkdir(parents=True)
@@ -240,11 +260,13 @@ def test_prune_orphan_queue_files_and_agent_retry(tmp_path: Path, monkeypatch):
 
     def fake_step():
         calls["steps"] += 1
+        deep_llm.requested.get().update(fake_unanswered())
 
     def fake_unanswered():
         return ["x"] if pending_left["open"] else []
 
-    def fake_answer_queue(echo):
+    def fake_answer_queue(echo, *, requests):
+        assert requests == {"x"}
         calls["answer_queue"] += 1
         n = next(answers_seq, 0)
         if n > 0:

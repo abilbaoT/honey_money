@@ -817,6 +817,8 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
         basic_data = d["res"].get("basic") if is_mech else None
         if basic_data is not None:
             basic_data = {**basic_data, "analysis_id": analysis_id, "cutoff": a["cutoff"], "facts_as_of": row["facts_as_of"]}
+            if basic_data.get("mechanical_valuation") and num.get("source"):
+                basic_data["mechanical_valuation"]["source"] = num["source"]
 
         from src.deep.current import pending_llm_triggers, superseded_llm_analysis
         superseded_llm = superseded_llm_analysis(conn, row)

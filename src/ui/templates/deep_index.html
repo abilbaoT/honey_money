@@ -183,6 +183,11 @@
     return IS_EN ? ("$" + v.toFixed(d)) : (v.toFixed(d).replace(".", ",") + " $");
   }
 
+  function plainText(value) {
+    var node = document.createElement('span');
+    node.textContent = value || '';
+    return node.innerHTML;
+  }
   var table = new Tabulator("#deep-table", {
     data: ROWS,
     layout: "fitColumns",
@@ -199,10 +204,10 @@
             ? '<span class="badge bg-amber-lt text-amber">' + L.mechanical + '</span>'
             : '<span class="badge bg-green-lt text-green">' + L.withLlm + '</span>';
           return '<div class="d-flex flex-wrap align-items-center gap-1 mb-1">'
-            + '<a href="' + u360 + '" class="fw-bold text-decoration-none">' + r.ticker + '</a>'
-            + '<span class="badge bg-blue-lt text-blue">' + (r.strategy_label || r.strategy_id) + '</span>'
+            + '<a href="' + u360 + '" class="fw-bold text-decoration-none">' + plainText(r.ticker) + '</a>'
+            + '<span class="badge bg-blue-lt text-blue">' + plainText(r.strategy_label || r.strategy_id) + '</span>'
             + modeBadge + '</div>'
-            + '<div class="text-secondary small text-wrap" style="line-height:1.35;">' + (r.headline || r.name || "") + '</div>';
+            + '<div class="text-secondary small text-wrap" style="line-height:1.35;">' + plainText(r.headline || r.name) + '</div>';
         }
       },
       {

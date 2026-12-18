@@ -431,9 +431,7 @@ def _evidence_items_html(conn: sqlite3.Connection, d: Dict[str, Any]) -> str:
     items = []
     for e in sorted(cited, key=lambda x: (x[0], int(x[1:]) if x[1:].isdigit() else 0)):
         if e[0] in "FD" and e[1:].isdigit():
-            table = "fact" if e[0] == "F" else "datum"
-            f = conn.execute(f"SELECT f.*, d.form, d.section, d.filed_at, d.url FROM {table} f JOIN document d ON d.id=f.document_id "
-                             "WHERE f.id=?", (int(e[1:]),)).fetchone()
+            f = R.cited_row(conn, d["a"], e)
             if f:
                 what = f["statement"] if e[0] == "F" else f"{f['kind']}: {R._fields(f)}"
                 items.append(f"<li><strong>{_esc(e)}</strong> <a href='{_esc(f['url'])}' target='_blank' rel='noopener'>"

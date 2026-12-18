@@ -51,7 +51,7 @@ def current_analysis(
     ck = str(cik).strip()
 
     # Fast path: single lookup through `company_strategy_state` when no historical cutoff/mode filter
-    if sid and not cutoff and not mode:
+    if sid and not cutoff and not mode and not exclude_controls:
         st_row = conn.execute(
             f"SELECT {_SELECT_COLS} "
             "FROM company_strategy_state s "
@@ -262,7 +262,7 @@ def in_progress_analyses(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         fail = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='failure'", (d["id"],)).fetchone()
         d["failure"] = json.loads(fail["content"]) if fail else None
         d["running"] = d["failure"] is None and (
-            d["cik"] in running["ciks"] or running["all"] or key[1] in running["strategies"]
+            key in running["pairs"] or running["all"] or key[1] in running["strategies"]
         )
         out.append(d)
     return out
@@ -279,7 +279,7 @@ def _running_deep_scopes(conn: sqlite3.Connection) -> Dict[str, Any]:
         "SELECT action, cik, strategy_id FROM background_task WHERE status = 'running'"
     ).fetchall()
     return {
-        "ciks": {r["cik"] for r in rows if r["action"] in _DEEP_PAIR_ACTIONS and r["cik"]},
+        "pairs": {(r["cik"], _norm_strategy(r["strategy_id"])) for r in rows if r["action"] in _DEEP_PAIR_ACTIONS and r["cik"]},
         "strategies": {_norm_strategy(r["strategy_id"]) for r in rows if r["action"] == "fast_run" and r["strategy_id"]},
         "all": any(r["action"] == "deep_resume" for r in rows),
     }

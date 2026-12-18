@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -144,6 +145,7 @@ class Job:
     logs: Deque[str] = field(default_factory=lambda: deque(maxlen=400))
     _proc: Optional[subprocess.Popen] = field(default=None, repr=False)
     _pre_queue_reqs: set = field(default_factory=set, repr=False)
+    _worker_pid: Optional[int] = field(default=None, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -324,9 +326,17 @@ class JobManager:
             from src.deep import llm as _deep_llm
             qd = _deep_llm.queue_dir()
             drop_set = None
-            if drop_new_requests and qd.is_dir():
-                cur_reqs = {p.name for p in qd.glob("*.request.json")}
-                drop_set = cur_reqs - set(job._pre_queue_reqs or set())
+            if drop_new_requests and job._worker_pid and qd.is_dir():
+                drop_set = set()
+                for path in qd.glob("*.request.json"):
+                    if path.name in job._pre_queue_reqs:
+                        continue
+                    try:
+                        item = json.loads(path.read_text(encoding="utf-8"))
+                        if isinstance(item, dict) and item.get("pid") == job._worker_pid:
+                            drop_set.add(path.name)
+                    except (OSError, ValueError):
+                        continue
             conn = connect()
             try:
                 _deep_llm.prune_orphan_queue_files(conn, drop_request_names=drop_set)
@@ -376,6 +386,10 @@ class JobManager:
             proc = subprocess.Popen(cmd, **popen_kwargs)
             with self._lock:
                 job._proc = proc
+                job._worker_pid = proc.pid
+                cancelled = job.status == "cancelled"
+            if cancelled:
+                _kill_process_tree(proc)
             self._persist_job(job, pid=proc.pid)
 
             assert proc.stdout is not None

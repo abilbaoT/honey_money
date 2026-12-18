@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from src import db
+from src.deep.read import reading_version
 from src.deep import base_rates as BR, capital, html_report, insiders, numbers as N, report as R, signals as S, tracking as T, validate, valuation as V
 from src.financials.facts import CompanyFacts, Fact
 
@@ -269,13 +270,17 @@ def test_stated_one_offs_deduplicates_across_consecutive_8ks(tmp_path):
     f2 = json.dumps({"concept": "Gastos compensacion FCP", "amount_usd": 6.5e6, "months": 3, "period_end": "2026-06-30"})
     conn.execute(
         "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES "
-        "('d1','2','one_off',?,'q1',1),('d2','2','one_off',?,'q2',1)",
-        (f1, f2),
+        "('d1',?,'one_off',?,'q1',1),('d2',?,'one_off',?,'q2',1)",
+        (reading_version(), f1, reading_version(), f2),
     )
     cf = _sample_cf()
     res = stated.one_offs(conn, ["d1", "d2"], cf, "2026-09-30")
     assert len(res["items"]) == 1
     assert abs(res["pre_tax"] - 6.5e6) < 1.0
+    fields = json.dumps({"concept": "Legal settlement", "amount_usd": 50_000, "months": 3})
+    conn.execute("INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) "
+                 "VALUES ('d2',?,'one_off',?,'Legal settlement of $50,000.',1)", (reading_version(), fields))
+    assert stated.one_offs(conn, ["d1", "d2"], cf, "2026-09-30")["pre_tax"] == 6_550_000
 
 
 def test_margin_of_safety_near_zero_equity_returns_none():
@@ -468,8 +473,8 @@ def test_stated_one_offs_deduplicates_overlapping_cumulative_periods_and_preserv
     ]
     for doc_id, fields in fhi_items:
         conn.execute(
-            "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES (?,'2','one_off',?,'q',1)",
-            (doc_id, json.dumps(fields)),
+            "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES (?,?,'one_off',?,'q',1)",
+            (doc_id, reading_version(), json.dumps(fields)),
         )
     # DECK-like distinct same-quarter items (-46M tariff refund + -3M interest)
     deck_items = [
@@ -478,8 +483,8 @@ def test_stated_one_offs_deduplicates_overlapping_cumulative_periods_and_preserv
     ]
     for doc_id, fields in deck_items:
         conn.execute(
-            "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES (?,'2','one_off',?,'q',1)",
-            (doc_id, json.dumps(fields)),
+            "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES (?,?,'one_off',?,'q',1)",
+            (doc_id, reading_version(), json.dumps(fields)),
         )
     cf = _sample_cf()
     res_fhi = stated.one_offs(conn, ["k1", "q3"], cf, "2026-09-30")
@@ -518,17 +523,21 @@ def test_collect_invalidates_readings_when_document_text_changes(tmp_path, monke
     monkeypatch.setattr(COL, "select", lambda rows, cutoff: fake_rows)
 
     # First pass stores document + a reading row
-    monkeypatch.setattr(COL, "_download", lambda cik, r: {"MDA": "short old text"})
+    monkeypatch.setattr(COL, "_download", lambda cik, r, online: {"MDA": "short old text"})
     ids = COL.collect(conn, "0000000001", "2026-11-22", online=True)
     assert ids == ["0001-26-000010:MDA"]
     conn.execute("INSERT INTO reading VALUES ('0001-26-000010:MDA', '2', 0, 'k1', 'done', '2026-11-22')")
+    conn.execute("INSERT INTO fact(document_id,verified) VALUES (?,1)", (ids[0],))
+    conn.execute("INSERT INTO datum(document_id,verified) VALUES (?,1)", (ids[0],))
     conn.commit()
     assert conn.execute("SELECT COUNT(*) FROM reading WHERE document_id='0001-26-000010:MDA'").fetchone()[0] == 1
 
     # Second pass with upgraded parser output (different text_sha256) invalidates stale reading rows
-    monkeypatch.setattr(COL, "_download", lambda cik, r: {"MDA": "full upgraded MD&A text with real analysis"})
+    monkeypatch.setattr(COL, "_download", lambda cik, r, online: {"MDA": "full upgraded MD&A text with real analysis"})
     COL.collect(conn, "0000000001", "2026-11-22", online=True)
     assert conn.execute("SELECT COUNT(*) FROM reading WHERE document_id='0001-26-000010:MDA'").fetchone()[0] == 0
+    assert not conn.execute("SELECT * FROM fact WHERE verified=1").fetchall()
+    assert not conn.execute("SELECT * FROM datum WHERE verified=1").fetchall()
 
 
 def test_smell_test_formats_missing_implied_return_without_none(tmp_path):

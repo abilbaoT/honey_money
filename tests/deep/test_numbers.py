@@ -105,6 +105,17 @@ def test_numbers_of_a_datum_must_be_in_its_quote():
     assert number_in(6.075e9, q) and number_in(6125000000, q) and number_in(3.40, q) and number_in(-0.12, q)
     assert number_in(0.012, q) and number_in(None, q)
     assert not number_in(7.2e9, q)
+    assert not number_in(6.075e9, "Revenue for the year was 6.075.")
+    assert not number_in(0.12, "The company has 12 employees.")
+    assert not number_in(True, "Net income was $1 per share.")
+    assert not number_in(0.12, "GAAP loss was $(0.12).")
+    assert number_in(61e9, "Quarterly revenue of $58-61 billion.")
+    assert not number_in(61, "Quarterly revenue of $58-61 billion.")
+    assert number_in(61e9, "Quarterly revenue of $58-61 billion.", "usd")
+    assert not number_in(2026, "In 2026 revenue rose to $25 million.", "usd")
+    assert number_in(-2.4e6, "(in millions) Allocation of 2025 Amount $ (2.4 )", "usd")
+    assert not number_in(4900, "(in thousands) Amount $ 4,900", "usd")
+    assert number_in(4.9e6, "(in thousands) Amount $ 4,900", "usd")
 
 
 def test_heading_of_the_scenario_signposts():

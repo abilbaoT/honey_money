@@ -20,6 +20,16 @@ El asistente utiliza un modelo más ligero para lecturas de documentos y noticia
 
 ---
 
+## Cómo comprobar las fuentes de una ficha DEEP
+
+Python comprueba que la cita aparece en el fragmento leído y contrasta las cifras estructuradas con su unidad y escala. Una cita literal puede explicar solo parte de una frase. Si ves **«Revisar las citas»**, abre la fuente indicada y comprueba la empresa, el periodo, la columna y la unidad. En una tabla, la escala puede aparecer solo en el encabezado. El aviso también puede señalar una cita incompleta.
+
+**«Lectura incompleta»** señala documentos o secciones sin respaldo suficiente. **«Sin evidencia documental verificada»** significa que la ficha no contiene hechos ni datos documentales verificados. Las señales numéricas siguen disponibles. Quedan por contrastar cuestiones como la concentración de clientes y los litigios. En fichas antiguas la aplicación avisa si la tesis y la antítesis carecen de referencias documentales. Estos avisos no modifican el historial.
+
+Al continuar una tarea se reutilizan las respuestas válidas a peticiones idénticas. Si cambias de idioma, las instrucciones cambian y el asistente puede necesitar otra lectura. Una revisión forzada conserva la ficha terminada mientras se prepara la nueva. Si falta el ejecutable, la solicitud queda pendiente.
+
+---
+
 ## Qué hace el modo mecánico (sin IA) y cómo leer su fiabilidad
 
 Si desactivas la IA en **Ajustes**, ninguna etapa genera peticiones para el asistente:

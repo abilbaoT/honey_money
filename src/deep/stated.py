@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.deep.capital import raw_facts
 from src.deep.config import load
-from src.deep.read import reading_version
+from src.deep.read import number_in, reading_version
 from src.deep.signals import Signal, _d, quarters, ttm
 from src.financials.facts import CompanyFacts
 
@@ -83,6 +83,8 @@ def guidance_check(conn, doc_ids: List[str], cf: CompanyFacts, cik: str, cutoff:
     cal = fiscal_years(cik, cutoff)
     latest: Dict[tuple, Dict[str, Any]] = {}
     for d in data(conn, doc_ids, "guidance", profile=profile):
+        if d["filed_at"] > cutoff:
+            continue
         f = d["fields"]
         try:
             key = (f["metric"], int(f["fiscal_year"]), int(f.get("fiscal_quarter") or 0))
@@ -230,7 +232,7 @@ def one_offs(conn, doc_ids: List[str], cf: CompanyFacts, ttm_end: str,
         base = sum(v for e, v in rev.items() if 0 <= (_d(end) - _d(e)).days < 30 * months) or None
         if amount is None and f.get("margin_points") is not None:
             amount = float(f["margin_points"]) * base if base else None
-        elif amount is not None:
+        elif amount is not None and not number_in(amount, d["quote"] or "", "usd"):
             amount = scaled(float(amount), base)
         if amount is None:
             continue

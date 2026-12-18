@@ -8,6 +8,7 @@ without touching the analysis):
 - data/deep/<FAST run>/<TICKER>.html and index.html: self-contained HTML built from the same data.
 """
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -212,7 +213,7 @@ def _load_batch(
             "sig": sig_by.get(aid) or {},
             "the": json.loads(args["thesis"]["content"]) if "thesis" in args else {},
             "anti": json.loads(args["antithesis"]["content"]) if "antithesis" in args else {},
-            "news": json.loads(args["news"]["content"]) if "news" in args else {},
+            "news": json.loads(args["news"]["content"]) if "news" in args and args["news"]["valid"] else {},
             "scen": scen_by.get(aid) or {},
             "assum": assum_by.get(aid) or {},
             "data": [],
@@ -257,16 +258,15 @@ def _load(conn: sqlite3.Connection, aid: int, profile: Optional[Dict[str, Any]] 
         "sig": {s["name"]: s for s in conn.execute("SELECT * FROM signal WHERE analysis_id=?", (aid,))},
         "the": json.loads(args["thesis"]["content"]) if "thesis" in args else {},
         "anti": json.loads(args["antithesis"]["content"]) if "antithesis" in args else {},
-        "news": json.loads(args["news"]["content"]) if "news" in args else {},
+        "news": json.loads(args["news"]["content"]) if "news" in args and args["news"]["valid"] else {},
         "scen": {s["name"]: s for s in conn.execute("SELECT * FROM scenario WHERE analysis_id=?", (aid,))},
         "assum": {(r["scenario"], r["variable"]): r for r in conn.execute("SELECT * FROM assumption WHERE analysis_id=?", (aid,))},
-        "data": conn.execute("SELECT x.*, d.form, d.section, d.filed_at, d.url FROM datum x JOIN document d ON d.id=x.document_id "
-                             "WHERE x.verified=1 AND x.questionnaire_version=? AND d.cik=? AND d.filed_at<=? ORDER BY x.kind, d.filed_at",
-                             (reading_version(prof), a["cik"], a["cutoff"])).fetchall(),
+        "data": _analysis_data(conn, a, prof, res.get("evidence")),
         "narrative": {r["part"]: r for r in conn.execute("SELECT * FROM narrative WHERE analysis_id=?", (aid,))},
         "review": conn.execute("SELECT * FROM review WHERE analysis_id=? ORDER BY id DESC LIMIT 1", (aid,)).fetchone(),
         "rank": W.rank(conn, a),
     }
+    d["unconfirmed"] = _unconfirmed(conn, d)
     chk_rows = _checklist(d, prof)
     tests_cfg = (prof.get("checklist") or {}).get("tests") or {}
     d["reds"] = sum(1 for _, s in chk_rows if s and s["color"] == "red")
@@ -1056,8 +1056,65 @@ def answers(d, fast, profile: Optional[Dict[str, Any]] = None):
     return [_eval_question(q, d, frec, prof, rate) for q in prof["questions"]]
 
 
+def _analysis_data(conn, a, profile, evidence):
+    if a["mode"] == "mechanical":
+        return []
+    sql = ("SELECT x.*, d.form, d.section, d.filed_at, d.url FROM datum x JOIN document d ON d.id=x.document_id "
+           "WHERE x.verified=1 AND d.cik=? AND d.filed_at<=? ")
+    if evidence is not None:
+        clause = "AND x.id IN (SELECT value FROM json_each(?))"
+        arg = json.dumps(evidence["data"])
+    else:
+        clause = "AND x.questionnaire_version=?"
+        with i18n.language_context("es"):
+            # Historic analyses predate per-analysis evidence IDs and used questionnaire 2.
+            arg = "2" + reading_version(profile).lstrip("0123456789")
+    return conn.execute(sql + clause + " ORDER BY x.kind, d.filed_at", (a["cik"], a["cutoff"], arg)).fetchall()
+
+
+def _unconfirmed(conn, d):
+    """Recheck historic citations at display time without rewriting past analyses."""
+    from src.deep.read import supported_percentages, valid_fields
+
+    refs = {e for obj in (d["the"], d["anti"]) for e in _all_ev(obj) if re.fullmatch(r"[FD]\d+", e)}
+    for row in d["narrative"].values():
+        refs.update(m[1].split(".")[0] for m in W.MARKER.finditer(row["template"] or "") if m[1][0] in "FD")
+    pending = refs.copy()
+    for prefix, table in (("F", "fact"), ("D", "datum")):
+        ids = [ref[1:] for ref in refs if ref.startswith(prefix)]
+        if not ids:
+            continue
+        rows = conn.execute(
+            f"SELECT x.* FROM {table} x JOIN document d ON d.id=x.document_id "
+            "WHERE x.id IN (SELECT value FROM json_each(?)) AND x.verified=1 AND d.cik=? AND d.filed_at<=?",
+            (json.dumps(ids), d["a"]["cik"], d["a"]["cutoff"]))
+        for r in rows:
+            if (supported_percentages(r["statement"], r["quote"]) if prefix == "F" else
+                    valid_fields(r["kind"], json.loads(r["fields"]), r["quote"])):
+                pending.discard(f"{prefix}{r['id']}")
+    return sorted(pending)
+
+
 def _invalid(d) -> List[str]:
     out = []
+    if d.get("unconfirmed"):
+        refs = ", ".join(d["unconfirmed"])
+        out.append(i18n.choose(f"Revisar las citas {refs}. La comprobación actual no confirma el dato o su fuente.",
+                               f"Review citations {refs}. The current check cannot confirm the data or its source."))
+    evidence = d["res"].get("evidence")
+    if evidence is not None and not evidence["facts"] and not evidence["data"]:
+        out.append(i18n.choose(
+            "Sin evidencia documental verificada. Las señales numéricas no permiten confirmar la tesis cualitativa.",
+            "No verified document evidence. Numerical signals alone cannot confirm the qualitative thesis."))
+    elif evidence is not None and evidence.get("missing"):
+        missing = ", ".join(evidence["missing"])
+        out.append(i18n.choose(f"Lectura incompleta. Falta evidencia de {missing}.",
+                               f"Incomplete reading. Missing evidence from {missing}."))
+    elif evidence is None and d["a"]["mode"] == "llm" and d.get("the") and not any(
+        re.fullmatch(r"[FD]\d+", e) for obj in (d["the"], d["anti"]) for e in _all_ev(obj)
+    ):
+        out.append(i18n.choose("La tesis y la antítesis guardadas no citan hechos ni datos documentales.",
+                               "The saved thesis and counterargument cite no document facts or data."))
     for k, label in (("thesis", "tesis"), ("antithesis", "antítesis")):
         if k in d["args"] and not d["args"][k]["valid"]:
             out.append(f"> ⚠️ La {label} no pasó el validador: {'; '.join(json.loads(d['args'][k]['errors']))}")
@@ -1066,12 +1123,18 @@ def _invalid(d) -> List[str]:
     return out
 
 
-def _cite(conn: sqlite3.Connection):
+def cited_row(conn, analysis, ref):
+    table = "fact" if ref[0] == "F" else "datum"
+    return conn.execute(
+        f"SELECT x.*, d.form, d.section, d.filed_at, d.url FROM {table} x JOIN document d ON d.id=x.document_id "
+        "WHERE x.id=? AND x.verified=1 AND d.cik=? AND d.filed_at<=?",
+        (int(ref[1:]), analysis["cik"], analysis["cutoff"])).fetchone()
+
+
+def _cite(conn: sqlite3.Connection, analysis):
     """{F<n>} or {D<n>} → a link to its document."""
     def one(k: str) -> str:
-        table = "fact" if k[0] == "F" else "datum"
-        r = conn.execute(f"SELECT d.form, d.filed_at, d.url FROM {table} x JOIN document d ON d.id=x.document_id WHERE x.id=?",
-                         (int(k[1:]),)).fetchone()
+        r = cited_row(conn, analysis, k)
         return f"([{r['form']}, {_month(r['filed_at'])}]({r['url']}))" if r else f"[{k}?]"
     return one
 
@@ -1082,11 +1145,10 @@ def texts(conn: sqlite3.Connection, d, fast) -> Dict[str, str]:
     if not d["narrative"]:
         return {}
     vals = W.values(conn, d, fast_record(d, fast), profile=d.get("profile"))
-    cite = _cite(conn)
+    cite = _cite(conn, d["a"])
     out = {part: W.fill(r["template"], vals, cite) for part, r in d["narrative"].items()}
     for part, text in out.items():
         conn.execute("UPDATE narrative SET text=? WHERE analysis_id=? AND part=?", (text, d["a"]["id"], part))
-    conn.commit()
     return out
 
 
@@ -1159,6 +1221,7 @@ def summary(d, fast, detail_link: str, text: Dict[str, str]) -> str:
          f"**Tesis:** {_headline_of(d, text)}  ",
          f"**{i18n.pick(framing, 'danger_title', default=i18n.choose('Riesgo principal', 'Main risk'))}: {d['risk_level']}** ({_risk_detail(d, prof)})."
          + (f"{extra_hdr}\n" if extra_hdr else "\n")]
+    L += _invalid(d)
     ans = answers(d, fast, prof)
     for pos, (q, (color, short, _)) in enumerate(zip(qs, ans), start=1):
         if pos == 1:
@@ -1205,9 +1268,7 @@ def detail(conn, d, fast, text: Dict[str, str]) -> str:
     cited = {e for blob in (the, anti) for e in _all_ev(blob)} | {m.group(1) for m in W.MARKER.finditer(narr) if m.group(1)[0] in "FD" and "." not in m.group(1)}
     for e in sorted(cited, key=lambda x: (x[0], int(x[1:]) if x[1:].isdigit() else 0)):
         if e[0] in "FD" and e[1:].isdigit():
-            table = "fact" if e[0] == "F" else "datum"
-            f = conn.execute(f"SELECT f.*, d.form, d.section, d.filed_at, d.url FROM {table} f JOIN document d ON d.id=f.document_id "
-                             "WHERE f.id=?", (int(e[1:]),)).fetchone()
+            f = cited_row(conn, a, e)
             if f:
                 what = f["statement"] if e[0] == "F" else f"{f['kind']}: {_fields(f)}"
                 L.append(f"- **{e}** [{f['form']} {f['section']}, {f['filed_at']}]({f['url']}): {what} — «{f['quote']}»")

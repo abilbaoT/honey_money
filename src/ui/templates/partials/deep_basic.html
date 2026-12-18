@@ -10,14 +10,14 @@
   <div class="card-body">
     <div class="alert alert-warning py-2 px-3 small mb-3">
       {% if current_lang() == 'en' %}
-        Computed 100% in Python from SEC/XBRL data and <strong>mechanical base-rate scenarios (P25/P50/P75) + Option A probabilities</strong>.
+        Python computes the signals from SEC/XBRL data.
         Marked as <strong>low reliability</strong> because it does not read filings or build a qualitative thesis.
         For the full analysis, enable LLM mode in <a href="/settings">Settings</a> and click “Review DEEP”.
         <details class="mt-1"><summary>Risks that mechanical mode cannot see</summary>
           <ul class="mb-0 ps-3">{% for r in no_llm_blind_spots %}<li>{{ r }}</li>{% endfor %}</ul>
         </details>
       {% else %}
-        Calculado 100 % en Python con datos SEC/XBRL y <strong>escenarios mecánicos por tasas base (P25/P50/P75) + probabilidades Opción A</strong>.
+        Python calcula las señales con datos SEC/XBRL.
         Marcado como <strong>fiabilidad baja</strong> porque no lee documentos ni elabora tesis propia.
         Para el análisis completo, activa el modo con LLM en <a href="/settings">Ajustes</a> y pulsa «Revisar DEEP».
         <details class="mt-1"><summary>Riesgos que el modo mecánico no puede ver</summary>
@@ -74,8 +74,8 @@
     {% if mv %}
     <div class="border rounded p-3 mb-3">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-        <div class="fw-bold small">{{ _('Escenarios mecánicos por tasas base (P25 / P50 / P75 · fiabilidad baja)', 'Mechanical base-rate scenarios (P25 / P50 / P75 · low reliability)') }}</div>
-        <span class="text-secondary small">{{ mv.base_rate_bucket or _('comparables', 'comparables') }} ({{ mv.base_rate_n or 0 }} {{ _('casos', 'cases') }})</span>
+        <div class="fw-bold small">{{ _('Modelo calibrado', 'Calibrated model') if mv.source == 'growth_model' else _('Tasas base históricas', 'Historical base rates') }} · P25 / P50 / P75 · {{ _('fiabilidad baja', 'low reliability') }}</div>
+        <span class="text-secondary small">{{ mv.base_rate_bucket or '' }}{% if mv.source == 'base_rates' and mv.base_rate_n %} ({{ mv.base_rate_n }} {{ _('casos', 'cases') }}){% endif %}</span>
       </div>
       <div class="row g-3 mb-2">
         <div class="col-6 col-md-4">

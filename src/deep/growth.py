@@ -427,11 +427,13 @@ def _filter_facts(conn, cik: str, cutoff: str, doc_ids: List[str], topics: set,
     rows = conn.execute(
         f"SELECT f.id, f.topic, f.statement, f.quote, d.form, d.filed_at FROM fact f "
         f"JOIN document d ON d.id=f.document_id WHERE f.verified=1 AND f.questionnaire_version=? "
-        f"AND f.document_id IN ({qs}) ORDER BY d.filed_at DESC, f.id",
-        (version, *doc_ids),
+        f"AND d.cik=? AND d.filed_at<=? AND f.document_id IN ({qs}) ORDER BY d.filed_at DESC, f.id",
+        (version, cik, cutoff, *doc_ids),
     ).fetchall()
     lines, fdict = [], {}
     for r in rows:
+        if len(lines) == 90:
+            break
         if normalize_fact_topic(r["topic"]) not in topics:
             continue
         k = f"F{r['id']}"
@@ -440,7 +442,7 @@ def _filter_facts(conn, cik: str, cutoff: str, doc_ids: List[str], topics: set,
     return ("\n".join(lines[:90]) or "(sin hechos en estos temas)"), fdict
 
 
-def _filter_data(conn, doc_ids: List[str], kinds: set,
+def _filter_data(conn, cik: str, cutoff: str, doc_ids: List[str], kinds: set,
                  profile: Optional[Dict[str, Any]] = None) -> Tuple[str, Dict[str, Tuple[str, str]]]:
     from src.deep.read import reading_version
 
@@ -451,11 +453,13 @@ def _filter_data(conn, doc_ids: List[str], kinds: set,
     rows = conn.execute(
         f"SELECT x.id, x.kind, x.fields, x.quote, d.form, d.filed_at FROM datum x "
         f"JOIN document d ON d.id=x.document_id WHERE x.verified=1 AND x.questionnaire_version=? "
-        f"AND x.document_id IN ({qs}) ORDER BY d.filed_at DESC, x.id",
-        (version, *doc_ids),
+        f"AND d.cik=? AND d.filed_at<=? AND x.document_id IN ({qs}) ORDER BY d.filed_at DESC, x.id",
+        (version, cik, cutoff, *doc_ids),
     ).fetchall()
     lines, ddict = [], {}
     for r in rows:
+        if len(lines) == 40:
+            break
         if r["kind"] not in kinds:
             continue
         k = f"D{r['id']}"
@@ -527,7 +531,7 @@ def ask_bottom_up(conn, cik: str, name: str, ticker: str, cutoff: str, doc_ids: 
                   sigs: List[S.Signal], bu: Dict[str, Any], profile: Dict[str, Any]) -> Tuple[Optional[Dict[str, Any]], List[str]]:
     """Blind LLM call: Bottom-Up Y1-Y2 using ONLY recent YoY trend, XBRL segments (>=85%), RPO, guidance & contract facts."""
     facts_txt, fdict = _filter_facts(conn, cik, cutoff, doc_ids, {"business", "results", "guidance", "customers"}, profile=profile)
-    data_txt, ddict = _filter_data(conn, doc_ids, {"guidance", "price_volume", "acquired_revenue"}, profile=profile)
+    data_txt, ddict = _filter_data(conn, cik, cutoff, doc_ids, {"guidance", "price_volume", "acquired_revenue"}, profile=profile)
     bu_sigs = {f"S:{s.name}": s.value for s in sigs if s.name in (
         "revenue_ttm", "revenue_ttm_yoy", "organic_revenue_growth", "revenue_run_rate",
         "revenue_run_rate_growth", "forward_book_yoy", "forward_book_vs_revenue",

@@ -21,6 +21,16 @@ Honey Money never asks for paid API keys. When an analysis needs qualitative rea
 
 ---
 
+## Checking sources in a DEEP report
+
+Python checks that a quotation appears in the passage the assistant read and checks structured figures against their units and scale. A quotation can support only part of a statement. If you see **“Review citations”**, open the source and check the company, period, column and units. A table may give its scale only in the heading. The warning can also indicate an incomplete quotation.
+
+**“Incomplete reading”** identifies documents or sections with insufficient evidence. **“No verified document evidence”** means the report contains no verified facts or data from filings. Numerical signals remain available. Issues such as customer concentration and litigation still need checking. For older reports, the app warns when neither the thesis nor the counterargument cites documentary evidence. These warnings leave the saved analysis unchanged.
+
+Resuming a task reuses valid answers to identical requests. Switching languages changes the instructions and may require another reading. A forced review keeps the completed report available while the new one is in progress. If the assistant executable is missing, the request stays pending.
+
+---
+
 ## Mechanical Mode (Zero LLM)
 
 When you turn off LLM mode in **Settings**:
