@@ -768,7 +768,7 @@ def load_projection_calibration(
     """Fase 7.2: compare DEEP `projection` rows (`bear`/`base`/`bull`) and the 3 stored growth
     pathways (`result.growth_triangulation`) against subsequent reported SEC XBRL actuals."""
     from src.financials import store
-    from src.deep.current import current_analyses
+    from src.deep.current import current_analyses, ever_current_analyses
 
     cfg = _track_cfg()
     tol_days = int(cfg["match_tolerance_days"])
@@ -781,7 +781,13 @@ def load_projection_calibration(
     close_cutoff_iso = (ref_date + timedelta(days=tol_days)).isoformat()
 
     analyses = current_analyses(conn, cutoff=ref_dt, exclude_controls=not include_controls)
-    selected = sorted([dict(a) for a in analyses], key=lambda a: (a["cutoff"], a["ticker"] or ""), reverse=True)
+    current_ids = {int(a["id"]) for a in analyses}
+    current_sorted = sorted([dict(a) for a in analyses], key=lambda a: (a["cutoff"], a["ticker"] or ""), reverse=True)
+    # The scorecard keeps the original prediction: every analysis that was the current one at some date counts,
+    # and for each company, strategy and period only the earliest prediction is scored (a later DEEP review
+    # never replaces it). Oldest first, so the first one seen for a period is the original.
+    selected = [dict(a) for a in ever_current_analyses(conn, cutoff=ref_dt, exclude_controls=not include_controls)]
+    seen_periods: set = set()
     closed_rows: List[Dict[str, Any]] = []
     pending_rows: List[Dict[str, Any]] = []
     cf_cache: Dict[str, Any] = {}
@@ -859,6 +865,10 @@ def load_projection_calibration(
             if not base_r or not base_r["period_end"]:
                 continue
             pend = str(base_r["period_end"])[:10]
+            period_key = (a["cik"], str(a.get("strategy_id") or "").upper(), pend)
+            if period_key in seen_periods:
+                continue
+            seen_periods.add(period_key)
             bear_r, bull_r = sc_map.get("bear"), sc_map.get("bull")
             base_rev_f = float(base_r["revenue"]) if base_r["revenue"] is not None else None
             base_g_f = float(base_r["growth"]) if base_r["growth"] is not None else None
@@ -887,6 +897,7 @@ def load_projection_calibration(
                 "strategy_id": a.get("strategy_id") or "",
                 "strategy_label": strategy_label(a.get("strategy_id") or "", conn=conn),
                 "analysis_cutoff": str(a["cutoff"])[:10],
+                "revised": aid not in current_ids,
                 "start_as_of": start_as_of,
                 "start_rev": start_rev,
                 "year": yr,
@@ -978,6 +989,7 @@ def load_projection_calibration(
             pending_rows.append(rec)
 
     pending_rows.sort(key=lambda x: (x["period_end"], x["ticker"]))
+    closed_rows.sort(key=lambda x: (x["analysis_cutoff"], x["ticker"]), reverse=True)
     rev_errs = [r["rev_error_pct"] for r in closed_rows if r["rev_error_pct"] is not None]
     m_errs = [r["margin_error_pts"] for r in closed_rows if r["margin_error_pts"] is not None]
     rev_bands = [r["in_band_rev"] for r in closed_rows if r["in_band_rev"] is not None]
@@ -987,7 +999,7 @@ def load_projection_calibration(
 
     # Collect initial implied upside distribution on current analyses (transparent optimism check)
     upside_notes: List[Dict[str, Any]] = []
-    for a in selected:
+    for a in current_sorted:
         px = a.get("price")
         if not px or px <= 0:
             continue
@@ -1008,7 +1020,8 @@ def load_projection_calibration(
 
     return {
         "ref_date": ref_dt,
-        "total_analyses": len(selected),
+        "total_analyses": len(current_sorted),
+        "scored_analyses": len(selected),
         "closed": closed_rows,
         "pending": pending_rows,
         "pending_y1": pending_y1,

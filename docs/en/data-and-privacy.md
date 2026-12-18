@@ -25,7 +25,7 @@ SQLite (`federales.db`) stores your transactions, analyses and preferences. Lab 
 - Your active **Watchlist** and archived company history.
 - Completed **DEEP** analyses for companies in Portfolio or Watchlist, including prior versions for comparison, and cached SEC filing readings.
 - Your custom strategies, the latest **FAST** run per strategy and the runs holding the selections shown in the engine's Track Record.
-- The current **DEEP** analysis of every company and strategy, even untracked ones: its projections feed the Track Record calibration.
+- Every **DEEP** analysis that was ever the current one of its company and strategy, even untracked ones: its projections are the original predictions scored by the Track Record calibration. For each company, strategy and period the first prediction counts; a later review never replaces it and only adds periods nobody had predicted. A re-run on the same cutoff replaces the earlier run.
 
 ### Automatic maintenance
 - **Database pruning:** after **45 days**, unfollowed historical FAST rows, abandoned DEEP/technical drafts and superseded DEEP analyses of untracked companies are pruned (the current analysis is always kept); after **90 days**, older Macro snapshots are pruned while always keeping the latest snapshot.

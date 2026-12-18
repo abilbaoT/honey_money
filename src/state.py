@@ -1723,11 +1723,12 @@ def cleanup_retention(
     }
 
     # Protected analysis IDs: FINISHED non-control analyses of Portfolio/Watchlist companies,
-    # the current analysis of every (CIK, strategy) (its projections feed the engine's track record),
-    # or analyses directly referenced by journal_trade_snapshot or monitoring_event.
-    from src.deep.current import current_analyses
+    # every analysis that was ever the current one of its (CIK, strategy) (its projections are the original
+    # predictions scored by the engine's track record), or analyses referenced by journal_trade_snapshot or
+    # monitoring_event.
+    from src.deep.current import ever_current_analyses
 
-    protected_aids = {int(a["id"]) for a in current_analyses(conn, exclude_controls=True)}
+    protected_aids = {int(a["id"]) for a in ever_current_analyses(conn, exclude_controls=True)}
     protected_aids |= {
         int(r["id"])
         for r in conn.execute(

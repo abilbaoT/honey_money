@@ -163,6 +163,26 @@ def current_analyses(
     return _filter_only(rows, only)
 
 
+
+def ever_current_analyses(
+    conn: sqlite3.Connection,
+    cutoff: Optional[str] = None,
+    exclude_controls: bool = False,
+) -> List[sqlite3.Row]:
+    """Every finished analysis that was the current one of its `(cik, strategy_id)` on some date up to `cutoff`.
+
+    The current analysis only changes on an analysis cutoff, so this is the union of `current_analyses` at
+    each of them. A re-run on the same cutoff replaces the earlier run and is the only one included."""
+    where = "a.stage = 'done'" + (" AND a.cutoff <= ?" if cutoff else "")
+    dates = [r[0] for r in conn.execute(
+        f"SELECT DISTINCT a.cutoff FROM analysis a WHERE {where} ORDER BY a.cutoff", ((cutoff,) if cutoff else ())
+    ).fetchall() if r[0]]
+    by_id: Dict[int, sqlite3.Row] = {}
+    for d in dates:
+        for r in current_analyses(conn, cutoff=d, exclude_controls=exclude_controls):
+            by_id.setdefault(int(r["id"]), r)
+    return sorted(by_id.values(), key=lambda r: (str(r["cutoff"]), int(r["id"])))
+
 def _filter_only(rows: List[sqlite3.Row], only: Optional[Sequence[str]]) -> List[sqlite3.Row]:
     if not only:
         return rows

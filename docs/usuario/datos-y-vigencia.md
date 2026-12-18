@@ -28,7 +28,7 @@ SQLite conserva tus operaciones, análisis y preferencias. Los borradores del La
 - Todos los análisis **DEEP** terminados de empresas en Cartera o Watchlist (incluyendo versiones anteriores para poder comparar diferencias).
 - Las lecturas de informes ya procesadas por el asistente de IA, para no repetir trabajo innecesario.
 - El último corte **FAST** de cada estrategia y los cortes con selecciones que aparecen en el Registro del motor.
-- El análisis **DEEP** vigente de cada empresa y estrategia, aunque no la sigas: sus proyecciones son la base de la calibración del Registro.
+- Todo análisis **DEEP** que haya sido el vigente de su empresa y estrategia, aunque no la sigas: sus proyecciones son las predicciones originales que puntúa la calibración del Registro. De cada empresa, estrategia y periodo cuenta la primera predicción; una revisión posterior no la sustituye y solo añade los periodos que nadie había previsto. Una repetición con el mismo corte reemplaza a la anterior.
 
 ### Qué se limpia automáticamente
 Para que la base de datos no crezca indefinidamente con datos que ya no usas, la limpieza automática aplica estos plazos (definidos en los ajustes de seguimiento):

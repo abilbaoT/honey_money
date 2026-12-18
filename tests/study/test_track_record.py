@@ -152,7 +152,9 @@ def test_calibration_selects_the_analysis_available_at_the_cutoff(tmp_path):
 
         assert pending_ids("2026-11-21") == []
         assert pending_ids("2026-11-22") == [first]
-        assert pending_ids("2026-12-05") == [later]
+        # The analysis of 5/12 predicts the same period: the original prediction of 22/11 is the one scored.
+        assert pending_ids("2026-12-05") == [first]
+        assert later not in pending_ids("2026-12-05")
 
 
 def test_non_december_fiscal_close_interim_then_closed(tmp_path: Path, monkeypatch):
@@ -436,3 +438,34 @@ def test_forward_registry_takes_the_deep_price_to_todays_share_basis(tmp_path, m
     assert item["return_pct"] == pytest.approx(0.10)
     assert item["spy_return_pct"] == pytest.approx(0.05)
     assert item["excess_spy_pct"] == pytest.approx(0.05)
+
+
+def test_a_later_deep_review_never_replaces_the_original_prediction(tmp_path, monkeypatch):
+    """Approved 18/12/2026: the scorecard keeps the first prediction of each company, strategy and period.
+    A review in March 2027 must not push the September 2027 prediction out, and retention keeps it."""
+    from src import state
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    with connect(tmp_path / "t.db") as conn:
+        def seed(cutoff, projections, facts_as_of="2026-09-30"):
+            aid = _seed_analysis(conn, cik="0000910521", ticker="DECK", strategy_id="MID_LARGE_COMPOUNDER",
+                                 cutoff=cutoff, facts_as_of=facts_as_of, projections=projections)
+            conn.execute("UPDATE analysis SET inputs_key = ? WHERE id = ?", (f"k{aid}", aid))
+            return aid
+
+        first = seed("2026-12-05", [(1, "2027-09-30", 0.08, 5400e6, 0.18), (2, "2028-09-30", 0.08, 5830e6, 0.18)])
+        rerun = seed("2026-12-05", [(1, "2027-09-30", 0.07, 5350e6, 0.18), (2, "2028-09-30", 0.07, 5720e6, 0.18)])
+        review = seed("2027-03-01", [(1, "2028-09-30", 0.05, 5700e6, 0.17), (2, "2029-09-30", 0.05, 5990e6, 0.17)],
+                      facts_as_of="2026-12-31")
+        conn.commit()
+        cal = TR.load_projection_calibration(conn, cutoff="2027-10-15", include_xbrl=False)
+        rows = sorted((r["period_end"], r["analysis_id"], r["year"], r["revised"]) for r in cal["pending"])
+        # The re-run on the same cutoff replaced the first run; its predictions are the originals, the review only
+        # adds the period nobody had predicted before.
+        assert rows == [("2027-09-30", rerun, 1, True), ("2028-09-30", rerun, 2, True), ("2029-09-30", review, 2, False)]
+        assert cal["total_analyses"] == 1 and cal["scored_analyses"] == 2
+
+        # Retention 45+ days later: DECK is not tracked, yet the original prediction survives; the replaced run goes.
+        state.cleanup_retention(conn, as_of="2027-06-01")
+        left = {r[0] for r in conn.execute("SELECT id FROM analysis").fetchall()}
+        assert {rerun, review} <= left and first not in left

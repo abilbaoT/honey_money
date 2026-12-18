@@ -1063,7 +1063,7 @@
               {% for r in calibration.closed %}
               <tr>
                 <td><a href="/deep/{{ r.analysis_id }}" class="fw-bold text-decoration-none">{{ r.ticker }}</a></td>
-                <td>{{ r.strategy_label }}</td>
+                <td>{{ r.strategy_label }}{% if r.revised %}<div class="text-secondary" style="font-size:0.7rem;">{{ _('Predicción original del ', 'Original prediction of ') }}{{ r.analysis_cutoff }}{{ _(', revisada después', ', later revised') }}</div>{% endif %}</td>
                 <td class="text-nowrap num">
                   <div>{{ _('A', 'Y') }}{{ r.year }} · {{ r.period_end }}</div>
                   <div class="text-secondary" style="font-size:0.7rem;">
@@ -1135,7 +1135,7 @@
               {% for r in calibration.pending_y1 %}
               <tr>
                 <td><a href="/deep/{{ r.analysis_id }}" class="fw-bold text-decoration-none">{{ r.ticker }}</a></td>
-                <td>{{ r.strategy_label }}</td>
+                <td>{{ r.strategy_label }}{% if r.revised %}<div class="text-secondary" style="font-size:0.7rem;">{{ _('Predicción original del ', 'Original prediction of ') }}{{ r.analysis_cutoff }}{{ _(', revisada después', ', later revised') }}</div>{% endif %}</td>
                 <td class="text-nowrap num">
                   <div>{{ r.period_end }}</div>
                   {% if r.fiscal_year_end_label %}
