@@ -1114,11 +1114,13 @@ def latest_local_cutoff() -> Optional[str]:
 def _eval_cache_key(strat: Dict[str, Any], cutoff: str, limit: int) -> str:
     """Hash covering extraction inputs (hygiene, mandate, score input specs, recency, business_model).
     Changing pillar weights, curves, thresholds or exits REUSES this extraction cache in < 1 second!"""
+    from src.financials.config import load_config as fin_config
     from src.scoring.inputs import specs
 
     zp = settings.FACTS_ZIP_PATH
     zsize = zp.stat().st_size if zp.is_file() else 0
     payload = {
+        "fin_ver": fin_config().version,
         "cutoff": cutoff,
         "limit": int(limit),
         "zip_size": zsize,
