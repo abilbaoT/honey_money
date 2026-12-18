@@ -360,7 +360,7 @@ def _base_rates_text(lim: Dict[str, Any], react: Optional[Dict[str, Any]], growt
     if react and react.get("share_above_10pct") is not None:
         out.append(f"- De las empresas que pasaron de crecer en el tramo {react['bucket']}, el {react['share_above_10pct']:.0%} creció "
                    f"más del 10 % anual en los 3 años siguientes ({react['n']} casos).")
-    return "\n".join(out) or "(sin tasas base para esta fecha de corte: `federales deep base-rates`)"
+    return "\n".join(out) or "(sin tasas base para esta fecha de corte: `honey_money deep base-rates`)"
 
 
 _LLM_NON_INVALIDATING_CFG_SECTIONS = frozenset({"llm", "tracking", "milestones", "writing", "description", "version"})

@@ -1167,7 +1167,7 @@ def _intro_of(d, text: Dict[str, str]) -> str:
 def _tracking_lines(d) -> List[str]:
     rev = d.get("review")
     if not rev:
-        return ["", "## Seguimiento", "", "Sin revisiones todavía (`federales deep check`)."]
+        return ["", "## Seguimiento", "", "Sin revisiones todavía (`honey_money deep check`)."]
     pd = json.loads(rev["path_detail"]) if rev["path_detail"] else {}
     sc = pd.get("strategy_check") or {}
     mode_txt = ("revisión por empresa y precio (informes nuevos)" if sc.get("review_mode") == "empresa_y_precio"

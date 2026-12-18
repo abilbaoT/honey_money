@@ -6,6 +6,8 @@ import pytest
 
 # Per-company caches go to a temporary folder, never into data/.
 os.environ.setdefault("FEDERALES_CACHE_DIR", tempfile.mkdtemp(prefix="federales_cache_"))
+# Starlette's TestClient addresses the app as http://testserver.
+os.environ.setdefault("HONEY_MONEY_ALLOWED_HOSTS", "testserver")
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 LOCAL_SNAPSHOTS = [

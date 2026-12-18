@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 def require_companyfacts_zip() -> None:
     p = settings.FACTS_ZIP_PATH
     if not (p.exists() and p.stat().st_size > 0):
-        raise FileNotFoundError(f"companyfacts.zip not found at {p}; run `federales fetch facts`.")
+        raise FileNotFoundError(f"companyfacts.zip not found at {p}; run `honey_money fetch facts`.")
 
 
 def _cache() -> FactsCache:

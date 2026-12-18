@@ -574,7 +574,7 @@ def collect_target_ciks(run_dir: str) -> Dict[str, Tuple[str, str]]:
     """CIK -> (ticker, name) for the survivors of the filter of run_dir (filter.json)."""
     path = Path(run_dir) / "filter.json"
     if not path.is_file():
-        raise ValueError(f"No filter.json in {run_dir}; run `federales screen` first")
+        raise ValueError(f"No filter.json in {run_dir}; run `honey_money screen` first")
     rows = json.loads(path.read_text(encoding="utf-8"))["companies"]
     return dict(sorted((r["cik"], (r["ticker"], r["name"])) for r in rows if r["passed"]))
 
