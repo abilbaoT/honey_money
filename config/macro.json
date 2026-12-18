@@ -1,5 +1,5 @@
 {
-  "version": "2.4.2",
+  "version": "2.4.3",
   "description": "Deterministic market-climate and multi-strategy context (daily/weekly market prices + credit direction/CCC/NFCI + short-term 2Y rates + IWM/QQQ/SPY; tilts keyed by strategy macro_profile; internal FAST/DEEP thermometer disabled by default).",
   "cache_max_age_hours": 12,
   "history_years": 10,
@@ -21,7 +21,7 @@
       "bbb_oas": {"id": "BAMLC0A4CBBB", "label": "Diferencial de crédito BBB (OAS)", "label_en": "BBB credit spread (OAS)", "unit": "pct"},
       "ccc_oas": {"id": "BAMLH0A3HYC", "label": "Diferencial crédito CCC y peor (tramo débil)", "label_en": "CCC & lower credit spread (weak tier)", "unit": "pct"},
       "nfci": {"id": "NFCI", "label": "Condiciones financieras Fed Chicago (NFCI)", "label_en": "Chicago Fed Financial Conditions (NFCI)", "unit": "index"},
-      "us_nominal_gdp": {"id": "GDP", "label": "PIB nominal EE. UU. (miles M$, anualizado)", "label_en": "US nominal GDP ($B, annualized)", "unit": "usd_bn"}
+      "us_nominal_gdp": {"id": "GDP", "label": "PIB nominal EE. UU. (miles M$, anualizado)", "label_en": "US nominal GDP ($B, annualized)", "unit": "usd_bn", "release_lag_days": 125}
     }
   },
   "yahoo": {

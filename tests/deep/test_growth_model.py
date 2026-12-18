@@ -80,6 +80,11 @@ def test_fred_nominal_gdp_point_in_time_and_cagrs(tmp_path, monkeypatch):
     assert 2024 in gmap
     assert 2025 not in gmap
 
+    # BEA publishes the advance estimate about 30 days after the quarter ends (2025-Q1 on 30 April 2025):
+    # a cutoff of 20 April 2025 cannot know it yet; one of 10 May 2025 can
+    assert 2025 not in macro_fetch.nominal_gdp_by_year("2025-04-20", online=False)
+    assert 2025 in macro_fetch.nominal_gdp_by_year("2025-05-10", online=False)
+
     ctx = macro_fetch.nominal_gdp_context(2024, "2025-02-15", gdp_by_year=gmap)
     assert ctx["gdp_usd"] == pytest.approx(20000.0 * (1.05 ** 5) * 1e9, rel=1e-4)
     assert ctx["gdp_g1"] == pytest.approx(0.05, abs=1e-4)

@@ -133,20 +133,19 @@ def load_all_series(cutoff: str, online: bool = True) -> Dict[str, SeriesPoints]
 def nominal_gdp_by_year(cutoff: str, online: bool = True) -> Dict[int, float]:
     """Point-in-time US Nominal GDP in USD by calendar year from FRED `GDP` (billions USD, SAAR).
 
-    Strictly filters quarterly observations to dates <= `cutoff` (respecting a ~45-day release lag
-    when `cutoff` falls inside the same quarter, because FRED dates each quarter by its first day).
+    FRED dates each quarter by its first day and BEA publishes the advance estimate about 30 days after
+    the quarter ends (2025-Q1 on 30 April 2025, 119 days after 1 January): a quarter counts only when
+    `release_lag_days` (config/macro.json) have passed since its first day. Releases delayed by a federal
+    shutdown (2018-Q4, 2025-Q3) still leak for a few weeks, and the values are the latest vintage.
     Returns `{year: gdp_usd}` where each year's level is the mean of its available quarterly SAAR
     observations multiplied by 1e9.
     """
-    cfg = load()
-    spec = (cfg.get("fred") or {}).get("series", {}).get("us_nominal_gdp") or {"id": "GDP"}
+    spec = load()["fred"]["series"]["us_nominal_gdp"]
     pts = fetch_fred(spec["id"], cutoff, online=online)
     if not pts:
         return {}
-    # Q1 (Jan 1) is first released ~late April (+120d after quarter start); avoid look-ahead inside
-    # a quarter that has not even ended by `cutoff` (require quarter start <= cutoff - 95 days).
     try:
-        max_q_start = (date.fromisoformat(cutoff[:10]) - timedelta(days=95)).isoformat()
+        max_q_start = (date.fromisoformat(cutoff[:10]) - timedelta(days=int(spec["release_lag_days"]))).isoformat()
     except ValueError:
         max_q_start = cutoff[:10]
     by_yr: Dict[int, List[float]] = {}

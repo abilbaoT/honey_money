@@ -682,7 +682,10 @@ def _analyse(
                 b, pol, eff_rr_growth,
                 tuple(vcfg["half_life_bounds"]), tuple(vcfg["reverse_dcf_growth_bounds"]), vcfg["default_half_life"],
             )
-            if rev_info["half_life_years"] is not None:
+            if rev_info["mode"] == "unsolvable":
+                rev_detail = (f"no calculable: con el margen FCF−SBC de partida ({b.margin:.1%}) ningún crecimiento "
+                              f"justifica el precio; tasa {pol.discount_rate:.0%}")
+            elif rev_info["half_life_years"] is not None:
                 rev_detail = (f"crecimiento anual compuesto de 5 años que descuenta el precio (año 1 {F.pct(rev_info['year1_growth'])}, "
                               f"vida media {F.num(rev_info['half_life_years'], 1)} años, margen {b.margin:.1%}; tasa {pol.discount_rate:.0%})")
             else:

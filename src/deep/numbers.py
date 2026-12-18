@@ -494,10 +494,11 @@ def scenario_probabilities(
 
     probs = {"bear": bear, "base": base, "bull": bull}
     summary = f"{bear:.0%}/{base:.0%}/{bull:.0%}"
+    start = f"{float(base_p['bear']):.0%}/{float(base_p['base']):.0%}/{float(base_p['bull']):.0%}".replace("%", "")
     if reasons:
-        basis = f"por empresa desde 25/50/25: {'; '.join(reasons)} → {summary}"
+        basis = f"por empresa desde {start}: {'; '.join(reasons)} → {summary}"
     else:
-        basis = f"por empresa desde 25/50/25: sin ajustes ({summary})"
+        basis = f"por empresa desde {start}: sin ajustes ({summary})"
     return probs, basis
 
 
