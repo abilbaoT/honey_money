@@ -479,3 +479,31 @@ def test_panic_deadline_earnings_and_invalidation_agree_across_views(tmp_path):
                  "(?,?,'DECK','sec_8k_leadership','trigger','sec',?,?,'x','CEO','8-K',1,'unread')",
                  (cik, sid, cut, cut))
     assert observe() == ("REQUIRE_FUNDAMENTAL_REVIEW", [], [])
+
+
+def test_new_money_never_takes_the_last_trade_price_as_a_market_price(tmp_path):
+    conn = connect(tmp_path / "stale.db")
+    _seed_companies(conn)
+    sid = "VALUE_INVESTING"
+    aid = _seed_deep(conn, cutoff="2026-05-01")
+    _seed_tech_plan(conn, "0000910521", "DECK", sid, aid, price=100)
+    store.record_trade(conn, "DECK", "BUY", "2026-05-15", shares=10, price_usd=90, strategy_id=sid, fx_eurusd=1.1)
+    cut = "2026-06-01"
+    pf = metrics.evaluate_portfolio(conn, {}, _fx_df([(cut, 1.1)]), None, cut)
+    assert pf["open_positions"][0]["price_usd"] == 90 and pf["open_positions"][0]["price_date"] is None
+    res = allocator.evaluate_new_money(conn, 1000, "EUR", pf, {}, {}, {}, as_of=cut)
+    assert not res["eligible"]
+    assert "Sin precio de mercado reciente" in res["excluded"][0]["reason"]
+
+
+def test_post_sale_outcome_and_milestones_follow_the_language():
+    from src.i18n import language_context
+
+    lessons = {"timely_excess_max": -0.05, "timely_return_max": -0.10, "early_excess_min": 0.10,
+               "early_return_min": 0.10, "early_return_no_benchmark_min": 0.20}
+    ready = {"ready": True, "stock_return": 0.30, "excess_vs_spy": 0.20}
+    with language_context("en"):
+        assert journal._classify_exit_outcome(ready, {"ready": False}, ready, lessons)["label"] == "Early exit (6 mo)"
+        assert journal._classify_exit_outcome({}, {}, {}, lessons)["label"] == "No post-sale data yet"
+    with language_context("es"):
+        assert journal._classify_exit_outcome(ready, {"ready": False}, ready, lessons)["label"] == "Salida prematura (6 m)"

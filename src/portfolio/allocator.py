@@ -476,11 +476,12 @@ def evaluate_new_money(
             ))
             return
 
-        if px is None or px <= 0:
+        # A position without cached closes is valued at its last trade price: never a price for new money.
+        if px is None or px <= 0 or not rec.get("price_date"):
             _reject(i18n.choose("Sin precio de mercado reciente en caché (pulsa Actualizar).", "No recent cached market price (click Update)."))
             return
 
-        if rec.get("price_date") and not 0 <= (
+        if not 0 <= (
             date.fromisoformat(cut) - date.fromisoformat(rec["price_date"])
         ).days <= freshness["technical_max_days"]:
             _reject(i18n.choose("Precio caducado. Actualiza los datos.", "Stale price. Refresh market data."))

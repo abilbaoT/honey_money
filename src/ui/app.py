@@ -939,6 +939,13 @@ def create_app(
                     f" Liquidez actualizada a {_fmt_eur(res['new_cash_eur'], 2)}.",
                     f" Cash updated to {_fmt_eur(res['new_cash_eur'], 2)}.",
                 )
+            if res.get("cash_shortfall_eur"):
+                cash_note += choose(
+                    f" La compra superaba tu liquidez declarada en {_fmt_eur(res['cash_shortfall_eur'], 2)}: "
+                    "esa parte cuenta como dinero nuevo.",
+                    f" The purchase exceeded your declared cash by {_fmt_eur(res['cash_shortfall_eur'], 2)}: "
+                    "that part counts as new money.",
+                )
             shares_disp = _fmt_num(tr["shares"], 4).rstrip("0").rstrip(",.")
             return _redirect_msg(
                 dest,

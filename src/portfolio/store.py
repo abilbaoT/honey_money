@@ -58,6 +58,15 @@ def _validate_target_weight(target_weight: Optional[float]) -> Optional[float]:
     return round(w, 4)
 
 
+def _validate_target_price(target_price: Optional[float]) -> Optional[float]:
+    if target_price is None:
+        return None
+    px = float(target_price)
+    if not (math.isfinite(px) and px > 0):
+        raise ValueError("El precio límite debe ser mayor que 0 (déjalo vacío para usar solo el techo DEEP).")
+    return px
+
+
 def set_company_target_weight(
     conn: sqlite3.Connection,
     ticker_or_cik: str,
@@ -117,6 +126,7 @@ def add_to_watchlist(
     comp = resolve_us_company(conn, ticker_or_cik)
     st.ensure_company(conn, comp["cik"], comp["ticker"], comp["name"], comp["sic"], comp["industry_ff48"] or comp["industry_ff12"])
     tw = _validate_target_weight(target_weight)
+    target_price = _validate_target_price(target_price)
     sid = normalize_strategy_id(strategy_id) if strategy_id else _default_strategy_for_cik(conn, comp["cik"])
     if sid in ("EXTERNAL", "UNASSIGNED", ""):
         raise ValueError("Para añadir a la Watchlist debes elegir una empresa con análisis DEEP completado.")
@@ -180,6 +190,7 @@ def update_watchlist_item(
     if not row:
         raise ValueError(f"Elemento de Watchlist {item_id} no encontrado.")
     tw = _validate_target_weight(target_weight) if target_weight is not None else row["target_weight"]
+    target_price = _validate_target_price(target_price)
     conn.execute(
         "UPDATE watchlist_item SET target_price=?, target_weight=?, notes=? WHERE id=?",
         (target_price, tw, notes if notes is not None else row["notes"], item_id),
@@ -405,6 +416,87 @@ def position_shares_as_of(
     return max(0.0, total) if abs(total) < 1e-6 else total
 
 
+def _first_shortfall(
+    conn: sqlite3.Connection,
+    position_id: int,
+    cik: str,
+    *,
+    extra: Optional[Dict[str, Any]] = None,
+    exclude_trade_id: Optional[int] = None,
+) -> Optional[Tuple[str, float]]:
+    """First day whose closing share count would be negative, with that count on the day's share basis.
+    `extra` adds a trade not yet stored and `exclude_trade_id` leaves one out, so a retroactive sale or a
+    void can be checked against every later movement before anything is written."""
+    rows = [
+        dict(r) for r in conn.execute(
+            "SELECT id, trade_type, trade_date, shares FROM portfolio_trade WHERE position_id=? AND voided_at IS NULL",
+            (position_id,),
+        ).fetchall()
+        if r["id"] != exclude_trade_id
+    ]
+    if extra is not None:
+        rows.append(extra)
+    splits = splits_for_cik(conn, cik)
+    by_day: Dict[str, float] = {}
+    for r in rows:
+        qty = float(r["shares"]) * split_factor_between(splits, r["trade_date"], "9999-12-31")
+        by_day[r["trade_date"]] = by_day.get(r["trade_date"], 0.0) + (qty if r["trade_type"] == "BUY" else -qty)
+    held = 0.0
+    for day in sorted(by_day):
+        held += by_day[day]
+        if held < -1e-6:
+            return day, held / split_factor_between(splits, day, "9999-12-31")
+    return None
+
+
+def _reconcile_position_dates(conn: sqlite3.Connection, position_id: int, close_reason: Optional[str] = None) -> None:
+    """Status, opening and closing dates of a position from its active trades: open while shares remain,
+    otherwise closed on its last active trade (a position left without trades keeps its opening date)."""
+    pos = conn.execute("SELECT opened_at FROM portfolio_position WHERE id=?", (position_id,)).fetchone()
+    first, last, count = conn.execute(
+        "SELECT MIN(trade_date), MAX(trade_date), COUNT(*) FROM portfolio_trade WHERE position_id=? AND voided_at IS NULL",
+        (position_id,),
+    ).fetchone()
+    opened = first or pos["opened_at"]
+    if count and position_shares_as_of(conn, position_id, "9999-12-31") > 1e-6:
+        conn.execute(
+            "UPDATE portfolio_position SET status='open', opened_at=?, closed_at=NULL, close_reason='' WHERE id=?",
+            (opened, position_id),
+        )
+        return
+    reason_sql = ", close_reason=?" if close_reason is not None else ""
+    params: Tuple[Any, ...] = (opened, last or opened) + ((close_reason,) if close_reason is not None else ()) + (position_id,)
+    conn.execute(
+        f"UPDATE portfolio_position SET status='closed', opened_at=?, closed_at=?{reason_sql} WHERE id=?",
+        params,
+    )
+
+
+def _declared_cash_eur(conn: sqlite3.Connection) -> float:
+    import json
+    from src import user_settings
+
+    row = conn.execute("SELECT value FROM user_setting WHERE key='cash_eur'").fetchone()
+    return float(json.loads(row["value"])) if row and row["value"] else float(user_settings.value("cash_eur") or 0.0)
+
+
+def _fx_recorded_for(conn: sqlite3.Connection, cik: str, on_or_before: str) -> Optional[float]:
+    """EUR/USD the user recorded with their latest trade of the company on or before a date."""
+    row = conn.execute(
+        "SELECT fx_eurusd FROM portfolio_trade WHERE cik=? AND voided_at IS NULL AND trade_date<=? "
+        "AND fx_eurusd > 0 ORDER BY trade_date DESC, id DESC LIMIT 1",
+        (cik, on_or_before),
+    ).fetchone()
+    return float(row["fx_eurusd"]) if row else None
+
+
+def _check_fx(fx: Any) -> float:
+    val = float(fx)
+    if not (math.isfinite(val) and 0.2 < val < 5.0):
+        raise ValueError("El tipo de cambio EUR/USD debe ser un número razonable (ej. 1,08).")
+    return val
+
+
 def record_trade(
     conn: sqlite3.Connection,
     ticker_or_cik: str,
@@ -434,6 +526,8 @@ def record_trade(
         raise ValueError("El tipo de operación debe ser BUY (Compra) o SELL (Venta).")
     tdate = str(trade_date or date.today().isoformat()).strip()[:10]
     date.fromisoformat(tdate)
+    if tdate > date.today().isoformat():
+        raise ValueError(f"La fecha de la operación ({tdate}) es posterior a hoy. Registra solo operaciones ya ejecutadas.")
     qty = float(shares)
     px = float(price_usd)
     default_comm = float((load().get("trades") or {}).get("default_commission_usd", 0.0))
@@ -470,9 +564,7 @@ def record_trade(
                 f"No hay tipo de cambio EUR/USD disponible para {tdate}. Introdúcelo manualmente o pulsa Actualizar."
             )
     else:
-        fx = float(fx_eurusd)
-        if not (0.2 < fx < 5.0):
-            raise ValueError("El tipo de cambio EUR/USD debe ser un número razonable (ej. 1,08).")
+        fx = _check_fx(fx_eurusd)
 
     open_pos = conn.execute(
         "SELECT * FROM portfolio_position WHERE cik=? AND status='open' ORDER BY id DESC LIMIT 1",
@@ -515,24 +607,28 @@ def record_trade(
             raise ValueError(
                 f"Intentas vender {qty:g} acciones de {comp['ticker']}, pero a fecha {tdate} solo constan {held:g}."
             )
+        short = _first_shortfall(conn, pos_id, comp["cik"], extra={"trade_type": "SELL", "trade_date": tdate, "shares": qty})
+        if short is not None:
+            raise ValueError(
+                f"Con esta venta del {tdate}, las ventas posteriores de {comp['ticker']} superarían las acciones "
+                f"disponibles (quedarían {short[1]:g} el {short[0]}). Revisa la fecha o la cantidad."
+            )
 
+    # Declared cash moves with the trade; it is saved last, together with the trade (atomic).
     cash_delta_eur = 0.0
     new_cash_eur: Optional[float] = None
+    cash_shortfall_eur = 0.0
     if str(cash_source or "").strip().lower() == "liquidity":
-        import json
-        from src import user_settings
-
-        row_cash = conn.execute("SELECT value FROM user_setting WHERE key='cash_eur'").fetchone()
-        cur_cash = float(json.loads(row_cash["value"])) if row_cash and row_cash["value"] else float(user_settings.value("cash_eur") or 0.0)
+        cur_cash = _declared_cash_eur(conn)
         gross_usd = qty * px
         if ttype == "BUY":
-            delta_eur = (gross_usd + comm) / fx if fx > 0 else 0.0
+            delta_eur = (gross_usd + comm) / fx
+            cash_shortfall_eur = round(max(0.0, delta_eur - cur_cash), 2)
             new_cash_eur = round(max(0.0, cur_cash - delta_eur), 2)
         else:
-            delta_eur = max(0.0, gross_usd - comm) / fx if fx > 0 else 0.0
+            delta_eur = max(0.0, gross_usd - comm) / fx
             new_cash_eur = round(cur_cash + delta_eur, 2)
         cash_delta_eur = round(new_cash_eur - cur_cash, 2)
-        user_settings.save(conn, {"cash_eur": new_cash_eur})
 
     cur = conn.execute(
         "INSERT INTO portfolio_trade (position_id, cik, ticker, trade_type, trade_date, shares, price_usd, "
@@ -544,15 +640,7 @@ def record_trade(
     # Check whether the position is now completely closed
     rem = position_shares_as_of(conn, pos_id, "9999-12-31")
     if rem <= 1e-6:
-        last_dt = conn.execute(
-            "SELECT MAX(trade_date) FROM portfolio_trade WHERE position_id=? AND voided_at IS NULL",
-            (pos_id,),
-        ).fetchone()[0] or tdate
-        final_reason = clean_exit or close_reason.strip()
-        conn.execute(
-            "UPDATE portfolio_position SET status='closed', closed_at=?, close_reason=? WHERE id=?",
-            (last_dt, final_reason, pos_id),
-        )
+        _reconcile_position_dates(conn, pos_id, close_reason=clean_exit or close_reason.strip())
 
     trade_dict = dict(conn.execute("SELECT * FROM portfolio_trade WHERE id=?", (trade_id,)).fetchone())
     pos_dict = dict(conn.execute("SELECT * FROM portfolio_position WHERE id=?", (pos_id,)).fetchone())
@@ -563,6 +651,10 @@ def record_trade(
 
     if pos_dict["strategy_id"] != "EXTERNAL":
         st.sync_pair_state(conn, comp["cik"], pos_dict["strategy_id"], commit=False)
+    if new_cash_eur is not None:
+        from src import user_settings
+
+        user_settings.save(conn, {"cash_eur": new_cash_eur})       # commits the trade with it
     conn.commit()
     return {
         "trade": trade_dict,
@@ -570,12 +662,14 @@ def record_trade(
         "snapshot": snapshot,
         "cash_delta_eur": cash_delta_eur,
         "new_cash_eur": new_cash_eur,
+        "cash_shortfall_eur": cash_shortfall_eur,
     }
 
 
 def void_trade(conn: sqlite3.Connection, trade_id: int) -> Dict[str, Any]:
-    """Logically voids a trade (no physical delete), reconciles position status and restores liquidity if applied."""
-    import json
+    """Logically voids a trade (no physical delete), reconciles position status and restores liquidity if applied.
+    Refused, with nothing written, when a later sale would then exceed the shares held or when it would reopen
+    a closed position while another one of the same company is open."""
     from src import state as st, user_settings
 
     row = conn.execute("SELECT * FROM portfolio_trade WHERE id=?", (trade_id,)).fetchone()
@@ -583,37 +677,42 @@ def void_trade(conn: sqlite3.Connection, trade_id: int) -> Dict[str, Any]:
         raise ValueError(f"Operación {trade_id} no encontrada.")
     if row["voided_at"]:
         raise ValueError(f"La operación {trade_id} ya estaba anulada.")
+    pos_id = int(row["position_id"])
+    pos = conn.execute("SELECT * FROM portfolio_position WHERE id=?", (pos_id,)).fetchone()
+
+    short = _first_shortfall(conn, pos_id, row["cik"], exclude_trade_id=trade_id)
+    if short is not None:
+        raise ValueError(
+            f"Sin esta compra, las ventas de {row['ticker']} superarían las acciones disponibles "
+            f"(quedarían {short[1]:g} el {short[0]}). Anula antes la venta posterior."
+        )
+    if pos["status"] == "closed" and row["trade_type"] == "SELL":
+        other = conn.execute(
+            "SELECT opened_at FROM portfolio_position WHERE cik=? AND status='open' AND id<>?",
+            (row["cik"], pos_id),
+        ).fetchone()
+        if other is not None:
+            raise ValueError(
+                f"Anular esta venta reabriría la posición cerrada de {row['ticker']}, pero ya tienes otra abierta "
+                f"desde el {other['opened_at']}. Solo puede haber una posición abierta por empresa: "
+                "anula antes las operaciones de la posición actual."
+            )
+
     conn.execute("UPDATE portfolio_trade SET voided_at=? WHERE id=?", (_now(), trade_id))
+    _reconcile_position_dates(conn, pos_id)
 
     cash_delta = float(row["cash_delta_eur"] or 0.0) if "cash_delta_eur" in row.keys() else 0.0
     new_cash_eur: Optional[float] = None
     if abs(cash_delta) > 1e-6:
-        row_cash = conn.execute("SELECT value FROM user_setting WHERE key='cash_eur'").fetchone()
-        cur_cash = float(json.loads(row_cash["value"])) if row_cash and row_cash["value"] else float(user_settings.value("cash_eur") or 0.0)
-        new_cash_eur = round(max(0.0, cur_cash - cash_delta), 2)
-        user_settings.save(conn, {"cash_eur": new_cash_eur})
+        new_cash_eur = round(max(0.0, _declared_cash_eur(conn) - cash_delta), 2)
 
-    pos_id = int(row["position_id"])
-    rem = position_shares_as_of(conn, pos_id, "9999-12-31")
-    active_cnt = conn.execute(
-        "SELECT COUNT(*) FROM portfolio_trade WHERE position_id=? AND voided_at IS NULL",
-        (pos_id,),
-    ).fetchone()[0]
-    if active_cnt == 0 or rem <= 1e-6:
-        conn.execute(
-            "UPDATE portfolio_position SET status='closed', closed_at=COALESCE(closed_at, ?) WHERE id=?",
-            (date.today().isoformat(), pos_id),
-        )
-    else:
-        conn.execute(
-            "UPDATE portfolio_position SET status='open', closed_at=NULL WHERE id=?",
-            (pos_id,),
-        )
     pos_out = dict(conn.execute("SELECT * FROM portfolio_position WHERE id=?", (pos_id,)).fetchone())
     pos_out["cash_restored_eur"] = round(-cash_delta, 2) if abs(cash_delta) > 1e-6 else 0.0
     pos_out["new_cash_eur"] = new_cash_eur
     if pos_out["strategy_id"] != "EXTERNAL":
         st.sync_pair_state(conn, pos_out["cik"], pos_out["strategy_id"], commit=False)
+    if new_cash_eur is not None:
+        user_settings.save(conn, {"cash_eur": new_cash_eur})       # commits the void with it
     conn.commit()
     return pos_out
 
@@ -729,6 +828,11 @@ def sync_splits_and_propose_dividends(
         for _, drow in div_rows.iterrows():
             ex_dt = str(drow["date"])
             amt_ps = float(drow["dividends"])
+            if conn.execute(
+                "SELECT 1 FROM portfolio_dividend WHERE position_id=? AND ex_date=? AND source<>'yahoo'",
+                (int(pos["id"]), ex_dt),
+            ).fetchone():
+                continue                                   # already recorded by hand: never count it twice
             shares_ex = position_shares_as_of(conn, int(pos["id"]), ex_dt, strict_before=True)
             if shares_ex <= 1e-6:
                 continue
@@ -739,7 +843,9 @@ def sync_splits_and_propose_dividends(
             gross = round(shares_ex * eff_amt_ps, 4)
             wh = round(gross * default_wh, 4)
             net = round(gross - wh, 4)
-            fx = fx_on_date(fx_df, ex_dt) or 1.0
+            fx = fx_on_date(fx_df, ex_dt) or _fx_recorded_for(conn, pos["cik"], ex_dt)
+            if fx is None:
+                continue                                   # proposed once an EUR/USD rate is available, never at parity
             cur = conn.execute(
                 "INSERT OR IGNORE INTO portfolio_dividend "
                 "(position_id, cik, ticker, ex_date, pay_date, shares_at_ex, amount_per_share_usd, "
@@ -774,9 +880,19 @@ def decide_dividend(
     new_status = "confirmed" if act.startswith("confirm") else "dismissed"
     amt = float(amount_per_share_usd) if amount_per_share_usd is not None else float(row["amount_per_share_usd"])
     wh_rate = float(withholding_rate) if withholding_rate is not None else float(row["withholding_rate"])
-    fx = float(fx_eurusd) if fx_eurusd is not None else float(row["fx_eurusd"])
+    fx = _check_fx(fx_eurusd if fx_eurusd is not None else row["fx_eurusd"])
+    if not (math.isfinite(amt) and amt > 0):
+        raise ValueError("El dividendo por acción debe ser mayor que 0.")
     if not (0.0 <= wh_rate <= 0.60):
         raise ValueError("La retención debe estar entre 0 % y 60 %.")
+    if new_status == "confirmed" and conn.execute(
+        "SELECT 1 FROM portfolio_dividend WHERE position_id=? AND ex_date=? AND status='confirmed' AND id<>?",
+        (row["position_id"], row["ex_date"], div_id),
+    ).fetchone():
+        raise ValueError(
+            f"Ya hay un dividendo confirmado de {row['ticker']} con fecha ex-dividendo {row['ex_date']}. "
+            "Descarta esta propuesta para no contarlo dos veces."
+        )
     gross = round(float(row["shares_at_ex"]) * amt, 4)
     wh = round(gross * wh_rate, 4)
     net = round(gross - wh, 4)
@@ -803,7 +919,7 @@ def record_manual_dividend(
     ex_dt = str(ex_date).strip()[:10]
     date.fromisoformat(ex_dt)
     amt = float(amount_per_share_usd)
-    if amt <= 0:
+    if not (math.isfinite(amt) and amt > 0):
         raise ValueError("El dividendo por acción debe ser mayor que 0.")
     comp = resolve_us_company(conn, ticker_or_cik)
     pos = conn.execute(
@@ -824,9 +940,22 @@ def record_manual_dividend(
 
     if fx_eurusd is None or fx_eurusd <= 0:
         fx_df = fetch_eurusd(max(ex_dt, date.today().isoformat()), online=online)
-        fx = fx_on_date(fx_df, ex_dt) or 1.0
+        fx = fx_on_date(fx_df, ex_dt) or _fx_recorded_for(conn, comp["cik"], ex_dt)
+        if fx is None:
+            raise ValueError(
+                f"No hay tipo de cambio EUR/USD disponible para {ex_dt}. Introdúcelo manualmente o pulsa Actualizar."
+            )
     else:
-        fx = float(fx_eurusd)
+        fx = _check_fx(fx_eurusd)
+
+    # The hand-recorded dividend replaces the automatic one of the same ex-date (proposed or already
+    # confirmed: this is how a confirmed amount is corrected), which stays as dismissed: never counted twice.
+    pid = int(pos["id"])
+    conn.execute(
+        "UPDATE portfolio_dividend SET status='dismissed', decided_at=? "
+        "WHERE position_id=? AND ex_date=? AND source<>'manual' AND status<>'dismissed'",
+        (_now(), pid, ex_dt),
+    )
 
     gross = round(qty * amt, 4)
     wh = round(gross * wh_rate, 4)

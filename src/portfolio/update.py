@@ -77,7 +77,7 @@ def run_fast_update(
 
         sync_res = sync_splits_and_propose_dividends(db, market_data, fx_df, cut, cfg=cfg)
 
-        fq_map = latest_fast_quality_map()
+        fq_map = latest_fast_quality_map(db)
         pf = evaluate_portfolio(db, market_data, fx_df, spy_df, cut, fast_quality=fq_map, cfg=cfg)
         wl = evaluate_watchlist(db, market_data, fx_df, cut, fast_quality=fq_map, cfg=cfg)
 

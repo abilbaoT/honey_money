@@ -417,21 +417,21 @@ def load_company_milestones(conn: sqlite3.Connection, analysis_id: Optional[int]
         st = (d.get("status") or "").upper()
         if d["kind"] == "confirm":
             if st == "MET":
-                d["color"], d["status_es"] = "green", "Cumplido"
+                d["color"], d["status_es"] = "green", i18n.choose("Cumplido", "Met")
                 counts["met"] += 1
             elif st in ("MISSED", "FAILED"):
-                d["color"], d["status_es"] = "red", "Vencido"
+                d["color"], d["status_es"] = "red", i18n.choose("Vencido", "Missed")
                 counts["missed"] += 1
             else:
-                d["color"], d["status_es"] = "amber", "Pendiente"
+                d["color"], d["status_es"] = "amber", i18n.choose("Pendiente", "Pending")
                 counts["pending"] += 1
             confirm.append(d)
         else:
             if st == "TRIGGERED":
-                d["color"], d["status_es"] = "red", "Activada"
+                d["color"], d["status_es"] = "red", i18n.choose("Activada", "Triggered")
                 counts["inv_triggered"] += 1
             else:
-                d["color"], d["status_es"] = "green", "Sin activar"
+                d["color"], d["status_es"] = "green", i18n.choose("Sin activar", "Not triggered")
                 counts["inv_ok"] += 1
             invalidation.append(d)
 
@@ -607,7 +607,7 @@ def build_company_timeline(
                 "date": str(mr["event_date"])[:10],
                 "sort_ts": str(mr["detected_at"] or mr["event_date"]),
                 "kind": "monitoring_event",
-                "badge": "Disparador" if mr["recommends_deep"] else "Insider +",
+                "badge": i18n.choose("Disparador", "Trigger") if mr["recommends_deep"] else "Insider +",
                 "color": "red" if mr["recommends_deep"] else "green",
                 "strategy_id": sid,
                 "strategy_label": strategy_label(sid, conn=conn) if sid else "",
@@ -626,11 +626,11 @@ def build_company_timeline(
             "date": str(n["note_date"])[:10],
             "sort_ts": str(n["created_at"] or n["note_date"]),
             "kind": "note",
-            "badge": f"Nota · {n['tag_label']}",
+            "badge": i18n.choose("Nota", "Note") + f" · {n['tag_label']}",
             "color": "none",
             "strategy_id": n["strategy_id"] or "",
             "strategy_label": strategy_label(n["strategy_id"], conn=conn) if n["strategy_id"] else "",
-            "title": f"Nota personal ({n['tag_label']})",
+            "title": i18n.choose("Nota personal", "Personal note") + f" ({n['tag_label']})",
             "detail": n["content"],
             "note_id": int(n["id"]),
             "snapshot": None,
@@ -733,15 +733,16 @@ def _classify_exit_outcome(w6: Dict[str, Any], w12: Dict[str, Any], wnow: Dict[s
     s_ret = ref.get("stock_return")
     exc = ref.get("excess_vs_spy")
     if s_ret is None:
-        return {"code": "no_data", "label": "Sin datos post-venta todavía", "color": "none"}
+        return {"code": "no_data", "label": i18n.choose("Sin datos post-venta todavía", "No post-sale data yet"), "color": "none"}
 
-    suffix = " (parcial < 6 m)" if is_partial else (" (12 m)" if ref is w12 else " (6 m)")
+    suffix = (i18n.choose(" (parcial < 6 m)", " (partial < 6 mo)") if is_partial
+              else (i18n.choose(" (12 m)", " (12 mo)") if ref is w12 else i18n.choose(" (6 m)", " (6 mo)")))
     if (exc is not None and exc <= lessons["timely_excess_max"]) or s_ret <= lessons["timely_return_max"]:
-        return {"code": "timely", "label": f"Salida acertada{suffix}", "color": "green"}
+        return {"code": "timely", "label": i18n.choose("Salida acertada", "Timely exit") + suffix, "color": "green"}
     if ((exc is not None and exc >= lessons["early_excess_min"] and s_ret >= lessons["early_return_min"])
             or (exc is None and s_ret >= lessons["early_return_no_benchmark_min"])):
-        return {"code": "early", "label": f"Salida prematura{suffix}", "color": "amber"}
-    return {"code": "neutral", "label": f"En línea con el mercado{suffix}", "color": "none"}
+        return {"code": "early", "label": i18n.choose("Salida prematura", "Early exit") + suffix, "color": "amber"}
+    return {"code": "neutral", "label": i18n.choose("En línea con el mercado", "In line with the market") + suffix, "color": "none"}
 
 
 def evaluate_closed_positions(
