@@ -332,6 +332,7 @@
               </div>
               <div class="col-md-2 d-flex gap-1">
                 <input type="hidden" name="rule_reason" value="{{ rl.reason }}" />
+                <input type="hidden" name="rule_id" value="{{ rl.id }}" />
                 <button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">{{ _('Quitar', 'Remove') }}</button>
               </div>
             </div>
@@ -964,7 +965,23 @@
 </div>
 
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title m-0">{{ _('Comparativa frente a SPY y estrategias de referencia (Solo FAST · A1)', 'Comparison vs SPY & reference strategies (FAST-only · A1)') }}</h3></div>
+  <div class="card-header"><h3 class="card-title m-0">{{ _('Comparativa frente a SPY y a la política aprobada del estudio guardado (A1)', 'Comparison vs SPY & the approved policy of the saved study (A1)') }}</h3></div>
+  {% if bt.rules %}
+  <div class="card-body py-2 small text-secondary">
+    {% set r = bt.rules %}
+    {% if current_lang() == 'en' %}
+      Simulated with this draft's rules: entry at combined ≥ {{ bt.threshold|num(0) }} ({{ 'FAST only' if bt.mode == 'quick' else 'FAST, and FAST + mechanical DEEP' }}), {{ r.filings }} filings,
+      {% if r.exit_mode == 'fast_combined' %}exit when combined &lt; {{ r.combined_below|num(0) }}{% else %}exit on quality/mandate loss ({{ r.persist_filings }} filing{{ 's' if r.persist_filings != 1 else '' }}){% if r.quality_drop_from_entry %} or a {{ r.quality_drop_from_entry|num(0) }}-pt quality drop{% endif %}{% if r.agile_deterioration %} or the agile 1Q rule{% endif %}{% endif %}{% if r.overextension_vprof_below %}, overextension vProf &lt; {{ r.overextension_vprof_below|num(0) }} with SMA {{ r.overextension_sma_weeks|join('/') }} wk{% endif %}{% if r.entry_veto %}, entry veto on {{ r.entry_veto|join(', ') }}{% endif %}.
+      One-way cost {{ bt.cost_bps|num(0) }} bp{% if bt.cost_source == 'max' %} (highest in the study){% endif %}. Only companies with a price history today (survivorship bias).
+      The reference rows are the saved study's approved policy, with its own thresholds and DEEP entry: differences against them mix rules, threshold and mode.
+    {% else %}
+      Simulado con las reglas de este borrador: entrada con combinada ≥ {{ bt.threshold|num(0) }} ({{ 'solo FAST' if bt.mode == 'quick' else 'solo FAST, y FAST + DEEP mecánico' }}), informes {{ r.filings }},
+      {% if r.exit_mode == 'fast_combined' %}salida con combinada &lt; {{ r.combined_below|num(0) }}{% else %}salida por pérdida de calidad o mandato ({{ r.persist_filings }} informe{{ 's' if r.persist_filings != 1 else '' }}){% if r.quality_drop_from_entry %} o caída de calidad de {{ r.quality_drop_from_entry|num(0) }} puntos{% endif %}{% if r.agile_deterioration %} o regla ágil de 1 trimestre{% endif %}{% endif %}{% if r.overextension_vprof_below %}, sobreextensión vProf &lt; {{ r.overextension_vprof_below|num(0) }} con SMA {{ r.overextension_sma_weeks|join('/') }} sem.{% endif %}{% if r.entry_veto %}, veto de entrada por {{ r.entry_veto|join(', ') }}{% endif %}.
+      Coste por operación {{ bt.cost_bps|num(0) }} pb{% if bt.cost_source == 'max' %} (el mayor del estudio){% endif %}. Solo empresas con historial de precios hoy (sesgo de supervivencia).
+      Las filas de referencia son la política aprobada del estudio guardado, con su propio umbral y entrada con DEEP: la diferencia con ellas mezcla reglas, umbral y modo.
+    {% endif %}
+  </div>
+  {% endif %}
   <div class="table-responsive">
     <table class="table table-sm table-vcenter card-table small mb-0">
       <thead>
@@ -991,7 +1008,7 @@
         </tr>
         {% for ref in bt.references %}
         <tr>
-          <td>{{ ref.label }}</td>
+          <td>{{ ref.label }} <span class="text-secondary">· {{ _('política aprobada', 'approved policy') }}{% if ref.threshold %} ≥ {{ ref.threshold }}{% endif %}{% if ref.strategy_version %} · v{{ ref.strategy_version }}{% endif %}</span></td>
           <td class="text-end num">{{ ref.cagr|pct(1) }}</td>
           <td class="text-end num">{{ ref.alpha_spy|pct(1, true) }}</td>
           <td class="text-end num">{{ ref.max_drawdown|pct(1) }}</td>
@@ -1081,7 +1098,7 @@
             '<option value="fail">' + L("Si falta: descartar", "If missing: fail") + '</option>' +
             '<option value="pass">' + L("Si falta: dejar pasar", "If missing: pass") + '</option>' +
           '</select></div>' +
-          '<div class="col-md-2"><input type="hidden" name="rule_reason" value="" /><button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">' + L("Quitar", "Remove") + '</button></div>';
+          '<div class="col-md-2"><input type="hidden" name="rule_reason" value="" /><input type="hidden" name="rule_id" value="" /><button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">' + L("Quitar", "Remove") + '</button></div>';
         rulesList.appendChild(row);
         populateMetricSelect(row.querySelector(".lab-metric-select"), "", !!(filterAllChk && filterAllChk.checked), false);
       });

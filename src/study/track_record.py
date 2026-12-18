@@ -245,7 +245,8 @@ def load_forward_registry(
     q_rows = conn.execute(
         "SELECT ds.fast_run_id, ds.cik, ds.rank, ds.quality, ds.valuation, ds.combined, ds.reason, "
         "       f.run_dir, f.strategy_id, f.strategy_version, f.data_cutoff, "
-        "       c.ticker, c.name, a.id AS analysis_id, a.stage AS analysis_stage, a.price AS analysis_price "
+        "       c.ticker, c.name, a.id AS analysis_id, a.stage AS analysis_stage, a.price AS analysis_price, "
+        "       a.cutoff AS analysis_cutoff "
         "FROM deep_selection ds "
         "JOIN fast_run f ON f.id=ds.fast_run_id "
         "JOIN company c ON c.cik=ds.cik "
@@ -282,27 +283,36 @@ def load_forward_registry(
     px_map = _lookup_prices_local(tks, ref_dt)
     spy_df = px_map.get("SPY")
     spy_now, spy_now_dt = _close_on_or_before(spy_df, ref_dt)
+    from src.portfolio.market import split_factor_between
+    from src.portfolio.store import splits_for_ciks
 
-    # Also consult frozen market snapshot parquet if a ticker is missing in daily cache
+    splits_by_cik = splits_for_ciks(conn, [r["cik"] for r in filtered if r.get("analysis_price")])
+
     items: List[Dict[str, Any]] = []
     for r in filtered:
         tk = (r.get("ticker") or "").upper()
         c_dt = str(r.get("data_cutoff") or "")[:10]
         is_ctrl = _is_control_run(r.get("run_dir"))
         df_t = px_map.get(tk)
-        entry_px = float(r["analysis_price"]) if r.get("analysis_price") else None
-        if entry_px is None and c_dt:
-            entry_px, _ = _close_on_or_before(df_t, c_dt)
         cur_px, cur_dt = _close_on_or_before(df_t, ref_dt)
-        spy_entry, _ = _close_on_or_before(spy_df, c_dt) if c_dt else (None, None)
+        # Entry: the DEEP price (traded that day), taken to today's share basis; else the close at the FAST cutoff.
+        entry_dt = c_dt
+        entry_px = None
+        if r.get("analysis_price"):
+            entry_dt = str(r.get("analysis_cutoff") or c_dt)[:10]
+            fac = split_factor_between(splits_by_cik.get(r["cik"], []), entry_dt, cur_dt or ref_dt)
+            entry_px = float(r["analysis_price"]) / fac
+        elif c_dt:
+            entry_px, _ = _close_on_or_before(df_t, c_dt)
+        spy_entry, _ = _close_on_or_before(spy_df, entry_dt) if entry_dt else (None, None)
 
         ret_pct = (cur_px / entry_px - 1.0) if (entry_px and cur_px and entry_px > 0) else None
         spy_ret = (spy_now / spy_entry - 1.0) if (spy_entry and spy_now and spy_entry > 0) else None
         excess = (ret_pct - spy_ret) if (ret_pct is not None and spy_ret is not None) else None
         days_held = None
-        if c_dt and cur_dt:
+        if entry_dt and cur_dt:
             try:
-                days_held = max(0, (date.fromisoformat(cur_dt) - date.fromisoformat(c_dt)).days)
+                days_held = max(0, (date.fromisoformat(cur_dt) - date.fromisoformat(entry_dt)).days)
             except ValueError:
                 days_held = None
 
@@ -326,6 +336,7 @@ def load_forward_registry(
             "analysis_stage": r.get("analysis_stage") or "pendiente",
             "weighted_return": wret_by_aid.get(int(aid)) if aid is not None else None,
             "entry_price": entry_px,
+            "entry_date": entry_dt or None,
             "current_price": cur_px,
             "price_date": cur_dt,
             "return_pct": ret_pct,

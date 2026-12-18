@@ -576,9 +576,19 @@ def _extract_company_timeline(task: Tuple[int, str, str, str, List[Dict[str, Any
     return comp_i, out
 
 
-def load_or_build_timelines(ds: Dict[str, Any], rebuild: bool = False, workers: int = 6) -> Dict[int, Tuple[List[str], List[Dict[str, Any]]]]:
-    """Build (or load cached) point-in-time fundamental + calibrated forecast timelines for all candidate CIKs."""
-    cache_p = settings.CACHE_DIR / "study" / f"exit_study_timelines_{ds['tag']}_v1.pkl"
+def load_or_build_timelines(
+    ds: Dict[str, Any],
+    rebuild: bool = False,
+    workers: int = 6,
+    thresholds: Optional[Dict[str, float]] = None,
+) -> Dict[int, Tuple[List[str], List[Dict[str, Any]]]]:
+    """Build (or load cached) point-in-time fundamental + calibrated forecast timelines for all candidate CIKs.
+
+    `thresholds` maps each strategy key of the dataset to the entry threshold whose candidates need a
+    timeline (default: the study's own strategies). The Laboratory passes its draft key and threshold."""
+    ths = thresholds if thresholds is not None else {k: float(v["threshold"]) for k, v in STRATEGY_SPECS.items()}
+    suffix = "" if thresholds is None else "_" + "_".join(f"{k}{int(v)}" for k, v in sorted(ths.items()))
+    cache_p = settings.CACHE_DIR / "study" / f"exit_study_timelines_{ds['tag']}{suffix}_v1.pkl"
     if cache_p.is_file() and not rebuild:
         logger.info("Loading cached exit study timelines: %s", cache_p.name)
         with cache_p.open("rb") as fh:
@@ -586,8 +596,9 @@ def load_or_build_timelines(ds: Dict[str, Any], rebuild: bool = False, workers: 
 
     scored = ds["scored"]
     cand_indices: set = set()
-    for skey, spec in STRATEGY_SPECS.items():
-        th = float(spec["threshold"])
+    for skey, th in ths.items():
+        if skey not in scored["strategies"]:
+            continue
         for wlist in scored["strategies"][skey]["candidates"]:
             for cb, ci in wlist:
                 if cb >= th:

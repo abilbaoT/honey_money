@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import pytest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -37,6 +38,13 @@ def test_metric_catalog_groups_all_metrics_and_marks_non_instant():
     assert by_name["cfo_to_assets"]["instant"] is False
     assert by_name["ebitda_to_ev"]["window"] == "MARKET"
     assert by_name["roic_annual"]["is_series"] is True
+    # Direction decides how auto-calibration orients a curve
+    assert set(LAB._FEATURED_METRICS) <= set(by_name)                      # no featured name outside the catalog
+    for name in ("fcf_after_sbc_ttm", "fcf_after_sbc_to_ebitda_annual", "net_cash_to_assets"):
+        assert by_name[name]["higher_is_better"] is True, name
+    for name in ("stock_based_compensation_ttm", "interest_expense_ttm", "leverage_change", "revenue_growth_spike_ratio",
+                 "goodwill_share_of_asset_growth_3y", "finance_lease_liability", "net_debt", "diluted_shares_growth_yoy"):
+        assert by_name[name]["higher_is_better"] is False, name
 
 
 def test_draft_lifecycle_edits_validation_autocalibration_and_activation(tmp_path: Path, monkeypatch):
@@ -180,3 +188,217 @@ def test_lab_web_routes_render_all_6_tabs_and_forms(tmp_path: Path, monkeypatch)
     r_del = client.post("/lab/small_calidad/delete", follow_redirects=False)
     assert r_del.status_code == 303
     assert LAB.load_draft("small_calidad") is None
+
+
+def _registry_sees(monkeypatch, s_dir: Path, d_dir: Path) -> None:
+    """Make the registry scan the isolated publish folders too (as a packaged install does)."""
+    monkeypatch.setattr(SR, "strategy_dirs", lambda: (SR.STRATEGIES_DIR, s_dir))
+    monkeypatch.setattr(SR, "deep_strategy_dirs", lambda: (SR.DEEP_STRATEGIES_DIR, d_dir))
+    SR.clear_cache()
+
+
+def test_a_draft_never_takes_the_name_of_an_installed_strategy(tmp_path: Path, monkeypatch):
+    s_dir, d_dir = _isolate_lab(tmp_path, monkeypatch)
+    _registry_sees(monkeypatch, s_dir, d_dir)
+    try:
+        same = LAB.create_draft("value-investing", "Value Investing")
+        alias = LAB.create_draft("mid-large", "Value")
+        assert same["slug"] == "value_investing_2"
+        assert alias["slug"] == "value_2"
+        for d in (same, alias):
+            meta = d["strategy"]["metadata"]
+            assert meta["short"] == d["slug"]
+            assert SR.get_strategy(meta["cli_key"]) is None   # nothing installed answers to the new name
+
+        # A strategy_id typed in the JSON tab that belongs to Value would replace it: refused, nothing written.
+        d = LAB.load_draft(alias["slug"])
+        d["strategy"]["strategy_id"] = "VALUE_INVESTING"
+        d["deep_profile"]["strategy_id"] = "VALUE_INVESTING"
+        LAB.save_draft(alias["slug"], d)
+        with pytest.raises(ValueError, match="Value Investing"):
+            LAB.activate_draft(alias["slug"])
+        assert not (s_dir / f"{alias['slug']}.json").exists()
+        assert SR.get_strategy("VALUE_INVESTING").config_path.parent == SR.STRATEGIES_DIR.resolve()
+    finally:
+        SR.clear_cache()
+
+
+def test_activation_and_archive_reach_sqlite_and_new_rules_get_a_new_version(tmp_path: Path, monkeypatch):
+    from src.db import connect, db_path
+
+    s_dir, d_dir = _isolate_lab(tmp_path, monkeypatch)
+    _registry_sees(monkeypatch, s_dir, d_dir)
+    try:
+        slug = LAB.create_draft("small", "Pruebas Small")["slug"]
+        LAB.activate_draft(slug)
+
+        def registry_row():
+            with connect(db_path()) as conn:
+                return conn.execute(
+                    "SELECT active, fast_version FROM strategy_registry WHERE strategy_id = ?", (slug.upper(),)
+                ).fetchone()
+
+        assert tuple(registry_row()) == (1, "1.0.0")
+        LAB.activate_draft(slug)                                  # same rules: same version
+        assert json.loads((s_dir / f"{slug}.json").read_text(encoding="utf-8"))["strategy_version"] == "1.0.0"
+
+        d = LAB.load_draft(slug)
+        d["strategy"]["selection"]["auto_threshold"] = 88.0
+        LAB.save_draft(slug, d)
+        LAB.activate_draft(slug)
+        pub = json.loads((s_dir / f"{slug}.json").read_text(encoding="utf-8"))
+        assert pub["strategy_version"] == "1.1.0"
+        assert tuple(registry_row()) == (1, "1.1.0")
+
+        LAB.set_strategy_active(slug, False)
+        assert registry_row()["active"] == 0
+    finally:
+        SR.clear_cache()
+
+
+def test_saving_the_deep_tab_keeps_the_small_caps_agile_exit(tmp_path: Path, monkeypatch):
+    _isolate_lab(tmp_path, monkeypatch)
+    d = LAB.create_draft("small", "Small Agil")
+    agile = json.loads(json.dumps(d["strategy"]["exit_monitoring"]["agile_deterioration"]))
+    assert agile["enabled"] is True
+    em = d["strategy"]["exit_monitoring"]
+    LAB.apply_deep_and_exit_edits(
+        d, deep_template_key=None, discount_rate=0.11, terminal_growth=0.025, show_no_growth_bar=True,
+        strategy_focus="", danger_short_label="", use_deep_entry_veto=True, macro_profile="small_asymmetry",
+        benchmark="IWM", deterioration_mode="quality_or_mandate", combined_below=None,
+        deterioration_persist_runs=em["deterioration_persist_runs"], quality_drop_from_entry=None,
+        enable_overextension=True, overextension_vprof_below=50.0, overextension_step1_sma_weeks=20,
+        overextension_sma_weeks=40, overextension_split_first=0.6, entry_tranche_expiry_weeks=8,
+    )
+    assert d["strategy"]["exit_monitoring"]["agile_deterioration"] == agile
+    assert "ágil" in d["strategy"]["exit_monitoring"]["description"]
+    assert LAB.validate_draft(d)["valid"] is True
+
+
+def test_backtest_simulates_the_drafts_own_rules_cost_and_reference(tmp_path: Path, monkeypatch):
+    """The Lab must pass the 2-step overextension exit, the agile rule, the lethal entry veto and the
+    study's trading cost of the source strategy to the simulator (they were silently dropped)."""
+    import numpy as np
+    from src.study import compare as C
+    from src.study import exit_study as ES
+    from src.study import weekly as W
+
+    _isolate_lab(tmp_path, monkeypatch)
+    slug = LAB.create_draft("small", "Small Igual")["slug"]
+    fridays = [f"20{12 + i // 52:02d}-{1 + (i % 52) // 5:02d}-{1 + (i % 5) * 5:02d}" for i in range(0, 520, 4)]
+    fridays = sorted(set(fridays))
+    n = len(fridays)
+    nav = np.linspace(1.0, 2.0, n)
+    ds = {"study_fridays": fridays, "bench_adj": {"SPY": nav.copy(), "BIL": np.ones(n), "IWM": nav.copy()},
+          "counts": {}, "tag": "t"}
+    calls = []
+    monkeypatch.setattr(W, "prepare_dataset", lambda cfg, **kw: calls.append(("prepare", cfg, kw)) or ds)
+    monkeypatch.setattr(ES, "load_or_build_timelines", lambda *a, **kw: {})
+    agile_marker = object()
+    monkeypatch.setattr(C, "_make_agile_deterioration_fn", lambda *a, **kw: agile_marker)
+
+    def fake_sim(_ds, _key, **kw):
+        calls.append(("sim", kw))
+        return {"nav": nav.copy(), "trades": [], "ops": {"avg_positions": 5.0, "annual_turnover": 0.5, "avg_cash_pct": 0.1}}
+
+    monkeypatch.setattr(C, "simulate_portfolio", fake_sim)
+    study = tmp_path / "studies" / "strategy_comparison"
+    study.mkdir(parents=True)
+    (study / "results.json").write_text(json.dumps({"meta": {"study_version": "1.3.0"}, "strategies": {"small": {
+        "meta": {"label": "Small & Micro Caps"}, "strategy_version": "4.4.2",
+        "approved_policy": {"threshold": 80, "a1": {"cagr": 0.19, "max_drawdown": -0.46, "sharpe": 0.92, "alpha": {"SPY": 0.05}},
+                            "ops": {"avg_positions": 8.1}},
+    }}}), encoding="utf-8")
+
+    out = LAB.run_backtest(slug, mode="full")
+
+    cfg = calls[0][1]
+    assert cfg["strategies"][0]["cost_bps"] == 40.0 and out["cost_bps"] == 40.0
+    assert calls[0][2]["offline"] is False and calls[0][2]["skip_delisted"] is True
+    sims = [c[1] for c in calls if c[0] == "sim"]
+    assert len(sims) == 4                                         # FAST only and FAST + DEEP, A1 and A2
+    for kw in sims:
+        assert kw["cost_bps"] == 40.0
+        assert kw["step1_sma_weeks"] == 20 and kw["sma_weeks"] == 40
+        assert kw["overextension_exit_split"] == (0.6, 0.4)
+        assert kw["extra_deterioration_fn"] is agile_marker
+        assert kw["val_expensive_below"] == 50.0
+    assert [kw["entry_veto_any_red"] for kw in sims if kw["deep_entry"]] == [
+        ["bought_growth", "gross_margin_falling", "structural_slowdown"]
+    ] * 2
+    assert all(kw["entry_veto_any_red"] is None for kw in sims if not kw["deep_entry"])
+    assert out["rules"]["agile_deterioration"] is True
+    assert out["references"][0]["label"] == "Small & Micro Caps" and out["references"][0]["cagr"] == 0.19
+
+
+def test_saving_untouched_lab_tabs_leaves_every_builtin_strategy_unchanged(tmp_path: Path, monkeypatch):
+    """Filter, Scoring and DEEP tabs re-submitted as rendered must not alter a clone: rule ids and order,
+    missing-data policies, input parameters, signal factors, peers and yields all survive."""
+    import copy
+
+    _isolate_lab(tmp_path, monkeypatch)
+    for key in ("value-investing", "mid-large", "small"):
+        d = LAB.create_draft(key, f"Igual {key}")
+        before = copy.deepcopy(d)
+        st = d["strategy"]
+        flat, _ = LAB.extract_flat_mandate_rules(st)
+        hyg = st["hygiene"]
+        lo, hi = hyg.get("market_cap_usd") or [None, None]
+        LAB.apply_filter_edits(
+            d, display_name=st["metadata"]["display_name"], mcap_min_m=lo / 1e6 if lo else None,
+            mcap_max_m=hi / 1e6 if hi else None, exclude_profiles=sorted(hyg["exclude_profiles"]),
+            exclude_foreign=bool(hyg.get("exclude_foreign_issuers")), keep_complex_rules=True,
+            flat_rules=[{k: r[k] for k in ("id", "metric", "op", "value", "reason", "if_missing")} for r in flat],
+        )
+        pillars = [{"id": pid, "weight": round(p["weight"] * 100), "metrics": [
+            {"id": mid, "catalog_metric": m["input"].get("metric") or m["input"].get("series"),
+             "aggregate": m["input"].get("aggregate") or "recency_mean", "weight": round(m["weight"] * 100),
+             "normalization": m["score"].get("normalization", "peer"), "higher_is_better": m["score"].get("higher_is_better", True),
+             "absolute_weight": m["score"].get("absolute_weight") or 0.5, "curve": m["score"].get("curve") or [[0, 0], [0.25, 100]]}
+            for mid, m in p["metrics"].items()]} for pid, p in st["quality"]["pillars"].items()]
+        yields = [{"id": yid, "metric": y["metric"], "weight": round(y["weight"] * 100), "implied_return": y.get("implied_return")}
+                  for yid, y in st["valuation"]["yields"].items()]
+        sel, pen = st["selection"], st["penalties"]
+        LAB.apply_scoring_edits(
+            d, pillars_payload=pillars, peer_group_by=st["quality"].get("peers", {}).get("group_by", "industry"),
+            valuation_yields=yields, min_quality=sel["min_quality"], quality_exponent=sel["quality_exponent"],
+            auto_threshold=sel["auto_threshold"], manual_threshold=sel["manual_threshold"],
+            max_auto_companies=sel["max_auto_companies"], penalty_floor=pen["floor"],
+            active_signals=[r["signal"] for r in pen["rules"] if "signal" in r],
+        )
+        em, sc = st["exit_monitoring"], d["deep_profile"]["scenarios"]
+        LAB.apply_deep_and_exit_edits(
+            d, deep_template_key=None, discount_rate=sc["discount_rate"], terminal_growth=0.025,
+            show_no_growth_bar=sc.get("show_no_growth_bar", True), strategy_focus="", danger_short_label="",
+            use_deep_entry_veto=bool(st.get("use_deep_entry_veto")), macro_profile=st["metadata"]["macro_profile"],
+            benchmark=st["metadata"]["benchmark"], deterioration_mode=em["deterioration_mode"],
+            combined_below=em.get("combined_below", 75), deterioration_persist_runs=em.get("deterioration_persist_runs", 2),
+            quality_drop_from_entry=em.get("quality_drop_from_entry"), enable_overextension=bool(em.get("overextension_vprof_below")),
+            overextension_vprof_below=em.get("overextension_vprof_below", 35),
+            overextension_step1_sma_weeks=em.get("overextension_step1_sma_weeks", 30),
+            overextension_sma_weeks=em.get("overextension_sma_weeks", 50),
+            overextension_split_first=(em.get("overextension_exit_split") or [0.5, 0.5])[0],
+            entry_tranche_expiry_weeks=em["entry_tranche_expiry_weeks"],
+        )
+        for block in ("hygiene", "mandate", "quality", "penalties", "valuation", "selection", "metadata"):
+            assert d["strategy"][block] == before["strategy"][block], (key, block)
+        drop_desc = lambda e: {k: v for k, v in e.items() if k != "description"}
+        assert drop_desc(d["strategy"]["exit_monitoring"]) == drop_desc(before["strategy"]["exit_monitoring"]), key
+        assert d["deep_profile"] == before["deep_profile"], key
+
+
+def test_a_lab_terminal_growth_reaches_the_deep_valuation(tmp_path: Path, monkeypatch):
+    from src.deep import run as R
+
+    _isolate_lab(tmp_path, monkeypatch)
+    d = LAB.create_draft("mid-large", "Terminal propio")
+    assert R.policy(d["deep_profile"]).terminal_growth == 0.025          # follows deep.json
+    sc = d["deep_profile"]["scenarios"]
+    kw = dict(deep_template_key=None, discount_rate=sc["discount_rate"], show_no_growth_bar=True, strategy_focus="",
+              danger_short_label="", use_deep_entry_veto=False, macro_profile="quality_growth", benchmark="QQQ",
+              deterioration_mode="quality_or_mandate", combined_below=None, deterioration_persist_runs=2,
+              quality_drop_from_entry=18.0, enable_overextension=False, overextension_vprof_below=None,
+              overextension_step1_sma_weeks=30, overextension_sma_weeks=50, overextension_split_first=0.5,
+              entry_tranche_expiry_weeks=4)
+    LAB.apply_deep_and_exit_edits(d, terminal_growth=0.03, **kw)
+    assert R.policy(d["deep_profile"]).terminal_growth == 0.03

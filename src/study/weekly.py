@@ -844,6 +844,34 @@ def load_pit_base_rates(study_fridays: List[str], rebuild: bool = False, workers
     return tables
 
 
+class MissingPricesError(RuntimeError):
+    """The daily price cache of the study is missing: a simulation would treat every company as delisted."""
+
+
+def _require_prices(cfg: Dict[str, Any], bench_adj: Dict[str, np.ndarray], n_listed: int, offline: bool) -> None:
+    from src import i18n
+
+    needed = ["SPY", cfg["benchmarks"]["cash_etf"]]
+    missing = [b for b in needed if b not in bench_adj]
+    if not missing and n_listed > 0:
+        return
+    what = ", ".join(missing) if missing else i18n.choose("ninguna empresa cotizada", "no listed company")
+    hint = (
+        i18n.choose(
+            "Repite sin --offline para descargar de nuevo los precios diarios (Yahoo).",
+            "Run again without --offline to download the daily prices again (Yahoo).",
+        )
+        if offline
+        else i18n.choose("Comprueba la conexión y repite.", "Check the connection and try again.")
+    )
+    raise MissingPricesError(
+        i18n.choose(
+            f"Faltan los precios diarios del estudio ({what} sin historial en data/cache/study/prices_*.parquet). {hint}",
+            f"The study's daily prices are missing ({what} without history in data/cache/study/prices_*.parquet). {hint}",
+        )
+    )
+
+
 def prepare_dataset(
     cfg: Dict[str, Any],
     start: Optional[str] = None,
@@ -969,6 +997,7 @@ def prepare_dataset(
             bench_adj[b] = arr["adj"]
         else:
             logger.warning(f"Benchmark {b} has no cached price history!")
+    _require_prices(cfg, bench_adj, len(with_px_tasks), offline)
 
     logger.info(
         f"Universe prepared: {len(with_px_tasks)} listed with Yahoo prices, "

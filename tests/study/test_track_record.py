@@ -408,3 +408,31 @@ def test_three_way_growth_contrast_horizon_matched_and_no_legacy_top_down(tmp_pa
         assert p3["v1_cagr"] is None
         assert p3["v2_cagr"] == pytest.approx(((1.13 * 1.12 * 1.10) ** (1.0 / 3.0)) - 1.0)
         assert p3["v3_cagr"] == pytest.approx(((1.08 * 1.07 * 1.06) ** (1.0 / 3.0)) - 1.0)
+
+
+def test_forward_registry_takes_the_deep_price_to_todays_share_basis(tmp_path, monkeypatch):
+    """A 2:1 split after the DEEP analysis must not read as a 45 % loss: the DEEP price is halved,
+    and SPY is measured from the same date as the entry price."""
+    import pandas as pd
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    closes = {
+        "DECK": pd.DataFrame({"date": ["2026-01-02", "2026-01-05", "2026-06-01"], "close": [49.0, 50.0, 55.0]}),
+        "SPY": pd.DataFrame({"date": ["2026-01-02", "2026-01-05", "2026-06-01"], "close": [390.0, 400.0, 420.0]}),
+    }
+    monkeypatch.setattr(TR, "_lookup_prices_local", lambda *_: closes)
+    with connect(tmp_path / "t.db") as conn:
+        _seed_analysis(conn, cik="0000910521", ticker="DECK", cutoff="2026-01-05", projections=[])
+        conn.execute("UPDATE fast_run SET data_cutoff='2026-01-02'")
+        conn.execute("INSERT INTO deep_selection (fast_run_id, cik) SELECT fast_run_id, cik FROM analysis")
+        conn.execute(
+            "INSERT INTO corporate_split (cik, ticker, split_date, ratio, source, created_at) "
+            "VALUES ('0000910521', 'DECK', '2026-03-02', 2.0, 'manual', '2026-03-02T00:00:00Z')"
+        )
+        item = TR.load_forward_registry(conn, cutoff="2026-06-01")["items"][0]
+
+    assert item["entry_price"] == pytest.approx(50.0)
+    assert item["entry_date"] == "2026-01-05"
+    assert item["return_pct"] == pytest.approx(0.10)
+    assert item["spy_return_pct"] == pytest.approx(0.05)
+    assert item["excess_spy_pct"] == pytest.approx(0.05)

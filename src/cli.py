@@ -338,7 +338,8 @@ def _lab(args) -> None:
         a1 = res["escalones"]["e1_fast"]["a1"]
         print(
             f"Lab backtest '{args.slug}' ({res['mode']}, {res['period']['start']}->{res['period']['end']}, {res['elapsed_s']}s): "
-            f"CAGR A1 {a1['cagr']*100:.1f}%, MaxDD {a1['max_drawdown']*100:.1f}%, Sharpe {a1['sharpe']:.2f}, "
+            f"CAGR A1 {a1['cagr']*100:.1f}%, MaxDD {a1['max_drawdown']*100:.1f}%, "
+            f"Sharpe {'n/a' if a1['sharpe'] is None else format(a1['sharpe'], '.2f')}, cost {res['cost_bps']:.0f} bp, "
             f"Alpha vs SPY {(a1['alpha_spy'] or 0)*100:+.1f}%"
         )
         return

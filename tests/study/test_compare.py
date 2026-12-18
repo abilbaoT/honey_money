@@ -545,3 +545,19 @@ def test_weekly_cache_tag_ignores_threshold_and_version_only_bumps():
     assert t1 == t2
     assert t1 != t3
 
+
+
+def test_a_study_without_its_daily_prices_stops_instead_of_treating_everything_as_delisted():
+    """With the price cache gone, an offline `study compare` found 0 listed companies and went on to
+    overwrite results.json; it must stop and say how to recover."""
+    import numpy as np
+    import pytest
+
+    from src.study import weekly as W
+
+    cfg = {"benchmarks": {"cash_etf": "BIL"}}
+    W._require_prices(cfg, {"SPY": np.ones(3), "BIL": np.ones(3)}, 10, offline=True)   # complete: no error
+    with pytest.raises(W.MissingPricesError, match="SPY, BIL"):
+        W._require_prices(cfg, {}, 0, offline=True)
+    with pytest.raises(W.MissingPricesError, match="--offline"):
+        W._require_prices(cfg, {"SPY": np.ones(3), "BIL": np.ones(3)}, 0, offline=True)

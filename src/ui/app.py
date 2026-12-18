@@ -2164,6 +2164,7 @@ def create_app(
         vals_l = [str(x) for x in form.getlist("rule_value")]
         reasons_l = [str(x) for x in form.getlist("rule_reason")]
         miss_l = [str(x) for x in form.getlist("rule_if_missing")]
+        ids_l = [str(x) for x in form.getlist("rule_id")]
         flat_rules: List[Dict[str, Any]] = []
         for idx, m in enumerate(metrics_l):
             m_clean = m.strip()
@@ -2176,6 +2177,7 @@ def create_app(
                 "value": 0.0 if v_num is None else v_num,
                 "reason": (reasons_l[idx] if idx < len(reasons_l) else ""),
                 "if_missing": (miss_l[idx] if idx < len(miss_l) else "insufficient"),
+                "id": (ids_l[idx] if idx < len(ids_l) else ""),
             })
 
         try:

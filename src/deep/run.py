@@ -212,8 +212,11 @@ def _market(cik: str, ticker: str, cutoff: str, cf) -> Optional[Dict[str, float]
 def policy(profile_or_id: Union[Dict[str, Any], str]) -> V.Policy:
     prof = strategy_profile(profile_or_id) if isinstance(profile_or_id, str) else profile_or_id
     v = load()["valuation"]
-    rate = float(prof["scenarios"]["discount_rate"])
-    return V.Policy(rate, v["terminal_growth"], v["explicit_years"], v["fade_years"])
+    sc = prof["scenarios"]
+    rate = float(sc["discount_rate"])
+    # A profile may set its own terminal growth (Laboratory); the three built-in profiles use the global one.
+    tg = float(sc["terminal_growth"]) if sc.get("terminal_growth") is not None else float(v["terminal_growth"])
+    return V.Policy(rate, tg, v["explicit_years"], v["fade_years"])
 
 
 def _signals(conn, cik: str, ticker: str, cf, doc_ids: List[str], industry_rows, market, business_model,

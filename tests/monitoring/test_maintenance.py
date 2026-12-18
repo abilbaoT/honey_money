@@ -142,12 +142,16 @@ def test_inputs_of_an_offline_run_are_never_pruned(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
     monkeypatch.setattr(settings, "CACHE_DIR", cache)
     inputs = [cache / "sec_xbrl" / "companies" / "CIK0000088948.json",
-              cache / "sec_statements" / "0000088948-26-000010.json", cache / "splits_yahoo.parquet"]
-    other = cache / "deep" / "companyfacts" / "CIK0000088948.json"
-    for p in inputs + [other]:
+              cache / "sec_statements" / "0000088948-26-000010.json", cache / "splits_yahoo.parquet",
+              # daily prices of the historical study and the Lab: lost on 17/12/2026 with the oldest study files
+              cache / "study" / "prices_strategy_comparison.parquet",
+              cache / "study" / "ohlcv_technical_700e02da2d21.parquet"]
+    others = [cache / "deep" / "companyfacts" / "CIK0000088948.json",
+              cache / "study" / "weekly_scores_728f26131a5b.pkl", cache / "study" / "prices_note.txt"]
+    for p in inputs + others:
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"x" * 100)
     cfg = {"cache_maintenance": {"min_age_days": 0, "max_total_cache_mb": 0,
-                                 "subdir_limits_mb": {"sec_xbrl": 0, "sec_statements": 0, "deep": 0}}}
+                                 "subdir_limits_mb": {"sec_xbrl": 0, "sec_statements": 0, "deep": 0, "study": 0}}}
     prune_disk_caches(conn=None, cfg=cfg, force=True)
-    assert all(p.exists() for p in inputs) and not other.exists()
+    assert all(p.exists() for p in inputs) and not any(p.exists() for p in others)

@@ -15,6 +15,7 @@ import math
 from pathlib import Path
 import pickle
 import re
+import sqlite3
 import time
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -38,7 +39,7 @@ _FAMILIES: List[Tuple[str, str]] = [
 _FEATURED_METRICS: Dict[str, Tuple[str, bool]] = {
     # (family_key, higher_is_better)
     "revenue_cagr_3y": ("crecimiento", True),
-    "revenue_growth_ttm": ("crecimiento", True),
+    "revenue_growth_ttm_yoy": ("crecimiento", True),
     "revenue_per_share_cagr_3y_or_annual": ("crecimiento", True),
     "revenue_per_share_annual": ("crecimiento", True),
     "revenue_annual": ("crecimiento", True),
@@ -47,7 +48,6 @@ _FEATURED_METRICS: Dict[str, Tuple[str, bool]] = {
     "revenue_growth_volatility": ("crecimiento", False),
     "roic_annual": ("rentabilidad", True),
     "roic_with_losses_annual": ("rentabilidad", True),
-    "roiic_3y": ("rentabilidad", True),
     "roa": ("rentabilidad", True),
     "cfo_to_assets": ("rentabilidad", True),
     "cfo_to_assets_annual": ("rentabilidad", True),
@@ -56,15 +56,14 @@ _FEATURED_METRICS: Dict[str, Tuple[str, bool]] = {
     "gross_margin_annual": ("margenes_caja", True),
     "operating_margin_ttm": ("margenes_caja", True),
     "operating_margin_annual": ("margenes_caja", True),
-    "fcf_margin_ttm": ("margenes_caja", True),
-    "fcf_after_sbc_margin_ttm": ("margenes_caja", True),
+    "fcf_margin": ("margenes_caja", True),
+    "fcf_after_sbc_ttm": ("margenes_caja", True),
     "maintenance_fcf_margin": ("margenes_caja", True),
     "pre_rnd_operating_margin_ttm": ("margenes_caja", True),
     "rnd_intensity_ttm": ("margenes_caja", True),
     "capex_intensity_ttm": ("margenes_caja", False),
     "net_debt_to_ebitda": ("balance", False),
     "net_debt_to_operating_income": ("balance", False),
-    "net_debt_to_fcf": ("balance", False),
     "interest_coverage": ("balance", True),
     "cash_runway_months": ("balance", True),
     "operating_income_ttm": ("balance", True),
@@ -111,7 +110,11 @@ _SIGNAL_LABELS: Dict[str, str] = {
 _LOWER_IS_BETTER_TOKENS = (
     "debt", "volatility", "sbc", "accrual", "dilut", "capex", "issuance",
     "cuts", "burning", "drawdown", "ev_to_", "excess", "acquisitions",
+    "stock_based_compensation", "interest_expense", "interest_paid", "leverage", "spike",
+    "goodwill_share", "lease_liability", "shares_issued",
 )
+# Cash left after paying stock compensation is better when higher, despite the `sbc` token.
+_HIGHER_DESPITE_TOKENS = ("after_sbc",)
 
 
 # ---------------------------------------------------------------------------
@@ -173,7 +176,7 @@ def _infer_family(name: str, unit: str, window: str) -> Tuple[str, bool]:
     if name in _FEATURED_METRICS:
         return _FEATURED_METRICS[name]
     low = name.lower()
-    hib = not any(tok in low for tok in _LOWER_IS_BETTER_TOKENS)
+    hib = any(tok in low for tok in _HIGHER_DESPITE_TOKENS) or not any(tok in low for tok in _LOWER_IS_BETTER_TOKENS)
     if window == "MARKET" or "_to_ev" in low or "ev_to_" in low or low in ("market_cap", "enterprise_value", "price", "adv_20d"):
         return "valoracion", hib
     if any(t in low for t in ("cagr", "growth", "revenue", "sales")):
@@ -295,6 +298,52 @@ def _backtest_path(slug: str) -> Path:
     return lab_dir() / f"{slug}_backtest.json"
 
 
+def _norm_alias(raw: Any) -> str:
+    return str(raw or "").strip().lower().replace("_", "-")
+
+
+def _draft_identifiers(slug: str, strat: Optional[Dict[str, Any]] = None) -> set:
+    """Every name the registry would resolve to this draft once published (id, CLI key, file stem, aliases)."""
+    meta = (strat or {}).get("metadata") or {}
+    sid = str((strat or {}).get("strategy_id") or slug.upper())
+    names = {slug, sid, meta.get("cli_key") or slug, meta.get("short") or ""}
+    names |= {str(a) for a in (meta.get("aliases") or [])}
+    return {_norm_alias(n) for n in names if str(n).strip()}
+
+
+def _identity_conflict(slug: str, strat: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """Name of the installed strategy that this draft would overwrite or shadow, or None.
+
+    The draft's own published file (`<slug>.json` with the same strategy_id) is not a conflict:
+    re-activating it updates it in place."""
+    from src import strategy_registry as SR
+
+    own_path = (strategies_dir() / f"{slug}.json").resolve()
+    sid = str((strat or {}).get("strategy_id") or slug.upper()).strip().upper()
+    mine = _draft_identifiers(slug, strat)
+    for spec in SR.all_strategies(include_inactive=True):
+        same_file = spec.config_path.resolve() == own_path
+        if same_file and spec.strategy_id == sid:
+            continue
+        theirs = {_norm_alias(a) for a in spec.aliases} | {_norm_alias(spec.strategy_id), _norm_alias(spec.cli_key)}
+        if same_file or spec.strategy_id == sid or mine & theirs:
+            return spec.display_name
+    return None
+
+
+def _sync_registry() -> None:
+    """Re-reads the strategy files and mirrors them in SQLite `strategy_registry` (no app restart)."""
+    from src import strategy_registry as SR
+    from src.db import connect
+
+    SR.clear_cache()
+    conn = connect()
+    try:
+        SR.sync_strategy_registry(conn, commit=True)
+    finally:
+        conn.close()
+
+
 def list_drafts() -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for p in sorted(lab_dir().glob("*.json")):
@@ -395,14 +444,13 @@ def create_draft(
     base_slug = slugify(slug or display_name)
     final_slug = base_slug
     idx = 2
-    while _draft_path(final_slug).is_file():
+    while _draft_path(final_slug).is_file() or _identity_conflict(final_slug) is not None:
         final_slug = f"{base_slug[:32]}_{idx}"
         idx += 1
 
     new_sid = final_slug.upper()
     cli_key = final_slug.replace("_", "-")
     clean_name = (display_name or final_slug).strip()
-    short_name = clean_name[:18].strip()
 
     existing_orders = [s.order for s in SR.all_strategies(include_inactive=True)]
     next_order = (max(existing_orders) + 10) if existing_orders else 40
@@ -415,7 +463,8 @@ def create_draft(
         "display_name": clean_name,
         "cli_key": cli_key,
         "aliases": sorted({cli_key, final_slug, new_sid.lower()}),
-        "short": short_name,
+        # `short` is an identifier (registry alias, Macro placeholders), never the display name.
+        "short": final_slug,
         "color": color or meta.get("color") or "#7c3aed",
         "order": next_order,
         "active": True,
@@ -553,15 +602,18 @@ def validate_draft(draft: Dict[str, Any]) -> Dict[str, Any]:
 def activate_draft(slug: str) -> Dict[str, Any]:
     """Validates and publishes a draft to `config/strategies/<slug>.json` + `config/deep_strategies/<slug>.json`
     and syncs SQLite `strategy_registry` so the strategy is immediately live across the entire app."""
-    from src import strategy_registry as SR
-    from src.db import connect
-
     draft = load_draft(slug)
     if draft is None:
         raise ValueError(f"Borrador «{slug}» no encontrado.")
     v = validate_draft(draft)
     if not v["valid"]:
         raise ValueError("No se puede activar: " + " | ".join(v["errors"]))
+    clash = _identity_conflict(slug, draft["strategy"])
+    if clash:
+        raise ValueError(
+            f"No se puede activar: el identificador, la clave o un alias coinciden con la estrategia instalada «{clash}». "
+            "Crea una copia con otro nombre."
+        )
 
     strat = copy.deepcopy(draft["strategy"])
     deep_prof = copy.deepcopy(draft["deep_profile"])
@@ -572,25 +624,19 @@ def activate_draft(slug: str) -> Dict[str, Any]:
 
     s_path = strategies_dir() / f"{slug}.json"
     d_path = deep_strategies_dir() / f"{slug}.json"
+    # A re-activation that changes the rules publishes a new version: FAST cutoffs record the version they used.
+    strat["strategy_version"] = _next_version(s_path, strat, "strategy_version")
+    deep_prof["version"] = _next_version(d_path, deep_prof, "version")
     s_path.parent.mkdir(parents=True, exist_ok=True)
     d_path.parent.mkdir(parents=True, exist_ok=True)
-    s_path.write_text(json.dumps(strat, indent=2, ensure_ascii=False), encoding="utf-8")
-    d_path.write_text(json.dumps(deep_prof, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json_atomic(s_path, strat)
+    _write_json_atomic(d_path, deep_prof)
 
     # Sync draft copy too
     draft["strategy"] = strat
     draft["deep_profile"] = deep_prof
     save_draft(slug, draft)
-
-    SR.clear_cache()
-    try:
-        conn = connect()
-        try:
-            SR.sync_db(conn)
-        finally:
-            conn.close()
-    except Exception:
-        pass
+    _sync_registry()
 
     return {
         "slug": slug,
@@ -601,10 +647,44 @@ def activate_draft(slug: str) -> Dict[str, Any]:
     }
 
 
+def _write_json_atomic(path: Path, data: Dict[str, Any]) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _bump_minor(version: str) -> str:
+    """New rules are a minor version: the app then marks earlier FAST cutoffs as outdated (X.Y.Z patches are not)."""
+    parts = [int(x) if x.isdigit() else 0 for x in str(version or "1.0.0").split(".")[:3]]
+    parts += [0] * (3 - len(parts))
+    return f"{parts[0]}.{parts[1] + 1}.0"
+
+
+def _version_tuple(version: str) -> Tuple[int, ...]:
+    return tuple(int(x) if x.isdigit() else 0 for x in str(version or "0").split(".")[:3])
+
+
+def _next_version(published: Path, new: Dict[str, Any], key: str) -> str:
+    """Version to publish: unchanged when the rules equal the published file, else one minor above both."""
+    draft_v = str(new.get(key) or "1.0.0")
+    if not published.is_file():
+        return draft_v
+    try:
+        old = json.loads(published.read_text(encoding="utf-8"))
+    except ValueError:
+        return draft_v
+    old_v = str(old.get(key) or "1.0.0")
+    def rules(d: Dict[str, Any]) -> Dict[str, Any]:  # names, colours and texts do not change the rules
+        return {k: v for k, v in d.items() if k not in (key, "metadata", "description")}
+
+    if rules(old) == rules(new):
+        return old_v
+    return _bump_minor(max(draft_v, old_v, key=_version_tuple))
+
+
 def set_strategy_active(slug_or_id: str, active: bool) -> Dict[str, Any]:
     """Toggles `metadata.active` on an installed strategy JSON (archive/reactivate without losing DB history)."""
     from src import strategy_registry as SR
-    from src.db import connect
 
     spec = SR.get_strategy(slug_or_id, include_inactive=True)
     if spec is None or not spec.config_path.is_file():
@@ -613,17 +693,8 @@ def set_strategy_active(slug_or_id: str, active: bool) -> Dict[str, Any]:
     meta = dict(data.get("metadata") or {})
     meta["active"] = bool(active)
     data["metadata"] = meta
-    spec.config_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-
-    SR.clear_cache()
-    try:
-        conn = connect()
-        try:
-            SR.sync_db(conn)
-        finally:
-            conn.close()
-    except Exception:
-        pass
+    _write_json_atomic(spec.config_path, data)
+    _sync_registry()
     return {"strategy_id": spec.strategy_id, "active": bool(active)}
 
 
@@ -669,52 +740,68 @@ def apply_filter_edits(
     if display_name.strip():
         meta = dict(strat.get("metadata") or {})
         meta["display_name"] = display_name.strip()
-        meta["short"] = display_name.strip()[:18]
         strat["metadata"] = meta
 
     hyg = dict(strat.get("hygiene") or {})
     lo = float(mcap_min_m) * 1e6 if (mcap_min_m is not None and mcap_min_m > 0) else None
     hi = float(mcap_max_m) * 1e6 if (mcap_max_m is not None and mcap_max_m > 0) else None
     hyg["market_cap_usd"] = [lo, hi]
-    hyg["exclude_profiles"] = sorted(set(exclude_profiles))
+    new_ex = list(dict.fromkeys(exclude_profiles))
+    if set(new_ex) != set(hyg.get("exclude_profiles") or []):
+        hyg["exclude_profiles"] = sorted(new_ex)
     hyg["exclude_foreign_issuers"] = bool(exclude_foreign)
     strat["hygiene"] = hyg
 
-    # Preserve non-atomic (if/any/by_profile) rules from original mandate if requested
-    complex_nodes: List[Dict[str, Any]] = []
-    if keep_complex_rules:
-        orig_mand = strat.get("mandate") or {}
-        if "all" in orig_mand:
-            for ch in orig_mand["all"]:
-                if not (isinstance(ch, dict) and "metric" in ch):
-                    complex_nodes.append(ch)
-        elif orig_mand and "metric" not in orig_mand:
-            complex_nodes.append(orig_mand)
+    # Rules keep their id, position (the first failing rule is the exclusion reason shown) and the options
+    # the form does not show. A rule whose metric, operator or value changed gets a reason that says so.
+    orig_mand = strat.get("mandate") or {}
+    if "all" in orig_mand:
+        orig_nodes = list(orig_mand["all"])
+    elif orig_mand:
+        orig_nodes = [orig_mand]
+    else:
+        orig_nodes = []
+    by_id = {n.get("id"): n for n in orig_nodes if isinstance(n, dict) and "metric" in n and n.get("id")}
 
-    built_atomic: List[Dict[str, Any]] = []
+    built: Dict[str, Dict[str, Any]] = {}
+    new_nodes: List[Dict[str, Any]] = []
     for idx, r in enumerate(flat_rules, start=1):
         m = str(r.get("metric") or "").strip()
         if not m:
             continue
         op = str(r.get("op") or "GTE").upper()
         val = float(r.get("value", 0.0))
-        node: Dict[str, Any] = {
-            "id": str(r.get("id") or f"mand_{idx}_{m[:12]}"),
-            "metric": m,
-            "op": op,
-            "value": val,
-            "reason": str(r.get("reason") or f"{m} {op} {val}").strip(),
-        }
+        rid = str(r.get("id") or "").strip()
+        prev = by_id.get(rid) if rid else None
+        node: Dict[str, Any] = copy.deepcopy(prev) if prev else {"id": rid or f"mand_{idx}_{m[:12]}"}
+        unchanged = prev is not None and (prev.get("metric"), str(prev.get("op") or "GTE").upper(), float(prev.get("value", 0.0))) == (m, op, val)
+        node.update({"metric": m, "op": op, "value": val})
+        node["reason"] = str(prev.get("reason")) if unchanged and prev.get("reason") else (
+            str(r.get("reason") or "").strip() if not prev and r.get("reason") else f"{m} {op} {val:.10g}"
+        )
         if r.get("if_missing") in ("fail", "pass"):
             node["if_missing"] = r["if_missing"]
+        else:
+            node.pop("if_missing", None)
         if r.get("if_non_positive") == "fail":
             node["if_non_positive"] = "fail"
-        built_atomic.append(node)
+        if prev is not None:
+            built[rid] = node
+        else:
+            new_nodes.append(node)
 
-    all_nodes = built_atomic + complex_nodes
+    all_nodes: List[Dict[str, Any]] = []
+    for n in orig_nodes:
+        is_atomic = isinstance(n, dict) and "metric" in n
+        if is_atomic and n.get("id") in built:
+            all_nodes.append(built[n["id"]])
+        elif not is_atomic and keep_complex_rules:
+            all_nodes.append(n)
+    all_nodes += new_nodes
     if not all_nodes:
         all_nodes = [{"id": "rev_pos", "metric": "revenue_ttm", "op": "GT", "value": 0.0, "reason": "Revenue <= 0"}]
-    strat["mandate"] = {"id": "mandate_root", "all": all_nodes}
+    root = {k: v for k, v in orig_mand.items() if k != "all"} if "all" in orig_mand else {}
+    strat["mandate"] = {"id": root.pop("id", "mandate_root"), **root, "all": all_nodes}
     return draft
 
 
@@ -744,6 +831,9 @@ def apply_scoring_edits(
     uses_peer_or_blend = False
     used_aggregates: set = set()
     used_mids: set = set()
+    # Settings the form does not show (missing-data policy, input parameters such as the ROIIC base) are kept
+    # for every metric that still reads the same catalog variable: saving an untouched clone changes nothing.
+    prev_metrics = {mid: m for p in (q.get("pillars") or {}).values() for mid, m in (p.get("metrics") or {}).items()}
 
     total_pw = sum(max(0.0, float(p.get("weight") or 0.0)) for p in pillars_payload) or 1.0
     for p in pillars_payload:
@@ -764,12 +854,19 @@ def apply_scoring_edits(
             used_mids.add(mid)
             mw = round(max(0.0, float(m.get("weight") or 0.0)) / tot_mw, 4)
             is_series = cat[cat_metric].unit == "SERIES"
+            prev = prev_metrics.get(mid) or {}
+            prev_inp = prev.get("input") or {}
+            same_var = (prev_inp.get("series") or prev_inp.get("metric")) == cat_metric
             if is_series:
                 agg = str(m.get("aggregate") or "recency_mean")
                 used_aggregates.add(agg)
                 inp: Dict[str, Any] = {"series": cat_metric, "aggregate": agg}
+                if same_var and prev_inp.get("aggregate") == agg:
+                    inp = {**copy.deepcopy(prev_inp), **inp}
             else:
                 inp = {"metric": cat_metric}
+                if same_var:
+                    inp = {**copy.deepcopy(prev_inp), **inp}
 
             norm = str(m.get("normalization") or "peer")
             hib = bool(m.get("higher_is_better", True))
@@ -799,6 +896,8 @@ def apply_scoring_edits(
                     sc = {"normalization": "absolute", "curve": dedup_pts}
 
             new_ms[mid] = {"weight": mw, "input": inp, "score": sc}
+            if same_var and "missing" in prev:
+                new_ms[mid]["missing"] = copy.deepcopy(prev["missing"])
         if new_ms:
             new_pillars[pid] = {"weight": pw, "metrics": new_ms}
 
@@ -807,7 +906,10 @@ def apply_scoring_edits(
 
     # Keep quality.peers & quality.recency strictly compliant with src/strategy.py validator
     if uses_peer_or_blend:
-        q["peers"] = {"group_by": peer_group_by if peer_group_by in ("industry", "business_model", "profile", "none") else "industry", "min_group_size": 10}
+        q["peers"] = {
+            "group_by": peer_group_by if peer_group_by in ("industry", "business_model", "profile", "none") else "industry",
+            "min_group_size": int((q.get("peers") or {}).get("min_group_size") or 10),
+        }
     else:
         q.pop("peers", None)
 
@@ -830,12 +932,15 @@ def apply_scoring_edits(
     # Penalties: keep non-signal rules + rebuild signal rules cleanly from active_signals
     pen = copy.deepcopy(strat.get("penalties") or {"floor": 0.5, "lookback_years": 3, "rules": []})
     pen["floor"] = round(max(0.1, min(1.0, float(penalty_floor))), 2)
-    non_sig_rules = [r for r in (pen.get("rules") or []) if "signal" not in r]
-    sig_rules = [
+    # Signal rules already in the strategy keep their own id and factor; newly ticked signals get `signal_factor`.
+    wanted = list(dict.fromkeys(active_signals))
+    kept = [r for r in (pen.get("rules") or []) if "signal" not in r or r["signal"] in wanted]
+    present = {r["signal"] for r in kept if "signal" in r}
+    added = [
         {"id": f"sig_{s}", "signal": s, "factor": round(max(0.5, min(0.99, float(signal_factor))), 2)}
-        for s in active_signals
+        for s in wanted if s not in present
     ]
-    pen["rules"] = non_sig_rules + sig_rules
+    pen["rules"] = kept + added
     strat["penalties"] = pen
 
     # Valuation yields
@@ -848,10 +953,14 @@ def apply_scoring_edits(
             if not ym or ym not in cat:
                 continue
             yid = slugify(y.get("id") or f"y_{idx}_{ym[:12]}")
-            entry: Dict[str, Any] = {"metric": ym, "weight": round(max(0.0, float(y.get("weight") or 0.0)) / tot_vw, 4)}
+            prev_y = ((val.get("yields") or {}).get(yid) or {})
+            entry: Dict[str, Any] = copy.deepcopy(prev_y) if prev_y.get("metric") == ym else {}
+            entry.update({"metric": ym, "weight": round(max(0.0, float(y.get("weight") or 0.0)) / tot_vw, 4)})
             if y.get("implied_return"):
                 entry["implied_return"] = y["implied_return"]
                 val.setdefault("ev_floor_to_market_cap", 0.5)
+            else:
+                entry.pop("implied_return", None)
             new_y[yid] = entry
         if new_y:
             val["yields"] = new_y
@@ -923,7 +1032,10 @@ def apply_deep_and_exit_edits(
     dp["strategy_id"] = sid
     sc = dict(dp.get("scenarios") or {})
     sc["discount_rate"] = round(max(0.05, min(0.20, float(discount_rate))), 4)
-    sc["terminal_growth"] = round(max(0.01, min(0.06, float(terminal_growth))), 4)
+    tg = round(max(0.01, min(0.06, float(terminal_growth))), 4)
+    global_tg = float(DC.load()["valuation"]["terminal_growth"])
+    if "terminal_growth" in sc or abs(tg - global_tg) > 1e-9:   # unchanged default: keep following deep.json
+        sc["terminal_growth"] = tg
     sc["show_no_growth_bar"] = bool(show_no_growth_bar)
     dp["scenarios"] = sc
 
@@ -945,7 +1057,9 @@ def apply_deep_and_exit_edits(
         meta["benchmark"] = benchmark.strip().upper()
     strat["metadata"] = meta
 
-    # Exit monitoring block (strictly matching src/strategy.py KEYS["exit_monitoring"])
+    # Exit monitoring block (strictly matching src/strategy.py KEYS["exit_monitoring"]).
+    # The form does not edit the agile 1Q rule of Small Caps: it is kept as cloned (or as set in the JSON tab).
+    prev_agile = (strat.get("exit_monitoring") or {}).get("agile_deterioration")
     em: Dict[str, Any] = {
         "deterioration_mode": deterioration_mode if deterioration_mode in ("combined_below", "quality_or_mandate") else "quality_or_mandate",
         "entry_tranche_expiry_weeks": max(2, min(16, int(entry_tranche_expiry_weeks))),
@@ -963,6 +1077,10 @@ def apply_deep_and_exit_edits(
         desc_parts = [f"deterioro por pérdida de calidad mínima o mandato ({em['deterioration_persist_runs']} cortes)"]
         if "quality_drop_from_entry" in em:
             desc_parts.append(f"caída brusca de calidad ≥ {em['quality_drop_from_entry']:.0f} pts")
+        if isinstance(prev_agile, dict):
+            em["agile_deterioration"] = copy.deepcopy(prev_agile)
+            if prev_agile.get("enabled"):
+                desc_parts.append("deterioro ágil en 1 trimestre (demanda y margen o caja) o guarda de solvencia")
         if enable_overextension and overextension_vprof_below is not None:
             s1_w = max(10, min(40, int(overextension_step1_sma_weeks)))
             s2_w = max(s1_w + 5, min(60, int(overextension_sma_weeks)))
@@ -1133,14 +1251,14 @@ def _compute_metric_distributions(
     return out
 
 
-def _overlap_with_active_strategies(top_tickers: List[str]) -> List[Dict[str, Any]]:
-    """Computes Top-20 overlap of this draft against each active strategy's latest FAST run in SQLite."""
+def _overlap_with_active_strategies(top: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Top-20 overlap (by CIK) of this draft against each active strategy's latest FAST run in SQLite."""
     from src.db import connect, db_path
     from src import strategy_registry as SR
 
-    if not top_tickers or not db_path().is_file():
+    if not top or not db_path().is_file():
         return []
-    tset = set(top_tickers[:20])
+    mine = {str(c["cik"]).zfill(10): c["ticker"] for c in top[:20]}
     out: List[Dict[str, Any]] = []
     conn = connect()
     try:
@@ -1153,14 +1271,14 @@ def _overlap_with_active_strategies(top_tickers: List[str]) -> List[Dict[str, An
             if not run:
                 continue
             rows = conn.execute(
-                "SELECT c.ticker FROM fast_company_result fr JOIN company c ON c.cik=fr.cik "
+                "SELECT fr.cik FROM fast_company_result fr "
                 "WHERE fr.fast_run_id=? AND fr.passed_filter=1 AND fr.combined IS NOT NULL "
                 "ORDER BY fr.combined DESC LIMIT 20",
                 (run["id"],),
             ).fetchall()
-            other = {str(r["ticker"]).upper() for r in rows if r["ticker"]}
-            shared = sorted(tset & other)
-            pct = round(len(shared) / max(1, min(len(tset), len(other))) * 100.0, 1) if other else 0.0
+            other = {str(r["cik"]).zfill(10) for r in rows if r["cik"]}
+            shared = sorted(mine[c] for c in set(mine) & other)
+            pct = round(len(shared) / max(1, min(len(mine), len(other))) * 100.0, 1) if other else 0.0
             out.append({
                 "strategy_id": spec.strategy_id,
                 "label": spec.display_name,
@@ -1169,11 +1287,40 @@ def _overlap_with_active_strategies(top_tickers: List[str]) -> List[Dict[str, An
                 "shared_tickers": shared,
                 "overlap_pct": pct,
             })
-    except Exception:
+    except sqlite3.Error:
         return []
     finally:
         conn.close()
     return out
+
+
+def _distress_and_signals(
+    survivors: List[Dict[str, Any]],
+    strat: Dict[str, Any],
+    cutoff: str,
+) -> Tuple[Dict[str, str], Dict[str, Dict[str, Any]], bool]:
+    """`(blocked ticker -> reason, integrity signals by ticker, snapshot found)` as the live FAST computes them."""
+    from src.fetch.sec_documents import load_documentary_snapshot
+    from src.scoring import integrity
+    from src.screening import distress
+    from src.screening.offline import OfflineNetworkGuard
+
+    with OfflineNetworkGuard():
+        snap = load_documentary_snapshot(cutoff)
+    if snap is None:
+        return {}, {}, False
+    entities = snap.get("entities") or {}
+    lookback = (strat.get("penalties") or {}).get("lookback_years", 3)
+    blocked: Dict[str, str] = {}
+    for r in survivors:
+        d = distress.evaluate(entities.get(r["cik"]), cutoff, r["name"])
+        if d.status == distress.BLOCKED:
+            blocked[r["ticker"]] = str(d.reason)
+    signals = {
+        r["ticker"]: integrity.signals(entities.get(r["cik"]), cutoff, lookback)
+        for r in survivors if r["ticker"] not in blocked
+    }
+    return blocked, signals, True
 
 
 def evaluate_draft_today(
@@ -1203,9 +1350,16 @@ def evaluate_draft_today(
 
     uni = [r for r in rows if r.get("universe")]
     survivors = [r for r in rows if r.get("passed")]
+    # Same steps as the live FAST (src/pipeline.py): distress block and integrity penalties from the
+    # documentary snapshot of the cutoff, when it is on disk. The 10-K contrast is not run here.
+    blocked, signals, has_docs = _distress_and_signals(survivors, strat, cut)
+    for r in survivors:
+        if r["ticker"] in blocked:
+            r.update(passed=False, failure_type="DISTRESS", reasons=[blocked[r["ticker"]]])
+    survivors = [r for r in survivors if r["ticker"] not in blocked]
     surv_tickers = [r["ticker"] for r in survivors]
 
-    records, _rel_fit = score_universe(uni, strat, surv_tickers, signals={})
+    records, _rel_fit = score_universe(uni, strat, surv_tickers, signals=signals)
     records.sort(key=lambda x: (x["selection"].get("combined") is not None, x["selection"].get("combined") or -1.0), reverse=True)
 
     counts = Counter("PASS" if r.get("passed") else str(r.get("failure_type") or "FAIL") for r in rows)
@@ -1246,7 +1400,7 @@ def evaluate_draft_today(
             })
 
     distributions = _compute_metric_distributions(uni, strat)
-    overlap = _overlap_with_active_strategies([c["ticker"] for c in top_companies])
+    overlap = _overlap_with_active_strategies(top_companies)
 
     # Build compact per-ticker inspector cache (instant lookup in Pestaña 5)
     inspector: Dict[str, Dict[str, Any]] = {}
@@ -1313,11 +1467,13 @@ def evaluate_draft_today(
         "elapsed_s": round(time.perf_counter() - t0, 2),
         "used_cache": used_cache,
         "new_metrics_from_companyfacts": new_metrics,
+        "documentary_snapshot": has_docs,
         "funnel": {
             "total_sec": total_sec,
             "with_facts": len(rows),
             "passed_hygiene": len(uni),
-            "passed_mandate": len(survivors),
+            "passed_mandate": len(survivors) + len(blocked),
+            "distress_blocked": len(blocked),
             "auto_selected": int(gate_counts.get("auto", 0)),
             "manual_eligible": int(gate_counts.get("manual", 0)),
             "blocked": int(gate_counts.get("blocked", 0)),
@@ -1403,34 +1559,47 @@ def auto_calibrate_curves(slug: str, metric_id: Optional[str] = None) -> Dict[st
 # Historical backtest (Pestaña 6: Quick cached mode & Full survivorship mode)
 # ---------------------------------------------------------------------------
 
+def _study_cost_bps(cfg: Dict[str, Any], draft: Dict[str, Any]) -> Tuple[float, str]:
+    """One-way trading cost of the strategy the draft was cloned from, as set in the historical study.
+    A draft cloned from a custom strategy takes the highest cost of the study (prudent)."""
+    by_sid = {str(s.get("strategy_id") or "").upper(): s for s in cfg.get("strategies") or []}
+    src = by_sid.get(str(draft.get("source_strategy_id") or "").upper())
+    if src is not None and src.get("cost_bps") is not None:
+        return float(src["cost_bps"]), str(src.get("strategy_id"))
+    costs = [float(s["cost_bps"]) for s in by_sid.values() if s.get("cost_bps") is not None]
+    return (max(costs) if costs else 15.0), "max"
+
+
 def _load_reference_benchmarks() -> List[Dict[str, Any]]:
-    """Loads existing historical strategy comparison results (if generated) to display side-by-side."""
+    """Approved operating policy of each strategy in the saved historical study (A1), for side-by-side display."""
     p = settings.DATA_DIR / "studies" / "strategy_comparison" / "results.json"
     if not p.is_file():
         return []
     try:
         res = json.loads(p.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, ValueError):
         return []
+    study_ver = str((res.get("meta") or {}).get("study_version") or "")
     out: List[Dict[str, Any]] = []
     for skey, sdata in (res.get("strategies") or {}).items():
-        # Pick primary threshold & Escalón 1 (Solo FAST) for fair comparison in quick mode
-        sim = (sdata.get("simulations") or {})
-        e1 = sim.get("e1_fast") or next(iter(sim.values()), None)
-        if not e1:
+        ap = sdata.get("approved_policy") or {}
+        a1 = ap.get("a1") or {}
+        if not a1:
             continue
-        a1 = e1.get("a1") or {}
-        m = a1.get("metrics") or {}
+        ops = ap.get("ops") or {}
         out.append({
             "key": skey,
-            "label": sdata.get("label") or skey,
-            "cagr": m.get("cagr"),
-            "max_drawdown": m.get("max_drawdown"),
-            "sharpe": m.get("sharpe"),
-            "alpha_spy": (m.get("alpha") or {}).get("SPY"),
-            "beat_5y": (((m.get("rolling") or {}).get("SPY") or {}).get("5y") or {}).get("beat_rate"),
-            "turnover": a1.get("annual_turnover"),
-            "avg_positions": a1.get("avg_positions"),
+            "label": (sdata.get("meta") or {}).get("label") or skey,
+            "strategy_version": sdata.get("strategy_version"),
+            "study_version": study_ver,
+            "threshold": ap.get("threshold"),
+            "cagr": a1.get("cagr"),
+            "max_drawdown": a1.get("max_drawdown"),
+            "sharpe": a1.get("sharpe"),
+            "alpha_spy": (a1.get("alpha") or {}).get("SPY"),
+            "beat_5y": (((a1.get("rolling") or {}).get("SPY") or {}).get("5y") or {}).get("beat_rate"),
+            "turnover": ops.get("annual_turnover"),
+            "avg_positions": ops.get("avg_positions"),
         })
     return out
 
@@ -1445,8 +1614,10 @@ def run_backtest(
 ) -> Dict[str, Any]:
     """Runs weekly point-in-time historical simulation (2012–2026) for a Lab draft.
 
-    - `mode="quick"`: listed universe + Solo FAST (reuses cached daily prices, skips delisted & DEEP `--no-llm`).
-    - `mode="full"`: full survivorship-bias-free simulation with delisted companies + DEEP `--no-llm` Escalones 1–3.
+    - `mode="quick"`: annual 10-K snapshots, FAST-only entries.
+    - `mode="full"`: 10-K + 10-Q snapshots, FAST-only and FAST + mechanical DEEP (`--no-llm`) entries.
+    Both simulate the draft's own exit rules over companies with a Yahoo price history: delisted
+    companies are not simulated (survivorship bias, measured separately by `study compare`).
     """
     from src.study import compare as C
     from src.study import weekly as W
@@ -1476,34 +1647,36 @@ def run_backtest(
     bench = str(meta.get("benchmark") or "SPY").upper()
     if bench not in ("SPY", "IWM", "QQQ"):
         bench = "SPY"
+    cost_bps, cost_source = _study_cost_bps(cfg, draft)
 
-    # Build exit policy matching the draft's exit_monitoring block
+    # The draft's own exit rules, as the live app applies them (src/monitoring/triggers.py).
     d_mode = em.get("deterioration_mode", "quality_or_mandate")
-    if d_mode == "combined_below":
-        exit_policy = {
-            "mode": "fast_combined",
-            "combined_below": float(em.get("combined_below", 75.0)),
-            "sma_weeks": int(em.get("overextension_sma_weeks") or 40),
-        }
-    else:
-        exit_policy = {
-            "mode": "quality_and_overextension" if em.get("overextension_vprof_below") else "fast_quality",
-            "persist_runs": int(em.get("deterioration_persist_runs") or 1),
-            "quality_drop_from_entry": em.get("quality_drop_from_entry"),
-            "vprof_below": em.get("overextension_vprof_below"),
-            "sma_weeks": int(em.get("overextension_sma_weeks") or 40),
-        }
+    sim_exit_mode = "fast_combined" if d_mode == "combined_below" else "fast_quality"
+    val_exp = float(em.get("overextension_vprof_below") or 0.0)
+    val_basis = "profitable" if em.get("overextension_vprof_below") else "all"
+    sma_w = int(em.get("overextension_sma_weeks") or cfg["exit"].get("sma_weeks", 40))
+    step1_w = int(em["overextension_step1_sma_weeks"]) if (val_exp and em.get("overextension_step1_sma_weeks")) else None
+    split = C._parse_split(em.get("overextension_exit_split")) if step1_w else None
+    persist_f = int(em.get("deterioration_persist_runs") or 1)
+    q_drop = float(em["quality_drop_from_entry"]) if em.get("quality_drop_from_entry") else None
+    agile_on = sim_exit_mode == "fast_quality" and bool((em.get("agile_deterioration") or {}).get("enabled"))
+    veto = list(((deep_prof.get("checklist") or {}).get("entry_veto_any_red") or [])) if strat.get("use_deep_entry_veto") else []
+    if d_mode == "combined_below" and em.get("combined_below") is not None:
+        cfg["exit"]["fast_combined_below"] = float(em["combined_below"])
+    exit_policy = {"sma_weeks": sma_w}
+    if step1_w:
+        cfg["exit"]["sma_weeks_available"] = sorted({*cfg["exit"].get("sma_weeks_available", []), step1_w})
 
+    th = float(sel.get("auto_threshold", 85.0))
     cfg["strategies"] = [{
         "key": slug,
         "label": meta.get("display_name") or strat["strategy_id"],
         "benchmark": bench,
+        "cost_bps": cost_bps,
         "candidate_min_market_cap_usd": cand_floor,
-        "primary_threshold": float(sel.get("auto_threshold", 85.0)),
+        "primary_threshold": th,
         "exit_policy": exit_policy,
     }]
-    # Ensure primary threshold is included in entry thresholds
-    th = float(sel.get("auto_threshold", 85.0))
     cfg["entry"]["thresholds"] = sorted({th, min(th, 85.0)})
 
     is_quick = mode != "full"
@@ -1512,11 +1685,11 @@ def run_backtest(
         start=start,
         end=end,
         rebuild=rebuild,
-        offline=True,
+        offline=False,  # only the symbols missing from the local price cache are downloaded
         workers=workers,
         strategies_override={slug: strat},
         profiles_override={slug: deep_prof},
-        skip_delisted=is_quick,
+        skip_delisted=True,  # the curves never include them: extracting them would only cost time
         skip_deep=is_quick,
         annual_only=is_quick,
     )
@@ -1525,31 +1698,27 @@ def run_backtest(
     spy_nav = ds["bench_adj"]["SPY"]
     spy_nav_norm = spy_nav / spy_nav[0] if len(spy_nav) and spy_nav[0] > 0 else np.ones(len(fridays))
     bench_nav = ds["bench_adj"].get(bench, spy_nav)
-    bench_nav_norm = bench_nav / bench_nav[0] if len(bench_nav) and bench_nav[0] > 0 else spy_nav_norm
     bil_nav = ds["bench_adj"]["BIL"]
 
-    sim_exit_mode = "fast_combined" if d_mode == "combined_below" else "fast_quality"
-    if d_mode == "combined_below" and em.get("combined_below") is not None:
-        cfg["exit"]["fast_combined_below"] = float(em["combined_below"])
-    cost_bps = float((cfg.get("costs") or {}).get("one_way_bps", 10.0))
-    val_exp = float(em.get("overextension_vprof_below") or 0.0)
-    val_basis = "profitable" if em.get("overextension_vprof_below") else "all"
-    sma_w = int(em.get("overextension_sma_weeks") or cfg["exit"].get("sma_weeks", 40))
-    persist_f = int(em.get("deterioration_persist_runs") or 1)
-    q_drop = float(em["quality_drop_from_entry"]) if em.get("quality_drop_from_entry") else None
+    agile_fn = None
+    if agile_on:
+        from src.study import exit_study as ES
+        timelines = ES.load_or_build_timelines(ds, rebuild=rebuild, workers=workers, thresholds={slug: th})
+        agile_fn = C._make_agile_deterioration_fn(ds, timelines, slug)
 
-    sim_e1_a1 = C.simulate_portfolio(
-        ds, slug, threshold=th, deep_entry=False, exit_mode=sim_exit_mode,
-        cash_adj=bil_nav, val_expensive_below=val_exp, cost_bps=cost_bps,
-        sma_weeks=sma_w, val_basis=val_basis,
-        deterioration_persist_filings=persist_f, quality_drop_from_entry=q_drop,
-    )
-    sim_e1_a2 = C.simulate_portfolio(
-        ds, slug, threshold=th, deep_entry=False, exit_mode=sim_exit_mode,
-        cash_adj=spy_nav, val_expensive_below=val_exp, cost_bps=cost_bps,
-        sma_weeks=sma_w, val_basis=val_basis,
-        deterioration_persist_filings=persist_f, quality_drop_from_entry=q_drop,
-    )
+    def _simulate(deep_entry: bool, cash: np.ndarray) -> Dict[str, Any]:
+        return C.simulate_portfolio(
+            ds, slug, threshold=th, deep_entry=deep_entry, exit_mode=sim_exit_mode,
+            cash_adj=cash, val_expensive_below=val_exp, cost_bps=cost_bps,
+            sma_weeks=sma_w, val_basis=val_basis,
+            entry_veto_any_red=(veto or None) if deep_entry else None,
+            deterioration_persist_filings=persist_f, quality_drop_from_entry=q_drop,
+            extra_deterioration_fn=agile_fn,
+            step1_sma_weeks=step1_w, overextension_exit_split=split,
+        )
+
+    sim_e1_a1 = _simulate(False, bil_nav)
+    sim_e1_a2 = _simulate(False, spy_nav)
 
     def _pack_sim(sim_res: Dict[str, Any]) -> Dict[str, Any]:
         nav = sim_res["nav"]
@@ -1591,18 +1760,8 @@ def run_backtest(
         "e1_fast": {"label": "Solo FAST", "a1": _pack_sim(sim_e1_a1), "a2": _pack_sim(sim_e1_a2)},
     }
     if not is_quick:
-        sim_e2_a1 = C.simulate_portfolio(
-            ds, slug, threshold=th, deep_entry=True, exit_mode=sim_exit_mode,
-            cash_adj=bil_nav, val_expensive_below=val_exp, cost_bps=cost_bps,
-            sma_weeks=sma_w, val_basis=val_basis,
-            deterioration_persist_filings=persist_f, quality_drop_from_entry=q_drop,
-        )
-        sim_e2_a2 = C.simulate_portfolio(
-            ds, slug, threshold=th, deep_entry=True, exit_mode=sim_exit_mode,
-            cash_adj=spy_nav, val_expensive_below=val_exp, cost_bps=cost_bps,
-            sma_weeks=sma_w, val_basis=val_basis,
-            deterioration_persist_filings=persist_f, quality_drop_from_entry=q_drop,
-        )
+        sim_e2_a1 = _simulate(True, bil_nav)
+        sim_e2_a2 = _simulate(True, spy_nav)
         escalones["e2_deep_entry"] = {"label": "FAST + DEEP entrada", "a1": _pack_sim(sim_e2_a1), "a2": _pack_sim(sim_e2_a2)}
 
     instant_set = _instant_metric_names()
@@ -1614,6 +1773,20 @@ def run_backtest(
         "period": {"start": fridays[0], "end": fridays[-1], "weeks": len(fridays)},
         "threshold": th,
         "benchmark": bench,
+        "cost_bps": cost_bps,
+        "cost_source": cost_source,
+        "rules": {
+            "exit_mode": sim_exit_mode,
+            "combined_below": cfg["exit"]["fast_combined_below"] if sim_exit_mode == "fast_combined" else None,
+            "persist_filings": persist_f if sim_exit_mode == "fast_quality" else None,
+            "quality_drop_from_entry": q_drop,
+            "agile_deterioration": agile_on,
+            "overextension_vprof_below": val_exp or None,
+            "overextension_sma_weeks": [w for w in (step1_w, sma_w) if w] if val_exp else [],
+            "overextension_exit_split": list(split) if split else None,
+            "entry_veto": veto if not is_quick else [],
+            "filings": "10-K" if is_quick else "10-K + 10-Q",
+        },
         "elapsed_s": round(time.perf_counter() - t0, 1),
         "ran_at": _now_iso(),
         "counts": ds["counts"],
