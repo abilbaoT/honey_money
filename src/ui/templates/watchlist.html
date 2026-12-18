@@ -83,7 +83,7 @@
       <tbody>
         {% for w in view.watchlist.active %}
         {% set is_over_max = w.above_max_price or (w.distance_to_max_pct is not none and w.distance_to_max_pct > 0) %}
-        {% set can_buy_now = (not w.in_portfolio_same_strategy and not w.in_portfolio_other_strategy and not is_over_max and w.tech_status in ('ENTER_INITIAL', 'ENTER_PARTIAL')) %}
+        {% set can_buy_now = (not w.in_portfolio_same_strategy and not w.in_portfolio_other_strategy and not is_over_max and w.zone in ('attractive', 'below_ceiling') and w.tech_status in ('ENTER_INITIAL', 'ENTER_PARTIAL')) %}
         <tr>
           <td>
             <div class="d-flex flex-wrap align-items-center gap-1">

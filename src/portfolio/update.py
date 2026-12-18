@@ -46,6 +46,7 @@ def run_fast_update(
     force_refresh: bool = True,
     refresh_macro: bool = True,
     conn: Optional[sqlite3.Connection] = None,
+    position_fills: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Executes the fast deterministic update (zero LLM) and stores periodic snapshots in SQLite."""
     cut = (cutoff or date.today().isoformat())[:10]
@@ -82,6 +83,8 @@ def run_fast_update(
 
         # Persist periodic day-1 snapshots for Portfolio positions and active Watchlist items
         for p in pf["open_positions"]:
+            if position_fills is not None and p["effective_target_weight"] > 0:
+                position_fills[p["cik"]] = p["weight"] / p["effective_target_weight"]
             upsert(
                 db,
                 "tracking_snapshot",

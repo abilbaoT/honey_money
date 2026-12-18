@@ -646,7 +646,7 @@ def build_technical_profile(
             "open": round(float(last["open"]), 2),
             "high": round(float(last["high"]), 2),
             "low": round(float(last["low"]), 2),
-            "close": round(close_v, 2),
+            "close": close_v,
             "as_of": last_dt,
         },
         "trend": trend_block,

@@ -25,7 +25,15 @@ Para que el análisis fundamental y el técnico nunca se contradigan, la aplicac
 - **Precio máximo aceptable (techo DEEP):** toma el valor más bajo entre el extremo inferior del escenario normal y el valor ponderado de los tres escenarios. El plan técnico **nunca** propondrá abrir un tramo, promediar ni piramidar por encima de ese techo.
 - **Rango atractivo:** va desde el valor central del escenario bajista hasta el 80 % del valor ponderado (sin superar nunca el techo).
 - **Tramos de referencia (2 tramos con caducidad):** por defecto el plan propone repartir la entrada en **50 % / 50 %** del peso objetivo de la empresa, con un plazo de caducidad por estrategia (**4 semanas** en *Compounders* y **8 semanas** en *Value* y *Small Caps*) para evitar capital parado indefinidamente. Si el entorno entra en alerta Macro *Tensión* o *Pánico* (si tienes esa opción activada en Ajustes) o si la acción está en cuchillo extremo (`caída 52s ≤ −30 %` y `ATR ≥ 2,7 %`), el plan cambia a **3 tramos prudentes (`34 % / 33 % / 33 %`, 4 y 8 semanas)** para no agotar la liquidez antes de tiempo.
-- **Zonas de interés, no rigidez mecánica:** el plan técnico es un mapa inicial de referencia y te avisa cuando el precio alcanza una zona interesante; no exige que ejecutes al milímetro el 100 % del plan. Si ya tienes parte comprada, el Tramo 1 muestra si está *Parcial* o *Cubierto*.
+
+### Cómo comprobar un tramo
+
+- **Precio y peso.** El límite vigente es el menor entre el techo DEEP y tu límite de Watchlist, si lo has fijado. El precio puede igualarlo. Si ya hay posición, el plan muestra la parte cubierta y reparte el espacio restante entre los tramos pendientes. Dinero nuevo reserva todo el importe si falta un plan aplicable.
+- **Calendario.** Se cuentan las cinco sesiones bursátiles posteriores al corte. Si los resultados caen dentro de ese plazo o en el propio día, el plan queda en pausa. Un vencimiento no anula esa pausa, una revisión pendiente ni el límite de precio.
+- **Vigencia.** Pasados 14 días hace falta recalcular para iniciar una posición. Si ya hay posición, un tramo pendiente conserva su plazo y hasta 14 días de margen. Si falta un soporte, el plan conserva la fecha de revisión. Una alerta de precio por sí sola no acredita que el tramo esté disponible.
+- **Gráfico.** Los planes nuevos guardan las velas y las medias en la base de datos. En planes antiguos el gráfico depende de la caché. Un gráfico histórico no habilita tramos del análisis anterior.
+
+La alerta de mercado y la tesis se evalúan por separado. Un ATR diario de al menos el 4,5 % también activa el reparto prudente. En el seguimiento de sobreextensión, Compounders exige vProf inferior a 35 y usa las medias de 30 y 50 semanas cerradas. Small Caps exige vProf inferior a 50 y usa 20 y 40 semanas. Los repartos de referencia son 50/50 y 60/40 respectivamente. El primer escalón aumenta diez puntos si el ATR alcanza el 4,5 % y baja diez si es positivo y no supera el 2 %. Value no tiene estos dos escalones en la aplicación.
 
 ---
 
@@ -40,7 +48,7 @@ Para que el análisis fundamental y el técnico nunca se contradigan, la aplicac
 Solo se habilita si se cumplen **las tres condiciones a la vez**:
 1. Confirmación fundamental: tesis en estado **reforzada** (hitos cumplidos) y alerta en **Nivel 0**.
 2. Confirmación técnica: tendencia alcista o rango sano, sin sobreextensión extrema.
-3. Precio todavía **por debajo del techo máximo aceptable de DEEP** y con espacio libre hasta tu peso objetivo.
+3. Precio **igual o inferior al límite vigente** y con espacio libre hasta tu peso objetivo.
 
 ### Doble confirmación en el seguimiento de la tesis
 Cada análisis DEEP define reglas concretas para esa empresa (ingresos, margen bruto, margen operativo, caja libre o cartera de pedidos), repartidas en dos grupos: **Demanda** y **Rentabilidad/Caja**.

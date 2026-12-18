@@ -247,24 +247,15 @@ def latest_basic_sheet(conn: sqlite3.Connection, cik: str, strategy_id: str) -> 
     return _load_basic_payload(conn, row)
 
 
-def _latest_tech_plan_map(conn: sqlite3.Connection) -> Dict[Tuple[str, str], Dict[str, Any]]:
+def _latest_tech_plan_map(conn: sqlite3.Connection, as_of: str) -> Dict[Tuple[str, str, int], Dict[str, Any]]:
     """Batch loader for latest technical_plan per `(cik, strategy_id)` in one query."""
     rows = conn.execute(
-        "SELECT cik, strategy_id, plan_status, cutoff, price, max_acceptable_price "
-        "FROM technical_plan ORDER BY cutoff DESC, id DESC"
-    ).fetchall()
-    exact: Dict[Tuple[str, str], Dict[str, Any]] = {}
-    fallback: Dict[str, Dict[str, Any]] = {}
+        "SELECT cik, strategy_id, analysis_id, plan_status, cutoff FROM technical_plan "
+        "WHERE cutoff <= ? ORDER BY cutoff DESC, id DESC", (as_of,)
+    )
+    exact = {}
     for r in rows:
-        d = dict(r)
-        ck = str(d["cik"])
-        sid = str(d["strategy_id"] or "")
-        if sid:
-            exact.setdefault((ck, sid), d)
-        else:
-            fallback.setdefault(ck, d)
-    for ck, d in fallback.items():
-        exact.setdefault((ck, ""), d)
+        exact.setdefault((r["cik"], r["strategy_id"], r["analysis_id"]), dict(r))
     return exact
 
 
@@ -279,7 +270,7 @@ def deep_snapshot_for_pair(
     _analysis_row: Any = None,
     _analysis_preloaded: bool = False,
     _needs_llm: Optional[bool] = None,
-    _tech_plan_map: Optional[Dict[Tuple[str, str], Dict[str, Any]]] = None,
+    _tech_plan_map: Optional[Dict[Tuple[str, str, int], Dict[str, Any]]] = None,
     _bundle: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Loads current finished DEEP analysis for `(cik, strategy_id)` (LLM or mechanical under
@@ -289,11 +280,10 @@ def deep_snapshot_for_pair(
     if not strategy_id or strategy_id in ("UNASSIGNED", "EXTERNAL"):
         return no_deep_snapshot()
 
-    historical = as_of < date.today().isoformat()     # a past date sees the DEEP as it was then
     if _analysis_preloaded:
         row = _analysis_row
     else:
-        row = current_analysis(conn, cik, strategy_id, cutoff=as_of if historical else None, exclude_controls=historical)
+        row = current_analysis(conn, cik, strategy_id, cutoff=as_of, exclude_controls=True)
     if not row:
         return no_deep_snapshot()
 
@@ -390,12 +380,11 @@ def deep_snapshot_for_pair(
 
     # Latest technical plan for this (cik, strategy_id)
     if _tech_plan_map is not None:
-        tp = _tech_plan_map.get((cik, strategy_id)) or _tech_plan_map.get((cik, ""))
+        tp = _tech_plan_map.get((cik, strategy_id, aid))
     else:
         tp = conn.execute(
-            "SELECT plan_status, cutoff, price, max_acceptable_price FROM technical_plan "
-            "WHERE cik=? AND (strategy_id=? OR strategy_id='') ORDER BY (strategy_id=?) DESC, cutoff DESC, id DESC LIMIT 1",
-            (cik, strategy_id, strategy_id),
+            "SELECT plan_status, cutoff FROM technical_plan WHERE cik=? AND strategy_id=? AND analysis_id=? "
+            "AND cutoff<=? ORDER BY cutoff DESC, id DESC LIMIT 1", (cik, strategy_id, aid, as_of),
         ).fetchone()
 
     rev = ctx["review"]
@@ -687,13 +676,12 @@ def evaluate_watchlist(
 
     from src.deep.current import current_analyses, has_pending_llm_trigger, pending_llm_triggers_map
 
-    historical = as_of < date.today().isoformat()
     splits_by_cik = splits_for_ciks(conn, [it["cik"] for it in all_rows])
     llm_triggers_map = pending_llm_triggers_map(conn)
-    tech_map = _latest_tech_plan_map(conn)
+    tech_map = _latest_tech_plan_map(conn, as_of)
     cur_map = {
         (str(a["cik"]), str(a["strategy_id"] or "")): a
-        for a in current_analyses(conn, cutoff=as_of if historical else None, exclude_controls=historical)
+        for a in current_analyses(conn, cutoff=as_of, exclude_controls=True)
     }
     wl_aids = [int(cur_map[(it["cik"], it["strategy_id"])]["id"]) for it in all_rows if (it["cik"], it["strategy_id"]) in cur_map]
     bundles = tech_bridge.preload_deep_bundles(conn, wl_aids, as_of)
@@ -725,7 +713,9 @@ def evaluate_watchlist(
         fq = fq_map.get((cik, sid)) or {}
         quality_score = fq.get("quality") if fq.get("quality") is not None else deep.get("fast_quality_fallback")
 
-        eff_ceiling = it["target_price"] if it["target_price"] is not None else deep.get("max_acceptable_price")
+        eff_ceiling = deep.get("max_acceptable_price")
+        if eff_ceiling is not None and it["target_price"] is not None:
+            eff_ceiling = min(eff_ceiling, it["target_price"])
         att_hi = deep.get("attractive_high")
         att_lo = deep.get("attractive_low")
 
@@ -733,7 +723,7 @@ def evaluate_watchlist(
         zone_color = "none"
         zone_label = i18n.choose("Sin tesis DEEP", "No DEEP thesis")
         if px is not None and eff_ceiling is not None and eff_ceiling > 0:
-            if att_hi is not None and px <= att_hi:
+            if att_hi is not None and px <= min(att_hi, eff_ceiling):
                 zone, zone_color, zone_label = "attractive", "green", i18n.choose("En rango atractivo", "In attractive range")
             elif px <= eff_ceiling:
                 zone, zone_color, zone_label = "below_ceiling", "green", i18n.choose("Bajo precio máximo", "Below max price")
@@ -764,7 +754,7 @@ def evaluate_watchlist(
             "effective_target_weight": round(eff_tw, 4),
             "is_custom_target_weight": bool(raw_tw is not None and float(raw_tw) > 0),
             "strategy_label": strategy_label(sid, conn=conn),
-            "price_usd": round(px, 2) if px is not None else None,
+            "price_usd": px,
             "price_date": px_date,
             "fx_eurusd": fx_now,
             "has_deep": deep.get("has_deep", False),
@@ -795,6 +785,11 @@ def evaluate_watchlist(
             "zone_label": zone_label,
         }
         if it["status"] == "active":
+            if deep.get("tech_status"):
+                from src.portfolio.allocator import recompute_live_technical_plan
+                live = recompute_live_technical_plan(conn, cik, sid, as_of, px, target_position_weight=eff_tw, price_date=px_date)
+                enriched["tech_status"] = (live["plan"] or {}).get("plan_status")
+                enriched["tech_status_es"] = live.get("plan_status_es") or live.get("reason")
             active_items.append(enriched)
             if zone in ("attractive", "below_ceiling"):
                 alerts.append({
@@ -900,13 +895,12 @@ def evaluate_portfolio(
     from src.financials import splits as splits_reg
     from src.deep.current import current_analyses, has_pending_llm_trigger, pending_llm_triggers_map
 
-    historical = as_of < date.today().isoformat()
     splits_by_cik = splits_for_ciks(conn, [pos["cik"] for pos in positions])
     llm_triggers_map = pending_llm_triggers_map(conn)
-    tech_map = _latest_tech_plan_map(conn)
+    tech_map = _latest_tech_plan_map(conn, as_of)
     cur_map = {
         (str(a["cik"]), str(a["strategy_id"] or "")): a
-        for a in current_analyses(conn, cutoff=as_of if historical else None, exclude_controls=historical)
+        for a in current_analyses(conn, cutoff=as_of, exclude_controls=True)
     }
     pf_aids = [int(cur_map[(p["cik"], p["strategy_id"] or "EXTERNAL")]["id"]) for p in positions if (p["cik"], p["strategy_id"] or "EXTERNAL") in cur_map]
     bundles = tech_bridge.preload_deep_bundles(conn, pf_aids, as_of)
@@ -1029,7 +1023,7 @@ def evaluate_portfolio(
             "strategy_label": strategy_label(sid, conn=conn),
             "shares": round(held_shares, 6),
             "avg_cost_usd": round(avg_cost_usd, 2) if avg_cost_usd is not None else None,
-            "price_usd": round(eff_px, 2) if eff_px is not None else None,
+            "price_usd": eff_px,
             "price_date": px_date,
             "market_value_usd": round(mkt_u, 2),
             "market_value_eur": round(mkt_e, 2),
@@ -1108,7 +1102,7 @@ def evaluate_portfolio(
     for p in open_positions:
         w = (p["market_value_usd"] / capital_usd) if capital_usd > 1e-6 else 0.0
         w_stock = (p["market_value_usd"] / total_value_usd) if total_value_usd > 1e-6 else 0.0
-        p["weight"] = round(w, 4)
+        p["weight"] = w
         p["weight_in_shares"] = round(w_stock, 4)
         raw_tw = p.get("target_weight")
         eff_tw = float(raw_tw) if (raw_tw is not None and float(raw_tw) > 0) else default_tw

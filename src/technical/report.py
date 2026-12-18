@@ -166,6 +166,7 @@ def render_markdown(profile: Dict[str, Any], plan: Dict[str, Any],
         f"| Rango de valor normal (DEEP) | {_usd(align['fair_value_range']['low'])} – {_usd(align['fair_value_range']['high'])} | Valor ponderado: {_usd(fc.get('weighted_value'))} (rent. implícita {_pct(fc.get('weighted_return'), 1)}) |",
         f"| Estado de la tesis (`deep check`) | **{thesis_state_word(fc['thesis_state'])}** (alerta {fc['alert_level']}) | {fc.get('alert_label') or '—'} |",
         f"| Clima macro (`src/macro`) | VIX {_num(mc.get('vix'), 1)} ({mc.get('vix_state')}) | Crédito: {mc.get('credit_state')} · aviso Macro nivel {mc.get('alert_level') or 0} de 3 |",
+        f"| Límite vigente | {_usd(align.get('effective_ceiling', align['maximum_acceptable_price']))} | El menor entre el techo DEEP y el límite personal, si existe |",
         f"| Permisos de gestión | Promediar: `{'sí' if plan['allow_average_down'] else 'NO'}` | Piramidar: `{'sí' if plan['allow_pyramiding'] else 'NO'}` |",
         "",
         "## 2. Perfil técnico determinista",
@@ -279,11 +280,11 @@ def render_markdown(profile: Dict[str, Any], plan: Dict[str, Any],
             "### Referencias técnicas de salida y fin de tendencia (Opción 2)",
             "",
             f"- **Estado de tendencia:** **{te_st_es}** — {emp.get('guidance', '')}",
-            f"- **Nivel 1 — Soporte estructural cercano:** {_usd(emp.get('structural_support_level'))}"
-            + (f" *({emp['structural_support_source']})*" if emp.get("structural_support_source") else ""),
-            f"- **Nivel 2 — Media semanal de la estrategia (SMA {emp.get('strategy_sma_weeks', 40)}s):** "
-            f"{_usd(emp.get('strategy_sma_level'))} *(último cierre semanal: {_usd(emp.get('weekly_close'))})*",
+            f"- **Cierre semanal:** {_usd(emp.get('weekly_close'))}",
         ]
+        for step in emp["exit_steps"]:
+            L.append(f"- **Escalón {step['step']}** ({_pct(step['share_pct'], 0)}): "
+                     f"{step['reference']} · {_usd(step['trigger_level'])} · {step['status']}")
         for sig in emp.get("signals") or []:
             L.append(f"  - Señal activa: {sig}")
 

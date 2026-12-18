@@ -370,7 +370,8 @@ def sync_calendar(
         [cutoff, *tracked_ciks],
     )
     conn.execute(
-        f"DELETE FROM calendar_event WHERE event_date >= ? AND cik IN ({placeholders})",
+        f"DELETE FROM calendar_event WHERE event_date >= ? AND cik IN ({placeholders}) "
+        "AND event_type != 'earnings'",
         [cutoff, *tracked_ciks],
     )
 
@@ -421,7 +422,11 @@ def sync_calendar(
                     "dedup_key": f"earn:{cik}:{ev_dt[:7]}",
                 }
 
-        if earnings_ev is None:
+        # Keep a known upcoming release when both feeds have no data.
+        if earnings_ev is None and not conn.execute(
+            "SELECT 1 FROM calendar_event WHERE cik=? AND event_type='earnings' AND event_date>=?",
+            (cik, cutoff),
+        ).fetchone():
             sec_dt = _sec_cadence_next_earnings(
                 cik, cutoff, int(ccfg["default_earnings_interval_days"]),
                 filings_rows=(filings_map or {}).get(cik),
@@ -438,6 +443,10 @@ def sync_calendar(
                 }
 
         if earnings_ev is not None:
+            conn.execute(
+                "DELETE FROM calendar_event WHERE cik=? AND event_type='earnings' AND event_date>=?",
+                (cik, cutoff),
+            )
             events_to_write.append(earnings_ev)
 
         # 2. Ex-dividend & payment date (only active dividend payers)
@@ -448,7 +457,7 @@ def sync_calendar(
         # 3. DEEP milestones (`rule.deadline`) for each tracked strategy
         for t in cik_targets:
             sid = t["strategy_id"]
-            a = latest_done_analysis(conn, cik, sid)
+            a = latest_done_analysis(conn, cik, sid, cutoff)
             if a is None:
                 continue
             ms_rows = conn.execute(

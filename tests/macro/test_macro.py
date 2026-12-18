@@ -403,3 +403,12 @@ def test_credit_reason_identifies_ccc_when_hy_is_flat():
     data = {"ccc_oas": _make_series([8] * 64 + [9.5]), "hy_oas": _make_series([4] * 65)}
     tactical = engine.evaluate(data, "2026-11-27", internal={})["tactical"]
     assert tactical["alert_level"] == 1 and "CCC" in tactical["note"]
+
+
+def test_english_alert_identifies_credit_and_index():
+    from src import i18n
+
+    with i18n.language_context("en"):
+        raw = _alert_series(18., spy_drop=.12, hy_jump=1.5)
+        note = engine.evaluate(raw, "2026-11-27", internal={})["tactical"]["note"]
+        assert "S&P 500" in note and "widening" in note and "corrección" not in note

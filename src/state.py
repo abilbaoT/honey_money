@@ -358,7 +358,7 @@ def sync_pair_state(
         fast_vprof = fast_res["vprof"] if fast_res else None
 
     # 2. Current finished DEEP analysis + any unfinished DEEP analysis
-    cur_deep = _resolve_current_analysis_row(conn, ck, sid)
+    cur_deep = _resolve_current_analysis_row(conn, ck, sid, cutoff=today)
     in_prog = _resolve_in_progress_analysis_row(conn, ck, sid, cur_deep)
     cur_aid = int(cur_deep["id"]) if cur_deep else None
     in_prog_aid = int(in_prog["id"]) if in_prog else None
@@ -378,8 +378,8 @@ def sync_pair_state(
     if cur_aid is not None:
         cur_tech = conn.execute(
             "SELECT * FROM technical_plan WHERE cik = ? AND strategy_id = ? AND analysis_id = ? "
-            "ORDER BY cutoff DESC, id DESC LIMIT 1",
-            (ck, sid, cur_aid),
+            "AND cutoff<=? ORDER BY cutoff DESC, id DESC LIMIT 1",
+            (ck, sid, cur_aid, today),
         ).fetchone()
     cur_tpid = int(cur_tech["id"]) if cur_tech else None
     tech_cutoff = cur_tech["cutoff"] if cur_tech else None
@@ -450,13 +450,13 @@ def sync_pair_state(
         open_deep_triggers = int(conn.execute(
             "SELECT COUNT(*) FROM monitoring_event "
             "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
-            "AND recommends_deep = 1 AND status IN ('unread', 'read')",
-            (ck, sid),
+            "AND event_date<=? AND recommends_deep = 1 AND status IN ('unread', 'read')",
+            (ck, sid, today),
         ).fetchone()[0])
         # Also check latest review thesis/alert gate using the single shared contract
         rev = conn.execute(
-            "SELECT alert_level, thesis_state, alert_cause FROM review WHERE analysis_id = ? ORDER BY cutoff DESC, id DESC LIMIT 1",
-            (cur_aid,),
+            "SELECT alert_level, thesis_state, alert_cause FROM review WHERE analysis_id = ? AND cutoff<=? ORDER BY cutoff DESC, id DESC LIMIT 1",
+            (cur_aid, today),
         ).fetchone()
         if rev:
             from src.technical.planner import evaluate_thesis_entry_gate
@@ -654,10 +654,18 @@ def enrich_state_row(
     investable = bool(row.get("is_investable") and valuation_available and has_valid_tech and not deep_expired and not needs_rev
                       and not veto and row.get("technical_plan_status") in ("ENTER_INITIAL", "ENTER_PARTIAL"))
     if conn is not None and investable:
+        from src.technical.bridge import load_events
+        from src.technical.config import load as technical_config
+        from src.technical.planner import imminent_events
+
+        config = technical_config()
+        events = load_events(conn, row["cik"], today, config)
+        investable = not imminent_events(events, config["planning"]["event_pause_sessions"])
+    if conn is not None and investable:
         latest_price = conn.execute(
-            "SELECT price_usd FROM tracking_snapshot WHERE cik=? AND as_of BETWEEN ? AND ? "
-            "AND price_usd IS NOT NULL ORDER BY as_of DESC LIMIT 1",
-            (row["cik"], row["technical_cutoff"], today),
+            "SELECT price_usd, max_acceptable_price FROM tracking_snapshot WHERE cik=? AND strategy_id=? "
+            "AND as_of BETWEEN ? AND ? AND price_usd IS NOT NULL ORDER BY as_of DESC LIMIT 1",
+            (row["cik"], sid, row["technical_cutoff"], today),
         ).fetchone()
         if latest_price is not None:
             tpid = int(row["current_technical_plan_id"])
@@ -668,7 +676,9 @@ def enrich_state_row(
                     "SELECT max_acceptable_price FROM technical_plan WHERE id=?", (tpid,),
                 ).fetchone()
                 max_p = ceiling["max_acceptable_price"] if ceiling else None
-            investable = bool(max_p is not None and latest_price["price_usd"] <= max_p)
+            current_limit = latest_price["max_acceptable_price"]
+            investable = bool(max_p is not None and latest_price["price_usd"] <= max_p
+                              and (current_limit is None or latest_price["price_usd"] <= current_limit))
 
     if has_in_prog and not has_deep:
         allowed_action = "continue_deep"

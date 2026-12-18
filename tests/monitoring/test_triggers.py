@@ -369,6 +369,14 @@ def test_fast_deterioration_and_overextension_exit_monitoring(tmp_path: Path, mo
     flat_df = pd.DataFrame({"date": [d.strftime("%Y-%m-%d") for d in fris], "close": [100.0] * 60, "adj_close": [100.0] * 60})
     mkt = {"VAL1": flat_df, "CMP1": cmp1_df, "CMP2": flat_df, "SPY": flat_df}
 
+    evaluate_triggers(conn, "2026-12-04", mkt, online=False, filings_fetcher=lambda *_: [])
+    assert not conn.execute(
+        "SELECT ticker FROM monitoring_event WHERE event_type IN ('overextension_watch', 'fast_deterioration') "
+        "AND event_date > '2026-12-04'"
+    ).fetchall()
+    assert not conn.execute(
+        "SELECT ticker FROM monitoring_event WHERE ticker='CMP2' AND event_type='fast_deterioration'"
+    ).fetchall()
     evaluate_triggers(conn, "2026-12-05", mkt, online=False, filings_fetcher=lambda *_: [])
     ev_by_tk = {}
     for r in conn.execute("SELECT ticker, event_type, severity, recommends_deep FROM monitoring_event").fetchall():
@@ -556,6 +564,17 @@ def test_technical_tranche_expiry_alert_fires_beyond_14d_and_respects_gates(tmp_
 
     # 5. After 14-day grace window (2026-07-15 > 2026-06-29 + 14d) -> suppressed
     assert _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 108.0, "2026-07-15") == []
+
+    # A newly scheduled release takes precedence over an old plan, even at expiry.
+    conn.execute(
+        "INSERT INTO calendar_event(cik,ticker,event_type,event_date,title,dedup_key,updated_at) "
+        "VALUES ('0000910521','DECK','earnings','2026-07-01','Results','release','2026-06-25')"
+    )
+    assert _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 108.0, "2026-06-29") == []
+    conn.execute("DELETE FROM calendar_event")
+    conn.execute("UPDATE technical_plan SET max_acceptable_price=NULL")
+    assert _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 108.0, "2026-06-29") == []
+    conn.execute("UPDATE technical_plan SET max_acceptable_price=120")
 
     # 6. Thesis deterioration (alert_level=2) -> suppressed even on expiry date
     conn.execute(

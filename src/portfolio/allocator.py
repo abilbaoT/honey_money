@@ -43,6 +43,7 @@ def recompute_live_technical_plan(
     portfolio_weight: Optional[float] = None,
     target_position_weight: Optional[float] = None,
     macro_contract: Optional[Dict[str, Any]] = None,
+    price_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Rebuilds `build_position_plan` in milliseconds from stored `technical_plan.profile_json`
     + fresh DEEP context + live Macro contract + real portfolio weight & user target weight."""
@@ -54,29 +55,40 @@ def recompute_live_technical_plan(
     if veto:
         return {"available": False, "plan": None, "profile": None, "reason": i18n.choose(f"Veto de entrada FAST: {veto}", f"FAST entry veto: {veto}")}
 
-    tp = conn.execute(
-        "SELECT * FROM technical_plan WHERE cik=? AND (strategy_id=? OR strategy_id='') "
-        "ORDER BY (strategy_id=?) DESC, cutoff DESC, id DESC LIMIT 1",
-        (cik, strategy_id, strategy_id),
-    ).fetchone()
-    if tp is None or not tp["profile_json"]:
-        return {"available": False, "plan": None, "profile": None, "reason": i18n.choose("Sin plan técnico calculado aún", "No technical plan calculated yet")}
-
     from src.deep.current import current_analysis
-    arow = current_analysis(conn, cik, strategy_id)
+    arow = current_analysis(conn, cik, strategy_id, cutoff=as_of, exclude_controls=True)
     if arow is None:
         return {"available": False, "plan": None, "profile": None, "reason": i18n.choose("Sin análisis DEEP finalizado", "No completed DEEP analysis")}
+    tp = conn.execute(
+        "SELECT * FROM technical_plan WHERE cik=? AND strategy_id=? AND analysis_id=? AND cutoff<=? "
+        "ORDER BY cutoff DESC, id DESC LIMIT 1",
+        (cik, strategy_id, arow["id"], as_of),
+    ).fetchone()
+    if tp is None or not tp["profile_json"]:
+        return {"available": False, "plan": None, "profile": None, "reason": i18n.choose(
+            "Falta un plan para el DEEP vigente", "No technical plan for the current DEEP analysis")}
 
     tcfg = tech_cfg.load()
     profile = json.loads(tp["profile_json"])
+    if not profile.get("current_price"):
+        return {"available": False, "plan": None, "profile": None, "reason": i18n.choose(
+            "Falta el perfil técnico", "Missing technical profile")}
     if current_price_usd is not None and current_price_usd > 0:
-        profile.setdefault("current_price", {})["close"] = round(float(current_price_usd), 2)
+        if not price_date or (profile.get("market_data_as_of") or "") <= price_date <= as_of:
+            profile["current_price"]["close"] = float(current_price_usd)
+            profile["current_price"]["as_of"] = price_date or as_of
 
     try:
         deep_ctx = tech_bridge.load_deep_context(conn, int(arow["id"]), as_of, cfg=tcfg)
     except ValueError as exc:
         return {"available": False, "plan": None, "profile": None, "reason": str(exc)}
-    mc = macro_contract if macro_contract is not None else tech_bridge.load_macro_contract(as_of, online=False)
+    from src.portfolio.store import splits_for_cik
+    from src.portfolio.market import split_factor_between
+
+    if split_factor_between(splits_for_cik(conn, cik), tp["cutoff"], as_of) != 1:
+        return {"available": False, "plan": None, "profile": None, "reason": i18n.choose(
+            "Recalcula Técnico tras el desdoblamiento.", "Refresh Technical after the split.")}
+    mc = macro_contract if macro_contract is not None else tech_bridge.load_macro_contract(as_of, online=False, conn=conn)
 
     plan = tech_planner.build_position_plan(
         deep_ctx=deep_ctx,
@@ -87,7 +99,9 @@ def recompute_live_technical_plan(
         portfolio_weight=portfolio_weight,
         target_position_weight=target_position_weight,
     )
-    explain = json.loads(tp["explain_json"]) if tp["explain_json"] else None
+    explain = None
+    if tp["explain_json"] and tp["plan_json"] and plan == json.loads(tp["plan_json"]):
+        explain = json.loads(tp["explain_json"])
     return {
         "available": True,
         "plan": plan,
@@ -145,12 +159,12 @@ def _capital_after(shares_eur: float, cash_eur: float, amount_eur: float) -> flo
 def _max_amount_for_target_weight(current_val_eur: float, shares_eur: float, cash_eur: float,
                                   target_weight: float) -> Optional[float]:
     """Max additional EUR `x` such that `(current_val + x) / capital_after(x) <= target_weight`."""
-    if shares_eur <= 1e-6 or not (0.0 < target_weight < 1.0):
+    if shares_eur + cash_eur <= 1e-6 or not (0.0 < target_weight < 1.0):
         return None
     x = target_weight * (shares_eur + cash_eur) - current_val_eur      # paid from the cash
     if x > cash_eur:                                                    # part of it is new money
         x = (target_weight * shares_eur - current_val_eur) / (1.0 - target_weight)
-    return round(max(0.0, x), 2)
+    return math.floor(max(0.0, x) * 100 + 1e-9) / 100
 
 
 # ---------------------------------------------------------------------------
@@ -190,7 +204,15 @@ def evaluate_new_money(
     amount_usd = round(amt * fx if ccy == "EUR" else amt, 2)
 
     # 1. Macro context block (honest, never prescribes an optimal cash %)
+    from src.state import freshness_config
+    freshness = freshness_config()
     m = macro_snap or {}
+    if m.get("cutoff"):
+        age = (date.fromisoformat(cut) - date.fromisoformat(m["cutoff"])).days
+        if not 0 <= age <= freshness["macro_max_days"]:
+            m = {}
+    if not m.get("technical_contract"):
+        m = {**m, "technical_contract": tech_bridge.load_macro_contract(cut, online=False, conn=conn)}
     tac = m.get("tactical") or {}
     cred = m.get("credit") or {}
     rates = m.get("rates") or {}
@@ -282,7 +304,7 @@ def evaluate_new_money(
     pf_summary = portfolio_view.get("summary") or {}
     cur_total_eur = float(pf_summary.get("total_value_eur") or 0.0)      # shares only
     cash_eur = float(pf_summary.get("cash_eur") or 0.0)
-    is_empty_portfolio = cur_total_eur <= 1e-6
+    is_empty_portfolio = cur_total_eur + cash_eur <= 1e-6
     new_total_eur = _capital_after(cur_total_eur, cash_eur, amount_eur)
 
     open_positions = list(portfolio_view.get("open_positions") or [])
@@ -458,6 +480,12 @@ def evaluate_new_money(
             _reject(i18n.choose("Sin precio de mercado reciente en caché (pulsa Actualizar).", "No recent cached market price (click Update)."))
             return
 
+        if rec.get("price_date") and not 0 <= (
+            date.fromisoformat(cut) - date.fromisoformat(rec["price_date"])
+        ).days <= freshness["technical_max_days"]:
+            _reject(i18n.choose("Precio caducado. Actualiza los datos.", "Stale price. Refresh market data."))
+            return
+
         # Check fresh DEEP context (including pending monitoring triggers & alert cause)
         aid = rec.get("analysis_id")
         deep_ctx = (
@@ -523,6 +551,7 @@ def evaluate_new_money(
             strategy_id=sid,
             as_of=cut,
             current_price_usd=px,
+            price_date=rec.get("price_date"),
             portfolio_weight=cur_w if source == "portfolio" else 0.0,
             target_position_weight=target_w,
             macro_contract=macro_contract,
@@ -536,7 +565,7 @@ def evaluate_new_money(
                 why = "; ".join(t_plan.get("required_reviews") or t_plan.get("material_warnings") or [t_status_es])
                 _reject(i18n.choose(f"Plan técnico ({t_status_es}): {why}", f"Technical plan ({t_status_es}): {why}"), tech_status=t_status)
                 return
-            if source == "portfolio" and not t_plan.get("allow_average_down") and not t_plan.get("allow_pyramiding"):
+            if source == "portfolio" and t_status == "ENTER_PARTIAL" and not t_plan.get("allow_average_down") and not t_plan.get("allow_pyramiding"):
                 _reject(i18n.choose(
                     "El plan técnico no habilita promediación ni piramidación en el estado actual.",
                     "The technical plan does not allow averaging down or pyramiding in the current state.",
@@ -666,7 +695,8 @@ def evaluate_new_money(
             if readiness == "ready":
                 # First tranche fraction relative to remaining capacity
                 rem = float(t_plan.get("remaining_capacity_pct") or 1.0)
-                t0_alloc = float((t_plan.get("tranches") or [{}])[0].get("allocation_pct_of_target") or 0.0)
+                t0_alloc = next((float(t["allocation_pct_of_target"]) for t in t_plan["tranches"]
+                                 if t["status"] == "AVAILABLE" and t["allocation_pct_of_target"] > 0), 0.0)
                 first_frac = min(1.0, (t0_alloc / rem)) if rem > 1e-6 else raw_split[0]
                 immediate_eur = round(suggested_cap_eur * first_frac, 2)
                 reserve_eur = round(max(0.0, suggested_cap_eur - immediate_eur), 2)
@@ -679,18 +709,18 @@ def evaluate_new_money(
                 readiness_color = "amber"
             supports = [
                 z for z in ((live_tech.get("profile") or {}).get("nearest_support_zones") or [])
-                if float(z["upper_bound"]) <= float(max_p)
+                if float(z["upper_bound"]) <= float(eff_ceil)
             ][:2]
         else:
             readiness = "no_technical"
-            readiness_label = i18n.choose("Sin plan técnico (calcular en Técnico)", "No technical plan (run in Technical)")
+            readiness_label = live_tech["reason"]
             readiness_color = "none"
-            immediate_eur = round(suggested_cap_eur * raw_split[0], 2)
+            immediate_eur = 0.0
             reserve_eur = round(max(0.0, suggested_cap_eur - immediate_eur), 2)
             supports = []
 
-        est_shares_immediate = round((immediate_eur * fx) / px, 2) if (immediate_eur > 0 and px > 0) else 0.0
-        est_shares_total = round(suggested_cap_usd / px, 2) if (suggested_cap_usd > 0 and px > 0) else 0.0
+        est_shares_immediate = math.floor(immediate_eur * fx / px * 100) / 100 if (immediate_eur > 0 and px > 0) else 0.0
+        est_shares_total = math.floor(suggested_cap_usd / px * 100) / 100 if (suggested_cap_usd > 0 and px > 0) else 0.0
 
         eligible.append({
             "source": source,
@@ -740,7 +770,7 @@ def evaluate_new_money(
             "est_shares_total": est_shares_total,
             "supports": supports,
             "allow_pyramiding": bool(t_plan.get("allow_pyramiding")) if t_plan else False,
-            "allow_average_down": bool(t_plan.get("allow_average_down")) if t_plan else True,
+            "allow_average_down": bool(t_plan.get("allow_average_down")) if t_plan else False,
         })
 
     for p in open_positions:

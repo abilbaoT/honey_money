@@ -389,12 +389,15 @@ def _alert_level(vix: Optional[float], backwardation: bool, credit_widening: boo
                  spy_pullback: bool, qqq_pullback: bool, iwm_pullback: bool,
                  th: Dict[str, Any]) -> Tuple[int, List[str]]:
     """Market alert level 0-3 and the reasons for it (thresholds in config/macro.json alert_levels)."""
+    from src.i18n import choose
     pullbacks = [lbl for lbl, hit in (("S&P 500", spy_pullback), ("Nasdaq-100", qqq_pullback),
                                       ("Russell 2000", iwm_pullback)) if hit]
-    pull_txt = "corrección en " + ", ".join(pullbacks) if pullbacks else ""
-    vix_txt = f"VIX en {vix:.1f}".replace(".", ",") if vix is not None else ""
+    pull_txt = choose("corrección en ", "pullback in ") + ", ".join(pullbacks) if pullbacks else ""
+    vix_txt = choose(f"VIX en {vix:.1f}".replace(".", ","), f"VIX at {vix:.1f}") if vix is not None else ""
+    credit_txt = choose("crédito High Yield ensanchándose rápido", "rapid High Yield spread widening")
     pn, tn, wt = th["panic"], th["tension"], th["watch"]
-    spy_txt = f"S&P 500 {spy_dd * 100:+.1f} % desde máximos".replace(".", ",") if spy_dd is not None else ""
+    spy_txt = choose(f"S&P 500 {spy_dd * 100:+.1f} % desde máximos".replace(".", ","),
+                     f"S&P 500 {spy_dd:+.1%} from peak") if spy_dd is not None else ""
     if vix is not None and vix >= pn["vix_from"]:
         return 3, [vix_txt]
     if vix is not None and spy_dd is not None and spy_dd <= pn["spy_drawdown"] and vix >= pn["spy_drawdown_with_vix_from"]:
@@ -403,15 +406,15 @@ def _alert_level(vix: Optional[float], backwardation: bool, credit_widening: boo
     if vix is not None and vix >= tn["vix_from"]:
         reasons.append(vix_txt)
     if backwardation:
-        reasons.append("volatilidad a corto plazo por encima de la de 3 meses")
+        reasons.append(choose("volatilidad a corto plazo por encima de la de 3 meses", "short-term volatility exceeds three-month volatility"))
     if credit_widening and pullbacks:
-        reasons += ["crédito High Yield ensanchándose rápido", pull_txt]
+        reasons += [credit_txt, pull_txt]
     if reasons:
         return 2, reasons
     if vix is not None and vix >= wt["vix_from"]:
         reasons.append(vix_txt)
     if credit_widening:
-        reasons.append("crédito High Yield ensanchándose rápido")
+        reasons.append(credit_txt)
     if pullbacks:
         reasons.append(pull_txt)
     return (1, reasons) if reasons else (0, [])
@@ -455,20 +458,17 @@ def _evaluate_tactical(vix_s: Dict[str, Any], vix3m_s: Dict[str, Any],
     level, reasons = _alert_level(v_vix, backwardation, bool(credit.get("sharp_widening")),
                                   spy_ev["drawdown_52w"], spy_pullback, qqq_pullback, iwm_pullback,
                                   cfg["thresholds"]["alert_levels"])
+    from src import i18n
+    c = i18n.choose
     if credit.get("ccc_sharp_widening_3m"):
-        label = "HY y CCC" if credit.get("sharp_widening_1m") or credit.get("sharp_widening_3m") else "CCC"
+        label = c("HY y CCC", "HY and CCC") if credit.get("sharp_widening_1m") or credit.get("sharp_widening_3m") else "CCC"
         reasons = [reason.replace("High Yield", label) for reason in reasons]
     joined = "; ".join(reasons)
     cause = (joined[:1].upper() + joined[1:] + ". ") if joined else ""
-    from src import i18n
-    c = i18n.choose
     if level == 3:
         tactical_note = c(
-            f"{cause}Las caídas con pánico suelen abrir las mejores ventanas en "
-            "empresas con tesis intacta en DEEP, pero solo por tramos prudentes y siguiendo el plan: no adelantes "
-            "compras ni vendas por miedo; la disciplina importa más que nunca.",
-            f"{cause}Panic sell-offs often create the best windows in companies with intact DEEP theses, "
-            "but strictly in prudent tranches following the plan — stay disciplined.",
+            f"{cause}Se aplican tramos prudentes. Mantén la disciplina de precio y revisa la tesis de cada empresa.",
+            f"{cause}Prudent tranches apply. The market alert leaves the thesis and DEEP ceiling unchanged.",
         )
     elif level == 2:
         tactical_note = c(

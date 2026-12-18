@@ -37,11 +37,7 @@
 
     {% set active_zones = [] %}
     {% for tr in pl.tranches or [] %}
-      {% if tr.zone and tr.zone.lower_bound is not none and tr.zone.upper_bound is not none %}
-        {% if al.current_price is not none and (tr.zone.lower_bound * 0.99) <= al.current_price <= (tr.zone.upper_bound * 1.01) %}
-          {% set _ = active_zones.append(tr) %}
-        {% endif %}
-      {% endif %}
+      {% if tr.get('in_zone') %}{% set _ = active_zones.append(tr) %}{% endif %}
     {% endfor %}
 
     {% if active_zones %}
@@ -86,6 +82,9 @@
         <div class="text-secondary small">{{ _('Máx. aceptable DEEP', 'DEEP max acceptable') }}</div>
         <div class="h2 mb-0 num text-danger">{{ al.maximum_acceptable_price|usd(2) }}</div>
         <div class="small text-secondary num">Dist.: {{ al.distance_to_max_pct|pct(1, true) }}</div>
+        {% if al.get('effective_ceiling') is not none and al.effective_ceiling < al.maximum_acceptable_price %}
+          <div class="small fw-semibold num">{{ _('Límite personal', 'Personal limit') }} · {{ al.effective_ceiling|usd(2) }}</div>
+        {% endif %}
       </div>
       <div class="col-6 col-md-3">
         <div class="text-secondary small">{{ _('Rango atractivo DEEP', 'DEEP attractive range') }}</div>
@@ -167,7 +166,7 @@
     {% if tech.chart.candles %}
     <div id="tv-chart" class="tv-chart-box"></div>
     {% else %}
-    <p class="text-secondary small m-2">{{ _('No hay velas diarias de esta empresa en la caché local (por ejemplo, tras restaurar solo la copia de la base de datos o una limpieza de caché). El plan guardado sigue siendo válido; el gráfico vuelve a aparecer al recalcular el análisis técnico.', 'No daily candles for this company in the local cache (for example after restoring only the database backup or a cache cleanup). The saved plan remains valid; the chart returns when the technical analysis is recalculated.') }}</p>
+    <p class="text-secondary small m-2">{{ _('No hay velas guardadas. Recalcula Técnico para actualizar el gráfico.', 'No saved candles. Refresh Technical to update the chart.') }}</p>
     {% endif %}
   </div>
 </div>
@@ -189,7 +188,7 @@
           {% else %}
             {% set tr_label = tr.id|replace('TRAMO_1_INICIAL', 'Tramo 1 · Zona inicial')|replace('TRAMO_1_POST_EVENTO', 'Tramo 1 · Tras evento')|replace('TRAMO_2_SOPORTE', 'Tramo 2 · Soporte')|replace('TRAMO_3_SOPORTE', 'Tramo 3 · Soporte')|replace('TRAMO_RESERVA', 'Tramo reserva')|replace('TRAMO_SOPORTE_', 'Tramo soporte ')|replace('TRANCHE_BLOCKED', 'Entrada bloqueada') %}
           {% endif %}
-          {% set in_zone = (tr.zone and tr.zone.lower_bound is not none and tr.zone.upper_bound is not none and al.current_price is not none and (tr.zone.lower_bound * 0.99) <= al.current_price <= (tr.zone.upper_bound * 1.01)) %}
+          {% set in_zone = tr.get('in_zone') %}
           <div class="border rounded p-3 {% if in_zone %}border-success{% endif %}" {% if in_zone %}style="background:var(--hm-brand-soft);"{% elif tr.status == 'FILLED' %}style="background:var(--hm-surface-subtle);opacity:0.9;"{% endif %}>
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
               <div>
@@ -197,7 +196,9 @@
                 {% if in_zone %}
                   <span class="fed-pill fed-pill-green ms-1">{{ _('En zona hoy', 'In zone today') }}</span>
                 {% endif %}
-                {% if tr.status == 'FILLED' %}
+                {% if tr.status == 'FILLED' and tr.get('planned_pct_of_target') and tr.filled_pct_of_target < tr.planned_pct_of_target %}
+                  <span class="fed-pill fed-pill-blue num">{{ _('Parcial', 'Partial') }} ({{ tr.filled_pct_of_target|pct(1) }})</span>
+                {% elif tr.status == 'FILLED' %}
                   <span class="fed-pill fed-pill-none ms-1 num">{{ _('Referencia ya cubierta', 'Reference already filled') }} ({{ (tr.filled_pct_of_target or 0)|pct(0) }})</span>
                 {% elif tr.filled_pct_of_target and tr.filled_pct_of_target > 0 %}
                   <span class="fed-pill fed-pill-blue ms-1 num">{% if current_lang() == 'en' %}Filled {{ tr.filled_pct_of_target|pct(0) }} · rem. ref. {{ tr.allocation_pct_of_target|pct(1) }}{% else %}Llevas {{ tr.filled_pct_of_target|pct(0) }} · ref. restante {{ tr.allocation_pct_of_target|pct(1) }}{% endif %}</span>
@@ -214,7 +215,9 @@
                   </span>
                 {% endif %}
               </div>
-              <span class="fed-pill {% if in_zone %}fed-pill-green{% elif tr.status == 'FILLED' %}fed-pill-none{% elif tr.status == 'AVAILABLE' %}fed-pill-green{% elif tr.status == 'PENDING' %}fed-pill-amber{% else %}fed-pill-red{% endif %}">{% if in_zone %}{{ _('Zona activa', 'Active zone') }}{% elif tr.status == 'AVAILABLE' and tr.filled_pct_of_target and tr.filled_pct_of_target > 0 %}{{ _('Parcial', 'Partial') }}{% else %}{{ tr.status|term_es }}{% endif %}</span>
+              {% if tr.status != 'FILLED' and not in_zone %}
+                <span class="fed-pill {% if tr.status == 'AVAILABLE' %}fed-pill-green{% elif tr.status == 'PENDING' %}fed-pill-amber{% else %}fed-pill-red{% endif %}">{{ tr.status|term_es }}</span>
+              {% endif %}
             </div>
             <ul class="small mb-0 ps-3">
               {% for cond in tr.conditions %}

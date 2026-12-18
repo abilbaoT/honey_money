@@ -25,7 +25,15 @@ To ensure fundamental and technical signals never contradict each other, DEEP sc
 - **Maximum acceptable price (DEEP ceiling):** the lower of the lower bound of the base scenario and the probability-weighted value. The technical plan will **never** propose opening a tranche, averaging down, or pyramiding above this ceiling.
 - **Attractive range:** from the midpoint of the bear scenario up to 80% of the probability-weighted value (never above the ceiling).
 - **2-tranche entry plan with expiry:** by default, entries split **50% / 50%** of target position weight with a strategy-specific expiry window (**4 weeks** in *Compounders*, **8 weeks** in *Value* and *Small Caps*) so cash does not sit idle indefinitely. Under Macro *Tension* or *Panic* (if enabled in Settings) or extreme falling-knife volatility (`52w drawdown ≤ −30%` and `ATR ≥ 2.7%`), entries shift to **3 prudent tranches (`34% / 33% / 33%`, 4 & 8 weeks)**.
-- **2-step technical exit:** when a position triggers overextension criteria, the technical plan outlines two disciplined exit steps linked to weekly trend levels (`SMA 30w/50w` `50/50` in *Compounders*; `SMA 20w/40w` `60/40` in *Small Caps*).
+
+### How to check a tranche
+
+- **Price and weight.** The current limit is the lower of the DEEP ceiling and your personal Watchlist limit, if set. A price equal to the limit qualifies. For an open position, the plan shows the filled share and divides the remaining capacity among pending tranches. New Money keeps the full amount in reserve if no applicable plan exists.
+- **Calendar.** The plan pauses for earnings on the evaluation date or within the following five trading sessions. A deadline cannot override this pause, a pending review or the price limit.
+- **Validity.** After 14 days, refresh the plan before opening a position. For existing positions, a pending tranche keeps its deadline and up to 14 days of grace. A missing support level leaves the review date in place. A price alert alone does not establish tranche availability.
+- **Chart.** New plans store candles and moving averages in the database. Older charts depend on cached data. A historical chart cannot enable tranches from a previous analysis.
+
+The market alert and the thesis are evaluated separately. Daily ATR of at least 4.5% also activates prudent tranches. For overextension, Compounders requires vProf below 35 and uses 30 and 50 completed weeks. Small Caps requires vProf below 50 and uses 20 and 40 weeks. Their respective base splits are 50/50 and 60/40. The first step increases by ten percentage points at 4.5% ATR or higher, and decreases by ten when ATR is positive and at most 2%. Value has no such two-step rule in the app.
 
 ---
 
@@ -40,7 +48,7 @@ To ensure fundamental and technical signals never contradict each other, DEEP sc
 Enabled only when **all three** hold simultaneously:
 1. Fundamental confirmation: **reinforced** thesis (milestones met) and alert **Level 0**.
 2. Technical confirmation: healthy uptrend or range without extreme overextension.
-3. Price still **below the DEEP ceiling** with room under your target position weight.
+3. Price **at or below the current limit** with room under your target position weight.
 
 ### Cross-group double confirmation
 Every DEEP analysis tracks company-specific metrics split into two groups: **Demand** and **Profitability/Cash**.

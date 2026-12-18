@@ -2,10 +2,10 @@
 
 Combines:
 1. Phase 3 fast market update (Macro + batch prices/splits/dividends/EUR-USD + Portfolio/Watchlist snapshots).
-2. Phase 4 objective triggers (incremental SEC 10-K/10-Q/8-K/13D, Form 4 insiders, deterministic `deep check`,
+2. Unified calendar before evaluating technical entry alerts.
+3. Phase 4 objective triggers (incremental SEC 10-K/10-Q/8-K/13D, Form 4 insiders, deterministic `deep check`,
    relative drawdown vs SPY and DEEP age).
-3. Phase 4 Finnhub news (recent context only; never triggers revision).
-4. Phase 4 unified calendar (earnings + active dividends + DEEP milestones).
+4. Phase 4 Finnhub news (recent context only; never triggers revision).
 """
 from __future__ import annotations
 
@@ -42,7 +42,9 @@ def run_full_update(
     own_conn = conn is None
     db = conn or connect()
     try:
+        position_fills = {}
         fast_res = run_fast_update(
+            position_fills=position_fills,
             cutoff=cut,
             online=online,
             force_refresh=force_refresh,
@@ -63,14 +65,15 @@ def run_full_update(
             cfg=pf_cfg,
         )
 
+        logger.info("Actualizando calendario unificado (resultados, dividendos e hitos DEEP)...")
+        cal_res = sync_calendar(db, cut, market_data=market_data, online=online, cfg=mon_cfg)
+
         logger.info("Comprobando empresas seguidas (SEC, directivos, seguimiento, precios y niveles técnicos)...")
-        trig_res = evaluate_triggers(db, cut, market_data, online=online, cfg=mon_cfg, review_kind=review_kind)
+        trig_res = evaluate_triggers(db, cut, market_data, online=online, cfg=mon_cfg, review_kind=review_kind,
+                                     position_fills=position_fills)
 
         logger.info("Actualizando noticias de contexto (Finnhub)...")
         news_res = sync_company_news(db, cut, online=online, cfg=mon_cfg)
-
-        logger.info("Actualizando calendario unificado (resultados, dividendos e hitos DEEP)...")
-        cal_res = sync_calendar(db, cut, market_data=market_data, online=online, cfg=mon_cfg)
 
         cleanup_res = _state.cleanup_retention(db, as_of=cut)
         from src.monitoring.maintenance import prune_disk_caches

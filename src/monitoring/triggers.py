@@ -86,12 +86,13 @@ def latest_done_analysis(
     conn: sqlite3.Connection,
     cik: str,
     strategy_id: str,
+    cutoff: Optional[str] = None,
 ) -> Optional[sqlite3.Row]:
     from src.deep.current import current_analysis
 
     if not strategy_id or strategy_id in ("UNASSIGNED", "EXTERNAL"):
         return None
-    return current_analysis(conn, cik, strategy_id)
+    return current_analysis(conn, cik, strategy_id, cutoff=cutoff, exclude_controls=True)
 
 
 def record_event(conn: sqlite3.Connection, ev: Dict[str, Any]) -> bool:
@@ -450,19 +451,12 @@ def _strategy_config_map() -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def _latest_fast_status_by_strategy(conn: Optional[sqlite3.Connection] = None) -> Dict[str, Dict[str, Any]]:
+def _latest_fast_status_by_strategy(conn: sqlite3.Connection, cutoff: str) -> Dict[str, Dict[str, Any]]:
     """For each strategy_id, load latest FAST run's scored companies + filter decisions from SQLite."""
-    own_conn = False
-    if conn is None:
-        from src.db import connect, db_path
-        if not db_path().is_file():
-            return {}
-        conn = connect()
-        own_conn = True
     try:
         runs = conn.execute(
             "SELECT id, run_name, strategy_id, data_cutoff, summary_json FROM fast_run "
-            "WHERE is_latest = 1 AND is_control = 0 ORDER BY data_cutoff DESC, id DESC"
+            "WHERE is_control = 0 AND data_cutoff<=? ORDER BY data_cutoff DESC, id DESC", (cutoff,),
         ).fetchall()
         out: Dict[str, Dict[str, Any]] = {}
         for r in runs:
@@ -505,9 +499,6 @@ def _latest_fast_status_by_strategy(conn: Optional[sqlite3.Connection] = None) -
         return out
     except sqlite3.OperationalError:
         return {}
-    finally:
-        if own_conn and conn is not None:
-            conn.close()
 
 
 def _check_technical_entry_levels(
@@ -518,6 +509,7 @@ def _check_technical_entry_levels(
     analysis_id: int,
     cur_price: Optional[float],
     cutoff: str,
+    position_pct: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """Checks automatically whether `cur_price` reached any proposed entry level/attractive range
     OR whether a pending entry tranche reached its expiry date while thesis and DEEP ceiling hold."""
@@ -541,20 +533,41 @@ def _check_technical_entry_levels(
         if gate["fundamental_blocked"]:
             return []
     tp = conn.execute(
-        "SELECT id, cutoff, max_acceptable_price, plan_status, plan_json FROM technical_plan "
+        "SELECT id, cutoff, max_acceptable_price, plan_status, plan_json, profile_json FROM technical_plan "
         "WHERE cik = ? AND strategy_id = ? AND analysis_id = ? AND cutoff <= ? ORDER BY cutoff DESC, id DESC LIMIT 1",
         (cik, strategy_id, analysis_id, cutoff),
     ).fetchone()
     if tp is None or not tp["plan_json"]:
         return []
-    if tp["plan_status"] in ("REQUIRE_FUNDAMENTAL_REVIEW", "NO_VALID_ENTRY", "MONITOR_ONLY", "PAUSE_FOR_EVENT"):
+    if tp["max_acceptable_price"] is None:
         return []
-    max_p = tp["max_acceptable_price"]
-    if max_p is not None and cur_price > float(max_p):
+    max_p = float(tp["max_acceptable_price"])
+    if tp["profile_json"] and tp["profile_json"] != "{}":
+        from src.portfolio.allocator import recompute_live_technical_plan
+
+        live = recompute_live_technical_plan(
+            conn, cik, strategy_id, cutoff, cur_price,
+            portfolio_weight=position_pct, target_position_weight=1.0, price_date=cutoff,
+        )
+        plan = live["plan"]
+        if not plan or live["analysis_id"] != analysis_id:
+            return []
+        max_p = plan["price_valuation_alignment"]["maximum_acceptable_price"]
+    else:
+        from src.technical.bridge import load_events
+        from src.technical.planner import imminent_events
+
+        if imminent_events(load_events(conn, cik, cutoff, tcfg), tcfg["planning"]["event_pause_sessions"]):
+            return []
+        try:
+            plan = json.loads(tp["plan_json"])
+        except (ValueError, TypeError):
+            return []
+    if plan.get("preferred_strategy") == "PULLBACK_ACCUMULATION":
         return []
-    try:
-        plan = json.loads(tp["plan_json"])
-    except Exception:
+    if cur_price > max_p or plan.get("plan_status", tp["plan_status"]) in (
+        "REQUIRE_FUNDAMENTAL_REVIEW", "NO_VALID_ENTRY", "MONITOR_ONLY", "PAUSE_FOR_EVENT"
+    ):
         return []
 
     # Check if the user ALREADY holds an open position for this CIK so we don't keep alerting on Tramo 1 / initial range
@@ -605,13 +618,14 @@ def _check_technical_entry_levels(
     }
     tol = float(tcfg["planning"]["zone_hit_tolerance_pct"])
     hits: List[str] = []
-    hit_tranche_ids: set = set()
     expired_tranches: List[Tuple[str, str, Dict[str, Any], date]] = []
 
     for tr in tranches:
         if tr.get("status") not in ("AVAILABLE", "PENDING"):
             continue
         if has_open_position and tr.get("type") == "INITIAL":
+            continue
+        if tr.get("type") == "PYRAMID" or tr.get("allocation_pct_of_target") == 0:
             continue
         tid = str(tr.get("id") or "zona")
         tlbl = _TRANCHE_LABELS.get(tid, tid.replace("TRAMO_SOPORTE_", "Soporte "))
@@ -625,7 +639,6 @@ def _check_technical_entry_levels(
             lo, hi = float(z["lower_bound"]), float(z["upper_bound"])
             if lo * (1.0 - tol) <= cur_price <= hi * (1.0 + tol):
                 in_zone = True
-                hit_tranche_ids.add(tid)
                 exp_note = f", plazo {exp_d.isoformat()}" if exp_d is not None else ""
                 hits.append(f"{tlbl} ({F.price(lo)}–{F.price(hi)}{exp_note})")
         if is_expired and not in_zone:
@@ -679,9 +692,9 @@ def _check_technical_entry_levels(
             "title": f"{ticker}: venció el plazo de {tlbl} ({exp_d.isoformat()}) — precio {F.price(cur_price)}",
             "detail": (
                 f"El tramo pendiente «{tlbl}» ({tr_pct_txt} del objetivo) del plan del {tp['cutoff']} "
-                f"alcanzó su fecha de caducidad ({exp_d.isoformat()}) sin tocar soporte. "
+                f"alcanzó su fecha de caducidad ({exp_d.isoformat()}). "
                 f"La tesis sigue vigente y el precio actual ({F.price(cur_price)}) permanece por debajo del máximo "
-                f"aceptable DEEP{ceil_txt}: el tramo queda habilitado si decides completar la exposición."
+                f"aceptable DEEP{ceil_txt}. Comprueba en Técnico el peso disponible antes de ampliar."
             ),
             "payload": {
                 "price_usd": round(cur_price, 2),
@@ -853,17 +866,20 @@ def load_fast_history_for_exit(
     conn: sqlite3.Connection,
     cik: str,
     strategy_id: str,
+    cutoff: str,
     limit: int = 8,
 ) -> List[Dict[str, Any]]:
     """Distinct-cutoff FAST history (newest first) for `(cik, strategy_id)` from SQLite."""
     rows = conn.execute(
-        "SELECT fr.passed_filter, fr.failure_type, fr.failure_reasons, fr.quality, fr.combined, "
-        "fr.vprof, f.data_cutoff, f.run_name "
+        "SELECT fr.rank, fr.passed_filter, fr.failure_type, fr.failure_reasons, fr.gate, "
+        "fr.quality, fr.valuation, CASE WHEN json_extract(f.summary_json, '$.vprof_verified') "
+        "OR fr.vprof <> fr.valuation THEN fr.vprof END AS vprof, fr.combined, fr.ten_k_check, "
+        "f.data_cutoff, f.strategy_version, f.run_name "
         "FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
         "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
-        "ORDER BY f.data_cutoff DESC, f.id DESC LIMIT ?",
-        (cik, strategy_id, max(limit * 2, 16)),
-    ).fetchall()
+        "AND f.data_cutoff <= ? ORDER BY f.data_cutoff DESC, f.id DESC",
+        (cik, strategy_id, cutoff),
+    )
     out: List[Dict[str, Any]] = []
     seen_cut: set = set()
     for r in rows:
@@ -882,6 +898,7 @@ def entry_quality_for_target(
     cik: str,
     strategy_id: str,
     opened_at: Optional[str] = None,
+    cutoff: Optional[str] = None,
 ) -> Optional[float]:
     """FAST quality score at position entry (closest run <= opened_at, else deep_selection, else earliest run)."""
     ref = (opened_at or "")[:10]
@@ -899,8 +916,8 @@ def entry_quality_for_target(
     r2 = conn.execute(
         "SELECT fr.quality FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
         "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 AND fr.quality IS NOT NULL "
-        "ORDER BY f.data_cutoff ASC, f.id ASC LIMIT 1",
-        (cik, strategy_id),
+        "AND f.data_cutoff<=? ORDER BY f.data_cutoff ASC, f.id ASC LIMIT 1",
+        (cik, strategy_id, cutoff or date.today().isoformat()),
     ).fetchone()
     if r2 and r2["quality"] is not None:
         return float(r2["quality"])
@@ -1398,7 +1415,7 @@ def _evaluate_fast_and_overextension_exit(
 
     events: List[Dict[str, Any]] = []
     # Build newest-first FAST history from SQLite (or synthesize current snapshot if conn is None)
-    fast_hist = load_fast_history_for_exit(conn, cik, sid, limit=6) if conn is not None else []
+    fast_hist = load_fast_history_for_exit(conn, cik, sid, cutoff, limit=6) if conn is not None else []
     if not fast_hist or str(fast_hist[0].get("data_cutoff") or "") < fast_cut:
         cur_row = {
             "data_cutoff": fast_cut,
@@ -1410,7 +1427,7 @@ def _evaluate_fast_and_overextension_exit(
         }
         fast_hist = [cur_row] + [r for r in fast_hist if str(r.get("data_cutoff") or "") != fast_cut]
 
-    entry_q = entry_quality_for_target(conn, cik, sid, target.get("since")) if conn is not None else None
+    entry_q = entry_quality_for_target(conn, cik, sid, target.get("since"), cutoff) if conn is not None else None
     agile_m = None
     if (em.get("agile_deterioration") or {}).get("enabled"):
         agile_m = compute_live_agile_metrics(cik, cutoff, target.get("since"))
@@ -1602,6 +1619,7 @@ def evaluate_triggers(
     form4_fetcher=None,
     companyfacts_fetcher=None,
     review_kind: str = "update",
+    position_fills: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Runs all objective triggers + context signals across active Portfolio & Watchlist.
 
@@ -1634,7 +1652,7 @@ def evaluate_triggers(
     bench = mkt_cfg["benchmark_symbol"]
     spy_df = market_data.get(bench)
     strat_cfgs = _strategy_config_map()
-    fast_snaps = _latest_fast_status_by_strategy(conn)
+    fast_snaps = _latest_fast_status_by_strategy(conn, cutoff)
 
     # Group targets by CIK so SEC EDGAR is fetched ONCE per company
     by_cik: Dict[str, List[Dict[str, Any]]] = {}
@@ -1675,7 +1693,7 @@ def evaluate_triggers(
 
         # Earliest active DEEP cutoff among tracked strategies for this CIK (so SEC events after DEEP are checked)
         analyses_by_strat: Dict[str, Optional[sqlite3.Row]] = {
-            t["strategy_id"]: latest_done_analysis(conn, cik, t["strategy_id"]) for t in cik_targets
+            t["strategy_id"]: latest_done_analysis(conn, cik, t["strategy_id"], cutoff) for t in cik_targets
         }
         deep_cutoffs = [a["cutoff"] for a in analyses_by_strat.values() if a is not None and a["cutoff"]]
         earliest_deep = min(deep_cutoffs) if deep_cutoffs else None
@@ -2030,11 +2048,15 @@ def evaluate_triggers(
             open_trig_pair = conn.execute(
                 "SELECT COUNT(*) FROM monitoring_event "
                 "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
-                "AND recommends_deep = 1 AND status IN ('unread', 'read')",
-                (cik, sid),
+                "AND event_date<=? AND recommends_deep = 1 AND status IN ('unread', 'read')",
+                (cik, sid, cutoff),
             ).fetchone()[0]
-            if open_trig_pair == 0:
-                for lvl_ev in _check_technical_entry_levels(conn, cik, ticker, sid, aid, cur_price, cutoff):
+            if open_trig_pair == 0 and cur_price_dt and (
+                date.fromisoformat(cutoff) - date.fromisoformat(cur_price_dt)
+            ).days <= fresh_cfg["technical_max_days"]:
+                for lvl_ev in _check_technical_entry_levels(
+                    conn, cik, ticker, sid, aid, cur_price, cutoff, position_pct=(position_fills or {}).get(cik)
+                ):
                     new_events += int(record_event(conn, lvl_ev))
 
     # Classify each tracked target into review_run_item (point 27 & point 51 separation)
@@ -2048,14 +2070,14 @@ def evaluate_triggers(
         tk = t["ticker"]
         _st.ensure_company(conn, ck, tk, t.get("name", ""), is_external=(sid == "EXTERNAL"))
         cur_px, _ = _price_on_or_before(market_data.get(tk), cutoff)
-        a_row = latest_done_analysis(conn, ck, sid)
+        a_row = latest_done_analysis(conn, ck, sid, cutoff)
         open_trig = 0
         if a_row is not None:
             open_trig = int(conn.execute(
                 "SELECT COUNT(*) FROM monitoring_event "
                 "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
-                "AND recommends_deep = 1 AND status IN ('unread', 'read')",
-                (ck, sid),
+                "AND event_date<=? AND recommends_deep = 1 AND status IN ('unread', 'read')",
+                (ck, sid, cutoff),
             ).fetchone()[0])
         hit_row = conn.execute(
             "SELECT title FROM monitoring_event WHERE cik = ? AND strategy_id = ? "

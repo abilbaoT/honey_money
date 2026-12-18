@@ -461,7 +461,6 @@ def test_trend_exit_detects_intact_vs_broken_trend_and_option2_plan():
 
 
 
-
 def test_technical_command_exits_with_error_when_a_company_fails(monkeypatch, capsys):
     """A background task reads the exit code: a company without a plan must not look finished."""
     from src import cli
@@ -474,7 +473,6 @@ def test_technical_command_exits_with_error_when_a_company_fails(monkeypatch, ca
     assert "HRMY" in capsys.readouterr().out
     monkeypatch.setattr(tech_engine, "run", lambda **kw: [])
     assert cli.main(["technical", "--offline"]) == 0
-
 
 
 def test_trend_exit_uses_the_weekly_window_the_strategy_asks_for():
@@ -673,3 +671,107 @@ def test_pending_session_never_becomes_a_cached_close(tmp_path, monkeypatch):
     assert df.date.iloc[-1] == "2026-11-23" and (df.adj_close == df.close).all()
     (macro_fetch.cache_dir() / "yahoo_VIX.csv").write_text("date,value\n2026-11-23,19\n2026-11-24,45\n")
     assert macro_fetch.fetch_yahoo("^VIX", cut, False) == [("2026-11-23", 19)]
+
+
+def _entry_profile(price=90):
+    return {"ticker": "TEST", "analysis_date": "2026-11-20", "current_price": {"close": price},
+            "regime": {"value": "UPTREND"}, "extension": {"extension_status": "NORMAL"},
+            "volatility": {"atr14": 2, "atr14_pct": 0.025},
+            "nearest_support_zones": [{"lower_bound": 85, "upper_bound": 89}]}
+
+
+@pytest.mark.parametrize("event_date,paused", [("2026-11-20", True), ("2026-11-30", True), ("2026-12-01", False)])
+def test_pause_counts_sessions_including_thanksgiving_week(event_date, paused):
+    days = (date.fromisoformat(event_date) - date(2026, 11, 20)).days
+    ctx = _deep_ctx(thesis_state="strengthened", events=[{"date": event_date, "days_away": days, "description": "EPS"}])
+    plan = planner.build_position_plan(ctx, _entry_profile(), _macro())
+    assert (plan["plan_status"] == "PAUSE_FOR_EVENT") is paused
+    assert plan["allow_pyramiding"] is not paused
+    assert plan["allow_average_down"] is not paused
+
+
+def test_ceiling_and_full_position_override_every_permission():
+    for state, level, blocked in [("intact", 0, False), ("strengthened", 0, False), ("intact", 1, False),
+                                  ("weakened", 1, True), ("broken", 3, True), ("intact", 2, True)]:
+        for px in (99.99, 100, 100.01):
+            plan = planner.build_position_plan(_deep_ctx(thesis_state=state, alert_level=level), _entry_profile(px), _macro())
+            enabled = not blocked and px <= 100
+            assert (plan["plan_status"] == "ENTER_INITIAL") is enabled
+            assert plan["allow_average_down"] is enabled
+            assert plan["allow_pyramiding"] is (enabled and state == "strengthened")
+    full = planner.build_position_plan(_deep_ctx(thesis_state="strengthened"), _entry_profile(), _macro(), 1)
+    assert not full["allow_average_down"] and not full["allow_pyramiding"]
+
+
+def test_reserves_keep_distinct_deadlines_and_held_shares_are_not_offered_twice():
+    p = _entry_profile()
+    p["nearest_support_zones"] = []
+    for held in (0, 0.125, 0.3401, 0.67):
+        plan = planner.build_position_plan(_deep_ctx(), p, _macro(alert_level=3), held)
+        tail = [t for t in plan["tranches"] if t["status"] == "PENDING"]
+        assert [t["expiry_weeks"] for t in tail] == ([4, 8] if held < 0.67 else [8])
+        assert sum(t["allocation_pct_of_target"] for t in plan["tranches"]) == pytest.approx(1 - held)
+    assert tail[0]["allocation_pct_of_target"] == 0.33
+
+
+def test_value_has_no_two_step_exit_and_other_profiles_use_their_own_threshold():
+    assert not planner.build_position_plan(_deep_ctx(), _entry_profile(), _macro())["exit_monitoring_plan"]
+    for sid, vprof in [("MID_LARGE_COMPOUNDER", 35), ("SMALL_CAP_ASYMMETRY", 50)]:
+        ctx = dict(_deep_ctx(), strategy_id=sid)
+        plan = planner.build_position_plan(ctx, _entry_profile(), _macro())
+        assert plan["exit_monitoring_plan"]["vprof_below"] == vprof
+
+
+@pytest.mark.parametrize("sid,threshold,base", [
+    ("MID_LARGE_COMPOUNDER", 35, .50), ("SMALL_CAP_ASYMMETRY", 50, .60),
+])
+def test_weekly_steps_cross_recover_and_break_together(sid, threshold, base):
+    from src.monitoring.triggers import evaluate_overextension_state
+    from src.strategy import load
+    from src.labels import strategy_cli_key
+
+    strategy = load(strategy_cli_key(sid))
+    weekly = np.r_[np.arange(50, 104), 88.5, 108, 70]
+    df = _synth_ohlcv(5 * len(weekly)).rename(columns={"datetime": "date"})
+    df.date = df.date.dt.strftime("%Y-%m-%d")
+    for col, factor in [("open", 1), ("high", 1.01), ("low", .99), ("close", 1)]:
+        df[col] = np.repeat(weekly, 5) * factor
+    for offset, expected in [(-11, "exit_step1"), (-6, "watch"), (-1, "exit_step2")]:
+        result = evaluate_overextension_state("TEST", sid, threshold - .01, df, df.date.iloc[offset], strategy)
+        assert result["status"] == expected
+        for above in [threshold, threshold + .01]:
+            assert evaluate_overextension_state("TEST", sid, above, df, df.date.iloc[offset], strategy)["status"] == "ok"
+    for atr, expected in [(.02, base - .1), (.03, base), (.045, base + .1)]:
+        split = planner.compute_exit_steps({}, sid, atr)["split"]
+        assert split == pytest.approx([expected, 1 - expected])
+
+
+def test_daily_labels_across_dst_keep_exchange_day():
+    from src.technical.fetch import validate_ohlcv
+
+    bars = _synth_ohlcv(2)
+    bars["datetime"] = ["2026-03-06 00:00:00-05:00", "2026-03-09 00:00:00-04:00"]
+    _, _, clean = validate_ohlcv(bars)
+    assert clean.datetime.dt.strftime("%Y-%m-%d").tolist() == ["2026-03-06", "2026-03-09"]
+
+
+def test_fractional_capacity_and_exact_knife_boundary():
+    for dd, atr, stressed in [(-.30, .027, True), (-.29999, .027, False), (-.30, .02699, False)]:
+        prof = _entry_profile()
+        prof["drawdowns"] = {"drawdown_from_52w_high": dd}
+        prof["volatility"]["atr14_pct"] = atr
+        plan = planner.build_position_plan(_deep_ctx(), prof, _macro(), .123449)
+        assert plan["stressed_regime"] is stressed
+        assert sum(t["allocation_pct_of_target"] for t in plan["tranches"]) <= 1 - .123449
+
+
+def test_personal_ceiling_also_limits_zones_and_breakout_levels():
+    prof = _entry_profile(90)
+    prof["nearest_resistance_zones"] = [{"lower_bound": 94, "upper_bound": 98}]
+    ctx = dict(_deep_ctx(thesis_state="strengthened"), personal_limit=92)
+    plan = planner.build_position_plan(ctx, prof, _macro())
+    assert plan["pyramiding_plan"]["candidate_resistance"] is None
+    ctx["upcoming_events"] = [{"days_away": 1, "date": "2026-11-21", "description": "EPS"}]
+    ctx["personal_limit"] = 90
+    plan = planner.build_position_plan(ctx, prof, _macro())
+    assert plan["tranches"][0]["zone"]["upper_bound"] <= 90

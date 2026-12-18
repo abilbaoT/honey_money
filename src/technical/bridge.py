@@ -1,7 +1,7 @@
 """Bridges DEEP (`data/federales.db`) and `src/macro/` into the input contract for `src/technical/`.
 
 Zero manual copy-paste: companies are resolved by CIK, scenarios and `deep check` reviews come
-directly from SQLite, and market climate comes from `data/macro/<cutoff>.json` (or live/cached evaluation).
+directly from SQLite, and market climate comes from `macro_snapshot` (or live/cached evaluation).
 """
 from datetime import date, timedelta
 import json
@@ -10,7 +10,6 @@ from typing import Any, Dict, List, Optional
 
 from src.macro import engine as macro_engine
 from src.macro.fetch import load_all_series
-from src.screening.config.settings import settings
 from src.technical.config import load
 
 
@@ -20,7 +19,7 @@ def list_deep_targets(conn: sqlite3.Connection, cutoff: str,
     """Returns current finished DEEP analyses up to `cutoff` (one per `(cik, strategy_id)`),
     under the single prevalence rule, optionally filtered by ticker/CIK and/or strategy."""
     from src.deep.current import current_analyses
-    return [dict(r) for r in current_analyses(conn, cutoff=cutoff, only=only, strategy=strategy)]
+    return [dict(r) for r in current_analyses(conn, cutoff=cutoff, only=only, strategy=strategy, exclude_controls=True)]
 
 
 def preload_deep_bundles(
@@ -113,6 +112,62 @@ def preload_deep_bundles(
     return out
 
 
+def load_events(conn: sqlite3.Connection, cik: str, cutoff: str, c: dict) -> list:
+    # Upcoming dates extracted by DEEP from SEC filings (`datum` kind='date') + Phase 4 `calendar_event`
+    upcoming_events: List[Dict[str, Any]] = []
+    seen_ev_keys = set()
+    cut_d = date.fromisoformat(cutoff)
+    horizon_d = cut_d + timedelta(days=int(c["planning"]["event_pause_sessions"]) * 3 + 7)
+    dat_rows = conn.execute(
+        "SELECT x.fields, x.quote, d.form, d.filed_at FROM datum x JOIN document d ON d.id = x.document_id "
+        "WHERE d.cik = ? AND x.kind = 'date' AND x.verified = 1 AND d.filed_at <= ?",
+        (cik, cutoff),
+    ).fetchall()
+    for dr in dat_rows:
+        try:
+            fields = json.loads(dr["fields"]) if isinstance(dr["fields"], str) else (dr["fields"] or {})
+            ev_dt_s = str(fields.get("date") or "")[:10]
+            if len(ev_dt_s) == 10:
+                ev_d = date.fromisoformat(ev_dt_s)
+                if cut_d <= ev_d <= horizon_d:
+                    desc = str(fields.get("event") or fields.get("description") or dr["quote"][:120])
+                    key = (ev_dt_s, desc[:40].lower())
+                    if key not in seen_ev_keys:
+                        seen_ev_keys.add(key)
+                        upcoming_events.append({
+                            "date": ev_dt_s,
+                            "days_away": (ev_d - cut_d).days,
+                            "description": desc,
+                            "source": f"{dr['form']} {dr['filed_at']}",
+                        })
+        except (ValueError, TypeError, AttributeError):
+            continue
+    try:
+        cal_rows = conn.execute(
+            "SELECT event_date, event_type, title, source FROM calendar_event "
+            "WHERE cik = ? AND event_type = 'earnings' AND event_date >= ? AND event_date <= ? "
+            "ORDER BY event_date ASC",
+            (cik, cutoff, horizon_d.isoformat()),
+        ).fetchall()
+        for cr in cal_rows:
+            ev_dt_s = str(cr["event_date"])[:10]
+            desc = str(cr["title"] or cr["event_type"])
+            key = (ev_dt_s, desc[:40].lower())
+            if key not in seen_ev_keys:
+                seen_ev_keys.add(key)
+                ev_d = date.fromisoformat(ev_dt_s)
+                upcoming_events.append({
+                    "date": ev_dt_s,
+                    "days_away": (ev_d - cut_d).days,
+                    "description": desc,
+                    "source": f"calendario ({cr['source']})",
+                })
+    except sqlite3.OperationalError:
+        pass
+    upcoming_events.sort(key=lambda x: x["date"])
+    return upcoming_events
+
+
 def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
                       cfg: Optional[Dict[str, Any]] = None,
                       *,
@@ -152,6 +207,8 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
             (analysis_id,),
         ).fetchone()
         numbers = json.loads(res_row["content"]) if res_row and res_row["content"] else {}
+    if a["cutoff"] > cutoff:
+        raise ValueError(f"DEEP {analysis_id} posterior al corte {cutoff}")
     comp = numbers.get("comparison") or {}
     weighted_val = comp.get("weighted_value")
     weighted_ret = numbers.get("weighted_return")
@@ -217,15 +274,33 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
 
     # Active unresolved triggers recommending "Revisar DEEP" (Phase 4 monitoring_event)
     pending_triggers: List[str] = []
+    position_sid = personal_limit = None
     if include_triggers:
         tr_rows = conn.execute(
             "SELECT title FROM monitoring_event "
             "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
-            "AND recommends_deep = 1 AND status IN ('unread', 'read') "
+            "AND event_date <= ? AND recommends_deep = 1 AND status IN ('unread', 'read') "
             "ORDER BY event_date DESC, id DESC",
-            (a["cik"], a["strategy_id"] or ""),
+            (a["cik"], a["strategy_id"] or "", cutoff),
         ).fetchall()
-        pending_triggers = [str(r["title"]) for r in tr_rows if r["title"]]
+        pending_triggers = [str(r["title"] or "DEEP") for r in tr_rows]
+        from src.state import freshness_config
+        from src import i18n
+
+        position = conn.execute(
+            "SELECT strategy_id FROM portfolio_position WHERE cik=? AND opened_at<=? "
+            "AND (closed_at IS NULL OR closed_at>?) LIMIT 1", (a["cik"], cutoff, cutoff)
+        ).fetchone()
+        position_sid = position["strategy_id"] if position else None
+        watch = conn.execute(
+            "SELECT target_price FROM watchlist_item WHERE cik=? AND strategy_id=? AND status='active'",
+            (a["cik"], a["strategy_id"]),
+        ).fetchone()
+        if watch and not position:
+            personal_limit = watch["target_price"]
+        scope = "portfolio" if position_sid == a["strategy_id"] else ("watchlist" if watch else "candidate")
+        if (date.fromisoformat(cutoff) - date.fromisoformat(a["cutoff"])).days > freshness_config()[scope + "_max_days"]:
+            pending_triggers.append(i18n.choose("DEEP caducado", "DEEP expired"))
 
     # Invalidation rules and confirmation milestones + latest status
     if _bundle is not None:
@@ -261,59 +336,7 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
         review_cutoff = a["cutoff"]
         path_closest = None
 
-    # Upcoming dates extracted by DEEP from SEC filings (`datum` kind='date') + Phase 4 `calendar_event`
-    upcoming_events: List[Dict[str, Any]] = []
-    if include_events:
-        seen_ev_keys = set()
-        cut_d = date.fromisoformat(cutoff)
-        horizon_d = cut_d + timedelta(days=int(c["planning"]["event_pause_sessions"]) * 3 + 7)
-        dat_rows = conn.execute(
-            "SELECT x.fields, x.quote, d.form, d.filed_at FROM datum x JOIN document d ON d.id = x.document_id "
-            "WHERE d.cik = ? AND x.kind = 'date' AND x.verified = 1 AND d.filed_at <= ?",
-            (a["cik"], cutoff),
-        ).fetchall()
-        for dr in dat_rows:
-            try:
-                fields = json.loads(dr["fields"]) if isinstance(dr["fields"], str) else (dr["fields"] or {})
-                ev_dt_s = str(fields.get("date") or "")[:10]
-                if len(ev_dt_s) == 10:
-                    ev_d = date.fromisoformat(ev_dt_s)
-                    if cut_d <= ev_d <= horizon_d:
-                        desc = str(fields.get("event") or fields.get("description") or dr["quote"][:120])
-                        key = (ev_dt_s, desc[:40].lower())
-                        if key not in seen_ev_keys:
-                            seen_ev_keys.add(key)
-                            upcoming_events.append({
-                                "date": ev_dt_s,
-                                "days_away": (ev_d - cut_d).days,
-                                "description": desc,
-                                "source": f"{dr['form']} {dr['filed_at']}",
-                            })
-            except Exception:
-                continue
-        try:
-            cal_rows = conn.execute(
-                "SELECT event_date, event_type, title, source FROM calendar_event "
-                "WHERE cik = ? AND event_type = 'earnings' AND event_date >= ? AND event_date <= ? "
-                "ORDER BY event_date ASC",
-                (a["cik"], cutoff, horizon_d.isoformat()),
-            ).fetchall()
-            for cr in cal_rows:
-                ev_dt_s = str(cr["event_date"])[:10]
-                desc = str(cr["title"] or cr["event_type"])
-                key = (ev_dt_s, desc[:40].lower())
-                if key not in seen_ev_keys:
-                    seen_ev_keys.add(key)
-                    ev_d = date.fromisoformat(ev_dt_s)
-                    upcoming_events.append({
-                        "date": ev_dt_s,
-                        "days_away": (ev_d - cut_d).days,
-                        "description": desc,
-                        "source": f"calendario ({cr['source']})",
-                    })
-        except sqlite3.OperationalError:
-            pass
-        upcoming_events.sort(key=lambda x: x["date"])
+    upcoming_events = load_events(conn, a["cik"], cutoff, c) if include_events else []
 
     if needs_llm_override is not None:
         needs_llm_rev = bool(needs_llm_override)
@@ -322,6 +345,9 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
         needs_llm_rev = bool(pending_llm_triggers(conn, a["cik"], a["strategy_id"] or ""))
 
     return {
+        "as_of": cutoff,
+        "position_strategy": position_sid,
+        "personal_limit": personal_limit,
         "analysis_id": int(a["id"]),
         "analysis_mode": a["mode"] or "llm",
         "facts_as_of": a["facts_as_of"],
@@ -382,7 +408,9 @@ def load_macro_contract(cutoff: str, online: bool = False, conn: Optional[sqlite
             if row is not None:
                 tc = json.loads(row["technical_contract_json"] or "{}")
                 snap = json.loads(row["payload_json"] or "{}")
-                if tc:
+                from src.state import freshness_config
+                age = (date.fromisoformat(cutoff) - date.fromisoformat(row["cutoff"])).days
+                if tc and age <= freshness_config()["macro_max_days"]:
                     return {
                         **tc,
                         "source": f"sqlite:macro_snapshot:{row['cutoff']}",

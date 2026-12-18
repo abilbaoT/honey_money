@@ -37,6 +37,11 @@ def _safe_name(symbol: str) -> str:
     return symbol.replace("^", "").replace("/", "_").replace(".", "-").upper()
 
 
+def _session_dates(labels: pd.Series) -> pd.Series:
+    # Provider daily labels represent exchange dates, including across UTC offset changes.
+    return pd.to_datetime(labels.astype(str).str[:10], format="%Y-%m-%d", errors="coerce")
+
+
 def validate_ohlcv(df: pd.DataFrame) -> Tuple[str, List[str], pd.DataFrame]:
     """Validates and normalizes daily OHLCV DataFrame (columns: datetime, open, high, low, close, volume)."""
     warnings: List[str] = []
@@ -51,7 +56,7 @@ def validate_ohlcv(df: pd.DataFrame) -> Tuple[str, List[str], pd.DataFrame]:
         else:
             return "INVALID", ["Falta columna datetime"], pd.DataFrame()
 
-    out["datetime"] = pd.to_datetime(out["datetime"], errors="coerce").dt.tz_localize(None).dt.normalize()
+    out["datetime"] = _session_dates(out["datetime"])
     out = out.dropna(subset=["datetime"]).sort_values("datetime", kind="stable")
 
     if out["datetime"].duplicated().any():
@@ -152,7 +157,8 @@ def _fetch_yfinance(symbol: str, cutoff: str, cfg: Dict[str, Any]) -> Optional[p
 def cached_end(path: Path) -> Optional[pd.Timestamp]:
     if path.is_file():
         try:
-            return pd.to_datetime(pd.read_csv(path, usecols=["datetime"])["datetime"]).max()
+            last = _session_dates(pd.read_csv(path, usecols=["datetime"])["datetime"]).max()
+            return None if pd.isna(last) else last
         except (OSError, ValueError):
             pass
     return None

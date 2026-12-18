@@ -7,6 +7,7 @@ Connects:
   - `src/technical/profile.py` + `planner.py` + `report.py` + optional `explain.py`,
   and persists outputs to `data/technical/<cutoff>_<TICKER>.md/.json` and SQLite `technical_plan`.
 """
+from contextlib import closing
 from datetime import date, datetime, timezone
 import json
 from pathlib import Path
@@ -33,11 +34,15 @@ def run(
     strategy: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Runs technical profile + position plan for finished DEEP `(cik, strategy_id)` pairs up to `cutoff`."""
-    from src.state import fast_entry_veto
-
     c = load()
     cut = cutoff or date.today().isoformat()
-    conn = connect()
+    with closing(connect()) as conn:
+        return _run(conn, c, cut, only, online, explain, current_position_pct, strategy)
+
+
+def _run(conn, c, cut, only, online, explain, current_position_pct, strategy):
+    from src.state import fast_entry_veto
+
     targets = list_deep_targets(conn, cut, only=only, strategy=strategy)
     if not targets:
         return []
@@ -49,6 +54,18 @@ def run(
     out_dir = settings.DATA_DIR / "technical"
     out_dir.mkdir(parents=True, exist_ok=True)
     results: List[Dict[str, Any]] = []
+
+    positions = {}
+    if conn.execute("SELECT 1 FROM portfolio_position WHERE opened_at<=? AND (closed_at IS NULL OR closed_at>?)",
+                    (cut, cut)).fetchone():
+        from src.portfolio.market import fetch_eurusd, fetch_market_batch
+        from src.portfolio.metrics import evaluate_portfolio
+        from src.portfolio.update import _tracked_tickers
+
+        market = fetch_market_batch(_tracked_tickers(conn, cut), cut, online=False)
+        fx = fetch_eurusd(cut, online=False)
+        pf = evaluate_portfolio(conn, market, fx, None, cut)
+        positions = {pos["cik"]: pos for pos in pf["open_positions"]}
 
     for tgt in targets:
         ticker = tgt["ticker"]
@@ -80,11 +97,14 @@ def run(
             cfg=c,
             strategy_id=deep_ctx["strategy_id"],
         )
+        position = positions.get(deep_ctx["cik"], {})
         plan = build_position_plan(
             deep_ctx=deep_ctx,
             profile=profile,
             macro_contract=macro_contract,
             current_position_pct=current_position_pct,
+            portfolio_weight=position.get("weight"),
+            target_position_weight=position.get("effective_target_weight"),
             cfg=c,
         )
 

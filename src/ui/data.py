@@ -1180,7 +1180,7 @@ def list_technical_plans() -> List[Dict[str, Any]]:
         rows = conn.execute(
             "SELECT tp.*, c.name AS company_name "
             "FROM technical_plan tp LEFT JOIN company c ON c.cik = tp.cik "
-            "ORDER BY tp.cutoff DESC, tp.id DESC"
+            "WHERE tp.cutoff<=? ORDER BY tp.cutoff DESC, tp.id DESC", (date.today().isoformat(),)
         ).fetchall()
     except sqlite3.OperationalError:
         return []
@@ -1272,6 +1272,12 @@ def _technical_chart(rows: list) -> Dict[str, Any]:
     return chart
 
 
+def _profile_chart(ticker, profile, cutoff):
+    if "chart_rows" in profile:
+        return _technical_chart(profile["chart_rows"])
+    return load_technical_chart_data(ticker, cutoff=profile.get("market_data_as_of") or cutoff)
+
+
 def _build_technical_panel_payload(
     ticker: str,
     cutoff: Optional[str],
@@ -1280,8 +1286,7 @@ def _build_technical_panel_payload(
     explain: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Shared payload builder for `partials/technical_panel.html` (used by `/technical` and `/company/{ticker}`)."""
-    chart = (_technical_chart(profile["chart_rows"]) if "chart_rows" in profile
-             else load_technical_chart_data(ticker, cutoff=profile.get("market_data_as_of") or cutoff))
+    chart = _profile_chart(ticker, profile, cutoff)
     align = plan["price_valuation_alignment"]
     inv = plan.get("technical_invalidation") or {}
     price_lines: List[Dict[str, Any]] = []
@@ -1292,6 +1297,11 @@ def _build_technical_panel_payload(
             "color": "#dc2626",
             "style": "dashed",
             "width": 2,
+        })
+    if align.get("effective_ceiling") is not None and align["effective_ceiling"] < align["maximum_acceptable_price"]:
+        price_lines.append({
+            "price": align["effective_ceiling"], "title": choose("Límite personal", "Personal limit"),
+            "color": "#b45309", "style": "dashed", "width": 2,
         })
     att = align.get("attractive_range") or {}
     if att.get("high") is not None:
@@ -1459,30 +1469,32 @@ def load_technical_view(ticker: Optional[str] = None, strategy_id: Optional[str]
                 plan_meta["strategy_id"],
                 today,
                 current_price_usd=px_p,
+                price_date=str(df_p["date"].iloc[-1]) if px_p is not None else None,
                 portfolio_weight=pw,
                 target_position_weight=tw,
             )
 
         selected_live_res: Optional[Dict[str, Any]] = None
         for p in plans:
-            try:
-                lv = _live_for_plan(p)
-                if lv.get("available") and lv.get("plan"):
-                    st_live = lv["plan"].get("plan_status") or p.get("plan_status")
-                    p["plan_status"] = st_live
-                    p["status_color"] = _status_badge_color(st_live)
-                    p["plan_status_es"] = TR.status_label(st_live) if st_live else ""
-                else:
-                    p["plan_status_es"] = TR.status_label(p.get("plan_status")) if p.get("plan_status") else ""
-                if p["id"] == selected["id"]:
-                    selected_live_res = lv
-            except Exception:
-                p["plan_status_es"] = TR.status_label(p.get("plan_status")) if p.get("plan_status") else ""
+            lv = _live_for_plan(p)
+            live_plan = lv.get("plan") or {}
+            status = live_plan.get("plan_status", "MONITOR_ONLY")
+            p["plan_status"] = status
+            p["status_color"] = _status_badge_color(status)
+            p["plan_status_es"] = TR.status_label(status)
+            if p["id"] == selected["id"]:
+                selected_live_res = lv
 
         live = selected_live_res if selected_live_res is not None else _live_for_plan(selected)
         plan = live["plan"] if live["available"] else json.loads(row["plan_json"])
         profile = live["profile"] if live["available"] else json.loads(row["profile_json"])
-        explain = json.loads(row["explain_json"]) if row["explain_json"] else None
+        if not live["available"]:
+            # Retain the historical chart, but never reactivate obsolete entry permissions.
+            plan.update(plan_status="MONITOR_ONLY", allow_average_down=False, allow_pyramiding=False,
+                        tranches=[], pyramiding_plan={"allowed": False, "status": "BLOCKED", "gates": {}},
+                        required_reviews=[live["reason"]],
+                        scenarios=[], material_warnings=[], exit_monitoring_plan=None)
+        explain = live.get("explain")
         payload = _build_technical_panel_payload(
             selected["ticker"], selected["cutoff"], profile, plan, explain=explain
         )
@@ -1964,8 +1976,6 @@ def load_company_360_view(
             is_custom_tw = False
             fill_pct = 0.0
 
-        macro_view = load_macro_view(years=1)
-        macro_contract = (macro_view.get("snap") or {}).get("technical_contract") if macro_view.get("available") else None
         live_tech_raw = pf_alloc.recompute_live_technical_plan(
             conn=conn,
             cik=cik,
@@ -1974,7 +1984,7 @@ def load_company_360_view(
             current_price_usd=cur_px,
             portfolio_weight=real_weight,
             target_position_weight=eff_target_w,
-            macro_contract=macro_contract,
+            price_date=px_date,
         )
         if live_tech_raw["available"]:
             tech_panel = _build_technical_panel_payload(
@@ -1988,6 +1998,16 @@ def load_company_360_view(
             tech_panel["analysis_id"] = live_tech_raw["analysis_id"]
         else:
             tech_panel = {"available": False, "reason": live_tech_raw.get("reason", choose("Sin plan técnico", "No technical plan"))}
+
+            if active_tab == "tecnico":
+                previous = conn.execute(
+                    "SELECT cutoff, profile_json FROM technical_plan WHERE cik=? AND strategy_id=? AND cutoff<=? "
+                    "ORDER BY cutoff DESC, id DESC LIMIT 1", (cik, sel_strat, today_iso),
+                ).fetchone()
+                if previous:
+                    historical = json.loads(previous["profile_json"] or "{}")
+                    tech_panel["chart"] = _profile_chart(ticker, historical, previous["cutoff"])
+                    tech_panel["plan_cutoff"] = previous["cutoff"]
 
         # Monitoring events, Finnhub context news & upcoming calendar for this company
         mon_rows = [
@@ -2213,19 +2233,9 @@ def _build_company_tracking(
     cross_confirmed = ("demand" in triggered_groups) and ("profitability_cash" in triggered_groups)
 
     # 2. FAST runs history for this (cik, strategy_id)
-    fast_history: List[Dict[str, Any]] = []
-    if is_studied:
-        for fr in conn.execute(
-            "SELECT fr.rank, fr.passed_filter, fr.failure_type, fr.failure_reasons, fr.gate, "
-            "fr.quality, fr.valuation, CASE WHEN json_extract(f.summary_json, '$.vprof_verified') "
-            "OR fr.vprof <> fr.valuation THEN fr.vprof END AS vprof, fr.combined, fr.ten_k_check, "
-            "f.data_cutoff, f.strategy_version, f.run_name "
-            "FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
-            "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
-            "ORDER BY f.data_cutoff DESC, f.id DESC LIMIT 12",
-            (cik, strategy_id),
-        ).fetchall():
-            fast_history.append(dict(fr))
+    from src.monitoring.triggers import load_fast_history_for_exit
+
+    fast_history = load_fast_history_for_exit(conn, cik, strategy_id, today_iso, limit=12) if is_studied else []
 
     # 3. Block A: Strategy exit criteria (shared config-driven evaluators with `monitoring/triggers.py`)
     exit_criteria: List[Dict[str, Any]] = []
@@ -2245,23 +2255,14 @@ def _build_company_tracking(
             (cik,),
         ).fetchone()
         opened_at = pos_open_row["opened_at"] if pos_open_row else None
-        entry_q = entry_quality_for_target(conn, cik, strategy_id, opened_at)
+        entry_q = entry_quality_for_target(conn, cik, strategy_id, opened_at, today_iso)
         em = strat_cfg.get("exit_monitoring") or {}
         agile_m = None
         if (em.get("agile_deterioration") or {}).get("enabled"):
             agile_m = compute_live_agile_metrics(cik, today_iso, opened_at)
 
-        # Deduplicate fast_history by data_cutoff so repeated runs on the same cutoff don't double-count streaks
-        dedup_fh: List[Dict[str, Any]] = []
-        seen_dc: set = set()
-        for r_fh in fast_history:
-            dc_fh = str(r_fh.get("data_cutoff") or "")
-            if dc_fh not in seen_dc:
-                seen_dc.add(dc_fh)
-                dedup_fh.append(r_fh)
-
         det = evaluate_deterioration_state(
-            strat_cfg, dedup_fh, entry_quality=entry_q, agile_metrics=agile_m, watch_margins=watch_margins,
+            strat_cfg, fast_history, entry_quality=entry_q, agile_metrics=agile_m, watch_margins=watch_margins,
         )
         if det["applicable"]:
             det_title = (
