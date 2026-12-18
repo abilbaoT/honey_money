@@ -311,19 +311,21 @@ def _draft_identifiers(slug: str, strat: Optional[Dict[str, Any]] = None) -> set
     return {_norm_alias(n) for n in names if str(n).strip()}
 
 
-def _identity_conflict(slug: str, strat: Optional[Dict[str, Any]] = None) -> Optional[str]:
+def _identity_conflict(slug: str, strat: Optional[Dict[str, Any]] = None, own_ok: bool = True) -> Optional[str]:
     """Name of the installed strategy that this draft would overwrite or shadow, or None.
 
-    The draft's own published file (`<slug>.json` with the same strategy_id) is not a conflict:
-    re-activating it updates it in place."""
+    With `own_ok`, the draft's own published file (`<slug>.json` with the same strategy_id) is not a
+    conflict: re-activating it updates it in place. A built-in strategy is never a draft's own file
+    (in a repository checkout the user folder and the built-in folder are the same)."""
     from src import strategy_registry as SR
 
+    builtin = ("VALUE_INVESTING", "MID_LARGE_COMPOUNDER", "SMALL_CAP_ASYMMETRY")
     own_path = (strategies_dir() / f"{slug}.json").resolve()
     sid = str((strat or {}).get("strategy_id") or slug.upper()).strip().upper()
     mine = _draft_identifiers(slug, strat)
     for spec in SR.all_strategies(include_inactive=True):
         same_file = spec.config_path.resolve() == own_path
-        if same_file and spec.strategy_id == sid:
+        if own_ok and same_file and spec.strategy_id == sid and sid not in builtin:
             continue
         theirs = {_norm_alias(a) for a in spec.aliases} | {_norm_alias(spec.strategy_id), _norm_alias(spec.cli_key)}
         if same_file or spec.strategy_id == sid or mine & theirs:
@@ -444,7 +446,7 @@ def create_draft(
     base_slug = slugify(slug or display_name)
     final_slug = base_slug
     idx = 2
-    while _draft_path(final_slug).is_file() or _identity_conflict(final_slug) is not None:
+    while _draft_path(final_slug).is_file() or _identity_conflict(final_slug, own_ok=False) is not None:
         final_slug = f"{base_slug[:32]}_{idx}"
         idx += 1
 

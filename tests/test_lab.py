@@ -402,3 +402,17 @@ def test_a_lab_terminal_growth_reaches_the_deep_valuation(tmp_path: Path, monkey
               entry_tranche_expiry_weeks=4)
     LAB.apply_deep_and_exit_edits(d, terminal_growth=0.03, **kw)
     assert R.policy(d["deep_profile"]).terminal_growth == 0.03
+
+
+def test_in_a_repository_checkout_a_draft_cannot_claim_a_builtin_file(tmp_path: Path, monkeypatch):
+    """In a checkout the user strategies folder is config/strategies itself: `value_investing.json` there
+    is Value, never the published copy of a draft called "Value Investing"."""
+    _isolate_lab(tmp_path, monkeypatch)
+    monkeypatch.setattr(LAB, "strategies_dir", lambda: SR.STRATEGIES_DIR)   # only read here, nothing is activated
+    SR.clear_cache()
+    d = LAB.create_draft("value-investing", "Value Investing")
+    assert d["slug"] == "value_investing_2"
+    # A draft saved with that slug before this check existed must not be activated over Value either.
+    old = json.loads(json.dumps(d))
+    old["strategy"]["strategy_id"] = "VALUE_INVESTING"
+    assert LAB._identity_conflict("value_investing", old["strategy"]) == "Value Investing"
