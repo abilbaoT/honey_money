@@ -93,7 +93,7 @@ Se creará una base SQLite temporal con **cuatro empresas ficticias** (`ALDR`, `
 
 ### 2. Usarlo con tus propios datos
 
-1. Copia `.env.example` como `.env` y rellena `SEC_USER_AGENT` con tu nombre y correo electrónico (identificador gratuito exigido por la SEC; no requiere registro ni contraseña):
+1. Copia `.env.example` como `.env` y rellena `SEC_USER_AGENT` con tu nombre y correo electrónico (identificador gratuito exigido por la SEC; no requiere registro ni contraseña). Con la opción B el fichero va en la carpeta del repositorio; con la opción A, en `%LOCALAPPDATA%\HoneyMoney\.env` (Windows), `~/Library/Application Support/HoneyMoney/.env` (macOS) o `~/.local/share/honey-money/.env` (Linux):
    ```dotenv
    SEC_USER_AGENT=Tu Nombre tu-correo@ejemplo.com
    ```

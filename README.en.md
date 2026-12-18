@@ -93,7 +93,7 @@ This creates a temporary SQLite database with **four fictional companies** (`ALD
 
 ### 2. Run on Real U.S. Market Data
 
-1. Copy `.env.example` to `.env` and set `SEC_USER_AGENT` with your name and email (free identifier required by the SEC; no account or password needed):
+1. Copy `.env.example` to `.env` and set `SEC_USER_AGENT` with your name and email (free identifier required by the SEC; no account or password needed). With option B the file goes in the repository folder; with option A, in `%LOCALAPPDATA%\HoneyMoney\.env` (Windows), `~/Library/Application Support/HoneyMoney/.env` (macOS) or `~/.local/share/honey-money/.env` (Linux):
    ```dotenv
    SEC_USER_AGENT=Your Name your-email@example.com
    ```
