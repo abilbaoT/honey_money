@@ -263,7 +263,7 @@ def _normalize_market_df(df: Optional[pd.DataFrame]) -> pd.DataFrame:
 
     dates = pd.to_datetime(out[col_map["date"]], errors="coerce").dt.tz_localize(None).dt.strftime("%Y-%m-%d")
     close = _pick("close")
-    adj = _pick("adj close", "adj_close")
+    adj = _pick("adj close", "adj_close", default=float("nan"))
     adj = adj.where(adj.notna(), close)
     divs = _pick("dividends", default=0.0).fillna(0.0).clip(lower=0.0)
     splits = _pick("stock splits", "splits", default=0.0).fillna(0.0).clip(lower=0.0)
@@ -311,6 +311,10 @@ def _write_market_cache(symbol: str, df: pd.DataFrame) -> None:
         return
     path = cache_dir() / f"{_safe_name(symbol)}_market.csv"
     meta = cache_dir() / f"{_safe_name(symbol)}_meta.json"
+    from src.fetch.market_data import closed_cutoff
+    df = df[df["date"] <= closed_cutoff(str(df["date"].max()))]
+    if df.empty:
+        return
     df.to_csv(path, index=False)
     meta.write_text(
         json.dumps(
@@ -345,6 +349,8 @@ def fetch_market_batch(
     cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, pd.DataFrame]:
     """Fetches daily Close (split-adjusted), Adj Close, Dividends and Stock Splits in one batch."""
+    from src.fetch.market_data import closed_cutoff
+    cutoff = closed_cutoff(cutoff)
     c = cfg or load()
     mcfg = c["market"]
     uniq = sorted({s.strip().upper() for s in symbols if s and s.strip()})

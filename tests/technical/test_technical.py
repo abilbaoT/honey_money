@@ -593,3 +593,83 @@ def test_two_step_weekly_sma_overextension_exit_small_cap_and_compounder():
     te_sc_b = calculate_trend_exit(feat, pd.DataFrame({"close": wk_broken}), [], [], [], 2.0, c["rules"], sma_weeks=40, step1_sma_weeks=20)
     assert te_sc_b["step2_triggered"] is True
     assert te_sc_b["status"] == "TREND_BROKEN"
+
+
+def test_chart_and_offline_plan_recover_the_same_validated_portfolio_bars(tmp_path, monkeypatch):
+    from src.technical import fetch
+    from src.ui.data import load_technical_chart_data
+    monkeypatch.setattr(fetch.settings, "CACHE_DIR", tmp_path)
+    (tmp_path / "portfolio").mkdir()
+    df = _synth_ohlcv(220)
+    df = pd.concat([df, df.iloc[[-1]].assign(close=90, low=89, high=130)])
+    df.rename(columns={"datetime": "date"}).to_csv(tmp_path / "portfolio/BRK-B_market.csv", index=False)
+    (fetch.cache_dir() / "BRK-B_daily.csv").write_text("bad csv")
+    cut = "2026-11-27"
+    bars, source, status, warnings = fetch.fetch_daily_ohlcv("BRK.B", cut, online=False)
+    assert source == "PORTFOLIO" and len(bars) == 220
+    assert bars.iloc[-1].close == 90
+    chart = load_technical_chart_data("BRK.B", cut)
+    assert chart["candles"][-1]["close"] == 90
+    assert chart["sma200"][-1]["value"] == round(bars.close.tail(200).mean(), 2)
+
+
+def test_weekly_cutoff_holiday_and_missing_friday():
+    from src.technical.indicators import resample_weekly
+    from src.monitoring.triggers import _weekly_sma_check
+    bars = _synth_ohlcv(60, end_date="2026-04-10")
+    bars = bars[bars.datetime != "2026-04-03"]
+    assert resample_weekly(bars, "2026-04-01").iloc[-1].datetime == pd.Timestamp("2026-03-27")
+    short = bars.iloc[:-1]
+    assert resample_weekly(short, "2026-04-10").iloc[-1].close == bars.loc[bars.datetime == "2026-04-02", "close"].item()
+    market = short.rename(columns={"datetime": "date"})
+    market["date"] = market.date.astype(str)
+    assert _weekly_sma_check(market, "2026-04-09", 2)["date"] == "2026-04-03"
+
+
+def test_beta_does_not_mix_one_week_with_multiple_weeks():
+    from src.technical.indicators import calculate_market_sensitivity
+    wk = _synth_ohlcv(600).iloc[::5].reset_index(drop=True)
+    stats = calculate_market_sensitivity(wk.drop(index=90), wk, tech_cfg.load()["rules"]["market_sensitivity"])
+    assert stats["beta_2y_weekly"] == 1 and stats["market_correlation_2y"] == 1
+
+
+def test_provider_without_cutoff_coverage_does_not_mask_fallback(tmp_path, monkeypatch):
+    from src.technical import fetch
+    monkeypatch.setattr(fetch.settings, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(fetch, "_fetch_twelvedata", lambda *args: _synth_ohlcv(3, end_date="2026-12-10"))
+    monkeypatch.setattr(fetch, "_fetch_yfinance", lambda *args: _synth_ohlcv(30))
+    df, provider, *_ = fetch.fetch_daily_ohlcv("TEST", "2026-11-27")
+    assert provider == "YFINANCE" and len(df) == 30
+
+
+def test_chart_snapshot_survives_cache_loss_and_close_revision(tmp_path, monkeypatch):
+    from src.technical import fetch
+    from src.ui.data import _build_technical_panel_payload
+    monkeypatch.setattr(fetch.settings, "CACHE_DIR", tmp_path)
+    bars = _synth_ohlcv(500)
+    prof = tech_profile.build_technical_profile("TEST", bars, pd.DataFrame(), "2026-11-27", include_chart=True)
+    plan = planner.build_position_plan(_deep_ctx(), prof, _macro())
+    def chart():
+        return _build_technical_panel_payload("TEST", "2026-11-27", prof, plan)["chart"]
+    before = chart()
+    assert len(before["candles"]) == 380
+    assert before["sma200"][-1]["value"] == prof["trend"]["sma200"]
+    bars.assign(close=200).to_csv(fetch.cache_dir() / "TEST_daily.csv", index=False)
+    assert chart() == before
+
+
+def test_pending_session_never_becomes_a_cached_close(tmp_path, monkeypatch):
+    from src.fetch import market_data
+    from src.technical import fetch
+    from src.macro import fetch as macro_fetch
+    from src.portfolio import market
+    monkeypatch.setattr(fetch.settings, "CACHE_DIR", tmp_path)
+    monkeypatch.setattr(market_data, "_now_new_york", lambda: pd.Timestamp("2026-11-24 13:15", tz="America/New_York"))
+    bars = _synth_ohlcv(20, end_date="2026-11-24")
+    bars.to_csv(fetch.cache_dir() / "TEST_daily.csv", index=False)
+    cut = "2026-11-24"
+    assert fetch.fetch_daily_ohlcv("TEST", cut, False)[0].datetime.iloc[-1] == pd.Timestamp("2026-11-23")
+    df = market.fetch_market_batch(["TEST"], cut, False)["TEST"]
+    assert df.date.iloc[-1] == "2026-11-23" and (df.adj_close == df.close).all()
+    (macro_fetch.cache_dir() / "yahoo_VIX.csv").write_text("date,value\n2026-11-23,19\n2026-11-24,45\n")
+    assert macro_fetch.fetch_yahoo("^VIX", cut, False) == [("2026-11-23", 19)]

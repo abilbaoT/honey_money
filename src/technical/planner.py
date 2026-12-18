@@ -826,7 +826,7 @@ def build_position_plan(
     strat_sma_w = exit_sma_weeks(c, strat_id_cur)
     strat_sma_lvl = te_raw.get("strategy_sma_level") or (te_raw.get("sma_50w") if strat_sma_w == 50 else te_raw.get("sma_40w"))
     wk_c = te_raw.get("weekly_close")
-    below_strat_sma = bool(wk_c is not None and strat_sma_lvl is not None and wk_c < strat_sma_lvl)
+    below_strat_sma = te_raw.get("below_strategy_sma", bool(wk_c is not None and strat_sma_lvl is not None and wk_c < strat_sma_lvl))
     exit_2step = compute_exit_steps(te_raw, strat_id_cur, atr_pct=atr_pct, cfg=c)
     s1_step, s2_step = exit_2step["steps"][0], exit_2step["steps"][1]
     exit_plan = {

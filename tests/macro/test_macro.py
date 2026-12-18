@@ -373,3 +373,33 @@ def test_bbb_spread_alone_can_put_credit_in_stress():
     tense = engine._evaluate_credit(calm_hy, {"value": th["bbb_tense"]}, none, none, cfg)
     assert stressed["state"] == "estres"
     assert tense["state"] == "tenso"
+
+
+def test_macro_snapshot_uses_only_comparable_observations_and_unrounded_thresholds():
+    day = "2026-11-27"
+    raw = {"vix": [(day, 20.399), ("2026-11-30", 45)], "vix3m": [(day, 20)],
+           "spy": [("2026-11-26", 100), (day, 90.001)]}
+    snap = engine.evaluate(raw, day, internal={})
+    assert snap["technical_contract"]["alert_level"] == 0
+    raw["vix"].append((day, 20.4))
+    assert engine.evaluate(raw, day, internal={})["technical_contract"]["alert_level"] == 2
+    raw["vix3m"] = [("2026-11-20", 15)]
+    assert engine.evaluate(raw, day, internal={})["technical_contract"]["alert_level"] == 0
+    assert engine._relative_return([("a", 100), ("b", 200), ("c", 110)], [("a", 50), ("c", 55)], 1) == 0
+
+
+def test_alert_transitions_and_disabled_thermometer():
+    for value, expected in [(21.99, 0), (22, 1), (27.99, 1), (28, 2), (39.99, 2), (40, 3), (18, 0)]:
+        data = {"vix": _make_series([value])}
+        base = engine.evaluate(data, "2026-11-27", internal={})
+        extreme = engine.evaluate(data, "2026-11-27", internal={
+            "VALUE_INVESTING": {"deep_analysed": 100, "deep_weighted_return_median": 1.0}})
+        assert base["allocation"] == extreme["allocation"]
+        assert base["technical_contract"]["alert_level"] == expected
+        assert base["technical_contract"]["stressed_tranches"] == (expected >= 2)
+
+
+def test_credit_reason_identifies_ccc_when_hy_is_flat():
+    data = {"ccc_oas": _make_series([8] * 64 + [9.5]), "hy_oas": _make_series([4] * 65)}
+    tactical = engine.evaluate(data, "2026-11-27", internal={})["tactical"]
+    assert tactical["alert_level"] == 1 and "CCC" in tactical["note"]

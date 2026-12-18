@@ -74,6 +74,7 @@ def run(
             analysis_date=cut,
             provider=prov,
             spy_provider=spy_prov,
+            include_chart=True,
             quality_status=q_status,
             quality_warnings=q_warns,
             cfg=c,

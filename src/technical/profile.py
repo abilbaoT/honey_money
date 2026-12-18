@@ -264,9 +264,9 @@ def calculate_trend_exit(
 
     # the windows the strategy asks for (Step 1 preventive weekly SMA + Step 2 definitive weekly SMA)
     active_sma = round(float(wc.tail(active_w).mean()), 2) if len(wc) >= active_w else None
-    below_active_sma = bool(wk_close is not None and active_sma is not None and wk_close < active_sma)
+    below_active_sma = bool(active_sma is not None and wc.iloc[-1] < wc.tail(active_w).mean())
     step1_sma = round(float(wc.tail(s1_w).mean()), 2) if (s1_w < active_w and len(wc) >= s1_w) else None
-    below_step1_sma = bool(wk_close is not None and step1_sma is not None and wk_close < step1_sma)
+    below_step1_sma = bool(step1_sma is not None and wc.iloc[-1] < wc.tail(s1_w).mean())
 
     # Identify the moving average empirically respected during the uptrend (definitive exit signal)
     cand_ws = sorted({int(w) for w in (te.get("candidate_sma_weeks") or [10, 20, 30, 40, 50])} | {active_w})
@@ -458,6 +458,7 @@ def calculate_trend_exit(
         "below_step1_sma": below_step1_sma,
         "strategy_sma_weeks": active_w,
         "strategy_sma_level": active_sma,
+        "below_strategy_sma": below_active_sma,
         "below_sma_40w": bool(wk_close is not None and sma_40w is not None and wk_close < sma_40w),
         "below_sma_50w": bool(wk_close is not None and sma_50w is not None and wk_close < sma_50w),
         "below_strategy_sma": below_active_sma,
@@ -476,6 +477,16 @@ def calculate_trend_exit(
     }
 
 
+def chart_rows(df: pd.DataFrame, bars: int = 380) -> list:
+    """Compact OHLCV and moving averages from the very same sessions as the profile."""
+    return [
+        [pd.Timestamp(r.datetime).date().isoformat(), round(r.open, 2), round(r.high, 2),
+         round(r.low, 2), round(r.close, 2), r.volume,
+         _num(r.sma20, 2), _num(r.sma50, 2), _num(r.sma200, 2)]
+        for r in (df.tail(bars) if bars > 0 else df).itertuples(index=False)
+    ]
+
+
 def build_technical_profile(
     ticker: str,
     df_daily_raw: pd.DataFrame,
@@ -487,6 +498,7 @@ def build_technical_profile(
     quality_warnings: Optional[List[str]] = None,
     cfg: Optional[Dict[str, Any]] = None,
     strategy_id: str = "",
+    include_chart: bool = False,
 ) -> Dict[str, Any]:
     """Builds the complete deterministic technical profile up to `analysis_date` (zero lookahead)."""
     c = cfg or load()
@@ -524,7 +536,7 @@ def build_technical_profile(
     zones = calculate_zones(pivots, cur_atr, s_rules)
     zones = evaluate_zone_interactions(zones, df_feat, s_rules)
 
-    valid_zones = [z for z in zones if z["available_from"] <= analysis_date]
+    valid_zones = [z for z in zones if z["available_from"] <= analysis_date and z["status"] == "VALID"]
     close_r = round(close_v, 2)
     supports = sorted(
         [z for z in valid_zones if close_r > z["upper_bound"]],
@@ -576,7 +588,7 @@ def build_technical_profile(
     }
     volatility_block = {
         "atr14": _num(last.get("atr14"), 2),
-        "atr14_pct": _num(last.get("atr14_pct"), 4),
+        "atr14_pct": _num(last.get("atr14_pct"), 10),
         "realized_volatility_20d": _num(last.get("realized_volatility_20d"), 4),
         "realized_volatility_60d": _num(last.get("realized_volatility_60d"), 4),
         "realized_volatility_252d": _num(last.get("realized_volatility_252d"), 4),
@@ -616,6 +628,7 @@ def build_technical_profile(
         reliability = "HIGH"
 
     return {
+        **({"chart_rows": chart_rows(df_feat)} if include_chart else {}),
         "ticker": ticker,
         "analysis_date": analysis_date,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),

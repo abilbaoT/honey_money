@@ -9,6 +9,7 @@ Output is a clean JSON-serializable snapshot consumed by:
 """
 from datetime import date, timedelta
 import json
+import math
 from pathlib import Path
 import re
 import sqlite3
@@ -343,10 +344,10 @@ def _evaluate_curve(curve_pts: SeriesPoints, curve_stats: Dict[str, Any], cfg: D
 def _evaluate_index(pts: SeriesPoints, stats: Dict[str, Any], th_idx: Dict[str, Any]) -> Dict[str, Any]:
     sma_w = th_idx["sma_window"]
     val = stats.get("value")
-    sma200 = round(sum(v for _, v in pts[-sma_w:]) / sma_w, 2) if len(pts) >= sma_w else None
-    above = (val >= sma200) if (val is not None and sma200 is not None) else None
+    sma200 = math.fsum(v for _, v in pts[-sma_w:]) / sma_w if len(pts) >= sma_w else None
+    above = (pts[-1][1] >= sma200) if (val is not None and sma200 is not None) else None
     high_52w = max((v for _, v in pts[-252:]), default=None) if pts else None
-    dd = round(val / high_52w - 1.0, 4) if (val is not None and high_52w and high_52w > 0) else None
+    dd = round(pts[-1][1] / high_52w - 1.0, 12) if (val is not None and high_52w and high_52w > 0) else None
     if dd is not None and dd <= th_idx["bear_drawdown"]:
         state = "mercado_bajista"
     elif dd is not None and dd <= th_idx["pullback_drawdown"]:
@@ -357,14 +358,17 @@ def _evaluate_index(pts: SeriesPoints, stats: Dict[str, Any], th_idx: Dict[str, 
         state = "alcista"
     else:
         state = "sin_dato"
-    return {"sma200": sma200, "above_sma200": above, "drawdown_52w": dd, "state": state}
+    return {"sma200": round(sma200, 2) if sma200 is not None else None, "above_sma200": above, "drawdown_52w": dd, "state": state}
 
 
 def _relative_return(a_pts: SeriesPoints, b_pts: SeriesPoints, n_days: int) -> Optional[float]:
-    if len(a_pts) <= n_days or len(b_pts) <= n_days:
+    a, b = dict(a_pts), dict(b_pts)
+    common = sorted(a.keys() & b.keys())
+    if len(common) <= n_days:
         return None
-    a0, a1 = a_pts[-1 - n_days][1], a_pts[-1][1]
-    b0, b1 = b_pts[-1 - n_days][1], b_pts[-1][1]
+    start, end = common[-1 - n_days], common[-1]
+    a0, a1 = a[start], a[end]
+    b0, b1 = b[start], b[end]
     if a0 <= 0 or b0 <= 0 or b1 <= 0:
         return None
     return round((a1 / a0) / (b1 / b0) - 1.0, 4)
@@ -435,7 +439,8 @@ def _evaluate_tactical(vix_s: Dict[str, Any], vix3m_s: Dict[str, Any],
     else:
         vix_state = "normal"
 
-    vix_ratio = round(v_vix / v_vix3m, 3) if (v_vix is not None and v_vix3m and v_vix3m > 0) else None
+    vix_ratio = (v_vix / v_vix3m if v_vix is not None and v_vix3m and v_vix3m > 0
+                 and vix_s.get("as_of") == vix3m_s.get("as_of") else None)
     backwardation = bool(vix_ratio is not None and vix_ratio >= th_v["backwardation_ratio"])
 
     spy_ev = _evaluate_index(spy_pts, spy_s, th_s)
@@ -450,6 +455,9 @@ def _evaluate_tactical(vix_s: Dict[str, Any], vix3m_s: Dict[str, Any],
     level, reasons = _alert_level(v_vix, backwardation, bool(credit.get("sharp_widening")),
                                   spy_ev["drawdown_52w"], spy_pullback, qqq_pullback, iwm_pullback,
                                   cfg["thresholds"]["alert_levels"])
+    if credit.get("ccc_sharp_widening_3m"):
+        label = "HY y CCC" if credit.get("sharp_widening_1m") or credit.get("sharp_widening_3m") else "CCC"
+        reasons = [reason.replace("High Yield", label) for reason in reasons]
     joined = "; ".join(reasons)
     cause = (joined[:1].upper() + joined[1:] + ". ") if joined else ""
     from src import i18n
@@ -517,6 +525,15 @@ def _evaluate_tactical(vix_s: Dict[str, Any], vix3m_s: Dict[str, Any],
             "Volatilidad y tendencia de los índices en zona normal: operar según el plan habitual de cada empresa.",
             "Index volatility and trend are in normal range: follow each company's standard entry plan.",
         )
+
+    if v_vix is None and not level:
+        tactical_note = c("Falta el VIX. Sin alerta con los datos disponibles.",
+                          "VIX missing. No alert from the available observations.")
+    elif level >= cfg["thresholds"]["alert_levels"]["stressed_tranches_from_level"]:
+        from src import user_settings
+        if user_settings.value("macro_auto_prudent_tranches") != "on":
+            tactical_note = cause + c("Cambio automático a tramos prudentes desactivado en Ajustes.",
+                                      "Automatic switch to prudent tranches disabled in Settings.")
 
     return {
         "vix_state": vix_state,
@@ -861,6 +878,9 @@ def evaluate(series: Dict[str, SeriesPoints], cutoff: str,
 
     keys = ("us2y", "us10y", "us10y_real", "curve_10y_2y", "hy_oas", "bbb_oas", "ccc_oas", "nfci",
             "vix", "vix3m", "spy", "qqq", "iwm")
+    # Keep the last revision of a date, never a later observation.
+    series = {k: sorted({d: v for d, v in series.get(k) or []
+                         if d <= cutoff and math.isfinite(v)}.items()) for k in keys}
     stats = {k: _series_stats(series.get(k) or [], win, hyrs, cutoff, min_pyrs) for k in keys}
     rates = _evaluate_rates(stats["us2y"], stats["us10y"], stats["us10y_real"], c)
     credit = _evaluate_credit(stats["hy_oas"], stats["bbb_oas"], stats["ccc_oas"], stats["nfci"], c)

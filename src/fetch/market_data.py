@@ -228,6 +228,14 @@ def _unclosed_session() -> Optional[pd.Timestamp]:
     return pd.Timestamp(now.date())
 
 
+def closed_cutoff(cutoff: str) -> str:
+    """Upper bound for daily bars, including data read from a warm cache."""
+    pending = _unclosed_session()
+    if pending is None:
+        return cutoff
+    return min(cutoff, (pending - pd.Timedelta(days=1)).date().isoformat())
+
+
 def _download_chunks(
     symbols: List[str],
     chunk_size: int = 100,

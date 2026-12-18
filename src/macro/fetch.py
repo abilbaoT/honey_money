@@ -94,6 +94,8 @@ def fetch_fred(series_id: str, cutoff: str, online: bool = True) -> SeriesPoints
 
 def fetch_yahoo(symbol: str, cutoff: str, online: bool = True) -> SeriesPoints:
     cfg = load()
+    from src.fetch.market_data import closed_cutoff
+    cutoff = closed_cutoff(cutoff)
     safe = symbol.replace("^", "").replace("/", "_").upper()
     dest = cache_dir() / f"yahoo_{safe}.csv"
     if online and not _is_fresh(dest, cfg["cache_max_age_hours"]):
@@ -110,7 +112,7 @@ def fetch_yahoo(symbol: str, cutoff: str, online: bool = True) -> SeriesPoints:
                 pts = [
                     (idx.strftime("%Y-%m-%d"), float(val))
                     for idx, val in close.items()
-                    if pd.notna(val)
+                    if pd.notna(val) and idx.strftime("%Y-%m-%d") <= cutoff
                 ]
                 if pts:
                     _write_csv(dest, pts)

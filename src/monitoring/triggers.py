@@ -718,7 +718,9 @@ def _weekly_sma_check(
     ).dropna()
     if ser.empty:
         return None
-    wk = ser.resample("W-FRI").last().dropna()
+    from src.technical.indicators import complete_week_rows
+    labels = complete_week_rows(ser.index, cutoff).index
+    wk = ser.resample("W-FRI").last().loc[labels]
     if len(wk) < sma_weeks:
         return None
     sma_val = float(wk.tail(sma_weeks).mean())

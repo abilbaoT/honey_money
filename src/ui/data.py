@@ -3,7 +3,6 @@
 Reads state and results strictly from SQLite (`data/federales.db`) and reuses existing engine
 helpers without duplicating any financial or strategy calculation.
 """
-import csv
 from datetime import date, timedelta
 import html
 import json
@@ -54,16 +53,6 @@ def _connect_if_exists() -> Optional[sqlite3.Connection]:
     if not p.is_file():
         return None
     return connect(p)
-
-
-def _safe_float(v: Any) -> Optional[float]:
-    if v is None or v == "":
-        return None
-    try:
-        f = float(v)
-        return None if f != f else f
-    except (TypeError, ValueError):
-        return None
 
 
 def strategy_label(strategy_id: Optional[str]) -> str:
@@ -1258,57 +1247,29 @@ def _status_badge_color(plan_status: Optional[str]) -> str:
 
 
 def load_technical_chart_data(ticker: str, cutoff: Optional[str] = None, bars: int = 380) -> Dict[str, Any]:
-    from src.technical.fetch import _safe_name
+    from src.technical.fetch import fetch_daily_ohlcv
 
-    # Same folder and file name the technical engine writes (custom FEDERALES_CACHE_DIR, BRK.B -> BRK-B).
-    csv_path = settings.CACHE_DIR / "technical" / f"{_safe_name(ticker)}_daily.csv"
-    if not csv_path.is_file():
-        return {"candles": [], "volume": [], "sma20": [], "sma50": [], "sma200": []}
+    df, _, _, _ = fetch_daily_ohlcv(ticker, cutoff or date.today().isoformat(), online=False)
+    from src.technical.profile import chart_rows
+    from src.technical.config import load
 
-    raw_rows: List[Dict[str, Any]] = []
-    with csv_path.open("r", encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            dt = (row.get("datetime") or row.get("date") or "").strip()[:10]
-            if not dt or (cutoff and dt > cutoff):
-                continue
-            o, h, l, c = (
-                _safe_float(row.get("open")),
-                _safe_float(row.get("high")),
-                _safe_float(row.get("low")),
-                _safe_float(row.get("close")),
-            )
-            v = _safe_float(row.get("volume")) or 0.0
-            if None in (o, h, l, c):
-                continue
-            raw_rows.append({"time": dt, "open": round(o, 2), "high": round(h, 2), "low": round(l, 2), "close": round(c, 2), "volume": v})
+    if df.empty:
+        return _technical_chart([])
+    for key, window in zip(("sma20", "sma50", "sma200"), ("sma_short", "sma_medium", "sma_long")):
+        df[key] = df.close.rolling(load()["indicators"]["trend"][window]).mean()
+    return _technical_chart(chart_rows(df, bars))
 
-    raw_rows.sort(key=lambda r: r["time"])
-    closes: List[float] = []
-    sma20_all: List[Optional[float]] = []
-    sma50_all: List[Optional[float]] = []
-    sma200_all: List[Optional[float]] = []
-    for r in raw_rows:
-        closes.append(r["close"])
-        n = len(closes)
-        sma20_all.append(round(sum(closes[-20:]) / 20, 2) if n >= 20 else None)
-        sma50_all.append(round(sum(closes[-50:]) / 50, 2) if n >= 50 else None)
-        sma200_all.append(round(sum(closes[-200:]) / 200, 2) if n >= 200 else None)
 
-    start_idx = max(0, len(raw_rows) - bars) if bars > 0 else 0
-    candles, volume, sma20, sma50, sma200 = [], [], [], [], []
-    for i in range(start_idx, len(raw_rows)):
-        r = raw_rows[i]
-        candles.append({"time": r["time"], "open": r["open"], "high": r["high"], "low": r["low"], "close": r["close"]})
-        up = r["close"] >= r["open"]
-        volume.append({"time": r["time"], "value": r["volume"], "color": "rgba(22,163,74,0.35)" if up else "rgba(220,38,38,0.35)"})
-        if sma20_all[i] is not None:
-            sma20.append({"time": r["time"], "value": sma20_all[i]})
-        if sma50_all[i] is not None:
-            sma50.append({"time": r["time"], "value": sma50_all[i]})
-        if sma200_all[i] is not None:
-            sma200.append({"time": r["time"], "value": sma200_all[i]})
-
-    return {"candles": candles, "volume": volume, "sma20": sma20, "sma50": sma50, "sma200": sma200}
+def _technical_chart(rows: list) -> Dict[str, Any]:
+    chart = {key: [] for key in ("candles", "volume", "sma20", "sma50", "sma200")}
+    for dt, o, h, low, close, volume, *averages in rows:
+        chart["candles"].append({"time": dt, "open": o, "high": h, "low": low, "close": close})
+        color = "rgba(22,163,74,0.35)" if close >= o else "rgba(220,38,38,0.35)"
+        chart["volume"].append({"time": dt, "value": volume, "color": color})
+        for key, value in zip(("sma20", "sma50", "sma200"), averages):
+            if value is not None:
+                chart[key].append({"time": dt, "value": value})
+    return chart
 
 
 def _build_technical_panel_payload(
@@ -1319,7 +1280,8 @@ def _build_technical_panel_payload(
     explain: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Shared payload builder for `partials/technical_panel.html` (used by `/technical` and `/company/{ticker}`)."""
-    chart = load_technical_chart_data(ticker, cutoff=cutoff)
+    chart = (_technical_chart(profile["chart_rows"]) if "chart_rows" in profile
+             else load_technical_chart_data(ticker, cutoff=profile.get("market_data_as_of") or cutoff))
     align = plan["price_valuation_alignment"]
     inv = plan.get("technical_invalidation") or {}
     price_lines: List[Dict[str, Any]] = []
