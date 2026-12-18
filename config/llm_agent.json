@@ -1,8 +1,8 @@
 {
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "The coding assistant of the user's subscription that answers the DEEP queue (data/deep/queue/) following config/deep_prompts/deep_llm_skill.md. No paid API. Light stages go to the cheap model, the rest to the better one.",
   "default_agent": "codex",
-  "max_rounds": 10,
+  "max_rounds": 30,
   "max_zero_retries": 2,
   "timeout_seconds": 3600,
   "light_stages": ["reading", "news"],

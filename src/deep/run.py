@@ -1410,6 +1410,7 @@ def _run(conn: sqlite3.Connection, fast: FastRun, only: Optional[List[str]], onl
         except llm.Unavailable as e:
             logger.warning(f"  {comp.ticker}: sin LLM ({str(e)[:200]}). Sigue con la siguiente.")
             out[comp.ticker] = "llm-unavailable"
+    _finish_waiting_reconciliations(conn)
     n = llm.pending() if llm.is_llm_enabled(conn) else 0
     if n:
         logger.info(f"{n} peticiones esperan respuesta en {llm.queue_dir()} (skill deep-llm); después, vuelve a lanzar.")
@@ -1460,6 +1461,11 @@ def resume(online: bool = True) -> Dict[str, str]:
                 logger.info(f"  {tk} ({a['strategy_id']}): su corte FAST ({Path(str(run_dir)).name}) ya no está en disco; "
                             "lanza DEEP desde el último corte FAST para analizarla de nuevo.")
                 out[tk] = "fast-run-missing"
+    conn = connect()
+    try:
+        _finish_waiting_reconciliations(conn)
+    finally:
+        conn.close()
     return out
 
 
@@ -1527,6 +1533,29 @@ def _synthetic_company_result(comp_meta: Dict[str, str], strategy_id: str) -> Fa
 def _numeric_triggers() -> List[str]:
     from src.monitoring.config import load as monitoring_cfg
     return list(monitoring_cfg()["triggers"]["resolvable_without_llm"])
+
+
+def _finish_waiting_reconciliations(conn: sqlite3.Connection) -> int:
+    """A reconciliation left waiting for the assistant is asked again by the next pass of any DEEP step, so
+    the answer is picked up even when the analysis finished in an earlier pass (resume, new FAST cut).
+    Only for the current analysis of its pair; the stored answer is reused at no cost. Returns how many."""
+    if not llm.is_llm_enabled(conn):
+        return 0
+    from src.deep import reconcile as REC
+    from src.deep.current import current_analysis
+
+    rows = conn.execute(
+        "SELECT r.prev_analysis_id, r.new_analysis_id, a.cik, a.strategy_id FROM analysis_reconciliation r "
+        "JOIN analysis a ON a.id = r.new_analysis_id WHERE r.status = 'waiting'"
+    ).fetchall()
+    n = 0
+    for r in rows:
+        cur = current_analysis(conn, r["cik"], r["strategy_id"])
+        if cur is None or int(cur["id"]) != int(r["new_analysis_id"]):
+            continue
+        REC.reconcile(conn, int(r["new_analysis_id"]), prev_analysis_id=int(r["prev_analysis_id"]), run_llm=True)
+        n += 1
+    return n
 
 
 def _close_review(conn: sqlite3.Connection, cik: str, sid: str, new_aid: int, cut: str, exec_mode: str,
