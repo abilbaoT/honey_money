@@ -591,11 +591,11 @@ def _seed_pair(conn, sid, deep_cutoff, cik="0000910521", ticker="DECK", in_portf
     conn.execute("INSERT OR REPLACE INTO company (cik, ticker, name, sic, industry) VALUES (?,?,?,?,?)",
                  (cik, ticker, f"{ticker} Corp", "3140", "NoDur"))
     fr = conn.execute("INSERT INTO fast_run (run_dir, strategy_id, strategy_version, data_cutoff) VALUES (?,?,?,?)",
-                      (f"r_{sid}_{deep_cutoff}", sid, "1.0.0", deep_cutoff)).lastrowid
+                      (f"r_{sid}_{deep_cutoff}_{cik}", sid, "1.0.0", deep_cutoff)).lastrowid
     aid = conn.execute(
         "INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, deep_config_version, "
         "inputs_key, price) VALUES (?,?,?,?,?,'done','llm','3.6.5',?,100.0)",
-        (cik, fr, sid, deep_cutoff, deep_cutoff, f"k_{sid}_{deep_cutoff}")).lastrowid
+        (cik, fr, sid, deep_cutoff, deep_cutoff, f"k_{sid}_{deep_cutoff}_{cik}")).lastrowid
     conn.execute("INSERT INTO result (analysis_id, name, content) VALUES (?, 'numbers', ?)", (aid, json.dumps({
         "base": {"revenue": 1e9, "margin": 0.2, "shares": 1e7, "price": 100.0, "as_of": "2025-12-31"},
         "policy": {"discount_rate": 0.09, "terminal_growth": 0.025}, "weighted_return": 0.12})))
@@ -643,6 +643,9 @@ def test_shared_8k_stays_open_for_each_strategy_until_its_own_review(tmp_path: P
     resolve_triggers_for_analysis(conn, "0000910521", "MID_LARGE_COMPOUNDER", a_comp, "2026-03-27")
     row = conn.execute("SELECT status, resolved_by_analysis_id FROM monitoring_event WHERE event_type='sec_8k_critical'").fetchone()
     assert (row["status"], row["resolved_by_analysis_id"]) == ("resolved", a_comp)
+    # Reopened by the user: pending again for both strategies
+    update_event_status(conn, conn.execute("SELECT id FROM monitoring_event").fetchone()[0], "unread")
+    assert _llm_triggers(conn, "VALUE_INVESTING") and _llm_triggers(conn, "MID_LARGE_COMPOUNDER")
 
 
 def test_event_already_read_by_a_later_deep_does_not_ask_that_strategy_for_review(tmp_path: Path):
@@ -763,3 +766,26 @@ def test_a_new_deviation_level_replaces_the_unread_previous_one(tmp_path: Path, 
     run()
     assert sorted(r["status"] for r in conn.execute("SELECT status FROM monitoring_event")) == ["read", "unread"]
     assert aid
+
+
+def test_the_app_can_write_while_the_update_reads_the_next_company(tmp_path: Path):
+    import sqlite3
+
+    conn = connect(tmp_path / "t.db")
+    _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", in_portfolio=True)
+    _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", cik="0000000002", ticker="BBB")
+    writes = []
+
+    def filings(cik, onl, cut):
+        if cik == "0000000002":  # meanwhile the web app marks something as read
+            other = sqlite3.connect(tmp_path / "t.db", timeout=0.2)
+            try:
+                other.execute("INSERT INTO monitoring_meta (key, value, updated_at) VALUES ('probe', '1', 'now')")
+                other.commit()
+                writes.append("ok")
+            finally:
+                other.close()
+        return _CRITICAL_8K if cik == "0000910521" else []
+
+    evaluate_triggers(conn, "2026-03-25", _MKT_MARCH, online=False, filings_fetcher=filings, body_fetcher=lambda *a: "")
+    assert writes == ["ok"]

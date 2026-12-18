@@ -46,6 +46,7 @@ Cuando una empresa seguida publica un nuevo 10-K, acumula dos 10-Q, activa un di
 1. Lanzas **Revisar DEEP** desde la Vista 360° o la pantalla DEEP.
 2. El análisis nuevo se ejecuta **a ciegas** con los datos recientes (sin leer el veredicto anterior para evitar sesgo de anclaje) y nunca sobrescribe el historial previo.
 3. Si hay cambios materiales en valoración, peligros o tesis, puedes abrir la vista de **Diferencias** (`/deep/<id>/diff`) para comparar punto por punto qué ha cambiado.
+4. Al terminar se cierran los avisos de esa estrategia hasta la fecha del análisis nuevo. Ocurre igual si repites DEEP desde un corte FAST más reciente o si continúas una revisión interrumpida. Sin IA, o si faltan documentos por leer, solo se cierran los avisos numéricos; los 8-K, 13D y ventas de directivos siguen abiertos.
 
 ---
 

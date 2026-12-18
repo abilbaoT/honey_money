@@ -72,6 +72,8 @@ No hace falta esperar 6 o 12 meses para revisar una empresa. Durante la **Actual
 5. **Caída relativa fuerte frente al S&P 500:** caída relativa de `≥ 20 %` desde el último DEEP o `≥ 15 %` en los últimos 30 días.
 6. **Deterioro en FAST** (para empresas en Cartera): pérdida de los criterios de permanencia de su estrategia.
 
+Cada aviso aparece una sola vez aunque repitas la actualización. Si sigues una empresa en dos estrategias, un hecho de la empresa (8-K, 13D o Form 4) se muestra una vez y queda pendiente en cada estrategia hasta que revisas su DEEP; no se pide a una estrategia cuyo DEEP ya es posterior al hecho. Las ventas de directivos solo se suman si caen dentro de 30 días entre sí. Si no se puede leer el texto de un 8-K de cambio en la dirección, aparece como «pendiente de lectura» y se vuelve a leer en la siguiente actualización.
+
 > **Importante:** las **noticias** filtradas de Finnhub **nunca** disparan por sí solas una revisión de DEEP; sirven solo como contexto para ayudarte a entender movimientos de precio o titulares recientes.
 
 Cuando decides pulsar **Revisar DEEP**, la aplicación ejecuta el análisis **a ciegas** (sin leer el anterior para evitar sesgo de anclaje) y después te muestra la pantalla de diferencias comparando tesis, supuestos, valoración, peligros, fortalezas e hitos frente a la versión previa.

@@ -1771,6 +1771,9 @@ def evaluate_triggers(
     init_lookback = (date.fromisoformat(cutoff) - timedelta(days=int(sec_cfg["initial_lookback_days"]))).isoformat()
 
     for cik, cik_targets in by_cik.items():
+        # Release the write lock before the next company's SEC downloads: the web app (marking an
+        # alert as read, logging a trade) must not wait for the whole update.
+        conn.commit()
         ticker = cik_targets[0]["ticker"]
         sync_row = conn.execute("SELECT * FROM company_sync_state WHERE cik=?", (cik,)).fetchone()
         last_sec = sync_row["last_sec_filed_at"] if sync_row else None
@@ -2290,10 +2293,19 @@ def update_event_status(conn: sqlite3.Connection, event_id: int, status: str) ->
     row = conn.execute("SELECT * FROM monitoring_event WHERE id=?", (event_id,)).fetchone()
     if not row:
         raise ValueError(f"Evento {event_id} no encontrado.")
-    conn.execute(
-        "UPDATE monitoring_event SET status=?, decided_at=? WHERE id=?",
-        (st, _now(), event_id),
-    )
+    if st == "unread" and row["status"] in ("resolved", "dismissed"):
+        # Reopened: pending again for every strategy it applies to, not only for the ones not yet reviewed
+        pl = json.loads(row["payload_json"] or "{}") or {}
+        pl.pop("resolved_strategies", None)
+        conn.execute(
+            "UPDATE monitoring_event SET status=?, decided_at=?, resolved_by_analysis_id=NULL, payload_json=? WHERE id=?",
+            (st, _now(), json.dumps(pl, ensure_ascii=False), event_id),
+        )
+    else:
+        conn.execute(
+            "UPDATE monitoring_event SET status=?, decided_at=? WHERE id=?",
+            (st, _now(), event_id),
+        )
     conn.commit()
     return dict(conn.execute("SELECT * FROM monitoring_event WHERE id=?", (event_id,)).fetchone())
 
