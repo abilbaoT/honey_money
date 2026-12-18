@@ -931,6 +931,32 @@ def evaluate(series: Dict[str, SeriesPoints], cutoff: str,
     return snap
 
 
+
+def _keep_same_day_reading(snap: Dict[str, Any]) -> None:
+    """A run without a new reading (update from Home or at startup, assistant without answer) replaces the day's
+    snapshot: it keeps the LLM reading already published for that cutoff while the figures and states it was
+    written on are still the same."""
+    import json as _json
+
+    from src.db import connect as _db_connect, db_path as _db_path
+    from src.macro.explain import basis as _explain_basis
+
+    if not _db_path().is_file():
+        return
+    conn = _db_connect()
+    try:
+        row = conn.execute("SELECT payload_json FROM macro_snapshot WHERE cutoff = ?", (snap["cutoff"],)).fetchone()
+    finally:
+        conn.close()
+    prev = _json.loads(row["payload_json"]) if row and row["payload_json"] else {}
+    if prev.get("explain_status") != "done" or not prev.get("llm_commentary") or not prev.get("explain_basis"):
+        return
+    if prev["explain_basis"] != _explain_basis(snap):
+        return
+    for k in ("explain_status", "explain_llm_key", "llm_commentary", "explain_basis", "news_count"):
+        if k in prev:
+            snap[k] = prev[k]
+
 def run(cutoff: Optional[str] = None, online: bool = True,
         explain: bool = False, include_tracked: bool = False) -> Tuple[Dict[str, Any], Path, Path]:
     """Fetches/reads series up to `cutoff`, evaluates market climate, persists snapshot to SQLite
@@ -958,9 +984,12 @@ def run(cutoff: Optional[str] = None, online: bool = True,
             finally:
                 conn_ex.close()
             if commentary is not None:
+                from src.macro.explain import basis as _explain_basis
+
                 snap["explain_status"] = "done"
                 snap["explain_llm_key"] = key
                 snap["llm_commentary"] = commentary
+                snap["explain_basis"] = _explain_basis(snap)
             elif errors:
                 snap["explain_status"] = "invalid"
                 snap["explain_llm_key"] = key
@@ -970,6 +999,8 @@ def run(cutoff: Optional[str] = None, online: bool = True,
                 snap["explain_queue_key"] = key
     else:
         snap["explain_status"] = "off"
+    if not snap.get("llm_commentary"):
+        _keep_same_day_reading(snap)
 
     conn_m = _db_connect()
     try:

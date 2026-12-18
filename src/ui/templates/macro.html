@@ -98,6 +98,16 @@
 </div>
 
 <!-- LLM Grounded Commentary (right below the 6 KPIs) -->
+{% if not s.llm_commentary and s.explain_status in ('waiting', 'invalid') %}
+<div class="alert alert-warning mb-3" role="status">
+  {% if s.explain_status == 'invalid' %}
+  {{ _('La lectura del asistente LLM no pasó la validación y no se publica', 'The LLM assistant reading did not pass validation and is not published') }}{% if s.explain_errors %}: {{ s.explain_errors|join('; ') }}{% endif %}.
+  {% else %}
+  {{ _('El asistente LLM no contestó a la petición de lectura. Las cifras de esta página son válidas; el detalle está en el', 'The LLM assistant did not answer the reading request. The figures on this page are valid; details are in the') }}
+  <a href="/jobs">{{ _('Centro de tareas', 'Task center') }}</a>.
+  {% endif %}
+</div>
+{% endif %}
 {% if s.llm_commentary %}
 <div class="card mb-3">
   <div class="card-header d-flex align-items-center justify-content-between">

@@ -412,3 +412,63 @@ def test_english_alert_identifies_credit_and_index():
         raw = _alert_series(18., spy_drop=.12, hy_jump=1.5)
         note = engine.evaluate(raw, "2026-11-27", internal={})["tactical"]["note"]
         assert "S&P 500" in note and "widening" in note and "corrección" not in note
+
+
+def test_update_without_reading_keeps_the_days_llm_reading_only_while_its_figures_hold(tmp_path, monkeypatch):
+    """Home's update (no LLM) or an assistant without answer must not erase the day's published reading,
+    and must not keep it once the figures it was written on change."""
+    from src import db, state
+
+    monkeypatch.setattr(db, "db_path", lambda: tmp_path / "federales.db")
+    cfg = macro_cfg.load()
+    n = 260
+
+    def snap_with(vix):
+        series = {
+            "us10y": _make_series([4.85] * n), "us10y_real": _make_series([2.70] * n),
+            "curve_10y_2y": _make_series([0.25] * n), "hy_oas": _make_series([3.0] * n),
+            "bbb_oas": _make_series([1.25] * n), "vix": _make_series([vix] * n),
+            "vix3m": _make_series([vix + 1] * n), "spy": _make_series([730.0] * n),
+        }
+        return engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+
+    first = snap_with(18.0)
+    reading = {"plain_reading": "Calm market.", "events_and_risks": [], "scenario_triggers": []}
+    first.update(explain_status="done", llm_commentary=reading, explain_llm_key="k1", explain_basis=explain.basis(first))
+    conn = db.connect()
+    state.save_macro_snapshot(conn, first, charts={})
+    conn.close()
+
+    same = snap_with(18.0)
+    same["explain_status"] = "off"
+    engine._keep_same_day_reading(same)
+    assert same["llm_commentary"] == reading and same["explain_status"] == "done"
+
+    moved = snap_with(31.0)
+    moved["explain_status"] = "waiting"
+    engine._keep_same_day_reading(moved)
+    assert "llm_commentary" not in moved and moved["explain_status"] == "waiting"
+
+
+def test_reading_markers_use_the_number_format_of_the_reading_language():
+    from src import i18n
+
+    cfg = macro_cfg.load()
+    n = 260
+    series = {
+        "us10y": _make_series([4.0] * 200 + [4.9] * 60), "us10y_real": _make_series([2.8] * n),
+        "curve_10y_2y": _make_series([0.2] * n), "hy_oas": _make_series([2.7] * 196 + [3.7] * 64),
+        "bbb_oas": _make_series([1.2] * n), "vix": _make_series([20.4] * n), "vix3m": _make_series([22.0] * n),
+        "spy": _make_series([719.1] * n),
+    }
+    snap = engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+    with i18n.language_context("es"):
+        es = explain.markers(snap, cfg)
+    with i18n.language_context("en"):
+        en = explain.markers(snap, cfg)
+    import re
+
+    assert re.fullmatch(r"[+-]\d+,\d\d puntos", es["M:hy_chg_3m"]) and es["M:spy"] == "719,10 $"
+    assert re.fullmatch(r"[+-]\d+\.\d\d pts", en["M:hy_chg_3m"]) and en["M:spy"] == "$719.10"
+    assert es["M:vix_pctl"].startswith("percentil ") and en["M:vix_pctl"].startswith("percentile ")
+    assert not any("," in v or "puntos" in v or v.endswith(" $") for v in en.values())
