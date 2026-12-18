@@ -14,7 +14,6 @@ from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
 from typing import Optional
 
-from src.paths import env_file
 from src.screening.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -48,12 +47,8 @@ LIMITER = TokenBucketLimiter()
 
 def user_agent() -> str:
     ua = (settings.SEC_USER_AGENT or "").strip()
-    low = ua.lower()
-    if not ua or "@" not in ua or "example" in low or "ejemplo" in low:
-        raise RuntimeError(
-            f"SEC_USER_AGENT is not set in {env_file()} (the SEC requires your name and email; "
-            "the example value does not count)."
-        )
+    if not ua or ua == "investment_bot@example.com" or "@" not in ua:
+        raise RuntimeError("SEC_USER_AGENT is not set in .env (the SEC requires a name and an email).")
     return ua
 
 
