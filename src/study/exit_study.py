@@ -588,11 +588,17 @@ def load_or_build_timelines(
     timeline (default: the study's own strategies). The Laboratory passes its draft key and threshold."""
     ths = thresholds if thresholds is not None else {k: float(v["threshold"]) for k, v in STRATEGY_SPECS.items()}
     suffix = "" if thresholds is None else "_" + "_".join(f"{k}{int(v)}" for k, v in sorted(ths.items()))
-    cache_p = settings.CACHE_DIR / "study" / f"exit_study_timelines_{ds['tag']}{suffix}_v1.pkl"
+    cache_p = settings.CACHE_DIR / "study" / f"exit_study_timelines_{ds['tag']}{suffix}_v2.pkl"
+    ciks = list(ds["scored"]["ciks"])
     if cache_p.is_file() and not rebuild:
-        logger.info("Loading cached exit study timelines: %s", cache_p.name)
         with cache_p.open("rb") as fh:
-            return pickle.load(fh)
+            cached = pickle.load(fh)
+        # Timelines are keyed by the company's position in the dataset: rebuilt snapshots (other prices,
+        # `--rebuild`, a pruned file) can shift positions, and a stale cache would read another company.
+        if all(0 <= ci < len(ciks) and ciks[ci] == cik for ci, cik in cached["ciks"].items()):
+            logger.info("Loading cached exit study timelines: %s", cache_p.name)
+            return cached["timelines"]
+        logger.info("Cached exit study timelines belong to other snapshots; rebuilding %s", cache_p.name)
 
     scored = ds["scored"]
     cand_indices: set = set()
@@ -632,7 +638,7 @@ def load_or_build_timelines(
 
     cache_p.parent.mkdir(parents=True, exist_ok=True)
     with cache_p.open("wb") as fh:
-        pickle.dump(timelines, fh, protocol=pickle.HIGHEST_PROTOCOL)
+        pickle.dump({"ciks": {ci: ciks[ci] for ci in timelines}, "timelines": timelines}, fh, protocol=pickle.HIGHEST_PROTOCOL)
     logger.info("Saved exit study timelines -> %s", cache_p.name)
     return timelines
 

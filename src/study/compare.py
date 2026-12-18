@@ -1290,7 +1290,7 @@ def run(
     agile_timelines: Optional[Dict[int, Tuple[List[str], List[Dict[str, Any]]]]] = None
     if needs_agile:
         from src.study import exit_study as ES
-        agile_timelines = ES.load_or_build_timelines(ds, rebuild=False, workers=workers)
+        agile_timelines = ES.load_or_build_timelines(ds, rebuild=rebuild, workers=workers)
 
     try:
         for sm in cfg["strategies"]:

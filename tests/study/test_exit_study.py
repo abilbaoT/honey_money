@@ -80,3 +80,34 @@ def test_small_cap_fatal_survival_and_agile_exit_trigger_immediately():
     st_s2 = {"s2_broken": True, "combined_below_75": True}
     assert ES._eval_rule_on_filing("S2_2Q", st_s2, streaks) is None
     assert ES._eval_rule_on_filing("S2_2Q", st_s2, streaks) == "s2_2q"
+
+
+def test_cached_agile_timelines_are_never_read_against_other_snapshots(tmp_path, monkeypatch):
+    """Timelines are keyed by position: when the snapshots are rebuilt (other prices, --rebuild) the cache
+    must not hand company A's fundamentals to company B. Reproduced with the study of 16/12: 2.400 -> 2.360
+    snapshots after re-downloading prices moved Small Caps from 19,1 % to 17,3 %."""
+    import pickle
+
+    import pytest
+
+    from src.screening.config.settings import settings
+    from src.study import exit_study as ES
+
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path)
+    (tmp_path / "study").mkdir()
+    ds = {"tag": "t", "scored": {"ciks": ["0000000001", "0000000002"], "strategies": {}}}
+    cache = tmp_path / "study" / "exit_study_timelines_t_v2.pkl"
+    timelines = {1: (["2020-01-03"], [{"d": "2020-01-03"}])}
+    cache.write_bytes(pickle.dumps({"ciks": {1: "0000000002"}, "timelines": timelines}))
+    assert ES.load_or_build_timelines(ds) == timelines
+
+    class Rebuilt(Exception):
+        pass
+
+    def _rebuild(*_a, **_k):
+        raise Rebuilt
+
+    monkeypatch.setattr(ES, "_load_peer_pools_by_fy", _rebuild)
+    ds["scored"]["ciks"] = ["0000000002", "0000000003"]          # same positions, other companies
+    with pytest.raises(Rebuilt):
+        ES.load_or_build_timelines(ds)
