@@ -105,7 +105,10 @@
       {% for ch in rec.summary.changes %}
       <div class="list-group-item px-0 py-2">
         <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
-          <span class="badge bg-secondary-lt text-secondary">{{ ch.area }}</span>
+          {% set area_names = {'valuation': _('Valoración', 'Valuation'), 'assumptions': _('Supuestos', 'Assumptions'),
+                               'dangers': _('Peligros', 'Dangers'), 'strengths': _('Fortalezas', 'Strengths'),
+                               'milestones': _('Hitos', 'Milestones'), 'questions': _('Preguntas', 'Questions')} %}
+          <span class="badge bg-secondary-lt text-secondary">{{ area_names.get(ch.area, ch.area) }}</span>
           <strong>{{ ch.change }}</strong>
           {% if not ch.grounded_in_new_evidence %}
             <span class="fed-pill fed-pill-amber">{{ _('Sin hecho nuevo (cambio de criterio)', 'No new evidence (criteria shift)') }}</span>
