@@ -203,6 +203,41 @@ def main(argv=None) -> int:
     p_lb.add_argument("--workers", type=int, default=6)
 
     args = parser.parse_args(argv)
+    try:
+        return _dispatch(args, parser)
+    except UserError as exc:
+        import os
+        if os.getenv("HONEY_MONEY_DEBUG"):
+            raise
+        print(f"honey_money {args.command}: error: {exc}", file=sys.stderr)
+        return 2
+
+
+class UserError(Exception):
+    """A request the user can fix (unknown strategy, missing run, draft or proposal): one line, no traceback."""
+
+
+def _user_errors():
+    from src.strategy import StrategyError
+    return (UserError, StrategyError, FileNotFoundError)
+
+
+def _dispatch(args, parser) -> int:
+    try:
+        return _dispatch_command(args, parser)
+    except _user_errors() as exc:
+        if isinstance(exc, UserError):
+            raise
+        raise UserError(str(exc)) from exc
+
+
+def _require_run_dir(run_dir: str, needs: str, producer: str) -> None:
+    p = Path(run_dir)
+    if not (p / needs).is_file():
+        raise UserError(f"{p} has no {needs}; run `honey_money {producer}` first (see data/runs/ for the existing runs).")
+
+
+def _dispatch_command(args, parser) -> int:
     if getattr(args, "lang", None) and args.command != "demo":
         import os
         os.environ["HONEY_MONEY_LANG"] = args.lang
@@ -237,6 +272,7 @@ def main(argv=None) -> int:
     elif args.command == "screen":
         pipeline.screen(args.strategy, args.cutoff, args.run_dir, limit=args.limit)
     elif args.command == "score":
+        _require_run_dir(args.run_dir, "run.json", "screen")
         pipeline.score(args.run_dir, data_cutoff=args.cutoff)
     elif args.command == "run":
         if args.offline and not args.cutoff:
@@ -305,6 +341,10 @@ def _study(args) -> None:
         return
     from src.study import analysis, panel
 
+    if not Path(args.study).is_file() and not (panel.CONFIG_DIR / f"{args.study.replace('-', '_')}.json").is_file():
+        known = sorted(p.stem.replace("_", "-") for p in panel.CONFIG_DIR.glob("*.json") if p.stem != "strategy_comparison")
+        raise UserError(f"Unknown study {args.study!r}: use compare, growth-model, exit-deterioration, technical"
+                        + (f" or {', '.join(known)}" if known else ""))
     cfg = panel.load_config(args.study)
     if args.backtest:
         from src.study import backtest
@@ -321,6 +361,9 @@ def _study(args) -> None:
 def _lab(args) -> None:
     from src import lab as LAB
 
+    if LAB.load_draft(args.slug) is None:
+        known = ", ".join(sorted(d["slug"] for d in LAB.list_drafts())) or "none"
+        raise UserError(f"Lab draft {args.slug!r} not found (drafts: {known}).")
     if args.lab_cmd == "eval":
         res = LAB.evaluate_draft_today(args.slug, cutoff=args.cutoff, limit=args.limit, force=args.force)
         fn = res["funnel"]
@@ -366,7 +409,10 @@ def _deep(args, parser) -> None:
         from src.deep import llm, tracking
 
         names = {"bear": "bajista", "base": "normal", "bull": "alcista"}
-        for a in tracking.check(connect(), args.cutoff or date.today().isoformat(), only=args.only, strategy=args.strategy):
+        checked = tracking.check(connect(), args.cutoff or date.today().isoformat(), only=args.only, strategy=args.strategy)
+        if not checked:
+            print("No hay análisis DEEP terminados que coincidan con los filtros indicados.")
+        for a in checked:
             ass = a["assessment"]
             if a["status"] == "waiting":
                 print(f"{a['ticker']:6s} esperando nota de revisión (estado: {ass['thesis_state']} · "
@@ -409,6 +455,8 @@ def _deep(args, parser) -> None:
             parser.error("deep reconcile needs --analysis-id ID")
         conn = connect()
         try:
+            if conn.execute("SELECT 1 FROM analysis WHERE id = ?", (args.analysis_id,)).fetchone() is None:
+                raise UserError(f"DEEP analysis #{args.analysis_id} does not exist.")
             llm_on = deep_llm.is_llm_enabled(conn)
             res = REC.reconcile(conn, args.analysis_id, prev_analysis_id=args.prev_id, run_llm=llm_on)
             if not res:
@@ -426,6 +474,7 @@ def _deep(args, parser) -> None:
         return
     if not args.run_dir:
         parser.error("deep needs --run-dir")
+    _require_run_dir(args.run_dir, "company_scores.json", "score")
     if args.action == "baseline":
         from src.deep import baseline
 
@@ -515,6 +564,11 @@ def _technical(args) -> List[str]:
     return [r["ticker"] for r in rows if r["status"] not in ("ok", "vetoed")]
 
 
+def _local_host(host: str) -> str:
+    """Address this computer's browser uses: a server listening on every interface is opened on 127.0.0.1."""
+    return "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+
+
 def _ui(args, parser) -> None:
     import socket
     import threading
@@ -524,13 +578,14 @@ def _ui(args, parser) -> None:
     if bool(args.ssl_certfile) != bool(args.ssl_keyfile):
         parser.error("HTTPS requires both --ssl-certfile and --ssl-keyfile")
     scheme = "https" if args.ssl_certfile else "http"
-    url = f"{scheme}://{args.host}:{args.port}/"
+    local = _local_host(args.host)
+    url = f"{scheme}://{local}:{args.port}/"
     if not args.no_open:
         def _open_when_ready() -> None:
             deadline = time.monotonic() + 30.0
             while time.monotonic() < deadline:
                 try:
-                    with socket.create_connection((args.host, int(args.port)), timeout=0.4):
+                    with socket.create_connection((local, int(args.port)), timeout=0.4):
                         webbrowser.open(url)
                         return
                 except OSError:
@@ -565,6 +620,7 @@ def _ui(args, parser) -> None:
             auto_shutdown=not bool(getattr(args, "no_auto_shutdown", False)),
             shutdown_enabled=True,
             shutdown_callback=_request_exit,
+            trusted_hosts=[args.host],
         )
         cfg_kwargs = {k: v for k, v in kwargs.items() if k != "reload"}
         config = uvicorn.Config(app, **cfg_kwargs)
@@ -603,7 +659,8 @@ def _demo(args) -> None:
         info = seed_demo_data(tmp_dir, lang=demo_lang)
         elapsed = time.monotonic() - t0
 
-        url = f"http://{args.host}:{args.port}/"
+        local = _local_host(args.host)
+        url = f"http://{local}:{args.port}/"
         if demo_lang == "en":
             print(
                 f"Honey Money (DEMO MODE) ready in {elapsed:.2f} s · 4 fictional companies ({', '.join(info['tickers'])})\n"
@@ -621,7 +678,7 @@ def _demo(args) -> None:
                 deadline = time.monotonic() + 25.0
                 while time.monotonic() < deadline:
                     try:
-                        with socket.create_connection((args.host, int(args.port)), timeout=0.4):
+                        with socket.create_connection((local, int(args.port)), timeout=0.4):
                             webbrowser.open(url)
                             return
                     except OSError:
@@ -644,6 +701,7 @@ def _demo(args) -> None:
             shutdown_enabled=True,
             shutdown_callback=_request_exit,
             demo_mode=True,
+            trusted_hosts=[args.host],
         )
         config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
         server = uvicorn.Server(config)
@@ -704,7 +762,10 @@ def _health(args) -> None:
 
     conn = connect()
     if args.accept or args.reject:
-        print(health.decide(conn, args.accept or args.reject, accept=bool(args.accept)))
+        try:
+            print(health.decide(conn, args.accept or args.reject, accept=bool(args.accept)))
+        except ValueError as exc:  # unknown or already decided proposal
+            raise UserError(f"{exc} (`honey_money health --proposals` lists the pending ones)") from exc
         return
     if args.splits and not args.run_dir:
         print(health.render_splits(health.splits_report()))
@@ -715,6 +776,7 @@ def _health(args) -> None:
         for r in rows:
             print(f"  [{r['id']}] {r['ticker']} {r['category']}: {r['cause']} -> {r['type']} {r['concept']} {r['tag']}".rstrip())
         return
+    _require_run_dir(args.run_dir, "run.json", "screen")
     meta = json.loads((Path(args.run_dir) / "run.json").read_text(encoding="utf-8"))
     health.record(conn, args.run_dir, meta["strategy_id"])
     rep = health.report(conn, args.run_dir)
@@ -742,12 +804,16 @@ def _fetch(args) -> None:
         from src.fetch import market_data
         market_data.run(args.cutoff, refresh=args.refresh)
     elif args.what == "statements":
+        _require_run_dir(args.run_dir, "run.json", "screen")
         pipeline.score(args.run_dir, fetch_statements=True)
     elif args.what == "xbrl":
         from src.fetch import sec_xbrl
+        for rd in args.run_dir:
+            _require_run_dir(rd, "filter.json", "screen")
         sec_xbrl.run(sec_xbrl.targets_of_runs(args.run_dir), args.cutoff, workers=args.workers)
     else:
         from src.fetch import sec_documents
+        _require_run_dir(args.run_dir, "filter.json", "screen")
         sec_documents.run(args.run_dir, args.cutoff, workers=args.workers)
 
 

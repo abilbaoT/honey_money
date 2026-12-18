@@ -454,6 +454,23 @@
       };
     })();
   </script>
+  <script>
+    // Accessibility: a visible label written just before its field is tied to it (screen readers, click to focus).
+    (function() {
+      var seq = 0;
+      function linkLabels(root) {
+        (root || document).querySelectorAll("label:not([for])").forEach(function(lab) {
+          if (lab.querySelector("input, select, textarea")) return;
+          var ctl = lab.nextElementSibling;
+          if (!ctl || !ctl.matches("input:not([type=hidden]), select, textarea")) return;
+          if (!ctl.id) ctl.id = "hm-field-" + (++seq);
+          lab.htmlFor = ctl.id;
+        });
+      }
+      document.addEventListener("DOMContentLoaded", function() { linkLabels(document); });
+      document.addEventListener("htmx:afterSwap", function(ev) { linkLabels(ev.target); });
+    })();
+  </script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

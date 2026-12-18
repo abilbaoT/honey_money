@@ -116,7 +116,7 @@ def render_markdown(snap: Dict[str, Any]) -> str:
         f"- **Curva de tipos:** {cv['note']}",
         f"- **Estrés y entrada táctica (`tecnica`):** {t['note']}",
         "",
-        "## 2. Termómetro interno de oportunidades (`federales`)",
+        "## 2. Termómetro interno de oportunidades (Honey Money)",
         "",
     ]
 

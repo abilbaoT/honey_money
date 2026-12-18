@@ -775,3 +775,32 @@ def test_personal_ceiling_also_limits_zones_and_breakout_levels():
     ctx["personal_limit"] = 90
     plan = planner.build_position_plan(ctx, prof, _macro())
     assert plan["tranches"][0]["zone"]["upper_bound"] <= 90
+
+
+def test_plan_texts_follow_the_english_interface():
+    """Conditions, reviews and scenarios of every plan branch are written in the active language."""
+    import re
+
+    from src import i18n
+
+    spanish = re.compile(r"[áéíóúñ]|\b(Tesis|Esperar|Mantener|Retroceso|Reserva|Bloqueado|Cierre|Precio|espera)\b")
+    pending = _deep_ctx(thesis_state="intact")
+    pending["review"]["pending_deep_review"] = True
+    pending["review"]["pending_review_triggers"] = ["8-K 5.02"]
+    resist = dict(_entry_profile(), nearest_resistance_zones=[{"lower_bound": 92, "upper_bound": 95}])
+    cases = [
+        (_deep_ctx(thesis_state="strengthened"), resist),  # entry window + pyramiding
+        (_deep_ctx(thesis_state="intact", events=[{"date": "2026-11-24", "days_away": 4, "description": "EPS"}]),
+         _entry_profile()),  # event pause
+        (_deep_ctx(thesis_state="weakened", alert_level=2, alert_label="Possible exit"), _entry_profile()),  # fundamental block
+        (pending, _entry_profile()),  # pending review
+        (_deep_ctx(thesis_state="intact"), _entry_profile(110)),  # above the ceiling, waiting for supports
+    ]
+    with i18n.language_context("en"):
+        for ctx, prof in cases:
+            plan = planner.build_position_plan(ctx, prof, _macro())
+            texts = [c for t in plan["tranches"] for c in t["conditions"]] + plan["required_reviews"]
+            texts += plan["pyramiding_plan"]["conditions"]
+            texts += [v for sc in plan["scenarios"] for v in sc.values()]
+            leaks = [t for t in texts if spanish.search(t)]
+            assert not leaks, (plan["plan_status"], leaks)

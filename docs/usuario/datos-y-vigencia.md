@@ -42,6 +42,9 @@ En **Ajustes → Tus ajustes** tienes dos botones en un clic:
 - **Restaurar copia:** te permite recuperar un archivo `.db` anterior. Antes de aplicarlo, la app comprueba que no haya tareas en marcha, verifica la integridad del archivo, lo adapta a la versión actual en una carpeta temporal y guarda automáticamente una copia del estado actual (`federales.pre_restore_<fecha>.bak`) por si necesitas volver atrás. Si la copia procede de una versión más reciente de Honey Money o no se puede adaptar, se rechaza sin tocar tu base de datos.
 - **Actualizaciones de la app:** cuando una versión nueva cambia la estructura de la base de datos, antes se guarda una copia automática (`federales.pre_migration_v<N>.bak`) junto a `federales.db`.
 
+### Quién puede hablar con la app
+La aplicación funciona en tu equipo, sin cuentas. Solo acepta cambios (operaciones, ajustes, restauraciones, tareas) enviados desde sus propias páginas, y solo responde a peticiones dirigidas a `localhost` o a una dirección IP. Así, otra web abierta en el mismo navegador no puede registrar movimientos ni descargar tu copia de seguridad. Si la abres desde otro equipo de tu red por un nombre, añádelo en `HONEY_MONEY_ALLOWED_HOSTS` dentro de `.env`.
+
 ---
 
 ## Cuándo caduca cada análisis

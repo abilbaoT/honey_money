@@ -1180,87 +1180,54 @@ def _macro_fast_suggestions(conn, latest):
     return {sid for sid in valid_strategy_ids() if sid in before and sid in after and after[sid] > before[sid]}, transition
 
 
-_BIAS_GROUP_LABELS = {
-    "universe": "Universo",
-    "survivors": "Supervivientes",
-    "scored": "Puntuadas",
-    "selected": "Seleccionadas",
-    "top_decile": "Top 10 %",
-    "top_10": "Top 10",
-    "top_20": "Top 20",
-    "top_30": "Top 30",
-    "manual": "Zona manual",
-    "blocked": "Descartadas",
+_BIAS_GROUP_LABELS: Dict[str, Tuple[str, str]] = {
+    "universe": ("Universo", "Universe"),
+    "survivors": ("Supervivientes", "Survivors"),
+    "scored": ("Puntuadas", "Scored"),
+    "selected": ("Seleccionadas", "Selected"),
+    "top_decile": ("Top 10 %", "Top 10%"),
+    "top_10": ("Top 10", "Top 10"),
+    "top_20": ("Top 20", "Top 20"),
+    "top_30": ("Top 30", "Top 30"),
+    "manual": ("Zona manual", "Manual zone"),
+    "blocked": ("Descartadas", "Discarded"),
 }
 
-_BIAS_GROUP_LABELS_EN = {
-    "universe": "Universe",
-    "survivors": "Survivors",
-    "scored": "Scored",
-    "selected": "Selected",
-    "top_decile": "Top 10%",
-    "top_10": "Top 10",
-    "top_20": "Top 20",
-    "top_30": "Top 30",
-    "manual": "Manual zone",
-    "blocked": "Blocked",
-}
-
-_BIAS_METRIC_LABELS: Dict[str, Tuple[str, str]] = {
-    "count": ("Número de empresas", "int"),
-    "market_cap_usd_median": ("Capitalización mediana", "musd"),
-    "revenue_ttm_median": ("Ingresos 12m (mediana)", "musd"),
-    "revenue_cagr_3y_median": ("Crecimiento ingresos 3a (mediana)", "pct"),
-    "revenue_growth_ttm_yoy_median": ("Crecimiento ingresos 12m (mediana)", "pct"),
-    "roic_median": ("ROIC mediano", "pct"),
-    "operating_margin_median": ("Margen operativo mediano", "pct"),
-    "fcf_margin_median": ("Margen FCF mediano", "pct"),
-    "dividend_payers_share": ("Empresas con dividendo", "pct"),
-    "dividend_yield_median": ("Rentabilidad por dividendo (mediana)", "pct"),
-    "dividend_yield_mean": ("Rentabilidad por dividendo (media)", "pct"),
-    "shareholder_yield_median": ("Retorno al accionista (mediana)", "pct"),
-    "shareholder_yield_mean": ("Retorno al accionista (media)", "pct"),
-    "quality_median": ("Calidad mediana", "num1"),
-    "valuation_median": ("Valoración mediana", "num1"),
-    "combined_median": ("Puntuación combinada mediana", "num1"),
-    "net_debt_to_ebitda_median": ("Deuda neta / EBITDA (mediana)", "num1"),
-    "beta_median": ("Beta mediana", "num2"),
-    "age_years_median": ("Antigüedad cotizada (años)", "num1"),
-    "profitability_share": ("Empresas rentables", "pct"),
-    "positive_fcf_share": ("Con flujo de caja positivo", "pct"),
-}
-
-_BIAS_METRIC_LABELS_EN: Dict[str, Tuple[str, str]] = {
-    "count": ("Number of companies", "int"),
-    "market_cap_usd_median": ("Median market cap", "musd"),
-    "revenue_ttm_median": ("TTM revenue (median)", "musd"),
-    "revenue_cagr_3y_median": ("3y revenue growth (median)", "pct"),
-    "revenue_growth_ttm_yoy_median": ("12m revenue growth (median)", "pct"),
-    "roic_median": ("Median ROIC", "pct"),
-    "operating_margin_median": ("Median operating margin", "pct"),
-    "fcf_margin_median": ("Median FCF margin", "pct"),
-    "dividend_payers_share": ("Dividend-paying companies", "pct"),
-    "dividend_yield_median": ("Dividend yield (median)", "pct"),
-    "dividend_yield_mean": ("Dividend yield (mean)", "pct"),
-    "shareholder_yield_median": ("Shareholder yield (median)", "pct"),
-    "shareholder_yield_mean": ("Shareholder yield (mean)", "pct"),
-    "quality_median": ("Median quality", "num1"),
-    "valuation_median": ("Median valuation", "num1"),
-    "combined_median": ("Median combined score", "num1"),
-    "net_debt_to_ebitda_median": ("Net debt / EBITDA (median)", "num1"),
-    "beta_median": ("Median beta", "num2"),
-    "age_years_median": ("Listed history (years)", "num1"),
-    "profitability_share": ("Profitable companies", "pct"),
-    "positive_fcf_share": ("Positive free cash flow", "pct"),
+_BIAS_METRIC_LABELS: Dict[str, Tuple[str, str, str]] = {
+    "count": ("Número de empresas", "Number of companies", "int"),
+    "market_cap_usd_median": ("Capitalización mediana", "Median market cap", "musd"),
+    "revenue_ttm_median": ("Ingresos 12m (mediana)", "Revenue TTM (median)", "musd"),
+    "revenue_cagr_3y_median": ("Crecimiento ingresos 3a (mediana)", "Revenue growth 3y (median)", "pct"),
+    "revenue_growth_ttm_yoy_median": ("Crecimiento ingresos 12m (mediana)", "Revenue growth TTM (median)", "pct"),
+    "roic_median": ("ROIC mediano", "Median ROIC", "pct"),
+    "operating_margin_median": ("Margen operativo mediano", "Median operating margin", "pct"),
+    "fcf_margin_median": ("Margen FCF mediano", "Median FCF margin", "pct"),
+    "dividend_payers_share": ("Empresas con dividendo", "Dividend payers", "pct"),
+    "dividend_yield_median": ("Rentabilidad por dividendo (mediana)", "Dividend yield (median)", "pct"),
+    "dividend_yield_mean": ("Rentabilidad por dividendo (media)", "Dividend yield (mean)", "pct"),
+    "shareholder_yield_median": ("Retorno al accionista (mediana)", "Shareholder yield (median)", "pct"),
+    "shareholder_yield_mean": ("Retorno al accionista (media)", "Shareholder yield (mean)", "pct"),
+    "quality_median": ("Calidad mediana", "Median quality", "num1"),
+    "valuation_median": ("Valoración mediana", "Median valuation", "num1"),
+    "combined_median": ("Puntuación combinada mediana", "Median combined score", "num1"),
+    "net_debt_to_ebitda_median": ("Deuda neta / EBITDA (mediana)", "Net debt / EBITDA (median)", "num1"),
+    "beta_median": ("Beta mediana", "Median beta", "num2"),
+    "age_years_median": ("Antigüedad cotizada (años)", "Years listed", "num1"),
+    "profitability_share": ("Empresas rentables", "Profitable companies", "pct"),
+    "positive_fcf_share": ("Con flujo de caja positivo", "Positive free cash flow", "pct"),
 }
 
 
 def localize_bias_html(bias_html: str, lang: Optional[str] = None) -> str:
-    """Translates stored FAST statistical-summary HTML into English when `lang == 'en'`."""
-    if not bias_html or i18n.active_lang(lang) != "en":
-        return bias_html or ""
+    """Display saved FAST cohorts in either language without rewriting historical runs."""
+    if not bias_html:
+        return ""
+    to_en = i18n.active_lang(lang) == "en"
+    # All imports include this heading. Never interpret a localized decimal as a thousands separator.
+    source_en = "Active thresholds: minimum quality " in bias_html or "<th>Indicator</th>" in bias_html
+    if source_en == to_en:
+        return bias_html
     out = bias_html
-    # Static prose & table headers
     phrases = [
         ("Umbrales activos: calidad mínima ", "Active thresholds: minimum quality "),
         (" · selección automática ", " · automatic selection "),
@@ -1272,72 +1239,76 @@ def localize_bias_html(bias_html: str, lang: Optional[str] = None) -> str:
         (">Automática<", ">Automatic<"),
         (">Sí<", ">Yes<"),
     ]
-    for es_s, en_s in phrases:
-        out = out.replace(es_s, en_s)
-    # Cohort headers
-    for k, es_lbl in _BIAS_GROUP_LABELS.items():
-        en_lbl = _BIAS_GROUP_LABELS_EN.get(k)
-        if en_lbl and en_lbl != es_lbl:
-            out = out.replace(f">{es_lbl}<", f">{en_lbl}<")
-    # Metric labels
-    for k, (es_lbl, _) in _BIAS_METRIC_LABELS.items():
-        en_pair = _BIAS_METRIC_LABELS_EN.get(k)
-        if en_pair and en_pair[0] != es_lbl:
-            out = out.replace(f">{es_lbl}<", f">{en_pair[0]}<")
-            out = out.replace(f"<strong>{es_lbl}:</strong>", f"<strong>{en_pair[0]}:</strong>")
-    # Spanish number formatting inside numeric cells: "12.830 M$" -> "$12,830M", "7,3 %" -> "7.3%", "50,5" -> "50.5"
-    def _en_num_cell(m: re.Match) -> str:
-        prefix, inner, suffix = m.group(1), m.group(2), m.group(3)
+    for es, en in phrases:
+        out = out.replace(es, en) if to_en else out.replace(en, es)
+    for es, en in [*_BIAS_GROUP_LABELS.values(), *((es, en) for es, en, _ in _BIAS_METRIC_LABELS.values())]:
+        src, dst = (es, en) if to_en else (en, es)
+        out = out.replace(f">{src}<", f">{dst}<")
+        out = out.replace(f"<strong>{src}:</strong>", f"<strong>{dst}:</strong>")
+
+    def _number(m: re.Match) -> str:
+        prefix, inner, suffix = m.groups()
         t = inner.strip()
-        if t.endswith(" M$"):
-            t = "$" + t[:-3].replace(".", ",") + "M"
-        elif t.endswith(" %"):
-            t = t[:-2].replace(".", "").replace(",", ".") + "%"
-        elif re.fullmatch(r"-?\d{1,3}(\.\d{3})+", t):
-            t = t.replace(".", ",")
-        elif re.fullmatch(r"-?\d+,\d+", t):
-            t = t.replace(",", ".")
+        if to_en and t.endswith(" M$"):
+            sign = "-" if t.startswith("-") else ""
+            t = sign + "$" + t.removeprefix("-")[:-3].replace(".", ",") + "M"
+        elif not to_en and re.fullmatch(r"-?\$[\d,]+M", t):
+            t = t[:-1].replace("$", "").replace(",", ".") + " M$"
+        elif re.fullmatch(r"-?[\d.,]+(?: ?%)?", t):
+            t = t.translate(str.maketrans(".,", ",."))
+            t = t.replace(" %", "%") if to_en else t.replace("%", " %")
         return f"{prefix}{t}{suffix}"
 
-    out = re.sub(r"(<td class=['\"][^'\"]*\bnum\b[^'\"]*['\"]>)([^<]+)(</td>)", _en_num_cell, out)
-    return out
+    return re.sub(r"(<td class=['\"][^'\"]*\bnum\b[^'\"]*['\"]>)([^<]+)(</td>)", _number, out)
+
+
+def _bias_label(key: str) -> Tuple[str, str]:
+    """(label in the active language, value kind) of a bias metric."""
+    if key in _BIAS_METRIC_LABELS:
+        es, en, kind = _BIAS_METRIC_LABELS[key]
+        return i18n.choose(es, en), kind
+    return key.replace("_", " ").capitalize(), "auto"
 
 
 def _fmt_bias_val(key: str, val: Any, kind: str = "auto") -> str:
+    """A bias table cell, written with the number format of the active language."""
     if val is None or val == "":
         return "—"
     if isinstance(val, bool):
-        return "Sí" if val else "No"
+        return i18n.choose("Sí", "Yes") if val else "No"
     if isinstance(val, (int, float)):
         fv = float(val)
         if kind == "int" or key.endswith("_count") or key == "count":
-            return f"{int(round(fv)):,}".replace(",", ".")
+            return i18n.fmt_num(fv, 0)
         if kind == "musd" or "market_cap" in key or ("usd" in key and abs(fv) >= 1e5):
-            return f"{fv / 1e6:,.0f} M$".replace(",", ".")
+            return i18n.fmt_usd_m(fv, 0)
         if kind == "pct" or key.endswith(("_share", "_pct", "_yield_median", "_margin_median", "_cagr_3y_median", "_yoy_median")):
-            return f"{fv * 100:.1f} %".replace(".", ",")
+            return i18n.fmt_pct(fv, 1)
         if kind == "num2":
-            return f"{fv:.2f}".replace(".", ",")
-        if kind == "num1":
-            return f"{fv:.1f}".replace(".", ",")
-        return f"{fv:,.1f}".replace(",", "X").replace(".", ",").replace("X", ".")
+            return i18n.fmt_num(fv, 2)
+        return i18n.fmt_num(fv, 1)
     if isinstance(val, dict):
         pairs = []
         for sk, sv in list(val.items())[:5]:
-            s_txt = f"{float(sv) * 100:.1f} %".replace(".", ",") if isinstance(sv, float) and 0 <= sv <= 1 else str(sv)
+            s_txt = i18n.fmt_pct(sv, 1) if isinstance(sv, float) and 0 <= sv <= 1 else str(sv)
             pairs.append(f"{sk}: {s_txt}")
         return " · ".join(pairs)
     return str(val)
 
 
 def _render_bias_html(bias_report: Any, scores_payload: Dict[str, Any], sel_cfg: Dict[str, Any]) -> str:
-    """Renders a clean Spanish comparison table of FAST cohort statistics + selectable companies."""
+    """Comparison table of FAST cohort statistics + selectable companies, in the language active at import."""
+    ch = i18n.choose
     auto_t = float(sel_cfg["auto_threshold"])
     manual_t = float(sel_cfg["manual_threshold"])
     qmin = float(sel_cfg["min_quality"])
     parts: List[str] = [
-        f"<p class='small text-secondary mb-3'>Umbrales activos: calidad mínima <strong>{qmin:g}</strong> · "
-        f"selección automática <strong>≥ {auto_t:g}</strong> · zona manual <strong>{manual_t:g}–{auto_t:g}</strong>.</p>"
+        "<p class='small text-secondary mb-3'>"
+        + ch(f"Umbrales activos: calidad mínima <strong>{qmin:g}</strong> · "
+             f"selección automática <strong>≥ {auto_t:g}</strong> · zona manual <strong>{manual_t:g}–{auto_t:g}</strong>.",
+             f"Active thresholds: minimum quality <strong>{qmin:g}</strong> · "
+             f"automatic selection <strong>≥ {auto_t:g}</strong> · manual zone <strong>{manual_t:g}–{auto_t:g}</strong>.")
+        + "</p>"
     ]
     if isinstance(bias_report, dict):
         cohort_keys = [k for k, v in bias_report.items() if isinstance(v, dict) and k in _BIAS_GROUP_LABELS]
@@ -1355,13 +1326,14 @@ def _render_bias_html(bias_report: Any, scores_payload: Dict[str, Any], sel_cfg:
                             metric_keys.append(mk)
             if metric_keys:
                 parts.append("<div class='table-responsive mb-3'><table class='table table-sm align-middle mb-0'>")
-                parts.append("<thead><tr><th>Indicador</th>")
+                parts.append(f"<thead><tr><th>{ch('Indicador', 'Indicator')}</th>")
                 for ck in cohort_keys:
-                    col_lbl = _BIAS_GROUP_LABELS.get(ck, ck.replace("_", " ").capitalize())
+                    grp = _BIAS_GROUP_LABELS.get(ck)
+                    col_lbl = ch(*grp) if grp else ck.replace("_", " ").capitalize()
                     parts.append(f"<th class='text-end'>{html.escape(col_lbl)}</th>")
                 parts.append("</tr></thead><tbody>")
                 for mk in metric_keys:
-                    mlbl, mkind = _BIAS_METRIC_LABELS.get(mk, (mk.replace("_", " ").capitalize(), "auto"))
+                    mlbl, mkind = _bias_label(mk)
                     parts.append(f"<tr><td class='small'>{html.escape(mlbl)}</td>")
                     for ck in cohort_keys:
                         cell = _fmt_bias_val(mk, bias_report[ck].get(mk), mkind)
@@ -1374,7 +1346,7 @@ def _render_bias_html(bias_report: Any, scores_payload: Dict[str, Any], sel_cfg:
         for k, v in bias_report.items():
             if k in cohort_keys or k in ("strategy_id", "data_cutoff", "generated_at"):
                 continue
-            lbl, kind = _BIAS_METRIC_LABELS.get(k, (k.replace("_", " ").capitalize(), "auto"))
+            lbl, kind = _bias_label(k)
             if isinstance(v, (int, float, str)):
                 extras.append(f"<li><strong>{html.escape(lbl)}:</strong> {html.escape(_fmt_bias_val(k, v, kind))}</li>")
             elif isinstance(v, dict) and v:
@@ -1393,13 +1365,15 @@ def _render_bias_html(bias_report: Any, scores_payload: Dict[str, Any], sel_cfg:
         if gate in ("auto", "manual"):
             sel_rows.append((gate, rec.get("ticker", ""), rec.get("name", ""), sel.get("combined"), (rec.get("quality") or {}).get("score")))
     if sel_rows:
-        parts.append("<div class='small fw-semibold mb-2'>Empresas seleccionables (automáticas y manuales)</div>")
+        parts.append(f"<div class='small fw-semibold mb-2'>{ch('Empresas seleccionables (automáticas y manuales)', 'Eligible companies (automatic and manual)')}</div>")
         parts.append("<div class='table-responsive'><table class='table table-sm align-middle mb-0'>")
-        parts.append("<thead><tr><th>Empresa</th><th>Puerta</th><th class='text-end'>Combinada</th><th class='text-end'>Calidad</th></tr></thead><tbody>")
+        parts.append(f"<thead><tr><th>{ch('Empresa', 'Company')}</th><th>{ch('Puerta', 'Gate')}</th>"
+                     f"<th class='text-end'>{ch('Combinada', 'Combined')}</th><th class='text-end'>{ch('Calidad', 'Quality')}</th></tr></thead><tbody>")
         for gate, tk, nm, comb, qual in sel_rows[:25]:
-            badge = "<span class='pill pill-green'>Automática</span>" if gate == "auto" else "<span class='pill pill-blue'>Manual</span>"
-            c_txt = f"{float(comb):.1f}".replace(".", ",") if comb is not None else "—"
-            q_txt = f"{float(qual):.1f}".replace(".", ",") if qual is not None else "—"
+            badge = (f"<span class='pill pill-green'>{ch('Automática', 'Automatic')}</span>" if gate == "auto"
+                     else "<span class='pill pill-blue'>Manual</span>")
+            c_txt = i18n.fmt_num(float(comb), 1) if comb is not None else "—"
+            q_txt = i18n.fmt_num(float(qual), 1) if qual is not None else "—"
             parts.append(
                 f"<tr><td class='small'><strong>{html.escape(str(tk))}</strong> <span class='text-secondary'>{html.escape(str(nm))}</span></td>"
                 f"<td>{badge}</td><td class='text-end small num'>{c_txt}</td><td class='text-end small num'>{q_txt}</td></tr>"

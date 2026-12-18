@@ -7,6 +7,7 @@ Strict grounding:
   - Forbidden financial-advice words are rejected.
   - Never alters deterministic regimes, alerts, or soft allocation weights.
 """
+import hashlib
 import json
 import re
 import sqlite3
@@ -54,14 +55,31 @@ def _fmt_num(v: Optional[float], dec: int = 2, signed: bool = False) -> Optional
 
 
 def _fmt_pts(v: Optional[float], dec: int = 2, signed: bool = False) -> Optional[str]:
+    from src import i18n
+
     if v is None:
         return None
     fmt = f"{v:+.{dec}f}" if signed else f"{v:.{dec}f}"
-    return fmt.replace(".", ",") + " puntos"
+    return (fmt + " pts") if i18n.active_lang() == "en" else (fmt.replace(".", ",") + " puntos")
 
 
 def _fmt_pctl(v: Optional[float]) -> Optional[str]:
-    return f"percentil {int(round(v * 100))}" if v is not None else None
+    from src import i18n
+
+    if v is None:
+        return None
+    return f"{i18n.choose('percentil', 'percentile')} {int(round(v * 100))}"
+
+
+def _fmt_usd(v: Optional[float], dec: int = 2, signed: bool = False) -> Optional[str]:
+    from src import i18n
+
+    if v is None:
+        return None
+    if i18n.active_lang() == "en":
+        sign = ("+" if v >= 0 else "-") if signed else ("-" if v < 0 else "")
+        return f"{sign}${abs(v):.{dec}f}"
+    return _fmt_num(v, dec, signed) + " $"
 
 
 def markers(snap: Dict[str, Any], cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
@@ -116,19 +134,19 @@ def markers(snap: Dict[str, Any], cfg: Optional[Dict[str, Any]] = None) -> Dict[
     put("vix_pctl", _fmt_pctl(t["vix"].get("percentile_hist")))
     put("vix3m", _fmt_num(t["vix3m"].get("value"), 2))
     put("vix_ratio", (_fmt_num(t.get("vix_to_vix3m"), 2) + "×") if t.get("vix_to_vix3m") is not None else None)
-    put("spy", (_fmt_num(t["spy"].get("value"), 2) + " $") if t["spy"].get("value") is not None else None)
-    put("spy_sma200", (_fmt_num(t.get("spy_sma200"), 2) + " $") if t.get("spy_sma200") is not None else None)
-    put("spy_chg_3m", (_fmt_num(t["spy"].get("change_3m"), 2, True) + " $") if t["spy"].get("change_3m") is not None else None)
+    put("spy", _fmt_usd(t["spy"].get("value")))
+    put("spy_sma200", _fmt_usd(t.get("spy_sma200")))
+    put("spy_chg_3m", _fmt_usd(t["spy"].get("change_3m"), 2, True))
     if t.get("spy_drawdown_52w") is not None:
         put("spy_dd_52w", _fmt_pct(t["spy_drawdown_52w"] * 100.0, 1, True))
     qqq = t.get("qqq") or {}
-    put("qqq", (_fmt_num(qqq.get("value"), 2) + " $") if qqq.get("value") is not None else None)
-    put("qqq_sma200", (_fmt_num(t.get("qqq_sma200"), 2) + " $") if t.get("qqq_sma200") is not None else None)
+    put("qqq", _fmt_usd(qqq.get("value")))
+    put("qqq_sma200", _fmt_usd(t.get("qqq_sma200")))
     if t.get("qqq_drawdown_52w") is not None:
         put("qqq_dd_52w", _fmt_pct(t["qqq_drawdown_52w"] * 100.0, 1, True))
     iwm = t.get("iwm") or {}
-    put("iwm", (_fmt_num(iwm.get("value"), 2) + " $") if iwm.get("value") is not None else None)
-    put("iwm_sma200", (_fmt_num(t.get("iwm_sma200"), 2) + " $") if t.get("iwm_sma200") is not None else None)
+    put("iwm", _fmt_usd(iwm.get("value")))
+    put("iwm_sma200", _fmt_usd(t.get("iwm_sma200")))
     if t.get("iwm_drawdown_52w") is not None:
         put("iwm_dd_52w", _fmt_pct(t["iwm_drawdown_52w"] * 100.0, 1, True))
     if t.get("iwm_to_spy_3m") is not None:
@@ -321,6 +339,14 @@ def build_user_prompt(snap: Dict[str, Any], vals: Dict[str, str], headlines: Lis
         headlines_block="\n".join(hl_lines),
         max_events=c["explain"]["max_events"],
     )
+
+
+def basis(snap: Dict[str, Any], cfg: Optional[Dict[str, Any]] = None) -> str:
+    """Cache key of what the reading is built on (summary, states and every marker value, without headlines):
+    two snapshots with the same basis can share one reading."""
+    c = cfg or load()
+    text = build_user_prompt(snap, markers(snap, c), [], c)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def run_explain(conn: sqlite3.Connection, snap: Dict[str, Any], headlines: List[Dict[str, Any]],

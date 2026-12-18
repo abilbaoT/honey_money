@@ -123,7 +123,7 @@ def test_config_retention_and_codex_effort():
     assert int(mcfg["triggers"]["freshness"]["retention_days"]) == 45
 
     acfg = deep_agent.load()
-    assert int(acfg["max_rounds"]) == 10
+    assert int(acfg["max_rounds"]) >= 15  # a full DEEP with validation retries needs about 12 rounds
     assert int(acfg["max_zero_retries"]) == 2
     codex_args = acfg["agents"]["codex"]["args"]
     assert any("model_reasoning_effort" in str(a) and "medium" in str(a) for a in codex_args)

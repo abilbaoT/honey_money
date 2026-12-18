@@ -140,7 +140,7 @@ def screen(strategy: str, data_cutoff: str, run_dir: str, limit: int = 0, fetch_
 
         conn = connect()
         n = health.record(conn, run_dir, _strategy(strategy)["strategy_id"])
-        logger.info(f"Missing-data cases recorded for maintenance: {n} (`federales health --run-dir {run_dir}`)")
+        logger.info(f"Missing-data cases recorded for maintenance: {n} (`honey_money health --run-dir {run_dir}`)")
         conn.close()
     if survivors and fetch_documents:
         from src.fetch import sec_documents
@@ -360,7 +360,7 @@ def _warn_contrast(records: List[Dict[str, Any]]) -> None:
     unchecked = [x["ticker"] for x in records if x["selection"]["selected"]
                  and x.get("ten_k_check", {}).get("status") == "NOT_CHECKED"]
     if unchecked:
-        logger.warning(f"  10-K contrast not done (statements not downloaded; `federales fetch statements`): "
+        logger.warning(f"  10-K contrast not done (statements not downloaded; `honey_money fetch statements`): "
                        f"{', '.join(unchecked)}")
 
 

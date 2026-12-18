@@ -97,7 +97,10 @@ def _uses_prompt_arg(name: str) -> bool:
 
 
 def command(name: str, exe: str, model: str, text: str = "", output: str = "") -> List[str]:
-    vals = {"project": str(ROOT), "queue": str(llm.queue_dir()), "model": model, "prompt": text, "output": output}
+    # Real paths: Codex refuses a path through a junction or symlink ("reparse point"), e.g. a data folder
+    # moved to another disk and linked back.
+    vals = {"project": str(ROOT.resolve()), "queue": str(llm.queue_dir().resolve()), "model": model, "prompt": text,
+            "output": output}
     return [exe] + [a.format(**vals) for a in load()["agents"][name]["args"]]
 
 
@@ -115,7 +118,7 @@ def _answer_request(name: str, exe: str, model: str, req: Path, skill: str, env:
     log = log_dir / f"{datetime.now():%Y%m%d-%H%M%S-%f}-{name}-{req.name.removesuffix('.request.json')}.log"
     try:
         with TemporaryDirectory(dir=log_dir) as scratch, log.open("w", encoding="utf-8") as out:
-            output = Path(scratch) / "answer.json"
+            output = Path(scratch).resolve() / "answer.json"
             proc = subprocess.run(command(name, exe, model, output=str(output)), input=text, encoding="utf-8",
                                   cwd=ROOT, env=env, stdout=out, stderr=subprocess.STDOUT,
                                   timeout=timeout, creationflags=_no_window_flags())

@@ -14,7 +14,7 @@ When a threshold of `review_when` is reached, `review()` asks the LLM (API or sk
 or regression, the metric, its note and the company's own tags of its latest reports that may hold the missing
 concept (the evidence). The LLM categorises the cause and proposes a fix citing only those tags. The proposals are
 checked against the evidence and stored as pending (`data_quality_proposal`); the user accepts or rejects each one
-(`decide()`: the application's settings or `federales health --accept/--reject`). Accepting an extra tag or an own
+(`decide()`: the application's settings or `honey_money health --accept/--reject`). Accepting an extra tag or an own
 tag pattern adds it to config/financial_data.json and raises its version; an imputation or leaving the company out
 is only recorded (it needs code or nothing). Without a model (review disabled, no API provider) the review is
 skipped and only the deterministic report is kept. Once a review is done, the case rows of the earlier runs of the
@@ -121,7 +121,7 @@ def report(conn: sqlite3.Connection, run_dir: str) -> Dict[str, Any]:
     run_dir = stored_path(run_dir)
     row = conn.execute("SELECT strategy_id, cutoff FROM data_quality_run WHERE run_dir = ?", (run_dir,)).fetchone()
     if row is None:
-        raise ValueError(f"{run_dir}: not recorded (run `federales health --run-dir {run_dir}` after a full screen)")
+        raise ValueError(f"{run_dir}: not recorded (run `honey_money health --run-dir {run_dir}` after a full screen)")
     strategy_id, cutoff = row
     prev = conn.execute("SELECT run_dir, cutoff, measured, missing, categories FROM data_quality_run WHERE strategy_id = ? "
                         "AND run_dir != ? AND cutoff <= ? ORDER BY cutoff DESC, recorded_at DESC LIMIT 1",
@@ -174,7 +174,7 @@ def splits_report(ciks: Optional[set] = None) -> Dict[str, Any]:
 
 def render_splits(sp_rep: Dict[str, Any], limit: int = 40) -> str:
     if not sp_rep.get("registry_present"):
-        return "## Desdoblamientos\n\nRegistro de desdoblamientos no encontrado (`federales fetch splits`).\n"
+        return "## Desdoblamientos\n\nRegistro de desdoblamientos no encontrado (`honey_money fetch splits`).\n"
     st = sp_rep.get("stats") or {}
     lines = [
         "## Desdoblamientos (registro único)",
@@ -307,7 +307,7 @@ def render(rep: Dict[str, Any], review: Optional[Dict[str, Any]] = None) -> str:
     lines += ["", f"Revisión con LLM: {'sí — ' + '; '.join(rep['review_reasons']) if rep['review_due'] else 'no hace falta'}"]
     if review:
         lines += ["", "## Propuestas del LLM (pendientes: se aceptan o rechazan en los ajustes de la aplicación o con "
-                  "`federales health --accept/--reject ID`)", ""]
+                  "`honey_money health --accept/--reject ID`)", ""]
         for x in review.get("proposals", []):
             p = x.get("proposal") or {}
             lines.append(f"- **{x['ticker']}** [{labels.get(x.get('category'), x.get('category'))}] {x.get('cause', '')} "

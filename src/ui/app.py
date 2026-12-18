@@ -35,7 +35,7 @@ TEMPLATES_DIR = UI_DIR / "templates"
 STATIC_DIR = UI_DIR / "static"
 
 _SAFE_TOKEN = re.compile(r"^[A-Za-z0-9._-]+$")
-_SAFE_TICKER = re.compile(r"^[A-Za-z0-9.-]{1,12}$")
+_SAFE_TICKER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,11}$")  # never starts with "-": it would read as an option
 
 
 # ---------------------------------------------------------------------------
@@ -220,6 +220,7 @@ def create_app(
     shutdown_callback: Optional[Callable[[], None]] = None,
     heartbeat_timeout_seconds: float = 65.0,
     demo_mode: bool = False,
+    trusted_hosts: Optional[List[str]] = None,
 ) -> FastAPI:
     is_demo = bool(demo_mode or os.getenv("HONEY_MONEY_DEMO") == "1")
     hb_state: Dict[str, Any] = {
@@ -298,6 +299,38 @@ def create_app(
     app = FastAPI(title="Honey Money", docs_url=None, redoc_url=None, lifespan=_lifespan)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+    from src.ui import security as _sec
+
+    _extra_hosts = _sec.allowed_hosts(trusted_hosts)
+
+    @app.middleware("http")
+    async def _local_guard(request: Request, call_next):
+        h = request.headers
+        host = h.get("host", "")
+        if not _sec.host_allowed(host, _extra_hosts):
+            return Response(
+                choose(
+                    "Honey Money solo atiende peticiones dirigidas a este equipo (localhost o una dirección IP; "
+                    "otros nombres, en HONEY_MONEY_ALLOWED_HOSTS).",
+                    "Honey Money only answers requests addressed to this computer (localhost or an IP address; "
+                    "other names go in HONEY_MONEY_ALLOWED_HOSTS).",
+                ),
+                status_code=403, media_type="text/plain; charset=utf-8",
+            )
+        if not _sec.same_origin(request.method, host, h.get("origin"), h.get("sec-fetch-site"), h.get("referer")):
+            return Response(
+                choose(
+                    "Honey Money ha rechazado un cambio enviado desde otra página web.",
+                    "Honey Money rejected a change sent from another web page.",
+                ),
+                status_code=403, media_type="text/plain; charset=utf-8",
+            )
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        return resp
+
     from src import i18n
 
     @app.middleware("http")
@@ -362,6 +395,11 @@ def create_app(
             **extra,
         }
 
+    def _follow_language(code: str) -> None:
+        """A session started with `--lang` follows the language the user picks afterwards in the app."""
+        if os.getenv("HONEY_MONEY_LANG"):
+            os.environ["HONEY_MONEY_LANG"] = code
+
     # --- App lifecycle: browser heartbeat & explicit shutdown ---
     @app.post("/settings/language")
     def settings_language_toggle(
@@ -374,6 +412,7 @@ def create_app(
         code = i18n.normalize_lang(lang) or i18n.DEFAULT_LANG
         with closing(connect()) as conn:
             user_settings.save(conn, {"ui_language": code})
+        _follow_language(code)
         target = next_url.strip()
         if not (target.startswith("/") and not target.startswith("//")):
             ref = request.headers.get("referer") or ""
@@ -1116,6 +1155,8 @@ def create_app(
                 raw = str(form[k]).strip()
                 values[k] = user_settings.validate(k, raw) if raw else user_settings.default(k)
             changed = user_settings.save(conn, values)
+            if "ui_language" in changed:
+                _follow_language(values["ui_language"])
             return _redirect_msg(
                 "/settings",
                 msg=(

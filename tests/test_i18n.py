@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -540,3 +541,25 @@ def test_stored_spanish_summaries_and_signals_localize_cleanly_in_english():
 
 
 
+
+
+def test_fast_cohort_table_is_written_in_the_active_language():
+    """The FAST cohort table stored at import follows the interface language, numbers included."""
+    from src import state
+
+    bias = {"universe": {"count": 1234, "market_cap_usd_median": 5.5e9, "dividend_payers_share": 0.125},
+            "selected": {"count": 10, "market_cap_usd_median": 2.0e9, "dividend_payers_share": 0.5}}
+    scores = {"companies": [{"ticker": "AAA", "name": "A", "selection": {"gate": "auto", "combined": 91.25},
+                             "quality": {"score": 80.0}}]}
+    sel = {"auto_threshold": 90, "manual_threshold": 80, "min_quality": 70}
+    with i18n.language_context("es"):
+        es = state._render_bias_html(bias, scores, sel)
+    with i18n.language_context("en"):
+        en = state._render_bias_html(bias, scores, sel)
+    assert "Número de empresas" in es and "1.234" in es and "12,5 %" in es and "Automática" in es
+    assert "Number of companies" in en and "1,234" in en and "12.5%" in en and "$5,500M" in en
+    assert state.localize_bias_html(es, lang="en") == en
+    assert state.localize_bias_html(en, lang="es") == es
+    assert state.localize_bias_html(en, lang="en") == en
+    assert state.localize_bias_html(es, lang="es") == es
+    assert not re.search(r"[áéíóúñ]", re.sub(r"<[^>]+>", "", en))

@@ -21,7 +21,7 @@
     <form hx-post="/jobs/run" hx-target="#fast-job-status" hx-swap="innerHTML" class="d-flex align-items-center gap-2" id="fast-launch-form">
       <input type="hidden" name="action" value="fast_run" />
       <input type="hidden" name="inline_banner" value="1" />
-      <select name="strategy" id="fast-strategy-select" class="form-select form-select-sm" style="width: auto;">
+      <select name="strategy" id="fast-strategy-select" class="form-select form-select-sm" style="width: auto;" aria-label="{{ _('Estrategia', 'Strategy') }}">
         {% for s in view.strategies %}
           {% set is_busy = active_scopes.get('fast:' ~ s.strategy_id) %}
           <option value="{{ s.key }}" data-sid="{{ s.strategy_id }}" {% if (view.available and view.selected.strategy_id == s.strategy_id) or (not view.available and loop.first) %}selected{% endif %}>
@@ -80,15 +80,15 @@
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title m-0">{{ _('Empresas puntuadas', 'Scored companies') }} ({{ view.companies|length }})</h3>
     <div class="d-flex flex-wrap align-items-center gap-2">
-      <input type="search" id="fast-search" class="form-control form-control-sm" style="width: 190px;" placeholder="{{ _('Buscar ticker o nombre…', 'Search ticker or name…') }}" />
-      <select id="fast-gate" class="form-select form-select-sm" style="width: 175px;">
+      <input type="search" id="fast-search" aria-label="{{ _('Buscar ticker o nombre', 'Search ticker or name') }}" class="form-control form-control-sm" style="width: 190px;" placeholder="{{ _('Buscar ticker o nombre…', 'Search ticker or name…') }}" />
+      <select id="fast-gate" aria-label="{{ _('Filtrar por puerta', 'Filter by gate') }}" class="form-select form-select-sm" style="width: 175px;">
         <option value="">{{ _('Todas las zonas', 'All zones') }}</option>
         <option value="auto">{{ _('Automáticas', 'Automatic') }} (≥ {{ view.summary.auto_threshold|num(0) }})</option>
         <option value="manual">{{ _('Elegibles manuales', 'Manual eligible') }} ({{ view.summary.manual_threshold|num(0) }}–{{ view.summary.auto_threshold|num(0) }})</option>
         <option value="eligible">Auto + Manual</option>
         <option value="blocked">{{ _('Bloqueadas', 'Blocked') }}</option>
       </select>
-      <select id="fast-industry" class="form-select form-select-sm" style="width: 165px;">
+      <select id="fast-industry" aria-label="{{ _('Filtrar por industria', 'Filter by industry') }}" class="form-select form-select-sm" style="width: 165px;">
         <option value="">{{ _('Todas las industrias', 'All industries') }}</option>
         {% for ind in view.industries %}
           <option value="{{ ind }}">{{ ind }}</option>

@@ -278,7 +278,7 @@
         </div>
         <form method="post" action="/settings/restore" enctype="multipart/form-data" class="d-flex flex-wrap align-items-center gap-2"
               onsubmit="return confirm('{{ _('¿Restaurar esta copia de seguridad? Se guardará antes un respaldo automático de tus datos actuales.', 'Restore this backup? An automatic backup of your current data will be saved first.') }}');">
-          <input type="file" name="backup_file" accept=".db,.sqlite,.sqlite3" class="form-control form-control-sm" style="max-width:260px;" required />
+          <input type="file" name="backup_file" aria-label="{{ _('Copia de seguridad (.db)', 'Backup file (.db)') }}" accept=".db,.sqlite,.sqlite3" class="form-control form-control-sm" style="max-width:260px;" required />
           <button type="submit" class="btn btn-primary btn-sm">{{ _('Restaurar', 'Restore') }}</button>
         </form>
       </div>

@@ -712,3 +712,27 @@ def test_fast_reasons_of_a_10k_hold_are_localized(monkeypatch):
                                       "con el 10-K (a revisar)")
     monkeypatch.setenv("HONEY_MONEY_LANG", "en")
     assert fast_reason_es(reason) == "10-K check: revenue differs from the 10-K, fcf differs from the 10-K (to review)"
+
+
+def test_home_lists_a_deep_analysis_in_progress(tmp_path: Path, monkeypatch):
+    """Home used to fail (500) whenever a DEEP analysis was half done."""
+    from src import db
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    conn = db.connect(tmp_path / "federales.db")
+    conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('0000000001', 'T1', 'Test 1')")
+    for run, stage, facts in (("r1", "done", "2026-06-30"), ("r2", "reading", "2026-09-30")):
+        db.upsert(conn, "fast_run", {"run_dir": str(tmp_path / "runs" / run), "strategy_id": "VALUE_INVESTING",
+                                     "strategy_version": "1", "data_cutoff": "2026-12-01", "code_commit": "x",
+                                     "companyfacts_modified": "", "imported_at": "2026-12-01"}, ["run_dir"])
+        rid = conn.execute("SELECT max(id) FROM fast_run").fetchone()[0]
+        conn.execute("INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, "
+                     "deep_config_version, inputs_key, code_commit, created_at, updated_at) VALUES "
+                     "('0000000001', ?, 'VALUE_INVESTING', '2026-12-01', ?, ?, 'llm', '3', ?, 'x', 'n', 'n')",
+                     (rid, facts, stage, run))
+    conn.commit()
+    conn.close()
+    r = _client().get("/")
+    assert r.status_code == 200
+    assert "T1" in r.text

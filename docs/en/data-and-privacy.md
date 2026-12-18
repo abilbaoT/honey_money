@@ -34,6 +34,9 @@ SQLite (`federales.db`) stores your transactions, analyses and preferences. Lab 
 ### 1-Click Backup & Restore
 Under **Settings**, download a `.db` backup or restore a previous one with integrity checks and an automatic safety copy (`federales.pre_restore_<date>.bak`). The backup is upgraded to the current version in a temporary folder first; a backup from a newer Honey Money version, or one that cannot be upgraded, is refused without touching your database. When an app update changes the database structure, a copy is saved first next to `federales.db` (`federales.pre_migration_v<N>.bak`). Copy Lab drafts and custom strategy JSON files separately when moving to another computer. Price caches and historical study reports are also outside the database backup.
 
+### Who can talk to the app
+The application runs on your computer, without accounts. It only accepts changes (trades, settings, restores, tasks) sent from its own pages, and only answers requests addressed to `localhost` or an IP address. Another website open in the same browser cannot record trades or download your backup. If you open it from another computer on your network by a host name, add that name to `HONEY_MONEY_ALLOWED_HOSTS` in `.env`.
+
 ---
 
 ## Freshness Windows & Objective Review Triggers

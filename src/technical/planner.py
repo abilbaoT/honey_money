@@ -383,23 +383,30 @@ def build_position_plan(
         plan_status = "REQUIRE_FUNDAMENTAL_REVIEW"
         preferred_strategy = "AWAITING_DEEP_REVIEW" if pending_review else "BLOCKED_FUNDAMENTAL_ALERT"
         if pending_review:
-            trig_txt = "; ".join(pending_triggers[:3]) if pending_triggers else "disparador activo de seguimiento"
-            required_reviews.append(
+            trig_txt = "; ".join(pending_triggers[:3]) if pending_triggers else ch(
+                "disparador activo de seguimiento", "active monitoring trigger")
+            required_reviews.append(ch(
                 f"A la espera de revisión DEEP ({trig_txt}): "
-                "no se abren tramos nuevos ni se promedia a la baja hasta completar «Revisar DEEP» y confirmar la tesis."
-            )
+                "no se abren tramos nuevos ni se promedia a la baja hasta completar «Revisar DEEP» y confirmar la tesis.",
+                f"Awaiting DEEP review ({trig_txt}): "
+                "no new tranches or averaging down until «Review DEEP» is done and the thesis is confirmed.",
+            ))
         if thesis_alert_blocked:
-            required_reviews.append(
+            required_reviews.append(ch(
                 f"Tesis en estado '{thesis_state_word(thesis_state)}' con alerta nivel {alert_level} ({rev.get('alert_label')}): "
-                "prohibido abrir tramos nuevos o promediar a la baja hasta revisar en DEEP."
-            )
+                "prohibido abrir tramos nuevos o promediar a la baja hasta revisar en DEEP.",
+                f"Thesis '{thesis_state_word(thesis_state)}' with alert level {alert_level} ({rev.get('alert_label')}): "
+                "no new tranches or averaging down until DEEP is reviewed.",
+            ))
         tranches.append({
             "id": "TRANCHE_BLOCKED",
             "type": "INITIAL",
             "allocation_pct_of_target": 0.0,
             "zone": None,
             "conditions": [
-                "A la espera de revisión DEEP" if pending_review else f"Bloqueado por alerta fundamental nivel {alert_level} ({thesis_state})"
+                ch("A la espera de revisión DEEP", "Awaiting DEEP review") if pending_review
+                else ch(f"Bloqueado por alerta fundamental nivel {alert_level} ({thesis_state_word(thesis_state)})",
+                        f"Blocked by fundamental alert level {alert_level} ({thesis_state_word(thesis_state)})")
             ],
             "status": "BLOCKED",
         })
@@ -429,8 +436,9 @@ def build_position_plan(
                 "allocation_pct_of_target": tranche_weights[idx - 1],
                 "zone": {"lower_bound": sup["lower_bound"], "upper_bound": sup["upper_bound"], "strength": sup.get("strength")},
                 "conditions": [
-                    f"Retroceso hasta zona de soporte {sup['lower_bound']:.2f}–{sup['upper_bound']:.2f} $ (bajo techo {max_p:.2f} $)",
-                    "Tesis intacta (alerta 0 en deep check)",
+                    ch(f"Retroceso hasta zona de soporte {sup['lower_bound']:.2f}–{sup['upper_bound']:.2f} $ (bajo techo {max_p:.2f} $)",
+                       f"Pullback to support zone ${sup['lower_bound']:.2f}–${sup['upper_bound']:.2f} (below ${max_p:.2f} ceiling)"),
+                    ch("Tesis intacta (alerta 0 en deep check)", "Thesis intact (alert 0 in deep check)"),
                 ],
                 "status": "PENDING",
             })
@@ -443,8 +451,9 @@ def build_position_plan(
                 "allocation_pct_of_target": unallocated,
                 "zone": None,
                 "conditions": [
-                    f"Reserva para soporte adicional o confirmación siempre por debajo de {max_p:.2f} $",
-                    "Tesis intacta (alerta 0 en deep check)",
+                    ch(f"Reserva para soporte adicional o confirmación siempre por debajo de {max_p:.2f} $",
+                       f"Reserve for a further support or confirmation, always below ${max_p:.2f}"),
+                    ch("Tesis intacta (alerta 0 en deep check)", "Thesis intact (alert 0 in deep check)"),
                 ],
                 "status": "PENDING",
             })
@@ -457,8 +466,8 @@ def build_position_plan(
             "allocation_pct_of_target": tranche_weights[0],
             "zone": {"lower_bound": round(price - 0.5 * atr, 2), "upper_bound": min(max_p, round(price + 0.5 * atr, 2))},
             "conditions": [
-                f"Esperar a que pase el evento del {events[0]['date']}",
-                f"Mantener precio <= {max_p:.2f} $ y tesis sin deterioro",
+                ch(f"Esperar a que pase el evento del {events[0]['date']}", f"Wait until the {events[0]['date']} event has passed"),
+                ch(f"Mantener precio <= {max_p:.2f} $ y tesis sin deterioro", f"Price <= ${max_p:.2f} and no thesis deterioration"),
             ],
             "status": "PENDING",
         })
@@ -584,8 +593,10 @@ def build_position_plan(
         "unmet_conditions": pyramid_unmet,
         "conditions": (
             [
-                f"Cierre semanal confirmado por encima de {pyramid_level:.2f} $" if pyramid_level else "Continuación de tendencia alcista con apoyo limpio",
-                f"Precio de entrada <= {max_p:.2f} $ y tesis 'reforzada' (alerta 0)",
+                ch(f"Cierre semanal confirmado por encima de {pyramid_level:.2f} $", f"Confirmed weekly close above ${pyramid_level:.2f}")
+                if pyramid_level else ch("Continuación de tendencia alcista con apoyo limpio", "Uptrend continuation with clean support"),
+                ch(f"Precio de entrada <= {max_p:.2f} $ y tesis 'reforzada' (alerta 0)",
+                   f"Entry price <= ${max_p:.2f} and 'strengthened' thesis (alert 0)"),
             ]
             if allow_pyramiding else pyramid_unmet
         ),
