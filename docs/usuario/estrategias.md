@@ -17,7 +17,7 @@ Honey Money incluye tres estrategias base listas para usar —y clonables en el 
 | **Salida por deterioro (calibrada)** | Nota combinada FAST `< 75` o fallo de mandato | Dos cortes FAST consecutivos con calidad `< 60` o fallo de mandato, o caída de calidad `≥ 18 pts` desde la entrada | Un corte FAST con calidad `< 55` o fallo de mandato, doble confirmación ágil o guarda de solvencia/dilución |
 | **Salida por sobreextensión** | Integrada en combinada `< 75` | `vProf < 35` + 2 escalones semanales (`50 %` bajo `SMA 30s` / `50 %` bajo `SMA 50s`) | `vProf < 50` + 2 escalones semanales (`60 %` bajo `SMA 20s` / `40 %` bajo `SMA 40s`) |
 
-*Cifras procedentes de la configuración vigente (`Value Investing 2.2.1 / DEEP 1.5.1`, `Compounders 4.2.2 / DEEP 2.2.1`, `Small Caps 4.4.2 / DEEP 2.2.1`). Tope de seguridad: **10** candidatas automáticas por estrategia.*
+*Cifras procedentes de la configuración vigente (`Value Investing 2.2.2 / DEEP 1.5.1`, `Compounders 4.2.3 / DEEP 2.2.1`, `Small Caps 4.4.3 / DEEP 2.2.1`). Tope de seguridad: **10** candidatas automáticas por estrategia.*
 
 ---
 

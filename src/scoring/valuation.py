@@ -20,12 +20,15 @@ strategy["valuation"]:
       log(multiple) = a + b·drivers (+ industry); the residual says how much cheaper (negative) or dearer the
       company trades than companies with its quality; it is scored as the percentile of −residual. If the fit
       has R² < min_r2 or fewer than min_companies, the relative part is not used and the yields take all.
+    profitable_peer_metric   catalog metric whose value > 0 makes a company a profitable peer: the vProf
+                      (profitable_score) is the percentile of the valuation among those peers (at least 10)
 """
 import math
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from src.scoring.inputs import is_profitable
 from src.scoring.quality import percentile
 
 
@@ -123,16 +126,6 @@ def fit_relative(rows: List[Dict[str, Any]], rel: Dict[str, Any], quality: Dict[
             "reason": "" if used else f"R² {r2:.3f} < {rel['min_r2']}"}
 
 
-def _is_profitable_peer(r: Dict[str, Any]) -> bool:
-    """True when the company has positive operating margin (or maintenance cash margin when absent)."""
-    inp = r.get("inputs") or {}
-    for k in ("operating_margin", "valuation:operating_margin", "maintenance_cash_margin"):
-        pair = inp.get(k)
-        if pair and pair[0] is not None:
-            return float(pair[0]) > 0.0
-    return False
-
-
 def score(rows: List[Dict[str, Any]], val: Dict[str, Any], quality: Dict[str, Optional[float]]) -> Dict[str, Any]:
     """{"companies": {ticker: valuation}, "relative_fit": fit} over the universe rows."""
     ys = _yields(rows, val)
@@ -156,8 +149,8 @@ def score(rows: List[Dict[str, Any]], val: Dict[str, Any], quality: Dict[str, Op
         out[t] = {"score": v_round, "profitable_score": None, "yields_score": y["score"], "yields": y["yields"],
                   "relative": {"residual": None if resid is None else round(resid, 4),
                                "percentile": None if rel_pct is None else round(rel_pct, 2)}}
-    # Valuation percentile restricted to profitable peers (vProf: lower = more extended vs profitable peers)
-    prof_ref = sorted(raw_scores[r["ticker"]] for r in rows if raw_scores[r["ticker"]] is not None and _is_profitable_peer(r))
+    # vProf: valuation percentile among the profitable peers (lower = more extended against them)
+    prof_ref = sorted(raw_scores[r["ticker"]] for r in rows if raw_scores[r["ticker"]] is not None and is_profitable(r.get("inputs") or {}))
     if len(prof_ref) >= 10:
         for r in rows:
             t = r["ticker"]

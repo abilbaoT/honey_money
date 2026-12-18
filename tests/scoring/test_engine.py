@@ -122,7 +122,12 @@ def synthetic_company(i, names, rnd):
         vals["pre_rnd_maintenance_fcf_ttm"] = vals["market_cap"] * rnd.uniform(-0.02, 0.12) if rnd.random() < 0.9 else None
     vals["revenue_ttm"] = 10 ** rnd.uniform(6, 10)
     vals["cash_burning"] = rnd.random() < (0.8 if (vals.get("ebitda_ttm") or 0) <= 0 else 0.1)
-    if vals["cash_burning"]:
+    if "fcf_ttm" in names:                     # the sign follows the cash burn, as in the catalog
+        sign = -1.0 if vals["cash_burning"] else 1.0
+        vals["fcf_ttm"] = sign * rnd.uniform(0.01, 0.5) if rnd.random() < 0.9 else None
+    if vals.get("fcf_ttm", 0.0) is None:       # the runway needs the cash flow
+        vals["cash_runway_months"] = Value(None, NOT_COMPUTABLE, note="fewer than 3 quarters with cash flow and capex")
+    elif vals["cash_burning"]:
         vals["cash_runway_months"] = rnd.uniform(3, 70)
     vals["asset_turnover"] = rnd.uniform(0.2, 3)
     vals["capex_to_revenue"] = rnd.uniform(0, 0.25)
@@ -272,6 +277,30 @@ def test_selection_combines_quality_and_price_as_the_strategy_says():
     assert not inc["selected"] and inc["gate"] == "blocked"
 
 
+@pytest.mark.parametrize("strategy", ["value-investing", "mid-large", "small"])
+def test_vprof_compares_only_with_a_positive_ttm_operating_margin(strategy):
+    """vProf: percentile of the valuation among the companies whose TTM operating margin is above zero (the
+    definition of the study that set the overextension exits); missing or zero margin is not a peer."""
+    from src.scoring import valuation
+    val = load(strategy)["valuation"]
+    assert val["profitable_peer_metric"] == "operating_margin_ttm"
+    assert specs(load(strategy))["valuation:profitable"] == {"metric": "operating_margin_ttm"}
+    simple = {"yields": {"y": {"metric": "fcf_to_ev", "weight": 1.0}}}
+    rows = []
+    for i in range(20):    # yields 1..20; even ones profitable, odd ones in losses, zero or without margin
+        margin = 0.1 if i % 2 == 0 else (-0.1, 0.0, None)[i % 3]
+        rows.append({"ticker": f"T{i:02d}", "inputs": {"yield:y": (float(i + 1), OK, ""),
+                                                        "valuation:profitable": (margin, OK, "")}})
+    out = valuation.score(rows, simple, {})["companies"]
+    profitable = sorted(out[f"T{i:02d}"]["score"] for i in range(0, 20, 2))
+    assert len(profitable) == 10
+    for r in rows:
+        assert out[r["ticker"]]["profitable_score"] == round(quality.percentile(out[r["ticker"]]["score"], profitable), 2)
+    assert out["T18"]["profitable_score"] == 95.0 and out["T19"]["profitable_score"] == 100.0  # 19 > every peer
+    rows[0]["inputs"]["valuation:profitable"] = (None, NOT_COMPUTABLE, "")   # 9 peers: too few, no vProf
+    assert all(v["profitable_score"] is None for v in valuation.score(rows, simple, {})["companies"].values())
+
+
 def test_auto_safety_cap_keeps_overflow_manually_eligible():
     cos = [_c("A", 96, 96), _c("B", 94, 94), _c("C", 92, 92), _c("D", 85, 85)]
     out = selection.select(cos, SEL)  # max_auto_companies = 2
@@ -348,7 +377,7 @@ def _leaves(node, path=()):
     elif isinstance(node, dict):
         for k, v in node.items():
             if k in ("description", "id", "reason", "strategy_id", "strategy_version", "schema_version", "metric",
-                     "series", "base", "signal"):
+                     "series", "base", "signal", "profitable_peer_metric"):
                 continue
             yield from _leaves(v, path + (k,))
     elif isinstance(node, list) and node and all(isinstance(x, str) for x in node):
@@ -435,9 +464,11 @@ def test_every_filter_parameter_has_an_effect(name):
     for idx, sic_code in enumerate(exc_sics):
         base[idx * 7 + 1]["sic"] = sic_code
         base[idx * 7 + 1]["foreign"] = False
-    for idx, cik_code in enumerate(strat["hygiene"].get("exclude_ciks") or {}):
-        base[idx * 7 + 2]["cik"] = cik_code
-        base[idx * 7 + 2]["foreign"] = False
+    filt = {"hygiene": strat["hygiene"], "mandate": strat["mandate"], "inputs": {}, "recency": {},
+            "business_model": strat["quality"]["business_model"]}
+    passing = [r for r in base if decide(Stub(r["vals"], foreign=r["foreign"], cik=r.get("cik")), r["sic"], filt)["passed"]]
+    for idx, cik_code in enumerate(strat["hygiene"].get("exclude_ciks") or {}):   # a company that would pass
+        base[idx * 7 + 2] = dict(copy.deepcopy(passing[idx]), cik=cik_code)
     ref = _filter_run(strat, base)
     assert not _without_effect(strat, ("hygiene", "mandate"), lambda s: _filter_run(s, base), ref)
 

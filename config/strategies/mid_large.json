@@ -1,6 +1,6 @@
 {
   "strategy_id": "MID_LARGE_COMPOUNDER",
-  "strategy_version": "4.2.2",
+  "strategy_version": "4.2.3",
   "schema_version": "3",
   "metadata": {
     "display_name": "Compounders",
@@ -579,7 +579,8 @@
         }
       }
     },
-    "ev_floor_to_market_cap": 0.5
+    "ev_floor_to_market_cap": 0.5,
+    "profitable_peer_metric": "operating_margin_ttm"
   },
   "selection": {
     "description": "Puerta FAST -> DEEP: calidad >= 60, cobertura completa y contraste 10-K limpio; combinada = Q^0,85 × V^0,15; >= 85 automático (tope 10), 75-85 elegible manualmente (donde el estudio histórico 2012-2026 detecta compounders reales para filtrar bajo demanda), < 75 bloqueado para DEEP nuevo.",

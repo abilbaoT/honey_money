@@ -1,6 +1,6 @@
 {
   "strategy_id": "SMALL_CAP_ASYMMETRY",
-  "strategy_version": "4.4.2",
+  "strategy_version": "4.4.3",
   "schema_version": "3",
   "metadata": {
     "display_name": "Small Caps",
@@ -169,6 +169,14 @@
               "value": 18.0,
               "if_missing": "fail",
               "reason": "Cash Runway < 18 months"
+            },
+            {
+              "id": "sm_no_cash_burn",
+              "metric": "fcf_ttm",
+              "op": "GTE",
+              "value": 0.0,
+              "if_missing": "fail",
+              "reason": "FCF TTM < 0 (burns cash)"
             }
           ]
         }
@@ -586,7 +594,8 @@
         }
       }
     },
-    "ev_floor_to_market_cap": 0.5
+    "ev_floor_to_market_cap": 0.5,
+    "profitable_peer_metric": "operating_margin_ttm"
   },
   "selection": {
     "description": "Puerta FAST -> DEEP: calidad >= 55, cobertura completa y contraste 10-K limpio; combinada = Q^0,75 x V^0,25; >= 85 automático (tope 10), 75-85 elegible manualmente, < 75 bloqueado para DEEP nuevo.",

@@ -1128,6 +1128,7 @@ def _build_weekly_scores(
 ) -> Dict[str, Any]:
     from src.deep.config import strategy_profile
     from src.deep import signals as S
+    from src.scoring.inputs import is_profitable
 
     n_w = len(study_fridays)
     min_th = float(min(cfg["entry"]["thresholds"]))
@@ -1226,8 +1227,7 @@ def _build_weekly_scores(
                 last_seen_fd[i] = fd
                 if is_new_filing:
                     flags[i, w] |= 8
-                om_val = snap["ind"].get("operating_margin")
-                if om_val is not None and math.isfinite(om_val) and om_val > 0.0:
+                if is_profitable(snap["st"][skey]["static"]):
                     flags[i, w] |= 16
                 sh_mat[i, w] = snap["sh"]
                 if snap["nd"] is not None:
@@ -1293,7 +1293,8 @@ def _build_weekly_scores(
                         ever_candidate.add(i)
             cands_w.sort(key=lambda x: (-x[0], tickers[x[1]]))
             candidates_by_week[w] = cands_w
-            # Profitable-only valuation percentile (0-100; lower = more expensive among operating_margin > 0 peers)
+            # vProf: valuation percentile among the profitable peers of the universe (lower = more expensive;
+            # same peers as the live FAST: src/scoring/inputs.is_profitable)
             v_col = v_mat[:, w]
             ok_ref = ((flags[:, w] & 17) == 17) & np.isfinite(v_col)
             if ok_ref.sum() >= 10:

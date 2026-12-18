@@ -1,6 +1,6 @@
 {
   "strategy_id": "VALUE_INVESTING",
-  "strategy_version": "2.2.1",
+  "strategy_version": "2.2.2",
   "schema_version": "3",
   "metadata": {
     "display_name": "Value Investing",
@@ -869,17 +869,6 @@
         }
       },
       {
-        "id": "low_f_score",
-        "input": {
-          "metric": "piotroski_f_score"
-        },
-        "step": {
-          "op": "LTE",
-          "value": 2,
-          "factor": 0.8
-        }
-      },
-      {
         "id": "operating_loss",
         "input": {
           "metric": "operating_income_latest_fy_positive"
@@ -931,7 +920,8 @@
         "weight": 0.2
       }
     },
-    "ev_floor_to_market_cap": 0.5
+    "ev_floor_to_market_cap": 0.5,
+    "profitable_peer_metric": "operating_margin_ttm"
   },
   "selection": {
     "description": "Puerta FAST -> DEEP: calidad >= 70, cobertura completa y contraste 10-K limpio; combined >= 90 pasa automáticamente (tope de seguridad 10), 80 <= combined < 90 elegible manualmente, < 80 bloqueada para DEEP nuevo.",
