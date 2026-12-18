@@ -116,8 +116,9 @@ def series(cf: CompanyFacts) -> Dict[str, List[Tuple[str, float]]]:
     op = quarters(cf, "operating_income")
     cost = quarters(cf, "cost_of_revenue")
     book, _ = forward_book(cf)
-    ocf, capex, sbc = quarters(cf, "operating_cash_flow"), dict(quarters(cf, "capex")), dict(quarters(cf, "stock_based_compensation"))
-    fcf_sbc = [(e, v - capex.get(e, 0.0) - sbc.get(e, 0.0)) for e, v in ocf if e in capex]
+    from src.deep import numbers as N   # one definition of FCF − SBC: the DCF starting point is measured the same way
+
+    fcf_sbc = N._fcf_sbc(cf)
     rev_ttm_pts = ttm_series(rev)
     rev_ttm, fcf_ttm = dict(rev_ttm_pts), ttm_series(fcf_sbc)
     eps_fy = sorted(((e, f.val) for e, f in cf.annual.get("eps_diluted", {}).items() if f.val is not None), reverse=True)

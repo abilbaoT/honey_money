@@ -83,6 +83,14 @@ def _clamp(val: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, val))
 
 
+def fiscal_year_of(end: str) -> int:
+    """Fiscal year of an annual period end: the calendar year it ends in, except for 52/53-week years that end in the
+    first week of January (the Saturday or Sunday nearest to 31 December), which belong to the year before. Without it
+    a year ending on 1 January 2022 and the next one ending on 31 December 2022 collide and one fiscal year is lost."""
+    d = date.fromisoformat(str(end)[:10])
+    return d.year - 1 if d.month == 1 and d.day <= 7 else d.year
+
+
 def _safe_div(num: Optional[float], den: Optional[float], min_abs_den: float = 1e-9) -> Optional[float]:
     if num is None or den is None or abs(den) <= min_abs_den:
         return None
@@ -232,7 +240,7 @@ def extract_annual_history_from_usgaap(
                     continue
                 try:
                     days = (date.fromisoformat(f["end"]) - date.fromisoformat(f["start"])).days
-                    fy = int(f["end"][:4])
+                    fy = fiscal_year_of(f["end"])
                     v = float(f["val"])
                 except (ValueError, TypeError):
                     continue
@@ -261,7 +269,7 @@ def extract_annual_history_from_usgaap(
                 if not fl or fl > cutoff or not end:
                     continue
                 try:
-                    fy = int(end[:4])
+                    fy = fiscal_year_of(end)
                     v = float(f["val"])
                 except (ValueError, TypeError):
                     continue
@@ -285,7 +293,7 @@ def extract_annual_history_from_usgaap(
                 if not fl or fl > cutoff or not end:
                     continue
                 try:
-                    fy = int(end[:4])
+                    fy = fiscal_year_of(end)
                     v = float(f["val"])
                 except (ValueError, TypeError):
                     continue
@@ -407,7 +415,7 @@ def extract_annual_history_from_facts(cf: Any, cutoff: str) -> Dict[int, AnnualR
         out: Dict[int, Tuple[str, float]] = {}
         for end, fact in sorted((annual_map.get(concept) or {}).items(), reverse=True):
             if end <= cutoff and fact is not None and getattr(fact, "val", None) is not None:
-                fy = int(end[:4])
+                fy = fiscal_year_of(end)
                 out.setdefault(fy, (end, float(fact.val)))
         return out
 
@@ -415,7 +423,7 @@ def extract_annual_history_from_facts(cf: Any, cutoff: str) -> Dict[int, AnnualR
         out: Dict[int, float] = {}
         for end, fact in sorted((instants_map.get(concept) or {}).items(), reverse=True):
             if end <= cutoff and fact is not None and getattr(fact, "val", None) is not None:
-                fy = int(end[:4])
+                fy = fiscal_year_of(end)
                 out.setdefault(fy, float(fact.val))
         return out
 
@@ -1866,7 +1874,7 @@ def load_economic_peer_universe(cutoff: str, workers: int = 6, min_revenue_usd: 
     from src.deep.collect import cache_dir
     from src.screening.config.settings import settings
 
-    dest = cache_dir() / f"growth_peers_v2_{cutoff}.json"
+    dest = cache_dir() / f"growth_peers_v3_{cutoff}.json"   # v3: fiscal_year_of for 52/53-week years
     if dest.is_file():
         try:
             raw_list = json.loads(dest.read_text(encoding="utf-8"))

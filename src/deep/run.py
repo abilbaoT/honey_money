@@ -1096,9 +1096,7 @@ def basic_sheet(
         sc_map = mech_res["scenarios"]
         comp_m = mech_res.get("comparison") or {}
         w_val = comp_m.get("weighted_value")
-        base_low = (sc_map["base"].get("range") or {}).get("low")
-        cands_max = [x for x in (base_low, w_val) if x is not None and x > 0]
-        max_p = round(min(cands_max), 2) if cands_max else None
+        max_p = V.maximum_acceptable_price((sc_map["base"].get("range") or {}).get("low"), w_val)
         mech_block = {
             "reliability": "low",
             "source": mech_res.get("source") or "base_rates",

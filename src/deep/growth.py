@@ -95,7 +95,7 @@ def _extract_panel_company(args) -> Tuple[str, str, str, Dict[str, Any]]:
                     continue
                 if not 345 <= days <= 385:
                     continue
-                fy = int(f["end"][:4])
+                fy = GM.fiscal_year_of(f["end"])
                 fl = f.get("filed") or "9999-12-31"
                 v = float(f["val"])
                 p = out.get(fy)
@@ -123,7 +123,7 @@ def load_sec_panel(cutoff: str, workers: int = 6) -> Dict[str, Any]:
     Schema: {cik: {sic4, ff48, ser: {fy_str: [rev, op_margin, filed]}}}."""
     if cutoff in _SEC_PANEL_CACHE:
         return _SEC_PANEL_CACHE[cutoff]
-    dest = cache_dir() / f"sec_panel_{cutoff}.json"
+    dest = cache_dir() / f"sec_panel_v2_{cutoff}.json"   # v2: fiscal_year_of for 52/53-week years
     if dest.is_file():
         data = json.loads(dest.read_text(encoding="utf-8"))
         _SEC_PANEL_CACHE[cutoff] = data

@@ -30,6 +30,7 @@ from src.deep import html_report as HR
 from src.deep import llm as deep_llm
 from src.deep import report as R
 from src.deep.config import default_profile, load as load_deep_cfg, strategy_profile
+from src.deep.valuation import maximum_acceptable_price
 from src.portfolio.market import sector_label
 from src.screening.config.settings import settings
 from src.technical import report as TR
@@ -1002,7 +1003,7 @@ def _build_deep_scenarios_detail(d: Dict[str, Any]) -> Dict[str, Any]:
     gt = d["res"].get("growth_triangulation") or {}
 
     base_sc = dict(scen_rows["base"]) if "base" in scen_rows and scen_rows["base"] is not None else {}
-    max_acceptable = base_sc.get("value_low")
+    max_acceptable = maximum_acceptable_price(base_sc.get("value_low"), comp.get("weighted_value"))
     ngv_raw = (d.get("sig") or {}).get("no_growth_value_per_share")
     ngv_sig = dict(ngv_raw) if ngv_raw is not None else {}
     no_growth_val = ngv_sig.get("value") if ngv_sig.get("value") is not None else base_num.get("no_growth_value")

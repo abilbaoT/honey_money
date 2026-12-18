@@ -244,6 +244,14 @@ def margin_of_safety(value: Optional[float], price: Optional[float]) -> Optional
     return (value - price) / value
 
 
+def maximum_acceptable_price(base_low: Optional[float], weighted_value: Optional[float]) -> Optional[float]:
+    """DEEP ceiling (Option A, approved 2026-11-28): the lower of the base scenario's low value (discount rate
+    + step) and the probability-weighted value, rounded to cents; None when neither is positive. The only
+    definition: technical plan, portfolio, mechanical sheet and the Scenarios tab all read it from here."""
+    cands = [float(x) for x in (base_low, weighted_value) if x is not None and x > 0]
+    return round(min(cands), 2) if cands else None
+
+
 def scenario_range(base: Base, growth: float, margin_end: float, p: Policy, step: float,
                    half_life: Optional[float] = None, recovery: Optional[float] = None,
                    margin_terminal: Optional[float] = None) -> Dict[str, float]:

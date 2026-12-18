@@ -277,3 +277,33 @@ def test_extract_annual_history_from_facts_reads_companyfacts_directly():
     assert hist[2025].gross_margin == pytest.approx(92.0 / 120.0)
     assert hist[2025].rnd == 18e6
     assert hist[2025].cash_and_st == 30e6
+
+
+def test_52_53_week_years_ending_in_early_january_keep_one_record_per_fiscal_year():
+    """Wendy's, Avery Dennison or HNI close on the Saturday or Sunday nearest to 31 December: a fiscal year
+    ending on 1 January 2022 and the next one ending on 31 December 2022 are two years, not one."""
+    from types import SimpleNamespace
+    from src.financials.facts import Fact
+
+    ends = {"2021-01-02": 100e6, "2022-01-01": 110e6, "2022-12-31": 121e6, "2023-12-30": 133e6}
+    cf = SimpleNamespace(annual={"revenue": {e: Fact(v, e) for e, v in ends.items()}},
+                         instants={"total_assets": {"2022-01-01": Fact(90e6, "2022-01-01"),
+                                                    "2022-12-31": Fact(95e6, "2022-12-31")}})
+    hist = gm.extract_annual_history_from_facts(cf, "2024-06-30")
+    assert {fy: r.revenue for fy, r in hist.items()} == {2020: 100e6, 2021: 110e6, 2022: 121e6, 2023: 133e6}
+    assert hist[2021].total_assets == 90e6 and hist[2022].total_assets == 95e6
+    assert gm.compute_momentum_features(hist, 2023)["g1"] == pytest.approx(133 / 121 - 1)
+
+    def row(start, end, val, filed):
+        return {"start": start, "end": end, "val": val, "form": "10-K", "filed": filed}
+
+    facts = {"us-gaap": {"Revenues": {"units": {"USD": [
+        row("2021-01-03", "2022-01-01", 110e6, "2022-02-20"),
+        row("2021-01-03", "2022-01-01", 110e6, "2023-02-20"),
+        row("2022-01-02", "2022-12-31", 121e6, "2023-02-20"),
+        row("2023-01-01", "2023-12-30", 133e6, "2024-02-20"),
+        row("2022-01-02", "2022-12-31", 121e6, "2024-02-20"),
+    ]}}}}
+    panel = gm.extract_annual_history_from_usgaap(facts, "2024-06-30", {"revenue": ["Revenues"]})
+    assert {fy: r.revenue for fy, r in panel.items()} == {2021: 110e6, 2022: 121e6, 2023: 133e6}
+    assert gm.fiscal_year_of("2024-02-03") == 2024 and gm.fiscal_year_of("2024-06-29") == 2024

@@ -158,3 +158,29 @@ def test_one_off_amounts_read_from_tables_in_thousands_are_scaled():
     assert scaled(87_900, 1.48e9) == 87_900_000          # a quarter of 1,480 M$: 87,900 is «in thousands»
     assert scaled(70e6, 6.6e9) == 70e6
     assert GAIN.search("IEEPA tariff net refunds") and not GAIN.search("Acquisition-related expenses")
+
+
+def test_base_rates_keep_each_52_53_week_year_apart(tmp_path):
+    """A year ending on 1 January 2022 and the next one ending on 31 December 2022 are two observations."""
+    import json
+    import zipfile
+    from datetime import date, timedelta
+
+    ends = [("2017-01-01", 100.0), ("2017-12-31", 110.0), ("2018-12-30", 121.0), ("2019-12-29", 133.1),
+            ("2021-01-02", 146.41), ("2022-01-01", 161.05), ("2022-12-31", 177.16), ("2023-12-30", 194.87)]
+    rows = []
+    for end, val in ends:
+        e = date.fromisoformat(end)
+        rows.append({"start": (e - timedelta(days=363)).isoformat(), "end": end, "val": val * 1e6, "form": "10-K",
+                     "filed": (e + timedelta(days=50)).isoformat()})
+    zp = tmp_path / "facts.zip"
+    with zipfile.ZipFile(zp, "w") as z:
+        z.writestr("CIK0000000001.json", json.dumps({"facts": {"us-gaap": {"Revenues": {"units": {"USD": rows}}}}}))
+    cfg = {"horizon_years": 5, "first_year": 2010, "min_revenue_usd": 1e6}
+    obs = BR.company_rows((str(zp), "CIK0000000001.json", "2026-06-30", cfg, ["Revenues"]))
+    # FY2017-FY2020 have a prior year; only FY2017-FY2018 reach FY+5 before filings stop (the others are `stopped`)
+    assert [r["g0"] for r in obs] == pytest.approx([0.10] * 4, abs=1e-4)
+    assert [r.get("g5") for r in obs if not r["stopped"]] == pytest.approx([0.10] * 2, abs=1e-4)
+    pit = BR._pit_company_chunk((str(zp), ["CIK0000000001.json"], ["2026-06-30"], cfg, ["Revenues"]))["2026-06-30"]
+    assert [r["g0"] for r in pit] == pytest.approx([0.10] * 4, abs=1e-4)
+    assert [r.get("g5") for r in pit if not r["stopped"]] == pytest.approx([0.10] * 2, abs=1e-4)

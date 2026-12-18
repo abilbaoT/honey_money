@@ -998,13 +998,10 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
                     "SELECT json_extract(content, '$.comparison.weighted_value') AS wv "
                     "FROM result WHERE analysis_id=? AND name='numbers' LIMIT 1", (aid_cur,)
                 ).fetchone()
-                ceils = [
-                    float(x) for x in (
-                        sc_b["value_low"] if sc_b else None,
-                        num_w["wv"] if num_w else None,
-                    ) if x is not None and float(x) > 0
-                ]
-                if cur_px and ceils and cur_px > min(ceils) * near_ceiling_mult:
+                from src.deep.valuation import maximum_acceptable_price
+
+                ceiling = maximum_acceptable_price(sc_b["value_low"] if sc_b else None, num_w["wv"] if num_w else None)
+                if cur_px and ceiling and cur_px > ceiling * near_ceiling_mult:
                     skip_far_above = True
             if not skip_far_above:
                 tasks.append({

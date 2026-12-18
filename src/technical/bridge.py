@@ -168,10 +168,11 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
     # Option A (approved 2026-11-28):
     # maximum_acceptable_price = min(base.value_low, weighted_value)
     # attractive_price_range   = [bear.value_mid, min(max_price, weighted_value * 0.80)]
-    candidates_max = [x for x in (base_low, weighted_val) if x is not None and x > 0]
-    if not candidates_max:
+    from src.deep.valuation import maximum_acceptable_price
+
+    max_price = maximum_acceptable_price(base_low, weighted_val)
+    if max_price is None:
         raise ValueError(f"El análisis DEEP de {a['ticker']} no tiene escenarios de valoración válidos")
-    max_price = round(min(candidates_max), 2)
 
     mult = float(vb["attractive_high_weighted_multiplier"])
     att_hi_raw = (weighted_val * mult) if (weighted_val is not None and weighted_val > 0) else max_price

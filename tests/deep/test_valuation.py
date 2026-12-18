@@ -86,3 +86,23 @@ def test_margin_terminal_interpolates_fade_years_and_feeds_implied_return():
     assert len(sens) == 1
     assert sens[0]["up"] == pytest.approx(V.value_per_share(base, 0.10, 0.27, POL, margin_terminal=0.17))
     assert sens[0]["down"] == pytest.approx(V.value_per_share(base, 0.10, 0.23, POL, margin_terminal=0.13))
+
+
+def test_maximum_acceptable_price_is_the_lower_of_base_low_and_weighted_value():
+    """MELI #40: base low 5,046.88 and weighted 4,993.49; every screen must show the same ceiling."""
+    assert V.maximum_acceptable_price(5046.88, 4993.486) == pytest.approx(4993.49)
+    assert V.maximum_acceptable_price(95.375, 108.87) == pytest.approx(95.38)
+    assert V.maximum_acceptable_price(None, 20.0) == pytest.approx(20.0)
+    assert V.maximum_acceptable_price(-3.0, None) is None
+
+
+def test_scenarios_tab_ceiling_matches_the_technical_bridge():
+    from src.ui import data as D
+
+    d = {"a": {"price": 1467.1, "cutoff": "2026-12-08"}, "sig": {}, "proj": {},
+         "scen": {"bear": {"value_low": 1026.76, "value_mid": 1154.85, "value_high": 1324.05},
+                  "base": {"value_low": 5046.88, "value_mid": 5891.19, "value_high": 7045.58},
+                  "bull": {"value_low": 6861.4, "value_mid": 8157.06, "value_high": 9998.31}},
+         "res": {"numbers": {"scenarios": {"base": {"revenue_growth": 0.127}},
+                             "comparison": {"weighted_value": 4993.486}}}}
+    assert D._build_deep_scenarios_detail(d)["summary"]["max_acceptable_price"] == pytest.approx(4993.49)
