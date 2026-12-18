@@ -147,7 +147,7 @@
       {% for ev in view.history_events %}
       <div class="list-group-item py-2 text-secondary">
         <div class="d-flex justify-content-between">
-          <span class="badge bg-secondary-lt text-secondary">{{ ev.status }}</span>
+          <span class="badge bg-secondary-lt text-secondary">{{ ev.status_label or ev.status }}</span>
           <span class="num">{{ ev.event_date }}</span>
         </div>
         <div class="mt-1">{{ ev.title }}</div>

@@ -285,3 +285,52 @@ def test_mechanical_sheet_without_dcf_and_with_partial_calibration(tmp_path, mon
     results = {r[0]: json.loads(r[1]) for r in conn.execute("SELECT name,content FROM result WHERE analysis_id=2")}
     assert results["numbers"]["source"] == results["basic"]["mechanical_valuation"]["source"] == "base_rates"
     assert not llm.queue_dir().exists()
+
+
+def test_a_new_deep_from_fast_or_resume_reconciles_and_closes_its_triggers(tmp_path, monkeypatch):
+    """Revisar DEEP was the only path that reconciled and closed the open alerts: a newer analysis made
+    from a new FAST cut, or a review resumed through its FAST cut, left them open."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from src.deep import llm, reconcile, run
+    from src.monitoring.triggers import record_event
+
+    conn = db.connect(tmp_path / "f.db")
+    rid = _run(conn, "runs/r", "VALUE_INVESTING")
+    conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('A', 'AAA', 'A')")
+    conn.execute("INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, deep_config_version, "
+                 "inputs_key, created_at, updated_at) VALUES ('A', ?, 'VALUE_INVESTING', '2026-09-01', '2026-06-30', 'done', "
+                 "'llm', '3', 'old', 'n', 'n')", (rid,))
+    conn.execute("INSERT INTO watchlist_item (cik, ticker, name, strategy_id, status, added_at) "
+                 "VALUES ('A', 'AAA', 'A', 'VALUE_INVESTING', 'active', '2026-09-01')")
+    record_event(conn, {"cik": "A", "strategy_id": "VALUE_INVESTING", "ticker": "AAA", "event_type": "new_10k",
+                        "severity": "trigger", "source": "sec", "event_date": "2026-11-10", "dedup_key": "k10",
+                        "title": "10-K", "recommends_deep": True})
+    conn.commit()
+
+    def fake_analyse(conn_, fast, run_id, comp, online, industry_rows):
+        conn_.execute("INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, "
+                      "deep_config_version, inputs_key, created_at, updated_at) VALUES ('A', ?, 'VALUE_INVESTING', "
+                      "'2026-11-22', '2026-09-30', 'done', 'llm', '3', 'new', 'n', 'n')", (run_id,))
+        conn_.execute("INSERT INTO result (analysis_id, name, content) VALUES (last_insert_rowid(), 'evidence', ?)",
+                      ('{"documents": ["10-K"], "missing": []}',))
+        conn_.commit()
+        return "done"
+
+    reconciled = []
+    comp = SimpleNamespace(cik="A", ticker="AAA", name="A")
+    fast = SimpleNamespace(run_dir=Path("runs/r"), strategy_id="VALUE_INVESTING", data_cutoff="2026-11-22",
+                           deep_selected=lambda: [comp], companies={"A": comp})
+    monkeypatch.setattr(run, "_register", lambda *a: rid)
+    monkeypatch.setattr(run, "_industry_rows", lambda *a: {})
+    monkeypatch.setattr(run, "analyse", fake_analyse)
+    monkeypatch.setattr(llm, "mode", lambda *a: "llm")
+    monkeypatch.setattr(llm, "is_llm_enabled", lambda *a: False)
+    monkeypatch.setattr(reconcile, "reconcile", lambda conn_, aid, **k: reconciled.append(aid) or None)
+    assert run._run(conn, fast, None, online=False) == {"AAA": "done"}
+
+    new_id = conn.execute("SELECT id FROM analysis WHERE inputs_key='new'").fetchone()[0]
+    assert reconciled == [new_id]
+    ev = conn.execute("SELECT status, resolved_by_analysis_id FROM monitoring_event").fetchone()
+    assert (ev["status"], ev["resolved_by_analysis_id"]) == ("resolved", new_id)

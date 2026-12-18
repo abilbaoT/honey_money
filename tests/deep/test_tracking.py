@@ -411,6 +411,25 @@ def test_deep_check_reads_the_market_snapshot_and_never_an_older_one(tmp_path, m
     assert T.latest_price("SPL", "2026-12-01", 100.0, "2026-11-22")[:2] == (100.0, "2026-11-22")
 
 
+def test_deep_check_prefers_the_newer_daily_close_kept_by_the_update(tmp_path, monkeypatch):
+    import pandas as pd
+    from src.portfolio import market as M
+
+    conn, a = _split_case(tmp_path, monkeypatch)
+    folder = tmp_path / "market_data"
+    folder.mkdir()
+    pd.DataFrame([{"cik": "0000000004", "canonical_ticker": "SPL", "data_cutoff": "2026-12-04", "field_id": "current_price",
+                   "value": 110.0}]).to_parquet(folder / "preliminary_market_data_snapshot_2026-12-04.parquet")
+    T._SNAP_PRICE_CACHE.clear()
+    monkeypatch.setattr(M, "cache_dir", lambda: tmp_path)
+    pd.DataFrame({"Date": ["2026-12-03", "2026-12-16"], "Close": [108.0, 121.0], "Adj Close": [107.0, 121.0]}
+                 ).to_csv(tmp_path / "SPL_market.csv", index=False)
+    px, day, src = T.latest_price("SPL", "2026-12-17", 100.0, "2026-11-22")
+    assert (px, day) == (121.0, "2026-12-16") and "cierre diario" in src
+    # A FAST snapshot newer than the saved close still wins, and nothing after the cutoff is read
+    assert T.latest_price("SPL", "2026-12-10", 100.0, "2026-11-22")[:2] == (110.0, "2026-12-04")
+
+
 
 def test_deep_check_on_a_past_cutoff_never_reviews_a_later_analysis(tmp_path, monkeypatch):
     conn, a = _split_case(tmp_path, monkeypatch)

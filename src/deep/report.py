@@ -138,7 +138,7 @@ def _load_batch(
         res_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = json.loads(r["content"])
     rules_by: Dict[int, List[Any]] = {}
     for r in conn.execute(
-        f"SELECT r.*, (SELECT status FROM rule_check k WHERE k.rule_id=r.id ORDER BY checked_at DESC LIMIT 1) status "
+        f"SELECT r.*, (SELECT status FROM rule_check k WHERE k.rule_id=r.id ORDER BY k.cutoff DESC, k.checked_at DESC LIMIT 1) status "
         f"FROM rule r WHERE r.analysis_id IN ({marks}) ORDER BY r.analysis_id, r.id",
         t_ids,
     ).fetchall():
@@ -247,7 +247,7 @@ def _load(conn: sqlite3.Connection, aid: int, profile: Optional[Dict[str, Any]] 
     prof = profile or (strategy_profile(a["strategy_id"]) if a["strategy_id"] else default_profile())
     args = {r["kind"]: r for r in conn.execute("SELECT * FROM argument WHERE analysis_id=?", (aid,))}
     res = {r["name"]: json.loads(r["content"]) for r in conn.execute("SELECT * FROM result WHERE analysis_id=?", (aid,))}
-    rules = conn.execute("SELECT r.*, (SELECT status FROM rule_check k WHERE k.rule_id=r.id ORDER BY checked_at DESC LIMIT 1) status "
+    rules = conn.execute("SELECT r.*, (SELECT status FROM rule_check k WHERE k.rule_id=r.id ORDER BY k.cutoff DESC, k.checked_at DESC LIMIT 1) status "
                          "FROM rule r WHERE analysis_id=? ORDER BY id", (aid,)).fetchall()
     proj: Dict[str, List[sqlite3.Row]] = {}
     for r in conn.execute("SELECT * FROM projection WHERE analysis_id=? ORDER BY scenario, year", (aid,)):

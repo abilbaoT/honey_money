@@ -1395,8 +1395,15 @@ def _run(conn: sqlite3.Connection, fast: FastRun, only: Optional[List[str]], onl
                     )
                     out[comp.ticker] = "kept-llm"
                     continue
+        from src.deep.current import current_analysis
+
+        before = current_analysis(conn, comp.cik, fast.strategy_id)
         try:
             out[comp.ticker] = analyse(conn, fast, run_id, comp, online, industry_rows)
+            after = current_analysis(conn, comp.cik, fast.strategy_id) if out[comp.ticker] == "done" else None
+            if after is not None and before is not None and int(after["id"]) != int(before["id"]):
+                # A newer analysis of an already analysed pair (new FAST cut or a resumed review)
+                _close_review(conn, comp.cik, fast.strategy_id, int(after["id"]), str(after["cutoff"]), exec_mode)
         except llm.Unavailable as e:
             logger.warning(f"  {comp.ticker}: sin LLM ({str(e)[:200]}). Sigue con la siguiente.")
             out[comp.ticker] = "llm-unavailable"
@@ -1519,6 +1526,25 @@ def _numeric_triggers() -> List[str]:
     return list(monitoring_cfg()["triggers"]["resolvable_without_llm"])
 
 
+def _close_review(conn: sqlite3.Connection, cik: str, sid: str, new_aid: int, cut: str, exec_mode: str,
+                  run_reconcile_llm: bool = True) -> Tuple[Optional[Dict[str, Any]], int]:
+    """A finished analysis that replaces an earlier one of its pair (blind review, new FAST cut or a
+    resumed review): differential reconciliation with the previous LLM analysis and closing of the
+    open triggers up to its cutoff. Without LLM, or with incomplete document evidence, only the
+    numeric triggers close; the ones that need reading documents stay open."""
+    from src.deep import reconcile as REC
+    from src.monitoring.triggers import resolve_triggers_for_analysis
+
+    if exec_mode == "mechanical":
+        return None, resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers())
+    rec_info = REC.reconcile(conn, new_aid, run_llm=run_reconcile_llm)
+    evidence = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='evidence'", (new_aid,)).fetchone()
+    coverage = json.loads(evidence["content"]) if evidence else {}
+    incomplete = not coverage.get("documents") or coverage.get("missing")
+    resolved = resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers() if incomplete else None)
+    return rec_info, resolved
+
+
 def _review_without_llm(conn: sqlite3.Connection, cik: str, ticker: str, sid: str, aid: int,
                         cut: str) -> Dict[str, Any]:
     """«Revisar DEEP» without LLM on a company with an LLM analysis: the deterministic follow-up
@@ -1548,9 +1574,7 @@ def review(
        analysis for `(cik, strategy_id)` and resolves open monitoring triggers up to `cutoff`.
     """
     from datetime import date as _date
-    from src.deep import reconcile as REC
     from src.financials import store as fin_store
-    from src.monitoring.triggers import resolve_triggers_for_analysis
     from src.portfolio.market import fetch_market_batch, resolve_us_company
     from src.portfolio.store import _default_strategy_for_cik, normalize_strategy_id
 
@@ -1642,16 +1666,7 @@ def review(
                 arow = current_analysis(conn, cik, sid, cutoff=cut, mode=exec_mode)
                 if arow:
                     new_aid = int(arow["id"])
-                    if exec_mode == "mechanical":
-                        resolved_cnt = resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers())
-                    else:
-                        rec_info = REC.reconcile(conn, new_aid, run_llm=run_reconcile_llm)
-                        evidence = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='evidence'",
-                                                (new_aid,)).fetchone()
-                        coverage = json.loads(evidence["content"]) if evidence else {}
-                        incomplete = not coverage.get("documents") or coverage.get("missing")
-                        resolved_cnt = resolve_triggers_for_analysis(
-                            conn, cik, sid, new_aid, cut, _numeric_triggers() if incomplete else None)
+                    rec_info, resolved_cnt = _close_review(conn, cik, sid, new_aid, cut, exec_mode, run_reconcile_llm)
 
             out[ticker] = {
                 "stage": stage_res,

@@ -95,16 +95,89 @@ def latest_done_analysis(
     return current_analysis(conn, cik, strategy_id, cutoff=cutoff, exclude_controls=True)
 
 
+def pair_event_sql(alias: str = "", include_resolved: bool = False) -> str:
+    """SQL condition «this event applies to the strategy `?`» (bind the upper-case strategy id 3 times,
+    or 2 with `include_resolved`). A company-level event (`strategy_id=''`) of a company analysed under
+    several strategies lists in its payload the strategies whose DEEP predates it (`strategies`, all of
+    them when absent) and those whose review already closed it (`resolved_strategies`)."""
+    p = f"{alias}." if alias else ""
+    cond = (
+        f"(UPPER({p}strategy_id) = ? OR ({p}strategy_id = '' AND "
+        f"(json_type({p}payload_json, '$.strategies') IS NULL OR EXISTS "
+        f"(SELECT 1 FROM json_each({p}payload_json, '$.strategies') WHERE value = ?))"
+    )
+    if not include_resolved:
+        cond += (
+            f" AND NOT EXISTS (SELECT 1 FROM json_each({p}payload_json, '$.resolved_strategies') WHERE value = ?)"
+        )
+    return cond + "))"
+
+
+def pair_event_params(strategy_id: Optional[str], include_resolved: bool = False) -> Tuple[str, ...]:
+    sid = str(strategy_id or "").strip().upper()
+    return (sid,) * (2 if include_resolved else 3)
+
+
+def event_applies(ev: Dict[str, Any], strategy_id: Optional[str]) -> bool:
+    """Python twin of `pair_event_sql` for rows already loaded with their `payload_json`."""
+    sid = str(strategy_id or "").strip().upper()
+    ev_sid = str(ev.get("strategy_id") or "").strip().upper()
+    if ev_sid:
+        return ev_sid == sid
+    try:
+        pl = json.loads(ev.get("payload_json") or "{}")
+    except (TypeError, ValueError):
+        pl = {}
+    scope = pl.get("strategies")
+    return (scope is None or sid in scope) and sid not in (pl.get("resolved_strategies") or [])
+
+
+def pending_strategies(ev: Dict[str, Any]) -> List[str]:
+    """Strategies still to review a shared company event (empty for a strategy event or an old row)."""
+    if ev.get("strategy_id"):
+        return [str(ev["strategy_id"]).upper()]
+    try:
+        pl = json.loads(ev.get("payload_json") or "{}")
+    except (TypeError, ValueError):
+        return []
+    done = set(pl.get("resolved_strategies") or [])
+    return [s for s in (pl.get("strategies") or []) if s not in done]
+
+
+def _scope_company_event(ev: Dict[str, Any], deep_cutoffs: Dict[str, str], known_date: str) -> Dict[str, Any]:
+    """Assigns a company-level event (8-K, 13D, Form 4) to the strategies whose DEEP was made before
+    the filing: one strategy → its own event; several → one shared event that each strategy's review
+    closes separately; none → context only (every analysis already read it)."""
+    applicable = sorted(s for s, cut in deep_cutoffs.items() if cut and str(cut) < known_date)
+    if not ev.get("recommends_deep"):
+        ev["strategy_id"] = ""
+        return ev
+    if not applicable:
+        ev.update({"strategy_id": "", "recommends_deep": False, "severity": "context"})
+    elif len(applicable) == 1:
+        ev["strategy_id"] = applicable[0]
+    else:
+        ev["strategy_id"] = ""
+        ev["payload"] = {**(ev.get("payload") or {}), "strategies": applicable}
+    return ev
+
+
 def record_event(conn: sqlite3.Connection, ev: Dict[str, Any]) -> bool:
     """Idempotently inserts or refreshes a monitoring event without overwriting user decisions."""
     from src import state as _st
 
     _st.ensure_company(conn, ev["cik"], ev.get("ticker", ""))
     existing = conn.execute(
-        "SELECT id, status FROM monitoring_event WHERE dedup_key=?",
+        "SELECT id, status, payload_json FROM monitoring_event WHERE dedup_key=?",
         (ev["dedup_key"],),
     ).fetchone()
-    payload = json.dumps(ev.get("payload") or {}, ensure_ascii=False, default=str)
+    pl = dict(ev.get("payload") or {})
+    if existing is not None:
+        # A strategy whose review already closed a shared event keeps it closed when it is detected again
+        done = (json.loads(existing["payload_json"] or "{}") or {}).get("resolved_strategies")
+        if done:
+            pl["resolved_strategies"] = done
+    payload = json.dumps(pl, ensure_ascii=False, default=str)
     if existing is None:
         conn.execute(
             "INSERT INTO monitoring_event "
@@ -121,11 +194,12 @@ def record_event(conn: sqlite3.Connection, ev: Dict[str, Any]) -> bool:
         return True
     if existing["status"] == "unread":
         conn.execute(
-            "UPDATE monitoring_event SET event_date=?, title=?, detail=?, payload_json=?, url=?, "
-            "recommends_deep=? WHERE id=?",
+            "UPDATE monitoring_event SET event_type=?, severity=?, strategy_id=?, event_date=?, title=?, detail=?, "
+            "payload_json=?, url=?, recommends_deep=? WHERE id=?",
             (
-                ev["event_date"], ev["title"], ev.get("detail", ""), payload,
-                ev.get("url", ""), 1 if ev.get("recommends_deep") else 0, existing["id"],
+                ev["event_type"], ev["severity"], ev.get("strategy_id", ""), ev["event_date"], ev["title"],
+                ev.get("detail", ""), payload, ev.get("url", ""), 1 if ev.get("recommends_deep") else 0,
+                existing["id"],
             ),
         )
     return False
@@ -204,13 +278,28 @@ def _evaluate_insiders_for_cik(
     if not txs:
         return [], latest_f4_date
 
-    # Rolling 30-day window ending at cutoff for trigger aggregation
-    win_start = (date.fromisoformat(cutoff) - timedelta(days=win_days)).isoformat()
-    # Consider transactions filed strictly after since_cutoff (when DEEP exists) or inside lookback
-    recent_txs = [t for t in txs if (t["date"] or t["filing_date"]) >= win_start]
-    if not recent_txs:
-        recent_txs = [t for t in txs if t["filing_date"] >= effective_start]
+    # Every alert covers one 30-day window. Windows end at each trade date, so a run after a gap still
+    # sees each window, and sales more than 30 days apart never add up; the latest window wins a dedup key.
+    def _tx_day(t: Dict[str, Any]) -> str:
+        return t["date"] or t["filing_date"]
 
+    by_key: Dict[str, Dict[str, Any]] = {}
+    for anchor in sorted({_tx_day(t) for t in txs if t["code"] in ("S", "P")}):
+        win_start = (date.fromisoformat(anchor[:10]) - timedelta(days=win_days)).isoformat()
+        window = [t for t in txs if win_start <= _tx_day(t) <= anchor]
+        for ev in _insider_window_events(cik, ticker, window, ins_cfg, win_days):
+            by_key[ev["dedup_key"]] = ev
+    return list(by_key.values()), latest_f4_date
+
+
+def _insider_window_events(
+    cik: str,
+    ticker: str,
+    recent_txs: Sequence[Dict[str, Any]],
+    ins_cfg: Dict[str, Any],
+    win_days: int,
+) -> List[Dict[str, Any]]:
+    """Discretionary sales (individual and cluster) and open-market buys of one 30-day window."""
     events: List[Dict[str, Any]] = []
 
     # 1. Discretionary open-market sales (`code == 'S'` and not 10b5-1) aggregated by owner in 30d window
@@ -280,13 +369,13 @@ def _evaluate_insiders_for_cik(
                     "dedup_key": f"ins_ceo_sale:{cik}:{oid}:{win_tag}",
                     "title": f"{ticker}: venta discrecional relevante de {agg['title']} ({F.usd(val)}{pct_txt})",
                     "detail": (
-                        f"{agg['owner']} ({agg['title']}) vendió {F.usd(val)} fuera de plan 10b5-1 en los últimos "
-                        f"{win_days} días{pct_txt}. Supera el umbral configurado para CEO/CFO."
+                        f"{agg['owner']} ({agg['title']}) vendió {F.usd(val)} fuera de plan 10b5-1 en {win_days} días "
+                        f"hasta el {agg['latest_date']}{pct_txt}. Supera el umbral configurado para CEO/CFO."
                     ),
                     "payload": {"owner": agg["owner"], "title": agg["title"], "role": role,
                                 "value_usd": round(val, 2), "pct_sold": round(pct_sold, 4) if pct_sold is not None else None,
                                 "accessions": agg["accessions"]},
-                    "url": url, "recommends_deep": True,
+                    "url": url, "recommends_deep": True, "known_date": agg["latest_filing"],
                 })
             elif val >= float(ceo_cfg["min_value_usd"]):
                 events.append({
@@ -308,11 +397,11 @@ def _evaluate_insiders_for_cik(
                     "title": f"{ticker}: venta discrecional fuerte de directivo ({agg['title']}: {F.usd(val)}{pct_txt})",
                     "detail": (
                         f"{agg['owner']} ({agg['title']}) vendió {F.usd(val)} fuera de plan 10b5-1{pct_txt} "
-                        f"en los últimos {win_days} días."
+                        f"en {win_days} días hasta el {agg['latest_date']}."
                     ),
                     "payload": {"owner": agg["owner"], "title": agg["title"], "role": role,
                                 "value_usd": round(val, 2), "pct_sold": round(pct_sold, 4)},
-                    "url": url, "recommends_deep": True,
+                    "url": url, "recommends_deep": True, "known_date": agg["latest_filing"],
                 })
         elif role == "director" and val >= dir_min:
             events.append({
@@ -345,11 +434,12 @@ def _evaluate_insiders_for_cik(
                 "severity": "trigger", "source": "insiders", "event_date": latest_dt,
                 "dedup_key": f"ins_cluster:{cik}:{latest_dt[:7]}",
                 "title": f"{ticker}: {len(officers_selling)} directivos venden discrecionalmente ({F.usd(tot_cluster)})",
-                "detail": f"Ventas fuera de 10b5-1 en los últimos {win_days} días: {names}.{above_txt}",
+                "detail": f"Ventas fuera de 10b5-1 en {win_days} días hasta el {latest_dt}: {names}.{above_txt}",
                 "payload": {"count": len(officers_selling), "total_value_usd": round(tot_cluster, 2),
                             "owners": [x["owner"] for x in officers_selling]},
                 "url": _sec_filing_url(cik, officers_selling[0]["accessions"][0]) if officers_selling[0]["accessions"] else "",
                 "recommends_deep": True,
+                "known_date": max(x["latest_filing"] for x in officers_selling),
             })
 
     # 2. Open-market purchases (`code == 'P'`) -> positive context signal (especially useful for Watchlist)
@@ -368,6 +458,8 @@ def _evaluate_insiders_for_cik(
         agg["shares"] += t["shares"]
         if (t["date"] or t["filing_date"]) > agg["latest_date"]:
             agg["latest_date"] = t["date"] or t["filing_date"]
+        if t["filing_date"] > agg["latest_filing"]:
+            agg["latest_filing"] = t["filing_date"]
     for oid, agg in buys_by_owner.items():
         if agg["value"] >= buy_min:
             events.append({
@@ -381,7 +473,7 @@ def _evaluate_insiders_for_cik(
                 "recommends_deep": False,
             })
 
-    return events, latest_f4_date
+    return events
 
 
 _INDIVIDUAL_SALES = ("insider_sale_ceo_cfo", "insider_sale_officer", "insider_sale_context")
@@ -402,13 +494,17 @@ def _drop_folded_sales(conn: sqlite3.Connection, cluster: Dict[str, Any], window
     return len(ids)
 
 
-def _price_on_or_before(df: Optional[pd.DataFrame], target_date: str) -> Tuple[Optional[float], Optional[str]]:
+def _price_on_or_before(
+    df: Optional[pd.DataFrame], target_date: str, total_return: bool = True,
+) -> Tuple[Optional[float], Optional[str]]:
+    """Last close <= `target_date`: dividend-adjusted for relative returns, the traded close (on the
+    current share basis) for prices compared with DEEP ceilings and entry zones."""
     if df is None or df.empty:
         return None, None
     sub = df[df["date"] <= target_date]
     if sub.empty:
         return None, None
-    col = "adj_close" if "adj_close" in sub.columns else "close"
+    col = "adj_close" if total_return and "adj_close" in sub.columns else "close"
     return float(sub[col].iloc[-1]), str(sub["date"].iloc[-1])
 
 
@@ -1695,11 +1791,11 @@ def evaluate_triggers(
         analyses_by_strat: Dict[str, Optional[sqlite3.Row]] = {
             t["strategy_id"]: latest_done_analysis(conn, cik, t["strategy_id"], cutoff) for t in cik_targets
         }
-        deep_cutoffs = [a["cutoff"] for a in analyses_by_strat.values() if a is not None and a["cutoff"]]
-        earliest_deep = min(deep_cutoffs) if deep_cutoffs else None
-        has_any_deep = bool(deep_cutoffs)
-        deep_sids = [sid for sid, a in analyses_by_strat.items() if a is not None]
-        company_ev_sid = deep_sids[0] if len(deep_sids) == 1 else ""
+        deep_cut_by_sid = {sid.upper(): str(a["cutoff"]) for sid, a in analyses_by_strat.items() if a is not None and a["cutoff"]}
+        earliest_deep = min(deep_cut_by_sid.values()) if deep_cut_by_sid else None
+
+        def _deep_before(known: str) -> bool:
+            return any(c < known for c in deep_cut_by_sid.values())
 
         # Check if a fresh 10-K or 10-Q arrived after the earliest DEEP -> refresh per-company companyfacts JSON once!
         tenk_all = [r for r in rows if r.get("form") == "10-K"]
@@ -1722,6 +1818,7 @@ def evaluate_triggers(
             sec_since = max(init_lookback, (date.fromisoformat(last_sec) - timedelta(days=3)).isoformat())
         if earliest_deep:
             sec_since = max(sec_since, earliest_deep)
+        retry_from: Optional[str] = None  # earliest 8-K 5.02 whose text could not be read yet
 
         for r in rows:
             fdate = r.get("filingDate", "")
@@ -1730,18 +1827,19 @@ def evaluate_triggers(
             form = str(r.get("form") or "").upper().strip()
             acc = str(r.get("accessionNumber") or "")
             url = _sec_filing_url(cik, acc, r.get("primaryDocument", ""))
+            has_deep = _deep_before(fdate)
 
             if form in d13_forms:
                 ev = {
-                    "cik": cik, "strategy_id": company_ev_sid, "ticker": ticker, "event_type": "sec_13d",
-                    "severity": "trigger" if has_any_deep else "context", "source": "sec", "event_date": fdate,
+                    "cik": cik, "ticker": ticker, "event_type": "sec_13d",
+                    "severity": "trigger" if has_deep else "context", "source": "sec", "event_date": fdate,
                     "dedup_key": f"sec_13d:{cik}:{acc}",
                     "title": f"{ticker}: presentación de {form} (inversor activista > 5 %)",
                     "detail": f"Presentado el {fdate} ante la SEC ({acc}). Conviene revisar el impacto sobre gobierno y asignación de capital.",
                     "payload": {"form": form, "accession": acc},
-                    "url": url, "recommends_deep": has_any_deep,
+                    "url": url, "recommends_deep": has_deep,
                 }
-                new_events += int(record_event(conn, ev))
+                new_events += int(record_event(conn, _scope_company_event(ev, deep_cut_by_sid, fdate)))
                 continue
 
             if form not in ("8-K", "8-K/A"):
@@ -1752,33 +1850,52 @@ def evaluate_triggers(
             if crit_hit:
                 labels = ", ".join(f"{it} ({item_labels.get(it, it)})" for it in crit_hit)
                 ev = {
-                    "cik": cik, "strategy_id": company_ev_sid, "ticker": ticker, "event_type": "sec_8k_critical",
-                    "severity": "trigger" if has_any_deep else "context", "source": "sec", "event_date": fdate,
+                    "cik": cik, "ticker": ticker, "event_type": "sec_8k_critical",
+                    "severity": "trigger" if has_deep else "context", "source": "sec", "event_date": fdate,
                     "dedup_key": f"sec_8k_crit:{cik}:{acc}",
                     "title": f"{ticker}: {form} crítico — ítem {', '.join(crit_hit)}",
-                    "detail": f"Presentado el {fdate}: {labels}." + (" Evento corporativo material que recomienda revisar DEEP." if has_any_deep else " Evento corporativo material (empresa sin análisis DEEP)."),
+                    "detail": f"Presentado el {fdate}: {labels}." + (" Evento corporativo material que recomienda revisar DEEP." if has_deep else " Evento corporativo material (empresa sin análisis DEEP anterior)."),
                     "payload": {"form": form, "accession": acc, "items": items, "critical_items": crit_hit},
-                    "url": url, "recommends_deep": has_any_deep,
+                    "url": url, "recommends_deep": has_deep,
                 }
-                new_events += int(record_event(conn, ev))
+                new_events += int(record_event(conn, _scope_company_event(ev, deep_cut_by_sid, fdate)))
             elif lead_item in item_set:
                 body = b_fetch(cik, r, online)
-                lsig = S.leadership_auditor([{"items": items, "filed_at": fdate, "text": body}]) if body else S.Signal("leadership_auditor_events", 0.0, fdate, "")
+                ctx_key = f"sec_8k_ctx:{cik}:{acc}"
+                if not body:
+                    # Unreadable text (no network, SEC error): say so and read it again on the next run
+                    # instead of filing it as an informative change.
+                    retry_from = min(filter(None, [retry_from, fdate]))
+                    ev = {
+                        "cik": cik, "ticker": ticker, "event_type": "sec_8k_context",
+                        "severity": "context", "source": "sec", "event_date": fdate,
+                        "dedup_key": ctx_key,
+                        "title": f"{ticker}: {form} 5.02 pendiente de lectura (cambio en dirección o consejo)",
+                        "detail": f"Presentado el {fdate} (ítems {', '.join(items)}). No se pudo leer el texto; se intentará de nuevo en la próxima actualización para comprobar si hay relevo de CEO o CFO.",
+                        "payload": {"form": form, "accession": acc, "items": items, "unread_body": True},
+                        "url": url, "recommends_deep": False,
+                    }
+                    new_events += int(record_event(conn, ev))
+                    continue
+                lsig = S.leadership_auditor([{"items": items, "filed_at": fdate, "text": body}])
                 if (lsig.value or 0.0) >= lead_min_pts:
                     ev = {
-                        "cik": cik, "strategy_id": company_ev_sid, "ticker": ticker, "event_type": "sec_8k_leadership",
-                        "severity": "trigger" if has_any_deep else "context", "source": "sec", "event_date": fdate,
+                        "cik": cik, "ticker": ticker, "event_type": "sec_8k_leadership",
+                        "severity": "trigger" if has_deep else "context", "source": "sec", "event_date": fdate,
                         "dedup_key": f"sec_8k_lead:{cik}:{acc}",
                         "title": f"{ticker}: relevo en alta dirección (CEO/CFO) en {form} 5.02",
-                        "detail": f"Presentado el {fdate}: {lsig.detail}." + (" Recomienda revisar DEEP." if has_any_deep else " Solo informativo (sin análisis DEEP)."),
+                        "detail": f"Presentado el {fdate}: {lsig.detail}." + (" Recomienda revisar DEEP." if has_deep else " Solo informativo (sin análisis DEEP anterior)."),
                         "payload": {"form": form, "accession": acc, "items": items, "points": lsig.value, "leadership_detail": lsig.detail},
-                        "url": url, "recommends_deep": has_any_deep,
+                        "url": url, "recommends_deep": has_deep,
                     }
+                    ev = _scope_company_event(ev, deep_cut_by_sid, fdate)
+                    # The «pending reading» notice of this filing gives way to the leadership alert
+                    conn.execute("DELETE FROM monitoring_event WHERE dedup_key=? AND status='unread'", (ctx_key,))
                 elif (lsig.value or 0.0) > 0:
                     ev = {
                         "cik": cik, "strategy_id": "", "ticker": ticker, "event_type": "sec_8k_context",
                         "severity": "context", "source": "sec", "event_date": fdate,
-                        "dedup_key": f"sec_8k_ctx:{cik}:{acc}",
+                        "dedup_key": ctx_key,
                         "title": f"{ticker}: relevo ordenado en la dirección ({form} 5.02)",
                         "detail": f"Presentado el {fdate}: {lsig.detail}. Un relevo planificado es contexto; no dispara revisión.",
                         "payload": {"form": form, "accession": acc, "items": items, "points": lsig.value, "leadership_detail": lsig.detail},
@@ -1788,7 +1905,7 @@ def evaluate_triggers(
                     ev = {
                         "cik": cik, "strategy_id": "", "ticker": ticker, "event_type": "sec_8k_context",
                         "severity": "context", "source": "sec", "event_date": fdate,
-                        "dedup_key": f"sec_8k_ctx:{cik}:{acc}",
+                        "dedup_key": ctx_key,
                         "title": f"{ticker}: {form} 5.02 informativo (consejero o retribución)",
                         "detail": f"Presentado el {fdate} (ítems {', '.join(items)}). Sin relevo de CEO ni CFO; no dispara revisión.",
                         "payload": {"form": form, "accession": acc, "items": items},
@@ -1814,22 +1931,22 @@ def evaluate_triggers(
             cik, ticker, rows, cutoff, earliest_deep or "", online, c, form4_fetcher=form4_fetcher
         )
         for iev in ins_events:
-            iev.setdefault("strategy_id", company_ev_sid)
-            if not has_any_deep and iev.get("recommends_deep"):
-                iev["recommends_deep"] = False
-                iev["severity"] = "context"
+            iev = _scope_company_event(iev, deep_cut_by_sid, iev.pop("known_date", None) or iev["event_date"])
             new_events += int(record_event(conn, iev))
             if iev["event_type"] == "insider_sale_cluster":
                 _drop_folded_sales(conn, iev, int(c["triggers"]["insiders"]["aggregation_window_days"]))
 
-        # Update per-company incremental sync watermark
+        # Update per-company incremental sync watermark (held back to an 8-K whose text is still unread)
+        sec_mark = max(filter(None, [last_sec, latest_sec_date]), default=None)
+        if retry_from and sec_mark:
+            sec_mark = min(sec_mark, retry_from)
         upsert(
             conn,
             "company_sync_state",
             {
                 "cik": cik,
                 "ticker": ticker,
-                "last_sec_filed_at": max(filter(None, [last_sec, latest_sec_date]), default=None),
+                "last_sec_filed_at": sec_mark,
                 "last_form4_filed_at": max(filter(None, [last_f4, latest_f4_new]), default=None),
                 "last_news_date": sync_row["last_news_date"] if sync_row else None,
                 "last_calendar_sync": sync_row["last_calendar_sync"] if sync_row else None,
@@ -1840,7 +1957,7 @@ def evaluate_triggers(
 
         # --- Strategy-specific triggers: Results, Deep Check, Relative Drawdown vs SPY, Freshness ---
         stock_df = market_data.get(ticker)
-        cur_price, cur_price_dt = _price_on_or_before(stock_df, cutoff)
+        cur_price, cur_price_dt = _price_on_or_before(stock_df, cutoff, total_return=False)
 
         for t in cik_targets:
             sid = t["strategy_id"]
@@ -1976,6 +2093,12 @@ def evaluate_triggers(
                         "recommends_deep": True,
                     }
                     new_events += int(record_event(conn, ev))
+                    # One unread deviation per analysis: a change of level replaces the unread previous one
+                    conn.execute(
+                        "DELETE FROM monitoring_event WHERE event_type='deep_check_deviation' AND cik=? AND strategy_id=? "
+                        "AND status='unread' AND dedup_key<>? AND json_extract(payload_json, '$.analysis_id')=?",
+                        (cik, sid, ev["dedup_key"], aid),
+                    )
             except Exception as exc:
                 logger.warning("Deterministic deep check failed for %s (%s): %s", ticker, sid, exc)
 
@@ -2046,10 +2169,9 @@ def evaluate_triggers(
 
             # --- Automatic technical entry-level check (when NO DEEP review is needed: price-only update) ---
             open_trig_pair = conn.execute(
-                "SELECT COUNT(*) FROM monitoring_event "
-                "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
+                f"SELECT COUNT(*) FROM monitoring_event WHERE cik = ? AND {pair_event_sql()} "
                 "AND event_date<=? AND recommends_deep = 1 AND status IN ('unread', 'read')",
-                (cik, sid, cutoff),
+                (cik, *pair_event_params(sid), cutoff),
             ).fetchone()[0]
             if open_trig_pair == 0 and cur_price_dt and (
                 date.fromisoformat(cutoff) - date.fromisoformat(cur_price_dt)
@@ -2069,15 +2191,14 @@ def evaluate_triggers(
         sid = t["strategy_id"] or "EXTERNAL"
         tk = t["ticker"]
         _st.ensure_company(conn, ck, tk, t.get("name", ""), is_external=(sid == "EXTERNAL"))
-        cur_px, _ = _price_on_or_before(market_data.get(tk), cutoff)
+        cur_px, _ = _price_on_or_before(market_data.get(tk), cutoff, total_return=False)
         a_row = latest_done_analysis(conn, ck, sid, cutoff)
         open_trig = 0
         if a_row is not None:
             open_trig = int(conn.execute(
-                "SELECT COUNT(*) FROM monitoring_event "
-                "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
+                f"SELECT COUNT(*) FROM monitoring_event WHERE cik = ? AND {pair_event_sql()} "
                 "AND event_date<=? AND recommends_deep = 1 AND status IN ('unread', 'read')",
-                (ck, sid, cutoff),
+                (ck, *pair_event_params(sid), cutoff),
             ).fetchone()[0])
         hit_row = conn.execute(
             "SELECT title FROM monitoring_event WHERE cik = ? AND strategy_id = ? "
@@ -2185,17 +2306,47 @@ def resolve_triggers_for_analysis(
     new_cutoff: str,
     event_types: Optional[Sequence[str]] = None,
 ) -> int:
-    """Marks open DEEP-review triggers for `(cik, strategy_id)` up to `new_cutoff` as resolved (only
-    those of `event_types` when given: a review without LLM closes only the numeric ones)."""
+    """Closes for `(cik, strategy_id)` the open DEEP-review triggers up to `new_cutoff` (only those of
+    `event_types` when given: a review without LLM closes only the numeric ones). A company-level event
+    shared with other strategies stays open until each of them has been reviewed."""
+    sid = str(strategy_id or "").strip().upper()
     only = f" AND event_type IN ({','.join('?' * len(event_types))})" if event_types else ""
-    cur = conn.execute(
-        "UPDATE monitoring_event SET status='resolved', resolved_by_analysis_id=?, decided_at=? "
-        "WHERE cik=? AND (strategy_id=? OR strategy_id='') AND recommends_deep=1 "
-        "AND status IN ('unread', 'read') AND event_date <= ?" + only,
-        (new_analysis_id, _now(), cik, strategy_id, new_cutoff, *(event_types or ())),
-    )
+    rows = conn.execute(
+        f"SELECT id, strategy_id, payload_json FROM monitoring_event WHERE cik=? AND {pair_event_sql()} "
+        "AND recommends_deep=1 AND status IN ('unread', 'read') AND event_date <= ?" + only,
+        (cik, *pair_event_params(sid), new_cutoff, *(event_types or ())),
+    ).fetchall()
+    now = _now()
+    tracked: Optional[set] = None
+    for r in rows:
+        if r["strategy_id"]:
+            conn.execute(
+                "UPDATE monitoring_event SET status='resolved', resolved_by_analysis_id=?, decided_at=? WHERE id=?",
+                (new_analysis_id, now, r["id"]),
+            )
+            continue
+        pl = json.loads(r["payload_json"] or "{}") or {}
+        done = sorted(set(pl.get("resolved_strategies") or []) | {sid})
+        scope = pl.get("strategies")
+        if scope is None:  # recorded before events carried their strategies: the pairs analysed today
+            if tracked is None:
+                tracked = {
+                    t["strategy_id"].upper() for t in tracked_targets(conn)
+                    if t["cik"] == cik and latest_done_analysis(conn, cik, t["strategy_id"], new_cutoff) is not None
+                }
+            scope = sorted(tracked)
+        pl["resolved_strategies"] = done
+        if set(scope) <= set(done):
+            conn.execute(
+                "UPDATE monitoring_event SET status='resolved', resolved_by_analysis_id=?, decided_at=?, payload_json=? "
+                "WHERE id=?",
+                (new_analysis_id, now, json.dumps(pl, ensure_ascii=False), r["id"]),
+            )
+        else:
+            conn.execute("UPDATE monitoring_event SET payload_json=? WHERE id=?",
+                         (json.dumps(pl, ensure_ascii=False), r["id"]))
     conn.commit()
-    return cur.rowcount
+    return len(rows)
 
 
 def mark_weekly_reviewed(conn: sqlite3.Connection, as_of: Optional[str] = None) -> str:

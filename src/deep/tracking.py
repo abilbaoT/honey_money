@@ -369,20 +369,34 @@ def _snapshot_prices(path: Path) -> Dict[str, float]:
 
 def latest_price(ticker: str, cutoff: str, fallback_price: Optional[float],
                  fallback_date: Optional[str]) -> Tuple[Optional[float], Optional[str], str]:
-    """Most recent price <= cutoff from frozen FAST market snapshots (cached per snapshot, no network),
-    never older than the analysis price; falls back to the analysis price if no newer snapshot exists."""
+    """Most recent price <= cutoff without network: the daily close kept by the last update (Cartera,
+    Watchlist and DEEP companies) or the frozen FAST market snapshots, whichever is newer, never older
+    than the analysis price; falls back to the analysis price otherwise."""
+    from src.fetch.market_data import closed_cutoff
+    from src.portfolio.market import _read_market_cache, latest_close
+
+    floor = str(fallback_date)[:10] if fallback_date else ""
+    best: Optional[Tuple[float, str, str]] = None
+    try:
+        px, dt = latest_close(_read_market_cache(ticker.upper(), closed_cutoff(cutoff)))
+    except Exception:
+        px, dt = None, None
+    if px and px > 0 and dt and dt >= floor:
+        best = (px, dt, f"cierre diario guardado ({dt})")
     folder = settings.DATA_DIR / "market_data"
     if folder.is_dir():
         snaps = []
         for p in folder.glob("preliminary_market_data_snapshot_*.parquet"):
             m = re.search(r"(\d{4}-\d{2}-\d{2})\.parquet$", p.name)
-            if m and m.group(1) <= cutoff and (not fallback_date or m.group(1) >= str(fallback_date)[:10]):
+            if m and m.group(1) <= cutoff and m.group(1) >= floor and (best is None or m.group(1) > best[1]):
                 snaps.append((m.group(1), p))
         tk = ticker.upper()
         for snap_date, path in sorted(snaps, reverse=True):
             px = _snapshot_prices(path).get(tk)
             if px is not None:
                 return px, snap_date, f"instantánea de mercado FAST ({snap_date})"
+    if best is not None:
+        return best
     return fallback_price, fallback_date, "precio guardado del análisis (sin instantánea posterior)"
 
 

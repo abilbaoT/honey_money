@@ -275,13 +275,15 @@ def compute_diff(conn: sqlite3.Connection, prev_id: int, new_id: int) -> Dict[st
     ]
 
     # Monitoring events between prev_cutoff and new_cutoff
+    from src.monitoring.triggers import pair_event_params, pair_event_sql
+
     mon_events = [
         dict(r)
         for r in conn.execute(
             "SELECT id, event_type, severity, event_date, title, detail FROM monitoring_event "
-            "WHERE cik=? AND (strategy_id=? OR strategy_id='') AND event_date > ? AND event_date <= ? "
+            f"WHERE cik=? AND {pair_event_sql(include_resolved=True)} AND event_date > ? AND event_date <= ? "
             "ORDER BY recommends_deep DESC, event_date DESC",
-            (row_new["cik"], sid, row_prev["cutoff"], row_new["cutoff"]),
+            (row_new["cik"], *pair_event_params(sid, include_resolved=True), row_prev["cutoff"], row_new["cutoff"]),
         ).fetchall()
     ]
 

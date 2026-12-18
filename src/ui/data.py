@@ -2016,15 +2016,28 @@ def load_company_360_view(
                 (cik,),
             ).fetchall()
         ]
-        pending_triggers = [
+        from src.monitoring.triggers import event_applies
+
+        def _is_trigger(e: Dict[str, Any]) -> bool:
+            return bool(e["recommends_deep"] or e.get("severity") == "trigger")
+
+        def _for_strategy(e: Dict[str, Any]) -> bool:
+            # The alerts of the selected strategy: another strategy's alert, or a shared one this
+            # strategy already reviewed, is not pending here.
+            return not sel_strat or event_applies(e, sel_strat)
+
+        open_rows = [e for e in mon_rows if e["status"] in ("unread", "read")]
+        pending_triggers = [e for e in open_rows if _is_trigger(e) and _for_strategy(e)]
+        context_events = [e for e in open_rows if not _is_trigger(e)]
+        history_events = [
             e for e in mon_rows
-            if (e["recommends_deep"] or e.get("severity") == "trigger") and e["status"] in ("unread", "read")
-        ]
-        context_events = [
-            e for e in mon_rows
-            if not (e["recommends_deep"] or e.get("severity") == "trigger") and e["status"] in ("unread", "read")
-        ]
-        history_events = [e for e in mon_rows if e["status"] in ("resolved", "dismissed")][:20]
+            if e["status"] in ("resolved", "dismissed")
+            or (sel_strat and e["status"] in ("unread", "read") and _is_trigger(e) and not e["strategy_id"]
+                and not event_applies(e, sel_strat))
+        ][:20]
+        _status_lbl = {"resolved": choose("resuelto", "resolved"), "dismissed": choose("descartado", "dismissed")}
+        for e in history_events:
+            e["status_label"] = _status_lbl.get(e["status"]) or choose("revisado en esta estrategia", "reviewed for this strategy")
 
         from src.monitoring.news import is_relevant_company_news
 
@@ -3279,9 +3292,13 @@ def load_dashboard_summary() -> Dict[str, Any]:
                 ).fetchall()
                 numeric_ev = set(resolvable_without_llm_types())
                 llm_on_dash = deep_llm.is_llm_enabled(conn)
+                from src.monitoring.triggers import pending_strategies
+
                 for mr in mon_rows:
                     # Guard (point 11): NEVER recommend "Revisar DEEP" if the pair has no finished DEEP!
-                    cur_a = current_analysis(conn, mr["cik"], mr["strategy_id"] or None) if mr["recommends_deep"] else None
+                    # A shared company event opens the analysis of a strategy that has not reviewed it yet.
+                    ev_sid = (pending_strategies(dict(mr)) or [None])[0]
+                    cur_a = current_analysis(conn, mr["cik"], ev_sid) if mr["recommends_deep"] else None
                     rec_deep = bool(mr["recommends_deep"] and cur_a is not None)
                     needs_llm_ev = bool(rec_deep and mr["event_type"] not in numeric_ev and not llm_on_dash)
                     dest_url = f"/deep/{cur_a['id']}" if rec_deep and cur_a else (mr["url"] or "/journal?tab=noticias")
@@ -3289,7 +3306,7 @@ def load_dashboard_summary() -> Dict[str, Any]:
                         "event_id": mr["id"],
                         "kind": mr["event_type"],
                         "ticker": mr["ticker"],
-                        "strategy_id": mr["strategy_id"],
+                        "strategy_id": mr["strategy_id"] or (ev_sid if rec_deep else ""),
                         "event_date": mr["event_date"],
                         "status": mr["status"],
                         "severity": "red" if rec_deep else ("green" if mr["severity"] == "positive" else "amber"),

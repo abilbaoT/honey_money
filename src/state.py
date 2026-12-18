@@ -447,11 +447,12 @@ def sync_pair_state(
     # 7. Active objective triggers recommending DEEP (ONLY valid when a finished DEEP exists!)
     open_deep_triggers = 0
     if cur_aid is not None:
+        from src.monitoring.triggers import pair_event_params, pair_event_sql
+
         open_deep_triggers = int(conn.execute(
-            "SELECT COUNT(*) FROM monitoring_event "
-            "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
+            f"SELECT COUNT(*) FROM monitoring_event WHERE cik = ? AND {pair_event_sql()} "
             "AND event_date<=? AND recommends_deep = 1 AND status IN ('unread', 'read')",
-            (ck, sid, today),
+            (ck, *pair_event_params(sid), today),
         ).fetchone()[0])
         # Also check latest review thesis/alert gate using the single shared contract
         rev = conn.execute(

@@ -56,7 +56,7 @@ def run_full_update(
         pf_cfg = load_pf_cfg()
         mon_cfg = load_mon_cfg()
         bench = pf_cfg["market"]["benchmark_symbol"]
-        tickers = _tracked_tickers(db)
+        tickers = _tracked_tickers(db, cutoff=cut, cfg=pf_cfg)
         market_data = fetch_market_batch(
             sorted(set(tickers) | {bench}),
             cut,

@@ -295,7 +295,7 @@ def pending_llm_triggers_map(conn: sqlite3.Connection) -> Dict[str, List[Dict[st
     numeric = set(resolvable_without_llm_types())
     rows = conn.execute(
         "SELECT cik, UPPER(COALESCE(strategy_id, '')) AS strategy_id, "
-        "id, event_type, event_date, title, detail, url "
+        "id, event_type, event_date, title, detail, url, payload_json "
         "FROM monitoring_event "
         "WHERE recommends_deep = 1 AND status IN ('unread', 'read') "
         "ORDER BY event_date DESC, id DESC"
@@ -312,9 +312,11 @@ def has_pending_llm_trigger(
     cik: str,
     strategy_id: Optional[str] = None,
 ) -> bool:
+    from src.monitoring.triggers import event_applies
+
     sid = _norm_strategy(strategy_id)
     for ev in triggers_by_cik.get(str(cik), ()):
-        if not sid or ev["strategy_id"] in (sid, ""):
+        if not sid or event_applies(ev, sid):
             return True
     return False
 
@@ -328,13 +330,14 @@ def pending_llm_triggers(
     numeric = set(resolvable_without_llm_types())
     sid = _norm_strategy(strategy_id)
     if sid:
+        from src.monitoring.triggers import pair_event_params, pair_event_sql
+
         rows = conn.execute(
             "SELECT id, event_type, event_date, title, detail, url "
-            "FROM monitoring_event "
-            "WHERE cik = ? AND (UPPER(strategy_id) = ? OR strategy_id = '') "
+            f"FROM monitoring_event WHERE cik = ? AND {pair_event_sql()} "
             "AND recommends_deep = 1 AND status IN ('unread', 'read') "
             "ORDER BY event_date DESC, id DESC",
-            (cik, sid),
+            (cik, *pair_event_params(sid)),
         ).fetchall()
     else:
         rows = conn.execute(

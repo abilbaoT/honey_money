@@ -276,12 +276,13 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
     pending_triggers: List[str] = []
     position_sid = personal_limit = None
     if include_triggers:
+        from src.monitoring.triggers import pair_event_params, pair_event_sql
+
         tr_rows = conn.execute(
-            "SELECT title FROM monitoring_event "
-            "WHERE cik = ? AND (strategy_id = ? OR strategy_id = '') "
+            f"SELECT title FROM monitoring_event WHERE cik = ? AND {pair_event_sql()} "
             "AND event_date <= ? AND recommends_deep = 1 AND status IN ('unread', 'read') "
             "ORDER BY event_date DESC, id DESC",
-            (a["cik"], a["strategy_id"] or "", cutoff),
+            (a["cik"], *pair_event_params(a["strategy_id"]), cutoff),
         ).fetchall()
         pending_triggers = [str(r["title"] or "DEEP") for r in tr_rows]
         from src.state import freshness_config

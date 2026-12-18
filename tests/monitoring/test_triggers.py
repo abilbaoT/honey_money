@@ -583,3 +583,183 @@ def test_technical_tranche_expiry_alert_fires_beyond_14d_and_respects_gates(tmp_
     )
     conn.commit()
     assert _check_technical_entry_levels(conn, "0000910521", "DECK", "MID_LARGE_COMPOUNDER", 1, 108.0, "2026-06-29") == []
+
+
+# --- One company under two strategies, read failures, 30-day windows and repeated updates ---
+
+def _seed_pair(conn, sid, deep_cutoff, cik="0000910521", ticker="DECK", in_portfolio=False):
+    conn.execute("INSERT OR REPLACE INTO company (cik, ticker, name, sic, industry) VALUES (?,?,?,?,?)",
+                 (cik, ticker, f"{ticker} Corp", "3140", "NoDur"))
+    fr = conn.execute("INSERT INTO fast_run (run_dir, strategy_id, strategy_version, data_cutoff) VALUES (?,?,?,?)",
+                      (f"r_{sid}_{deep_cutoff}", sid, "1.0.0", deep_cutoff)).lastrowid
+    aid = conn.execute(
+        "INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, deep_config_version, "
+        "inputs_key, price) VALUES (?,?,?,?,?,'done','llm','3.6.5',?,100.0)",
+        (cik, fr, sid, deep_cutoff, deep_cutoff, f"k_{sid}_{deep_cutoff}")).lastrowid
+    conn.execute("INSERT INTO result (analysis_id, name, content) VALUES (?, 'numbers', ?)", (aid, json.dumps({
+        "base": {"revenue": 1e9, "margin": 0.2, "shares": 1e7, "price": 100.0, "as_of": "2025-12-31"},
+        "policy": {"discount_rate": 0.09, "terminal_growth": 0.025}, "weighted_return": 0.12})))
+    table, col = ("portfolio_position", "opened_at") if in_portfolio else ("watchlist_item", "added_at")
+    status = "open" if in_portfolio else "active"
+    conn.execute(f"INSERT INTO {table} (cik, ticker, name, strategy_id, status, {col}) VALUES (?,?,?,?,?,?)",
+                 (cik, ticker, ticker, sid, status, deep_cutoff))
+    conn.commit()
+    return aid
+
+
+_MKT_MARCH = {"DECK": _mk_series([("2026-01-15", 100.0), ("2026-03-25", 101.0)]),
+              "SPY": _mk_series([("2026-01-15", 500.0), ("2026-03-25", 505.0)])}
+_CRITICAL_8K = [{"form": "8-K", "filingDate": "2026-03-15", "reportDate": "", "accessionNumber": "0001-26-000011",
+                 "primaryDocument": "e1.htm", "items": "4.02"}]
+
+
+def _llm_triggers(conn, sid):
+    from src.deep.current import has_pending_llm_trigger, pending_llm_triggers, pending_llm_triggers_map
+
+    rows = pending_llm_triggers(conn, "0000910521", sid)
+    assert bool(rows) == has_pending_llm_trigger(pending_llm_triggers_map(conn), "0000910521", sid)
+    return rows
+
+
+def test_shared_8k_stays_open_for_each_strategy_until_its_own_review(tmp_path: Path):
+    conn = connect(tmp_path / "t.db")
+    a_value = _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", in_portfolio=True)
+    a_comp = _seed_pair(conn, "MID_LARGE_COMPOUNDER", "2026-01-15")
+    evaluate_triggers(conn, "2026-03-25", _MKT_MARCH, online=False,
+                      filings_fetcher=lambda *a: _CRITICAL_8K, body_fetcher=lambda *a: "")
+    ev = conn.execute("SELECT strategy_id, payload_json FROM monitoring_event WHERE event_type='sec_8k_critical'").fetchall()
+    assert len(ev) == 1 and ev[0]["strategy_id"] == ""
+    assert json.loads(ev[0]["payload_json"])["strategies"] == ["MID_LARGE_COMPOUNDER", "VALUE_INVESTING"]
+    assert _llm_triggers(conn, "VALUE_INVESTING") and _llm_triggers(conn, "MID_LARGE_COMPOUNDER")
+
+    assert resolve_triggers_for_analysis(conn, "0000910521", "VALUE_INVESTING", a_value, "2026-03-26") == 1
+    assert not _llm_triggers(conn, "VALUE_INVESTING")
+    assert _llm_triggers(conn, "MID_LARGE_COMPOUNDER")
+    # Detected again by the next update: Value stays closed
+    evaluate_triggers(conn, "2026-03-25", _MKT_MARCH, online=False,
+                      filings_fetcher=lambda *a: _CRITICAL_8K, body_fetcher=lambda *a: "")
+    assert not _llm_triggers(conn, "VALUE_INVESTING")
+
+    resolve_triggers_for_analysis(conn, "0000910521", "MID_LARGE_COMPOUNDER", a_comp, "2026-03-27")
+    row = conn.execute("SELECT status, resolved_by_analysis_id FROM monitoring_event WHERE event_type='sec_8k_critical'").fetchone()
+    assert (row["status"], row["resolved_by_analysis_id"]) == ("resolved", a_comp)
+
+
+def test_event_already_read_by_a_later_deep_does_not_ask_that_strategy_for_review(tmp_path: Path):
+    conn = connect(tmp_path / "t.db")
+    _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", in_portfolio=True)
+    _seed_pair(conn, "MID_LARGE_COMPOUNDER", "2026-03-20")  # its DEEP came after the 8-K
+    evaluate_triggers(conn, "2026-03-25", _MKT_MARCH, online=False,
+                      filings_fetcher=lambda *a: _CRITICAL_8K, body_fetcher=lambda *a: "")
+    row = conn.execute("SELECT strategy_id, recommends_deep FROM monitoring_event WHERE event_type='sec_8k_critical'").fetchone()
+    assert (row["strategy_id"], row["recommends_deep"]) == ("VALUE_INVESTING", 1)
+    assert not _llm_triggers(conn, "MID_LARGE_COMPOUNDER")
+
+
+def test_legacy_shared_event_closes_after_every_analysed_strategy(tmp_path: Path):
+    conn = connect(tmp_path / "t.db")
+    a_value = _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", in_portfolio=True)
+    a_comp = _seed_pair(conn, "MID_LARGE_COMPOUNDER", "2026-01-15")
+    record_event(conn, {"cik": "0000910521", "strategy_id": "", "ticker": "DECK", "event_type": "sec_13d",
+                        "severity": "trigger", "source": "sec", "event_date": "2026-03-10", "dedup_key": "old13d",
+                        "title": "DECK 13D", "payload": {}, "recommends_deep": True})
+    resolve_triggers_for_analysis(conn, "0000910521", "VALUE_INVESTING", a_value, "2026-03-26")
+    assert conn.execute("SELECT status FROM monitoring_event").fetchone()[0] == "unread"
+    resolve_triggers_for_analysis(conn, "0000910521", "MID_LARGE_COMPOUNDER", a_comp, "2026-03-26")
+    assert conn.execute("SELECT status FROM monitoring_event").fetchone()[0] == "resolved"
+
+
+def test_insider_sales_count_only_inside_one_30_day_window(tmp_path: Path):
+    conn = connect(tmp_path / "t.db")
+    _seed_pair(conn, "VALUE_INVESTING", "2026-01-01", in_portfolio=True)
+    rows = [
+        {"form": "4", "filingDate": "2026-02-03", "accessionNumber": "0001-26-000101", "primaryDocument": "f1.xml", "items": ""},
+        {"form": "4", "filingDate": "2026-03-06", "accessionNumber": "0001-26-000102", "primaryDocument": "f2.xml", "items": ""},
+        {"form": "4", "filingDate": "2026-03-20", "accessionNumber": "0001-26-000103", "primaryDocument": "f3.xml", "items": ""},
+    ]
+    # 3 M$ sales by the CEO (1 % of the stake each, under the 5 M$ absolute): Feb 1 and Mar 5 are 32 days apart
+    xmls = {
+        "0001-26-000101": _form4_xml("Jane CEO", "Chief Executive Officer", True, False, "S", 30000, 100.0, 3_000_000, tx_date="2026-02-01"),
+        "0001-26-000102": _form4_xml("Jane CEO", "Chief Executive Officer", True, False, "S", 30000, 100.0, 2_970_000, tx_date="2026-03-05"),
+        "0001-26-000103": _form4_xml("Jane CEO", "Chief Executive Officer", True, False, "S", 30000, 100.0, 2_940_000, tx_date="2026-03-18"),
+    }
+    mkt = {"DECK": _mk_series([("2026-01-01", 100.0), ("2026-05-20", 101.0)]),
+           "SPY": _mk_series([("2026-01-01", 500.0), ("2026-05-20", 505.0)])}
+
+    def run(cut, filed):
+        evaluate_triggers(conn, cut, mkt, online=False, filings_fetcher=lambda *a: [r for r in rows if r["filingDate"] in filed],
+                          form4_fetcher=lambda cik, r, onl: xmls[r["accessionNumber"]])
+        return conn.execute("SELECT event_type, event_date, title FROM monitoring_event WHERE source='insiders'").fetchall()
+
+    # Two sales 32 days apart never add up, even when the run comes weeks later
+    assert not [e for e in run("2026-04-20", {"2026-02-03", "2026-03-06"}) if e["event_type"] == "insider_sale_ceo_cfo"]
+    # A third sale 13 days after the second: that window reaches 6 M$, found even after a 2-month gap
+    evs = [e for e in run("2026-05-20", {"2026-02-03", "2026-03-06", "2026-03-20"}) if e["event_type"] == "insider_sale_ceo_cfo"]
+    assert len(evs) == 1 and evs[0]["event_date"] == "2026-03-18" and "6 M$" in evs[0]["title"]
+
+
+def test_unreadable_leadership_8k_is_pending_and_read_again(tmp_path: Path):
+    conn = connect(tmp_path / "t.db")
+    _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", in_portfolio=True)
+    filings = [{"form": "8-K", "filingDate": "2026-03-18", "reportDate": "", "accessionNumber": "0001-26-000012",
+                "primaryDocument": "e2.htm", "items": "5.02"},
+               {"form": "10-Q", "filingDate": "2026-04-10", "reportDate": "2026-03-31", "accessionNumber": "0001-26-000020",
+                "primaryDocument": "q.htm", "items": ""}]
+    evaluate_triggers(conn, "2026-04-14", _MKT_MARCH, online=False, filings_fetcher=lambda *a: filings, body_fetcher=lambda *a: "")
+    ev = conn.execute("SELECT event_type, recommends_deep, title FROM monitoring_event WHERE event_type LIKE 'sec_8k%'").fetchone()
+    assert ev["event_type"] == "sec_8k_context" and not ev["recommends_deep"] and "pendiente de lectura" in ev["title"]
+    # The watermark waits for the unread 8-K although a later 10-Q was indexed
+    assert conn.execute("SELECT last_sec_filed_at FROM company_sync_state").fetchone()[0] == "2026-03-18"
+
+    body = "Item 5.02. The Board accepted the resignation of Jane Doe as Chief Executive Officer effective immediately."
+    evaluate_triggers(conn, "2026-04-20", _MKT_MARCH, online=False, filings_fetcher=lambda *a: filings, body_fetcher=lambda *a: body)
+    evs = conn.execute("SELECT event_type FROM monitoring_event WHERE event_type LIKE 'sec_8k%'").fetchall()
+    assert [e["event_type"] for e in evs] == ["sec_8k_leadership"]
+    assert conn.execute("SELECT last_sec_filed_at FROM company_sync_state").fetchone()[0] == "2026-04-10"
+
+
+def test_second_identical_update_has_no_further_effect(tmp_path: Path):
+    conn = connect(tmp_path / "t.db")
+    aid = _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", in_portfolio=True)
+    conn.execute("INSERT INTO rule (analysis_id, cik, kind, metric, operator, threshold, periods, description) "
+                 "VALUES (?, '0000910521', 'invalidation', 'revenue_yoy', '<', 0.0, 2, 'x')", (aid,))
+    conn.commit()
+
+    def snapshot():
+        evaluate_triggers(conn, "2026-03-25", _MKT_MARCH, online=False,
+                          filings_fetcher=lambda *a: _CRITICAL_8K, body_fetcher=lambda *a: "")
+        return (conn.execute("SELECT COUNT(*) FROM rule_check").fetchone()[0],
+                conn.execute("SELECT dedup_key, status, title FROM monitoring_event ORDER BY id").fetchall())
+
+    first = snapshot()
+    assert first[0] == 1 and len(first[1]) == 1
+    second = snapshot()
+    assert second[0] == first[0] and [tuple(r) for r in second[1]] == [tuple(r) for r in first[1]]
+
+
+def test_a_new_deviation_level_replaces_the_unread_previous_one(tmp_path: Path, monkeypatch):
+    from src.monitoring import triggers as TR
+
+    conn = connect(tmp_path / "t.db")
+    aid = _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", in_portfolio=True)
+    level = {"n": 2}
+
+    def fake_check(conn_, a, cutoff, **kw):
+        lv = level["n"]
+        return {"assessment": {"thesis_level": lv, "alert_level": lv, "thesis_state": "weakened", "reason": f"nivel {lv}"},
+                "rules_summary": {"inv_triggered": 1, "missed": 0}, "path_info": {"note": ""}, "heading": None,
+                "has_new_filings": True, "latest_period": "2026-03-31", "new_critical_reds": []}
+
+    monkeypatch.setattr(TR.TRK, "evaluate_deterministic", fake_check)
+    run = lambda: evaluate_triggers(conn, "2026-03-25", _MKT_MARCH, online=False, filings_fetcher=lambda *a: [])
+    run()
+    level["n"] = 3
+    run()
+    rows = conn.execute("SELECT title, status FROM monitoring_event WHERE event_type='deep_check_deviation'").fetchall()
+    assert [(r["status"], "nivel 3" in r["title"]) for r in rows] == [("unread", True)]
+    # Once read, a later change is a new notice and the read one stays in the history
+    conn.execute("UPDATE monitoring_event SET status='read'")
+    level["n"] = 2
+    run()
+    assert sorted(r["status"] for r in conn.execute("SELECT status FROM monitoring_event")) == ["read", "unread"]
+    assert aid
