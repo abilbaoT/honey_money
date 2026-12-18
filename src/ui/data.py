@@ -3141,7 +3141,7 @@ def _superseded_unfinished(conn, a, *, _cur_map: Optional[Dict[Tuple[str, str], 
 def _deep_progress() -> Dict[str, Any]:
     """Analyses genuinely in progress (ignoring stale abandoned runs superseded by a done run),
     plus the most recently finished DEEP analyses (last 7 days, newest first)."""
-    from src.deep.current import in_progress_analyses
+    from src.deep.current import current_analyses, in_progress_analyses
 
     conn = _connect_if_exists()
     try:

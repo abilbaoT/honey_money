@@ -564,6 +564,11 @@ def _technical(args) -> List[str]:
     return [r["ticker"] for r in rows if r["status"] not in ("ok", "vetoed")]
 
 
+def _local_host(host: str) -> str:
+    """Address this computer's browser uses: a server listening on every interface is opened on 127.0.0.1."""
+    return "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+
+
 def _ui(args, parser) -> None:
     import socket
     import threading
@@ -573,13 +578,14 @@ def _ui(args, parser) -> None:
     if bool(args.ssl_certfile) != bool(args.ssl_keyfile):
         parser.error("HTTPS requires both --ssl-certfile and --ssl-keyfile")
     scheme = "https" if args.ssl_certfile else "http"
-    url = f"{scheme}://{args.host}:{args.port}/"
+    local = _local_host(args.host)
+    url = f"{scheme}://{local}:{args.port}/"
     if not args.no_open:
         def _open_when_ready() -> None:
             deadline = time.monotonic() + 30.0
             while time.monotonic() < deadline:
                 try:
-                    with socket.create_connection((args.host, int(args.port)), timeout=0.4):
+                    with socket.create_connection((local, int(args.port)), timeout=0.4):
                         webbrowser.open(url)
                         return
                 except OSError:
@@ -653,7 +659,8 @@ def _demo(args) -> None:
         info = seed_demo_data(tmp_dir, lang=demo_lang)
         elapsed = time.monotonic() - t0
 
-        url = f"http://{args.host}:{args.port}/"
+        local = _local_host(args.host)
+        url = f"http://{local}:{args.port}/"
         if demo_lang == "en":
             print(
                 f"Honey Money (DEMO MODE) ready in {elapsed:.2f} s · 4 fictional companies ({', '.join(info['tickers'])})\n"
@@ -671,7 +678,7 @@ def _demo(args) -> None:
                 deadline = time.monotonic() + 25.0
                 while time.monotonic() < deadline:
                     try:
-                        with socket.create_connection((args.host, int(args.port)), timeout=0.4):
+                        with socket.create_connection((local, int(args.port)), timeout=0.4):
                             webbrowser.open(url)
                             return
                     except OSError:

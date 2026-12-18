@@ -35,7 +35,7 @@ TEMPLATES_DIR = UI_DIR / "templates"
 STATIC_DIR = UI_DIR / "static"
 
 _SAFE_TOKEN = re.compile(r"^[A-Za-z0-9._-]+$")
-_SAFE_TICKER = re.compile(r"^[A-Za-z0-9.-]{1,12}$")
+_SAFE_TICKER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]{0,11}$")  # never starts with "-": it would read as an option
 
 
 # ---------------------------------------------------------------------------

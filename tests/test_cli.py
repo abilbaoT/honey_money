@@ -36,3 +36,10 @@ def test_debug_variable_keeps_the_traceback(monkeypatch):
 def test_empty_deep_check_says_so(capsys):
     assert main(["deep", "check", "--only", "ZZZZZ", "--offline"]) == 0
     assert "No hay análisis DEEP terminados" in capsys.readouterr().out
+
+
+def test_a_server_on_every_interface_is_opened_locally():
+    from src.cli import _local_host
+
+    assert _local_host("0.0.0.0") == "127.0.0.1" and _local_host("::") == "127.0.0.1"
+    assert _local_host("localhost") == "localhost" and _local_host("192.168.1.5") == "192.168.1.5"

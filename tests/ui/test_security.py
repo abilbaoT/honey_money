@@ -84,3 +84,10 @@ def test_language_button_wins_over_the_launch_language(tmp_path, monkeypatch):
     assert "Settings" in c.get("/settings").text
     c.post("/settings/language", data={"lang": "es", "next_url": "/settings"}, follow_redirects=False)
     assert "Ajustes" in c.get("/settings").text
+
+
+def test_a_ticker_cannot_smuggle_a_command_line_option(tmp_path, monkeypatch):
+    c = _client(tmp_path, monkeypatch)
+    for bad in ("-H", "--OFFLINE", ".X"):
+        r = c.post("/jobs/run", data={"action": "technical", "ticker": bad})
+        assert r.status_code == 400, bad
