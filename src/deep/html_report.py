@@ -308,7 +308,12 @@ def svg_revenue_projection(d: Dict[str, Any]) -> str:
 # Structured HTML sections built from DB data
 # ---------------------------------------------------------------------------
 
-def _scenario_table_html(d: Dict[str, Any]) -> str:
+def _scenario_table_html(
+    d: Dict[str, Any],
+    *,
+    include_price_row: bool = True,
+    include_footnotes: bool = True,
+) -> str:
     num = d["res"].get("numbers") or {}
     sc, proj, price = num.get("scenarios") or {}, d["proj"], d["a"]["price"]
     if not sc:
@@ -318,7 +323,7 @@ def _scenario_table_html(d: Dict[str, Any]) -> str:
     trs = []
     footnotes: List[str] = []
     by = num.get("reverse_by_rate") or {}
-    if "price" in sc:
+    if include_price_row and "price" in sc:
         gs = " / ".join(R._pct(g) for g in by.values())
         rates = "/".join(F.num(float(r) * 100, 0) for r in by)
         trs.append(f"<tr><td><em>{_esc(R.SCEN['price'])}</em></td><td class='num'>—</td>"
@@ -372,7 +377,7 @@ def _scenario_table_html(d: Dict[str, Any]) -> str:
                    f"<td class='num'>{_esc(F.pct(s['value_mid'] / price - 1, 0, True))}</td>"
                    f"<td class='num'>{_esc(eps1)}</td><td class='num'>{_esc(pe)}</td>"
                    f"<td class='num'><strong>{_esc(R._pct(x.get('implied_return')))}</strong></td></tr>")
-    foot_html = f"<div class='hm-scenario-footnote'>{' · '.join(footnotes)}</div>" if footnotes else ""
+    foot_html = f"<div class='hm-scenario-footnote'>{' · '.join(footnotes)}</div>" if (include_footnotes and footnotes) else ""
     if is_en:
         span_en = span.replace("A", "Y")
         hdr = (
@@ -439,7 +444,10 @@ def _evidence_items_html(conn: sqlite3.Connection, d: Dict[str, Any]) -> str:
         elif e.startswith("S:") and e[2:] in d["sig"]:
             s = d["sig"][e[2:]]
             items.append(f"<li><strong>{_esc(e)}</strong> = {_esc(F.signal_value(s['name'], s['value']))} — {_esc(s['detail'])}</li>")
-    return "<ul>" + "".join(items) + "</ul>" if items else "<p>Sin citas registradas.</p>"
+    from src import i18n
+
+    empty_msg = "<p>No citations recorded.</p>" if i18n.active_lang() == "en" else "<p>Sin citas registradas.</p>"
+    return "<ul>" + "".join(items) + "</ul>" if items else empty_msg
 
 
 def _page(title: str, body: str, nav_left: str = "") -> str:

@@ -42,6 +42,11 @@ def _hygiene(c, profile: str, hyg: Dict[str, Any], sic: str = ""):
     """(failure type, reason) or None if the company belongs to the universe of the strategy."""
     if profile in hyg.get("exclude_profiles", []):
         return "HYGIENE", f"sector profile {profile} is not analysed by this strategy"
+    exc_ind = hyg.get("exclude_industries")
+    if exc_ind:
+        ind = industry_of(sic)
+        if ind in exc_ind:
+            return "HYGIENE", f"industry {ind} is not analysed by this strategy"
     if hyg.get("exclude_foreign_issuers") and c.facts.is_foreign:
         return "HYGIENE", "foreign private issuer (20-F / 40-F), out of scope"
     sic_s = "" if sic is None else str(sic)

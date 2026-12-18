@@ -9,13 +9,15 @@
     "search_aria": "Buscar empresa por ticker o nombre",
     "search_btn": "Buscar empresa",
     "theme": "Tema",
+    "theme_light": "Modo claro",
+    "theme_dark": "Modo oscuro",
     "theme_title": "Cambiar modo claro/oscuro",
     "language_title": "Cambiar idioma de la interfaz",
     "demo_badge": "MODO DEMO",
     "demo_desc": "Datos ficticios en una base SQLite temporal (4 empresas inventadas). Sin internet ni claves; tu base de datos real no se modifica.",
     "demo_cleanup": "Al cerrar la aplicación se limpia el directorio temporal.",
     "close": "Cerrar",
-    "disclaimer": "No es asesoramiento financiero. Toda inversión conlleva riesgo."
+    "disclaimer": "No es asesoramiento financiero ni una recomendación de compra o venta; esta aplicación es solo una herramienta informativa y de análisis. Toda inversión conlleva riesgo, incluida la posible pérdida del capital."
   },
   "nav": {
     "blocks": {
@@ -45,7 +47,7 @@
       "summary": "Ranking de empresas analizadas, ficha de 10 preguntas antes de invertir, escenarios DCF, sensibilidad, evidencia citada y seguimiento."
     },
     "lab": {
-      "short": "Laboratorio",
+      "short": "Lab",
       "title": "Laboratorio de estrategias",
       "summary": "Crea, clona, calibra y valida estrategias fundamentales propias (FAST, DEEP y salidas) con evaluación en vivo y backtest histórico 2012–2026."
     },
@@ -230,6 +232,12 @@
       "GREEN": "Verde",
       "AMBER": "Ámbar",
       "RED": "Rojo"
+    },
+    "risk_level": {
+      "bajo": "bajo",
+      "moderado": "moderado",
+      "alto": "alto",
+      "sin_dato": "sin dato"
     },
     "states": {
       "estres": "estrés",

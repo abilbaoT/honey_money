@@ -15,13 +15,18 @@ from pathlib import Path
 import sys
 
 
+_REPO_ROOT: Path = Path(__file__).resolve().parents[1]
+_IS_REPO_CHECKOUT: bool = (_REPO_ROOT / "config" / "deep.json").is_file() and (_REPO_ROOT / "pyproject.toml").is_file()
+_BUNDLED_CONFIG_DIR: Path = Path(__file__).resolve().parent / "_config"
+_HAS_BUNDLED_CONFIG_DIR: bool = _BUNDLED_CONFIG_DIR.is_dir()
+
+
 def repo_root() -> Path:
-    return Path(__file__).resolve().parents[1]
+    return _REPO_ROOT
 
 
 def is_repo_checkout() -> bool:
-    r = repo_root()
-    return (r / "config" / "deep.json").is_file() and (r / "pyproject.toml").is_file()
+    return _IS_REPO_CHECKOUT
 
 
 def config_dir() -> Path:
@@ -30,9 +35,8 @@ def config_dir() -> Path:
         return Path(env).expanduser().resolve()
     if is_repo_checkout():
         return repo_root() / "config"
-    bundled = Path(__file__).resolve().parent / "_config"
-    if bundled.is_dir():
-        return bundled
+    if _HAS_BUNDLED_CONFIG_DIR:
+        return _BUNDLED_CONFIG_DIR
     return repo_root() / "config"
 
 

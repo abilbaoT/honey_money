@@ -322,7 +322,7 @@ def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch
     live_path = tmp_path / "federales.db"
     c_live = db.connect(live_path)
     c_live.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000001', 'OLD', 'Old Co', '3140', 'NoDur')")
-    user_settings.save(c_live, {"trades.default_commission_usd": 1.25})
+    user_settings.save(c_live, {"trades.default_commission_eur": 1.25})
     c_live.commit()
     c_live.close()
 
@@ -353,10 +353,10 @@ def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch
     good_bak = tmp_path / "good_backup.db"
     c_bak = db.connect(good_bak)
     c_bak.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000002', 'REST', 'Restored Co', '3140', 'NoDur')")
-    user_settings.save(c_bak, {"trades.default_commission_usd": 2.50})
+    user_settings.save(c_bak, {"trades.default_commission_eur": 2.50})
     c_bak.commit()
     c_bak.close()
-    assert portfolio_config()["trades"]["default_commission_usd"] == 1.25
+    assert portfolio_config()["trades"]["default_commission_eur"] == 1.25
 
     r_ok = client.post(
         "/settings/restore",
@@ -364,7 +364,7 @@ def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch
         follow_redirects=False,
     )
     assert r_ok.status_code == 303 and "msg=" in r_ok.headers["location"]
-    assert portfolio_config()["trades"]["default_commission_usd"] == 2.50
+    assert portfolio_config()["trades"]["default_commission_eur"] == 2.50
     baks = list(tmp_path.glob("*.pre_restore_*.bak"))
     assert len(baks) == 1
 
@@ -745,17 +745,20 @@ def test_weekly_review_dismiss_deep_read_news_filter_and_liquidity(tmp_path: Pat
     assert r_buy_liq.status_code == 303 and "err=" not in r_buy_liq.headers["location"]
     assert user_settings.value("cash_eur") == pytest.approx(4000.0)
 
-    # 7. Vista 360º Seguimiento has 3 unified blocks (no bear/base/bull noise), Diario keeps graphic timeline
+    # 7. Vista 360º Seguimiento has 3 unified blocks (no bear/base/bull noise), Summary keeps graphic timeline & no Notes UI
     seg_html = client.get("/company/AAPL?strategy=VALUE_INVESTING&tab=seguimiento").text
     assert "Criterios de salida de" in seg_html
     assert "Reglas de invalidación" in seg_html
     assert "Semáforo de hitos de confirmación" in seg_html
     assert "Línea temporal de cambios" not in seg_html
 
-    dia_html = client.get("/company/AAPL?strategy=VALUE_INVESTING&tab=diario").text
-    assert "hm-timeline" in dia_html
-    assert "Línea temporal completa" in dia_html
-    assert "Añadir nota</h3>" in dia_html
+    res_html = client.get("/company/AAPL?strategy=VALUE_INVESTING&tab=resumen").text
+    assert "hm-timeline" in res_html
+    assert "Línea temporal completa" in res_html
+    assert "Añadir nota</h3>" not in res_html
+    # Technical tab appears before Tracking tab, and Journal tab is removed
+    assert res_html.index("tab=tecnico") < res_html.index("tab=seguimiento")
+    assert "tab=diario" not in res_html
 
     # 8. Diario global search placeholder, tabs (Noticias/Calendario/Diario) & Macro LLM-only button
     n_html = client.get("/journal").text

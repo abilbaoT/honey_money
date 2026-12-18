@@ -269,7 +269,7 @@
 <div class="card mb-4" id="trade-panel">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title m-0">{{ _('Registrar operación', 'Record trade') }}</h3>
-    <span class="text-secondary small">{% if current_lang() == 'en' %}Closing EUR/USD and default commission ({{ view.default_commission_usd|usd(2) }}) · Automatic splits and dividends{% else %}EUR/USD del cierre y comisión por defecto ({{ view.default_commission_usd|usd(2) }}) · Splits y dividendos automáticos{% endif %}</span>
+    <span class="text-secondary small">{% if current_lang() == 'en' %}Closing EUR/USD and default commission ({{ view.default_commission_eur|eur(2) }}) · Automatic splits and dividends{% else %}EUR/USD del cierre y comisión por defecto ({{ view.default_commission_eur|eur(2) }}) · Splits y dividendos automáticos{% endif %}</span>
   </div>
   <div class="card-body py-3">
     {% set studied_opts = [] %}
@@ -598,7 +598,7 @@
         <tbody>
           {% for cp in pf.closed_positions %}
           <tr>
-            <td><a href="/company/{{ cp.ticker }}?strategy={{ cp.strategy_id }}&tab=diario" class="fw-bold text-decoration-none">{{ cp.ticker }}</a> <span class="text-secondary small">{{ cp.name }}</span></td>
+            <td><a href="/company/{{ cp.ticker }}?strategy={{ cp.strategy_id }}&tab=resumen" class="fw-bold text-decoration-none">{{ cp.ticker }}</a> <span class="text-secondary small">{{ cp.name }}</span></td>
             <td><span class="fed-pill fed-pill-none">{{ cp.strategy_label }}</span></td>
             <td class="num small">{{ cp.opened_at }} → {{ cp.closed_at or '—' }}</td>
             <td class="text-end num">{{ cp.total_pl_eur|eur(2, true) }}</td>

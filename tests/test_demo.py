@@ -79,7 +79,7 @@ def test_demo_seed_integrity_speed_and_all_routes(tmp_path: Path, monkeypatch):
         ("/company/ALDR?tab=seguimiento", ["MODO DEMO", "Margen bruto"]),
         ("/company/ALDR?tab=tecnico", ["MODO DEMO", "ALDR"]),
         ("/company/ALDR?tab=novedades", ["MODO DEMO", "Alder Precision"]),
-        ("/company/ALDR?tab=diario", ["MODO DEMO", "consumibles"]),
+        ("/company/ALDR?tab=resumen", ["MODO DEMO", "Línea temporal completa"]),
         ("/company/KSTR?tab=seguimiento", ["MODO DEMO", "inventarios"]),
     ]
 

@@ -1,5 +1,5 @@
 {
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "Configuration for Portfolio, Watchlist, Investment Journal, New Money Assistant, fast market updates, dividend withholding defaults and portfolio risk alerts.",
   "base_currency": "EUR",
   "market": {
@@ -14,7 +14,7 @@
     "default_withholding_rate": 0.15
   },
   "trades": {
-    "default_commission_usd": 0.0,
+    "default_commission_eur": 0.0,
     "price_tolerance_pct": 0.05
   },
   "risk": {

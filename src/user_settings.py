@@ -103,7 +103,7 @@ _EN_SETTING_META: Dict[str, Dict[str, Any]] = {
     },
     "macro_auto_prudent_tranches": {
         "group": "Entry tranches",
-        "label": "Switch to prudent tranches on Macro «Tension» or «Panic»",
+        "label": "Switch to prudent tranches on Macro alert",
         "help": "Macro never changes your settings: it only selects which of your two tranche splits applies.",
         "choices": {"on": "Yes, automatically", "off": "No, always use standard tranches"},
     },
@@ -116,10 +116,10 @@ _EN_SETTING_META: Dict[str, Dict[str, Any]] = {
         "group": "Dividends & trades",
         "label": "Dividend withholding tax",
     },
-    "trades.default_commission_usd": {
+    "trades.default_commission_eur": {
         "group": "Dividends & trades",
-        "label": "Default commission per trade ($)",
-        "help": "Applied automatically when recording buys or sells.",
+        "label": "Default commission per trade (€)",
+        "help": "Applied automatically when recording buys or sells (converted using the trade's EUR/USD rate).",
     },
     "trades.price_tolerance_pct": {
         "group": "Dividends & trades",
@@ -200,7 +200,7 @@ SETTINGS: List[Dict[str, Any]] = [
      "label": "Tramos en mercado normal", "kind": "tranches",
      "help": "Indica dos o tres porcentajes positivos que sumen 100 %."},
     {"key": "macro_auto_prudent_tranches", "group": "Tramos de entrada",
-     "label": "Pasar a los tramos prudentes con aviso Macro «Tensión» o «Pánico»", "kind": "choice",
+     "label": "Pasar a los tramos prudentes con aviso Macro", "kind": "choice",
      "choices": {"on": "Sí, automáticamente", "off": "No, usar siempre los tramos habituales"}, "default": "on",
      "help": "Macro nunca cambia tus ajustes: solo elige cuál de tus dos repartos de tramos se usa."},
     {"key": "planning.stressed_tranches_pct", "file": "technical", "group": "Tramos de entrada",
@@ -208,9 +208,9 @@ SETTINGS: List[Dict[str, Any]] = [
      "help": "Indica tres porcentajes positivos que sumen 100 % para las entradas prudentes."},
     {"key": "dividends.default_withholding_rate", "file": "portfolio", "group": "Dividendos y operaciones",
      "label": "Retención de dividendos", "kind": "pct", "min": 0.0, "max": 0.50, "help": ""},
-    {"key": "trades.default_commission_usd", "file": "portfolio", "group": "Dividendos y operaciones",
-     "label": "Comisión por defecto por operación ($)", "kind": "money", "min": 0.0, "max": 500.0,
-     "help": "Se aplica automáticamente al registrar compras o ventas."},
+    {"key": "trades.default_commission_eur", "file": "portfolio", "group": "Dividendos y operaciones",
+     "label": "Comisión por defecto por operación (€)", "kind": "money", "min": 0.0, "max": 500.0,
+     "help": "Se aplica automáticamente al registrar compras o ventas (convertida al tipo de cambio EUR/USD de la fecha)."},
     {"key": "trades.price_tolerance_pct", "file": "portfolio", "group": "Dividendos y operaciones",
      "label": "Aviso si el precio de una operación se aparta del cierre más de", "kind": "pct",
      "min": 0.01, "max": 0.50,
@@ -263,7 +263,10 @@ def stored() -> Dict[str, Any]:
             conn.close()
     except sqlite3.Error:
         return {}
-    data = {k: json.loads(v) for k, v in rows if k in _BY_KEY}
+    raw_map = {k: json.loads(v) for k, v in rows}
+    if "trades.default_commission_eur" not in raw_map and "trades.default_commission_usd" in raw_map:
+        raw_map["trades.default_commission_eur"] = raw_map["trades.default_commission_usd"]
+    data = {k: v for k, v in raw_map.items() if k in _BY_KEY}
     _STORED_CACHE = (sig, data)
     return dict(data)
 

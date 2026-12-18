@@ -238,9 +238,41 @@
     </div>
   </div>
 
-  <div class="col-lg-5">
-    <div class="card mb-3">
-      <div class="card-header"><h3 class="card-title">{{ _('Piramidación (3 compuertas)', 'Pyramiding (3 gates)') }}</h3></div>
+  <div class="col-lg-5 d-flex flex-column gap-3">
+    <div class="card">
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Invalidación técnica y stops', 'Technical invalidation & stops') }}</h3></div>
+      <div class="card-body small">
+        {% set inv = pl.technical_invalidation %}
+        <div class="d-flex flex-wrap align-items-baseline justify-content-between gap-2 pb-2 mb-2 border-bottom">
+          <strong>{{ _('Nivel técnico:', 'Technical level:') }}</strong>
+          <span class="num fw-bold fs-4">{{ inv.level|usd(2) }}</span>
+        </div>
+        {% if inv.condition %}
+          <p class="text-secondary mb-2">{{ inv.condition }}</p>
+        {% endif %}
+        {% if inv.risk_stop_candidates %}
+        <div class="fw-semibold mb-1">{{ _('Referencias de gestión del riesgo:', 'Risk management references:') }}</div>
+        <ul class="ps-3 mb-0">
+          {% for st in inv.risk_stop_candidates %}
+            <li class="mb-1"><strong>{{ st.method }}:</strong> <span class="num">{{ st.level|usd(2) }} ({{ st.distance_pct|pct(1, true) }})</span></li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+        {% if inv.fundamental_invalidation_rules %}
+        <details class="mt-2 pt-2 border-top">
+          <summary class="fw-semibold text-secondary" style="cursor:pointer;">{{ _('Reglas fundamentales DEEP', 'Fundamental rules (DEEP)') }} ({{ inv.fundamental_invalidation_rules|length }})</summary>
+          <ul class="ps-3 mt-2 mb-0">
+            {% for r in inv.fundamental_invalidation_rules %}
+              <li class="mb-1"><span class="badge bg-secondary-lt me-1">{{ r.status }}</span> {{ r.description|clean_text }}</li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card flex-grow-1">
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Piramidación (3 compuertas)', 'Pyramiding (3 gates)') }}</h3></div>
       <div class="card-body">
         {% set pyr = pl.pyramiding_plan %}
         <div class="mb-2">
@@ -249,44 +281,17 @@
             <span class="text-secondary small ms-2 num">{{ _('Resistencia candidata:', 'Candidate resistance:') }} {{ pyr.candidate_resistance|usd(2) }}</span>
           {% endif %}
         </div>
-        <ul class="list-unstyled small mb-2">
+        <ul class="list-unstyled small mb-0">
           {% if current_lang() == 'en' %}
-            <li>{{ '✔' if pyr.gates.fundamental_confirmed else '✖' }} Fundamental confirmation (thesis <code>strengthened</code>, alert 0)</li>
-            <li>{{ '✔' if pyr.gates.technical_confirmed else '✖' }} Clean technical confirmation</li>
+            <li class="mb-1">{{ '✔' if pyr.gates.fundamental_confirmed else '✖' }} Fundamental confirmation (thesis <code>strengthened</code>, alert 0)</li>
+            <li class="mb-1">{{ '✔' if pyr.gates.technical_confirmed else '✖' }} Clean technical confirmation</li>
             <li>{{ '✔' if pyr.gates.below_max_price else '✖' }} Price below DEEP maximum acceptable price</li>
           {% else %}
-            <li>{{ '✔' if pyr.gates.fundamental_confirmed else '✖' }} Confirmación fundamental (tesis <code>reforzada</code>, alerta 0)</li>
-            <li>{{ '✔' if pyr.gates.technical_confirmed else '✖' }} Confirmación técnica limpia</li>
+            <li class="mb-1">{{ '✔' if pyr.gates.fundamental_confirmed else '✖' }} Confirmación fundamental (tesis <code>reforzada</code>, alerta 0)</li>
+            <li class="mb-1">{{ '✔' if pyr.gates.technical_confirmed else '✖' }} Confirmación técnica limpia</li>
             <li>{{ '✔' if pyr.gates.below_max_price else '✖' }} Precio bajo máximo aceptable DEEP</li>
           {% endif %}
         </ul>
-        {% for u in pyr.unmet_conditions %}
-          <div class="text-secondary small">· {{ u }}</div>
-        {% endfor %}
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><h3 class="card-title">{{ _('Invalidación técnica y stops', 'Technical invalidation & stops') }}</h3></div>
-      <div class="card-body">
-        {% set inv = pl.technical_invalidation %}
-        <p class="small mb-2"><strong>{{ _('Nivel técnico:', 'Technical level:') }}</strong> <span class="num">{{ inv.level|usd(2) }}</span> — {{ inv.condition }}</p>
-        {% if inv.risk_stop_candidates %}
-        <div class="small fw-semibold mb-1">{{ _('Referencias de gestión del riesgo:', 'Risk management references:') }}</div>
-        <ul class="small ps-3 mb-2">
-          {% for st in inv.risk_stop_candidates %}
-            <li><strong>{{ st.method }}:</strong> <span class="num">{{ st.level|usd(2) }} ({{ st.distance_pct|pct(1, true) }})</span> — {{ st.note }}</li>
-          {% endfor %}
-        </ul>
-        {% endif %}
-        {% if inv.fundamental_invalidation_rules %}
-        <div class="small fw-semibold mb-1">{{ _('Reglas fundamentales (DEEP):', 'Fundamental rules (DEEP):') }}</div>
-        <ul class="small ps-3 mb-0">
-          {% for r in inv.fundamental_invalidation_rules %}
-            <li><span class="badge bg-secondary-lt me-1">{{ r.status }}</span> {{ r.description|clean_text }}</li>
-          {% endfor %}
-        </ul>
-        {% endif %}
       </div>
     </div>
   </div>

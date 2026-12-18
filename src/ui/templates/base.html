@@ -39,7 +39,7 @@
   <link rel="icon" type="image/png" href="/static/logo.png" />
   <link rel="stylesheet" href="/static/vendor/tabler.min.css" />
   <link rel="stylesheet" href="/static/vendor/tabulator_bootstrap5.min.css" />
-  <link rel="stylesheet" href="/static/app.css?v=13" />
+  <link rel="stylesheet" href="/static/app.css?v=16" />
   <script>
     (function() {
       var saved = localStorage.getItem("federales-bs-theme");
@@ -59,7 +59,7 @@
         </button>
         <h1 class="navbar-brand navbar-brand-autodark py-2 px-2">
           <a href="/" class="hm-brand-lockup">
-            <img src="/static/logo.png" width="44" height="44" alt="Honey Money" class="hm-brand-logo" />
+            <img src="/static/logo.png" width="56" height="56" alt="Honey Money" class="hm-brand-logo" decoding="async" />
             <div>
               <div class="hm-brand-name">Honey Money</div>
               <div class="hm-brand-tag">{{ t('app.tagline') }}</div>
@@ -182,9 +182,11 @@
           void document.body.offsetHeight;
         }
       }
+      var THEME_LIGHT_LBL = {{ t('app.theme_light')|tojson }};
+      var THEME_DARK_LBL = {{ t('app.theme_dark')|tojson }};
       function updateLabel() {
         var cur = document.documentElement.getAttribute("data-bs-theme") || "light";
-        btn.textContent = cur === "dark" ? "Modo claro" : "Modo oscuro";
+        btn.textContent = cur === "dark" ? THEME_LIGHT_LBL : THEME_DARK_LBL;
       }
       applyTheme(document.documentElement.getAttribute("data-bs-theme") || "light");
       updateLabel();

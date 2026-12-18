@@ -404,6 +404,143 @@ def test_a_lab_terminal_growth_reaches_the_deep_valuation(tmp_path: Path, monkey
     assert R.policy(d["deep_profile"]).terminal_growth == 0.03
 
 
+def test_lab_redesign_tabs_humanized_labels_merged_filter_and_autosave(tmp_path: Path, monkeypatch):
+    from src import i18n
+
+    _isolate_lab(tmp_path, monkeypatch)
+    client = TestClient(create_app())
+
+    # 1. Without any drafts, all 5 tabs still render (tabs 2-5 visibly disabled) and no raw Python IDs appear
+    r_en = client.get("/lab?lang=en")
+    assert r_en.status_code == 200
+    assert "1. Strategies" in r_en.text
+    assert "2. Scoring &amp; Filter" in r_en.text
+    assert "3. DEEP &amp; Exits" in r_en.text
+    assert "4. Test today" in r_en.text
+    assert "5. History" in r_en.text
+    import re
+    visible_html = re.sub(r"<script\b[^>]*>.*?</script>", "", r_en.text, flags=re.S | re.I)
+    assert "VALUE_INVESTING" not in visible_html
+    assert "MID_LARGE_COMPOUNDER" not in visible_html
+    assert "Create new strategy" in r_en.text
+    assert "+ Create draft" in r_en.text
+    assert "calibrated growth engine" not in r_en.text
+
+    # 2. Catalog has humanized labels (no underscores) and excludes restatement_any
+    with i18n.language_context("en"):
+        cat = LAB.metric_catalog()
+    assert all("_" not in it["label"] for it in cat["items"])
+    assert "restatement_any" not in [s["key"] for s in cat["signals"]]
+    assert all(s["help"] for s in cat["signals"])
+
+    # 3. Create draft and save merged Scoring + Filter (included sectors inverted to exclude_profiles) via X-Lab-Autosave
+    r_new = client.post("/lab/new", data={"source_key": "value-investing", "display_name": "Clean Value"}, follow_redirects=False)
+    assert r_new.status_code == 303
+    assert "tab=puntuacion" in r_new.headers["location"]
+
+    r_score = client.get("/lab?slug=clean_value&tab=puntuacion&lang=en")
+    assert r_score.status_code == 200
+    assert "Included sectors (12 Fama-French sectors)" in r_score.text
+    assert "Live real funnel" not in r_score.text
+    assert "Absolute curve" not in r_score.text
+    assert "Failed internal control audit" in r_score.text
+
+    d = LAB.load_draft("clean_value")
+    pillars = [{"id": "quality", "weight": 100, "metrics": [
+        {"id": "roa", "catalog_metric": "roa", "aggregate": "recency_mean", "weight": 100, "normalization": "peer", "higher_is_better": True}
+    ]}]
+    yields = [{"id": "fcf_ev", "metric": "fcf_to_ev", "weight": 100}]
+    r_auto = client.post(
+        "/lab/clean_value/save-scoring",
+        headers={"X-Lab-Autosave": "1"},
+        data={
+            "filter_included": "1",
+            "sectors_mode": "include",
+            "display_name": "Clean Value Updated",
+            "include_profiles": ["DEFAULT", "CYCLICAL"],
+            "exclude_foreign": "1",
+            "pillars_json": json.dumps(pillars),
+            "valuation_yields_json": json.dumps(yields),
+            "peer_group_by": "industry",
+            "min_quality": "55",
+            "quality_exponent": "0.70",
+            "auto_threshold": "85",
+            "manual_threshold": "75",
+            "max_auto_companies": "10",
+            "penalty_floor": "0.5",
+            "active_signals": ["restatement_material", "adverse_icfr"],
+        },
+    )
+    assert r_auto.status_code == 200
+    assert r_auto.json()["ok"] is True
+    d2 = LAB.load_draft("clean_value")
+    assert d2["strategy"]["metadata"]["display_name"] == "Clean Value Updated"
+    ex = set(d2["strategy"]["hygiene"]["exclude_profiles"])
+    assert "DEFAULT" not in ex and "CYCLICAL" not in ex and "BANK" in ex and "SPAC" in ex
+
+    # 4. FF12 Fama-French 12 industries filter works end-to-end (Lab save + FAST hygiene filter)
+    from types import SimpleNamespace
+    from src.screening.filter import _hygiene
+    r_ff12 = client.post(
+        "/lab/clean_value/save-scoring",
+        headers={"X-Lab-Autosave": "1"},
+        data={
+            "filter_included": "1",
+            "sectors_mode": "include",
+            "industries_mode": "include",
+            "display_name": "Tech & Health Only",
+            "include_profiles": ["DEFAULT"],
+            "include_industries": ["BusEq", "Hlth"],
+            "exclude_foreign": "1",
+            "pillars_json": json.dumps(pillars),
+            "valuation_yields_json": json.dumps(yields),
+            "peer_group_by": "industry",
+            "min_quality": "55",
+            "quality_exponent": "0.70",
+            "auto_threshold": "85",
+            "manual_threshold": "75",
+            "max_auto_companies": "10",
+            "penalty_floor": "0.5",
+            "active_signals": ["restatement_material"],
+        },
+    )
+    assert r_ff12.status_code == 200 and r_ff12.json()["ok"] is True
+    d3 = LAB.load_draft("clean_value")
+    ex_ind = set(d3["strategy"]["hygiene"]["exclude_industries"])
+    assert "BusEq" not in ex_ind and "Hlth" not in ex_ind and "Enrgy" in ex_ind and "Money" in ex_ind
+    dummy_c = SimpleNamespace(facts=SimpleNamespace(is_foreign=False, cik="0000000001"))
+    assert _hygiene(dummy_c, "DEFAULT", d3["strategy"]["hygiene"], sic="1311")[0] == "HYGIENE"
+
+    # 5. Tab 3 omits duplicate current template & supports vprof_only overextension exit
+    r_deep = client.get("/lab?slug=clean_value&tab=deep&lang=es")
+    assert r_deep.status_code == 200
+    assert "Mantener actual (Value Investing)" in r_deep.text
+    assert "Cambiar a Value Investing" not in r_deep.text
+    r_save_deep = client.post(
+        "/lab/clean_value/save-deep",
+        headers={"X-Lab-Autosave": "1"},
+        data={
+            "deep_template_key": "",
+            "discount_rate_pct": "10.0",
+            "terminal_growth_pct": "2.5",
+            "deterioration_mode": "quality_only",
+            "deterioration_persist_runs": "2",
+            "quality_drop_from_entry": "15",
+            "overextension_mode": "vprof_only",
+            "overextension_vprof_below": "30",
+            "entry_tranche_expiry_weeks": "6",
+            "macro_profile": "defensive_value",
+            "benchmark": "SPY",
+        },
+    )
+    assert r_save_deep.status_code == 200 and r_save_deep.json()["ok"] is True
+    d4 = LAB.load_draft("clean_value")
+    assert d4["strategy"]["exit_monitoring"]["deterioration_mode"] == "quality_only"
+    assert d4["strategy"]["exit_monitoring"]["overextension_vprof_below"] == 30.0
+    assert "overextension_sma_weeks" not in d4["strategy"]["exit_monitoring"]
+
+
+
 def test_in_a_repository_checkout_a_draft_cannot_claim_a_builtin_file(tmp_path: Path, monkeypatch):
     """In a checkout the user strategies folder is config/strategies itself: `value_investing.json` there
     is Value, never the published copy of a draft called "Value Investing"."""

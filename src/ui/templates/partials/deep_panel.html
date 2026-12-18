@@ -141,7 +141,7 @@
         <div class="border rounded p-3">
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
             <div class="d-flex flex-wrap gap-2">
-              <span class="fed-pill fed-pill-{{ rv.state_color }}">{{ _('Estado:', 'State:') }} {{ rv.thesis_state }}</span>
+              <span class="fed-pill fed-pill-{{ rv.state_color }}">{{ _('Estado:', 'State:') }} {{ rv.thesis_state|thesis_state_label }}</span>
               <span class="fed-pill fed-pill-{{ rv.alert_color }}">{{ _('Nivel', 'Level') }} {{ rv.alert_level }} · {{ rv.alert_label }} ({{ rv.alert_cause }})</span>
               <span class="fed-pill {% if rv.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-blue{% endif %}">{{ rv.mode_label }}</span>
               {% if rv.needs_llm_review %}

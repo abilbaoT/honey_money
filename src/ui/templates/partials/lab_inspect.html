@@ -86,7 +86,7 @@
               <tbody>
                 {% for mid, mv in pv.metrics.items() %}
                 <tr>
-                  <td class="ps-0 text-truncate" style="max-width:170px;" title="{{ mid }}">{{ mid }}</td>
+                  <td class="ps-0 text-truncate" style="max-width:170px;" title="{{ mid|replace('_', ' ') }}">{{ mid|replace('_', ' ')|capitalize }}</td>
                   <td class="text-end num text-secondary">{{ mv.value|num(3) if mv.value is not none else _('n/d', 'n/a') }}</td>
                   <td class="text-end num fw-semibold pe-0">{{ mv.score|num(1) if mv.score is not none else '—' }}</td>
                 </tr>

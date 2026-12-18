@@ -48,7 +48,7 @@
       </div>
     {% endif %}
     <div class="d-flex flex-wrap gap-2 mb-3">
-      <span class="fed-pill fed-pill-{{ b.risk_color or 'none' }}">{% if current_lang() == 'en' %}Risk: {{ b.risk_level }} ({{ b.reds }} red of {{ b.tests_total }}){% else %}Riesgo: {{ b.risk_level }} ({{ b.reds }} en rojo de {{ b.tests_total }}){% endif %}</span>
+      <span class="fed-pill fed-pill-{{ b.risk_color or 'none' }}">{% if current_lang() == 'en' %}Risk: {{ b.risk_level|risk_level }} ({{ b.reds }} red of {{ b.tests_total }}){% else %}Riesgo: {{ b.risk_level|risk_level }} ({{ b.reds }} en rojo de {{ b.tests_total }}){% endif %}</span>
       {% if b.entry_veto_hits %}
         <span class="fed-pill fed-pill-red">{{ _('Veto de entrada activo', 'Entry veto active') }} ({{ b.entry_veto_hits|length }})</span>
       {% elif b.entry_blocked %}
@@ -78,19 +78,15 @@
         <span class="text-secondary small">{{ mv.base_rate_bucket or '' }}{% if mv.source == 'base_rates' and mv.base_rate_n %} ({{ mv.base_rate_n }} {{ _('casos', 'cases') }}){% endif %}</span>
       </div>
       <div class="row g-3 mb-2">
-        <div class="col-6 col-md-4">
+        <div class="col-6">
           <div class="subheader">{{ _('Techo mecánico aceptable', 'Acceptable mechanical ceiling') }}</div>
           <div class="h3 mb-0 num text-danger">{{ mv.max_acceptable_price|usd(2) }}</div>
           <div class="small text-secondary num">{{ _('Valor ponderado:', 'Weighted value:') }} {{ mv.weighted_value|usd(2) }}</div>
         </div>
-        <div class="col-6 col-md-4">
+        <div class="col-6">
           <div class="subheader">{{ _('Rent. esperada ponderada', 'Weighted expected return') }}</div>
           <div class="h3 mb-0 num">{{ mv.weighted_return|pct(1) }}</div>
           <div class="small text-secondary">{{ _('Al precio del corte', 'At cutoff price') }} ({{ b.price|usd(2) }})</div>
-        </div>
-        <div class="col-12 col-md-4">
-          <div class="subheader">{{ _('Probabilidades (Opción A)', 'Probabilities (Option A)') }}</div>
-          <div class="small text-secondary">{{ mv.probability_basis or '—' }}</div>
         </div>
       </div>
       {% if mv.scenarios %}
@@ -121,7 +117,7 @@
     {% endif %}
 
     <div class="row g-3 mb-2">
-      <div class="col-12 col-md-6">
+      <div class="col-12">
         <div class="subheader">{{ _('Valor sin crecimiento', 'No-growth value') }}</div>
         {% if b.no_growth_value_per_share is not none %}
           <div class="h3 mb-0 num">{{ b.no_growth_value_per_share|usd(2) }}</div>
@@ -129,19 +125,6 @@
             <div class="small text-secondary num">vs. {{ b.price|usd(2) }} on analysis date · margin of safety {{ b.no_growth_margin_of_safety|pct(0, true) }}</div>
           {% else %}
             <div class="small text-secondary num">Frente a {{ b.price|usd(2) }} en la fecha del análisis · margen de seguridad {{ b.no_growth_margin_of_safety|pct(0, true) }}</div>
-          {% endif %}
-        {% else %}
-          <div class="small text-secondary">{{ _('No se puede calcular con los datos disponibles.', 'Cannot be calculated with available data.') }}</div>
-        {% endif %}
-      </div>
-      <div class="col-12 col-md-6">
-        <div class="subheader">{{ _('Qué crecimiento descuenta el precio', 'Growth priced in') }}</div>
-        {% if b.reverse_dcf_growth is not none %}
-          <div class="h3 mb-0 num">{{ b.reverse_dcf_growth|pct(1) }} {{ _('anual', 'annual') }}</div>
-          {% if current_lang() == 'en' %}
-            <div class="small text-secondary">5-year revenue growth required to justify price{% if b.get('revenue_growth_ttm') is not none %}; current growth is <span class="num">{{ b.get('revenue_growth_ttm')|pct(1) }}</span>{% endif %}.</div>
-          {% else %}
-            <div class="small text-secondary">Crecimiento de ingresos a 5 años que justifica el precio{% if b.get('revenue_growth_ttm') is not none %}; hoy crece un <span class="num">{{ b.get('revenue_growth_ttm')|pct(1) }}</span>{% endif %}.</div>
           {% endif %}
         {% else %}
           <div class="small text-secondary">{{ _('No se puede calcular con los datos disponibles.', 'Cannot be calculated with available data.') }}</div>
@@ -183,7 +166,7 @@
       <div class="border rounded p-3">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
           <div class="d-flex flex-wrap gap-2">
-            <span class="fed-pill fed-pill-{{ rv.state_color }}">{{ _('Estado:', 'State:') }} {{ rv.thesis_state }}</span>
+            <span class="fed-pill fed-pill-{{ rv.state_color }}">{{ _('Estado:', 'State:') }} {{ rv.thesis_state|thesis_state_label }}</span>
             <span class="fed-pill fed-pill-{{ rv.alert_color }}">{{ _('Nivel', 'Level') }} {{ rv.alert_level }} · {{ rv.alert_label }} ({{ rv.alert_cause }})</span>
             <span class="fed-pill {% if rv.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-blue{% endif %}">{{ rv.mode_label }}</span>
             {% if rv.needs_llm_review %}

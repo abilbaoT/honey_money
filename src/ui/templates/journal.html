@@ -17,7 +17,7 @@
     </a>
     <a href="/journal?tab=diario" class="hm-tab {% if cur_tab == 'diario' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'diario' else 'false' }}">
       {{ _('Diario', 'Journal') }}
-      {% if view.notes %}<span class="hm-tab-count">{{ view.notes|length }}</span>{% endif %}
+      {% if view.closed_eval.positions %}<span class="hm-tab-count">{{ view.closed_eval.positions|length }}</span>{% endif %}
     </a>
   </nav>
   {% if cur_tab in ('noticias', 'calendario') %}
@@ -193,7 +193,7 @@
     {% endif %}
   </form>
   <div class="text-secondary small">
-    {{ _('Motivos de salida, evaluación post-venta frente al S&P 500 y tus notas personales', 'Exit reasons, post-exit evaluation vs S&P 500, and your personal notes') }}
+    {{ _('Motivos de salida y evaluación post-venta frente al S&P 500', 'Exit reasons and post-exit evaluation vs S&P 500') }}
   </div>
 </div>
 
@@ -295,7 +295,7 @@
         {% for cp in ce.positions %}
         <tr>
           <td>
-            <a href="/company/{{ cp.ticker }}?strategy={{ cp.strategy_id }}&tab=diario&from=journal" class="fw-bold text-decoration-none">{{ cp.ticker }}</a>
+            <a href="/company/{{ cp.ticker }}?strategy={{ cp.strategy_id }}&tab=resumen&from=journal" class="fw-bold text-decoration-none">{{ cp.ticker }}</a>
             <div class="text-secondary" style="font-size: 0.72rem;">{{ cp.strategy_label }}</div>
           </td>
           <td>
@@ -326,73 +326,6 @@
     {{ _('No hay posiciones cerradas todavía. Cuando cierres completamente una posición, aquí se medirá qué ocurrió 6 y 12 meses después frente al S&P 500.', 'No closed positions yet. Once you fully close a position, performance 6 and 12 months later vs the S&P 500 will be tracked here.') }}
   </div>
   {% endif %}
-</div>
-
-<!-- 3. Personal Dated Notes -->
-<div class="row row-cards align-items-start">
-  <div class="col-lg-5">
-    <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">{{ _('Añadir nota', 'Add note') }}</h3></div>
-      <div class="card-body">
-        <form method="post" action="/journal/note" class="row g-2">
-          <input type="hidden" name="return_to" value="{{ journal_return_to }}" />
-          <div class="col-4">
-            <label class="form-label small mb-1">Ticker</label>
-            <input type="text" name="ticker" value="{{ view.resolved_ticker or '' }}" list="journal-tickers"
-                   class="form-control form-control-sm text-uppercase" placeholder="DECK" required />
-          </div>
-          <div class="col-4">
-            <label class="form-label small mb-1">{{ _('Fecha', 'Date') }}</label>
-            <input type="date" name="note_date" value="{{ today_iso }}" class="form-control form-control-sm" required />
-          </div>
-          <div class="col-4">
-            <label class="form-label small mb-1">{{ _('Etiqueta', 'Tag') }}</label>
-            <select name="tag" class="form-select form-select-sm">
-              {% for nt in view.note_tags %}
-                <option value="{{ nt.id }}">{{ nt.label }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="col-12">
-            <textarea name="content" rows="3" class="form-control form-control-sm" placeholder="{{ _('Nota personal fechada sobre esta empresa…', 'Dated personal note about this company…') }}" required></textarea>
-          </div>
-          <div class="col-12 text-end">
-            <button type="submit" class="btn btn-sm btn-primary">{{ _('Guardar nota', 'Save note') }}</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  </div>
-
-  <div class="col-lg-7">
-    <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">{{ _('Notas personales', 'Personal notes') }} ({{ view.notes|length }})</h3></div>
-      {% if view.notes %}
-      <div class="list-group list-group-flush small">
-        {% for n in view.notes %}
-        <div class="list-group-item py-2">
-          <div class="d-flex justify-content-between align-items-center mb-1">
-            <div>
-              <a href="/company/{{ n.ticker }}?tab=diario&from=journal" class="fw-bold text-decoration-none">{{ n.ticker }}</a>
-              <span class="fed-pill fed-pill-none ms-1" style="font-size:0.68rem;">{{ n.tag_label }}</span>
-            </div>
-            <div class="d-flex align-items-center gap-2">
-              <span class="num text-secondary">{{ n.note_date }}</span>
-              <form method="post" action="/journal/note/{{ n.id }}/archive" class="d-inline">
-                <input type="hidden" name="return_to" value="{{ journal_return_to }}" />
-                <button type="submit" class="btn btn-sm py-0 px-1 btn-ghost-secondary">{{ _('Archivar', 'Archive') }}</button>
-              </form>
-            </div>
-          </div>
-          <div>{{ n.content }}</div>
-        </div>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="card-body small text-secondary">{{ _('Sin notas personales registradas todavía.', 'No personal notes recorded yet.') }}</div>
-      {% endif %}
-    </div>
-  </div>
 </div>
 {% endif %}
 {% endblock %}

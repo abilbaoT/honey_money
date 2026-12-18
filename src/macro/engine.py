@@ -377,6 +377,271 @@ def _relative_return(a_pts: SeriesPoints, b_pts: SeriesPoints, n_days: int) -> O
 ALERT_LABELS = {0: None, 1: "Vigilancia", 2: "Tensión", 3: "Pánico"}
 ALERT_LABELS_EN = {0: None, 1: "Watch", 2: "Tension", 3: "Panic"}
 
+_ALLOCATION_REASON_PAIRS: Dict[str, Tuple[str, str]] = {
+    "high_real_rates": (
+        "Tipos reales altos → algo más de peso a Value y disciplina en Small Caps que aún no ganan dinero (sin penalizar Compounders que se financian solos).",
+        "High real yields → slightly more weight to Value and valuation discipline in pre-profitable Small Caps (without penalizing self-funded Compounders).",
+    ),
+    "low_real_rates": (
+        "Tipos reales bajos → ligero apoyo a Compounders, vigilando que no estén caras.",
+        "Low real yields → slight tailwind for Compounders, while watching valuation multiples.",
+    ),
+    "rates_falling_fast": (
+        "Tipos (2A / 10A / real 10A) cayendo rápido en 3 meses → viento a favor para Compounders y Small Caps.",
+        "Yields (2Y / 10Y / 10Y real) falling fast over 3 months → tailwind for Compounders and Small Caps.",
+    ),
+    "rates_rising_fast": (
+        "Tipos (2A / 10A / real 10A) subiendo rápido en 3 meses → presión sobre múltiplos de Compounders y deuda flotante de Small Caps.",
+        "Yields (2Y / 10Y / 10Y real) rising fast over 3 months → pressure on Compounder multiples and floating-rate Small Cap debt.",
+    ),
+    "credit_widening": (
+        "Crédito (HY/CCC) ensanchándose o condiciones financieras en estrés → cautela en Small Caps y prioridad a caja neta.",
+        "Credit spreads (HY/CCC) widening or financial conditions under stress → caution in Small Caps and priority to net-cash balance sheets.",
+    ),
+    "credit_easing_from_tension": (
+        "Crédito tenso pero estrechándose → ventana histórica favorable para Small Caps con balance sólido.",
+        "Tense credit easing (spreads narrowing) → historically favorable window for financially solid Small Caps.",
+    ),
+    "credit_stress": (
+        "Estrés de crédito High Yield sin giro a la baja → moderar exposición nueva a Small Caps.",
+        "High Yield credit stress without tightening yet → moderate new exposure to Small Caps.",
+    ),
+    "credit_tense": (
+        "Crédito tenso (HY o tramo CCC) → priorizar balances sólidos y moderar Small Caps.",
+        "Tense credit (HY or CCC tier) → prioritize strong balance sheets and moderate Small Caps.",
+    ),
+    "credit_relaxed_and_normal_rates": (
+        "Crédito relajado sin tipos altos → entorno constructivo para añadir Small Caps con disciplina de precio.",
+        "Relaxed credit without high real yields → constructive backdrop to add Small Caps with price discipline.",
+    ),
+    "vix_panic": (
+        "VIX en pánico → entrar solo por tramos y primar calidad con liquidez (Value / Compounders).",
+        "VIX in panic zone → enter strictly in staged tranches and favor liquid quality (Value / Compounders).",
+    ),
+    "iwm_pullback_opportunity": (
+        "Corrección en Small Caps (IWM ≥ 10 % bajo máximos sin crisis de crédito abriéndose) → oportunidad contraria por tramos en Small Caps.",
+        "Small Caps pullback (IWM ≥ 10% off highs without an active credit crisis) → contrarian staged opportunity in Small Caps.",
+    ),
+    "qqq_pullback_opportunity": (
+        "Corrección en Growth (QQQ ≥ 15 % bajo máximos) → oportunidad contraria para Compounders de calidad.",
+        "Growth pullback (QQQ ≥ 15% off highs) → contrarian opportunity for quality Compounders.",
+    ),
+}
+_ALLOCATION_REASON_ES_TO_EN: Dict[str, str] = {es: en for es, en in _ALLOCATION_REASON_PAIRS.values()}
+_ALLOCATION_REASON_EN_TO_ES: Dict[str, str] = {en: es for es, en in _ALLOCATION_REASON_PAIRS.values()}
+
+
+_MACRO_TEXT_PAIRS: Tuple[Tuple[str, str], ...] = (
+    # Rates implications
+    (
+        "Los tipos reales altos exigen disciplina de valoración en small caps prerrentables y benefician a value; "
+        "los compounders autofinanciados con caja neta no sufren por el nivel, sino por subidas rápidas de tipos.",
+        "High real yields demand valuation discipline in pre-profitable small caps and favor value; "
+        "self-funded compounders with net cash are less sensitive to the level than to rapid yield spikes.",
+    ),
+    (
+        "El dinero barato facilita la financiación, aunque suele inflar múltiplos en growth y small caps: "
+        "conviene apoyarse en el termómetro interno de valoración (FAST/DEEP) para no pagar euforia.",
+        "Cheap money eases financing, though it tends to inflate growth and small-cap multiples: "
+        "rely on the internal valuation thermometer (FAST/DEEP) to avoid paying euphoric prices.",
+    ),
+    (
+        "Coste del dinero en zona intermedia: ni castiga de forma extrema al crecimiento ni regala liquidez; "
+        "manda la selección empresa por empresa.",
+        "Cost of capital sits in a neutral zone: neither severely punishing growth nor handing out free liquidity; "
+        "bottom-up company selection drives outcomes.",
+    ),
+    (
+        "Los tipos (2A/real 10A) caen con fuerza en 3 meses: alivio directo para múltiplos y deuda flotante.",
+        "Yields (2Y / real 10Y) fell sharply over 3 months: direct relief for multiples and floating-rate debt.",
+    ),
+    (
+        "Los tipos (2A/real 10A) suben con rapidez en 3 meses: presión a corto plazo sobre múltiplos de compounders y financiación de small caps.",
+        "Yields (2Y / real 10Y) rose rapidly over 3 months: near-term pressure on compounder multiples and small-cap financing.",
+    ),
+    # Credit implications
+    (
+        "Estrés de crédito cediendo (diferenciales estrechándose desde niveles altos): históricamente la mejor "
+        "ventana asimétrica para desplegar en small caps con caja neta y calidad castigada.",
+        "Credit stress easing (spreads tightening from elevated levels): historically the strongest "
+        "asymmetric window for net-cash small caps and beaten-down quality.",
+    ),
+    (
+        "Estrés severo de crédito: la financiación se encarece fuerte. Máxima cautela en empresas endeudadas y small caps "
+        "frágiles; primar caja neta y tramos escalonados.",
+        "Severe credit stress: financing costs surge. Exercise maximum caution on leveraged firms and fragile small caps; "
+        "favor net cash and staged tranches.",
+    ),
+    (
+        "Crédito aún tenso pero mejorando (diferenciales a la baja): el mercado empieza a reabrir financiación, "
+        "contexto constructivo para small caps y calidad con balance sano.",
+        "Credit still tense but improving (spreads narrowing): financing markets are reopening, "
+        "a constructive backdrop for healthy-balance-sheet small caps and quality.",
+    ),
+    (
+        "Crédito tenso: los bonistas piden más prima por prestar. Conviene primar balances sólidos "
+        "y evitar compañías que dependan de refinanciarse pronto.",
+        "Tense credit: bondholders demand wider spreads. Favor strong balance sheets "
+        "and avoid businesses facing near-term refinancing needs.",
+    ),
+    (
+        "Crédito muy relajado (poca prima por riesgo): financiación abierta para small caps, pero con riesgo de "
+        "complacencia: exigir margen de seguridad y asimetría real en DEEP.",
+        "Very relaxed credit (tight risk premium): open financing for small caps, but complacency risk is high: "
+        "demand full margin of safety and real asymmetry in DEEP.",
+    ),
+    (
+        "Crédito en zona normal en nivel absoluto: la financiación corporativa no está en estrés.",
+        "Credit sits in a normal absolute range: corporate financing shows no stress.",
+    ),
+    (
+        "Ojo: el tramo más débil (CCC) sí muestra tensión, primer aviso para small/micro caps frágiles.",
+        "Watch out: the weakest tier (CCC) shows tension, an early warning for fragile small/micro caps.",
+    ),
+    (
+        "Alerta temprana: los diferenciales de crédito (HY/CCC) se han ensanchado rápido en el último mes; "
+        "evitar empresas endeudadas y revisar la watchlist.",
+        "Early warning: credit spreads (HY/CCC) widened rapidly over the past month; "
+        "avoid leveraged firms and review the Watchlist.",
+    ),
+    (
+        "Alerta temprana: los diferenciales de crédito (HY/CCC) se han ensanchado rápido en los últimos 3 meses; "
+        "evitar empresas endeudadas y revisar la watchlist.",
+        "Early warning: credit spreads (HY/CCC) widened rapidly over the past 3 months; "
+        "avoid leveraged firms and review the Watchlist.",
+    ),
+    # Curve notes
+    ("Sin datos suficientes de la curva de tipos.", "Insufficient yield-curve data."),
+    (
+        "Curva invertida (solo contexto: históricamente anticipa enfriamiento con 12–18 meses de antelación, nunca como señal inmediata).",
+        "Inverted curve (context only: historically precedes slowdowns 12–18 months ahead, never an immediate timing signal).",
+    ),
+    (
+        "Curva volviendo a terreno positivo tras haber estado invertida en el último año (contexto de fase avanzada de ciclo).",
+        "Curve un-inverting back to positive slope after inversion over the past year (late-cycle context).",
+    ),
+    (
+        "Curva con pendiente positiva normal (solo contexto informativo).",
+        "Normal positive yield curve slope (informational context only).",
+    ),
+    # Tactical notes (bodies)
+    (
+        "Se aplican tramos prudentes. Mantén la disciplina de precio y revisa la tesis de cada empresa.",
+        "Prudent tranches apply. The market alert leaves the thesis and DEEP ceiling unchanged.",
+    ),
+    (
+        "Revisa la Watchlist: empresas con tesis intacta en DEEP pueden estar cayendo arrastradas. "
+        "Las entradas pasan a tramos prudentes para guardar liquidez ante caídas adicionales.",
+        "Review the Watchlist: companies with intact DEEP theses may be pulled down with the market. "
+        "Entries switch to prudent tranches to preserve cash for deeper pullbacks.",
+    ),
+    (
+        "Las caídas de las small caps bajo su media de 200 sesiones suelen abrir ventanas por tramos en small caps con caja neta.",
+        "Small-cap pullbacks below their 200-day SMA often open staged entry windows in net-cash small caps.",
+    ),
+    (
+        "Revisa los compounders de la Watchlist con tesis intacta que hayan corregido valoración.",
+        "Review Watchlist compounders with intact theses whose valuations pulled back.",
+    ),
+    (
+        "Revisa las empresas con balance sólido y tesis intacta que puedan estar cayendo arrastradas.",
+        "Review strong-balance-sheet companies with intact theses that may be dragged down.",
+    ),
+    (
+        "Revisa si alguna empresa vigilada con tesis intacta está cayendo arrastrada por el mercado.",
+        "Check whether any watched company with an intact thesis is being pulled down by the market.",
+    ),
+    (
+        "Los tramos de entrada siguen siendo los habituales.",
+        "Standard entry tranches remain active.",
+    ),
+    (
+        "Complacencia (VIX bajo): evitar perseguir subidas y exigir el margen de seguridad completo antes de abrir tramos.",
+        "Complacency (low VIX): avoid chasing rallies and require full margin of safety before opening tranches.",
+    ),
+    (
+        "Volatilidad en zona de cautela: conviene escalonar entradas en soportes definidos por el módulo técnico y respetar los límites de DEEP.",
+        "Volatility in caution zone: stage entries near technical support levels and respect DEEP valuation ceilings.",
+    ),
+    (
+        "Volatilidad y tendencia de los índices en zona normal: operar según el plan habitual de cada empresa.",
+        "Index volatility and trend are in normal range: follow each company's standard entry plan.",
+    ),
+    (
+        "Falta el VIX. Sin alerta con los datos disponibles.",
+        "VIX missing. No alert from the available observations.",
+    ),
+    (
+        "Cambio automático a tramos prudentes desactivado en Ajustes.",
+        "Automatic switch to prudent tranches disabled in Settings.",
+    ),
+    (
+        "(bajo media 200 sin caída profunda todavía): aún no es zona de ganga; escalonar tramos pequeños y vigilar la dirección del crédito y de los tipos.",
+        "(below 200-day SMA without deep drawdown yet): not bargain territory yet; use smaller staged tranches and monitor credit and yield direction.",
+    ),
+    # Alert reasons fragments
+    ("volatilidad a corto plazo por encima de la de 3 meses", "short-term volatility exceeds three-month volatility"),
+    ("Volatilidad a corto plazo por encima de la de 3 meses", "Short-term volatility exceeds three-month volatility"),
+    ("crédito HY y CCC ensanchándose rápido", "rapid HY and CCC spread widening"),
+    ("Crédito HY y CCC ensanchándose rápido", "Rapid HY and CCC spread widening"),
+    ("crédito High Yield ensanchándose rápido", "rapid High Yield spread widening"),
+    ("Crédito High Yield ensanchándose rápido", "Rapid High Yield spread widening"),
+    ("crédito CCC ensanchándose rápido", "rapid CCC spread widening"),
+    ("Crédito CCC ensanchándose rápido", "Rapid CCC spread widening"),
+    ("corrección en ", "pullback in "),
+    ("Corrección en ", "Pullback in "),
+    ("Debilidad incipiente en ", "Early weakness in "),
+)
+
+
+def _translate_macro_text(text: Any, target: str) -> str:
+    import re as _re
+
+    s = str(text or "")
+    if not s:
+        return s
+    for es_s, en_s in _MACRO_TEXT_PAIRS:
+        src_s, dst_s = (es_s, en_s) if target == "en" else (en_s, es_s)
+        if src_s in s:
+            s = s.replace(src_s, dst_s)
+    if target == "en":
+        s = _re.sub(r"VIX en (\d+),(\d+)", r"VIX at \1.\2", s)
+        s = _re.sub(r"S&P 500 ([+-]?\d+),(\d+) % desde máximos", r"S&P 500 \1.\2% from peak", s)
+        s = s.replace("Small Caps/IWM y Compounders/QQQ", "Small Caps/IWM and Compounders/QQQ")
+    else:
+        s = _re.sub(r"VIX at (\d+)\.(\d+)", r"VIX en \1,\2", s)
+        s = _re.sub(r"S&P 500 ([+-]?\d+)\.(\d+)% from peak", r"S&P 500 \1,\2 % desde máximos", s)
+        s = s.replace("Small Caps/IWM and Compounders/QQQ", "Small Caps/IWM y Compounders/QQQ")
+    return s
+
+
+def localize_macro_snapshot(snap: Dict[str, Any], lang: Optional[str] = None) -> Dict[str, Any]:
+    """Localizes all deterministic text fields of a stored Macro snapshot bidirectionally (ES <-> EN)."""
+    if not isinstance(snap, dict):
+        return snap
+    from src import i18n
+
+    target = i18n.active_lang(lang)
+    alloc = snap.get("allocation")
+    if isinstance(alloc, dict) and isinstance(alloc.get("reasons"), list):
+        lookup = _ALLOCATION_REASON_ES_TO_EN if target == "en" else _ALLOCATION_REASON_EN_TO_ES
+        alloc["reasons"] = [lookup.get(r, r) for r in alloc["reasons"]]
+    for blk_key, field in (("rates", "implication"), ("credit", "implication"), ("curve", "note")):
+        blk = snap.get(blk_key)
+        if isinstance(blk, dict) and blk.get(field):
+            blk[field] = _translate_macro_text(blk[field], target)
+    tac = snap.get("tactical")
+    if isinstance(tac, dict):
+        if tac.get("alert_level"):
+            lbl = alert_label_for(int(tac["alert_level"]), lang=target)
+            if lbl:
+                tac["alert_label"] = lbl
+        if tac.get("note"):
+            tac["note"] = _translate_macro_text(tac["note"], target)
+        if isinstance(tac.get("alert_reasons"), list):
+            tac["alert_reasons"] = [_translate_macro_text(r, target) for r in tac["alert_reasons"]]
+    return snap
+
 
 def alert_label_for(level: int, lang: Optional[str] = None) -> Optional[str]:
     from src import i18n
@@ -708,39 +973,42 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
                 weights[k] += share
         reasons.append(why)
 
+    from src import i18n
+    c = i18n.choose
+
     # 1. Rates: level (no penalty on self-funded compounders) + velocity of 2Y / 10Y / real 10Y
     if rates["level"] == "altos":
-        _apply("high_real_rates", "Tipos reales altos → algo más de peso a Value y disciplina en Small Caps que aún no ganan dinero (sin penalizar Compounders que se financian solos).")
+        _apply("high_real_rates", c(*_ALLOCATION_REASON_PAIRS["high_real_rates"]))
     elif rates["level"] == "bajos":
-        _apply("low_real_rates", "Tipos reales bajos → ligero apoyo a Compounders, vigilando que no estén caras.")
+        _apply("low_real_rates", c(*_ALLOCATION_REASON_PAIRS["low_real_rates"]))
 
     if any(rates.get(k) == "bajando" for k in ("us2y_trend_3m", "trend_3m", "real_trend_3m")):
-        _apply("rates_falling_fast", "Tipos (2A / 10A / real 10A) cayendo rápido en 3 meses → viento a favor para Compounders y Small Caps.")
+        _apply("rates_falling_fast", c(*_ALLOCATION_REASON_PAIRS["rates_falling_fast"]))
     elif any(rates.get(k) == "subiendo" for k in ("us2y_trend_3m", "trend_3m", "real_trend_3m")):
-        _apply("rates_rising_fast", "Tipos (2A / 10A / real 10A) subiendo rápido en 3 meses → presión sobre múltiplos de Compounders y deuda flotante de Small Caps.")
+        _apply("rates_rising_fast", c(*_ALLOCATION_REASON_PAIRS["rates_rising_fast"]))
 
     # 2. Credit: direction + weakest tier (CCC/NFCI) separated from static level
     c_dir = credit.get("direction")
     c_state = credit["state"]
     if c_dir == "ensanchandose" or credit.get("sharp_widening") or credit.get("nfci_state") == "estres":
-        _apply("credit_widening", "Crédito (HY/CCC) ensanchándose o condiciones financieras en estrés → cautela en Small Caps y prioridad a caja neta.")
+        _apply("credit_widening", c(*_ALLOCATION_REASON_PAIRS["credit_widening"]))
     elif c_state in ("estres", "tenso") and c_dir == "estrechandose":
-        _apply("credit_easing_from_tension", "Crédito tenso pero estrechándose → ventana histórica favorable para Small Caps con balance sólido.")
+        _apply("credit_easing_from_tension", c(*_ALLOCATION_REASON_PAIRS["credit_easing_from_tension"]))
     elif c_state == "estres":
-        _apply("credit_stress", "Estrés de crédito High Yield sin giro a la baja → moderar exposición nueva a Small Caps.")
+        _apply("credit_stress", c(*_ALLOCATION_REASON_PAIRS["credit_stress"]))
     elif c_state == "tenso" or credit.get("ccc_state") in ("tenso", "estres"):
-        _apply("credit_tense", "Crédito tenso (HY o tramo CCC) → priorizar balances sólidos y moderar Small Caps.")
+        _apply("credit_tense", c(*_ALLOCATION_REASON_PAIRS["credit_tense"]))
     elif c_state == "relajado" and rates["level"] != "altos":
-        _apply("credit_relaxed_and_normal_rates", "Crédito relajado sin tipos altos → entorno constructivo para añadir Small Caps con disciplina de precio.")
+        _apply("credit_relaxed_and_normal_rates", c(*_ALLOCATION_REASON_PAIRS["credit_relaxed_and_normal_rates"]))
 
     # 3. Volatility & strategy-specific index pullbacks (contrarian when credit is not blowing up)
     credit_expanding = bool(c_dir == "ensanchandose" or credit.get("sharp_widening"))
     if tactical["vix_state"] == "panico":
-        _apply("vix_panic", "VIX en pánico → entrar solo por tramos y primar calidad con liquidez (Value / Compounders).")
+        _apply("vix_panic", c(*_ALLOCATION_REASON_PAIRS["vix_panic"]))
     if tactical.get("iwm_state") in ("correccion", "mercado_bajista") and not credit_expanding:
-        _apply("iwm_pullback_opportunity", "Corrección en Small Caps (IWM ≥ 10 % bajo máximos sin crisis de crédito abriéndose) → oportunidad contraria por tramos en Small Caps.")
+        _apply("iwm_pullback_opportunity", c(*_ALLOCATION_REASON_PAIRS["iwm_pullback_opportunity"]))
     if tactical.get("qqq_state") in ("correccion", "mercado_bajista") and not credit_expanding:
-        _apply("qqq_pullback_opportunity", "Corrección en Growth (QQQ ≥ 15 % bajo máximos) → oportunidad contraria para Compounders de calidad.")
+        _apply("qqq_pullback_opportunity", c(*_ALLOCATION_REASON_PAIRS["qqq_pullback_opportunity"]))
 
     # 4. Internal FAST/DEEP valuation thermometer (disabled by default in config/macro.json v2.3.0)
     itcfg = acfg["internal_thermometer"]

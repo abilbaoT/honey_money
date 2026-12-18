@@ -191,6 +191,22 @@
         {% for s in items %}
           {% set tip_def = (s.default_shown ~ (' ' ~ s.unit if s.unit else '')) if (s.kind != 'choice' and s.default_shown) else '' %}
           {% set tip_txt = s.help or _('Deja el campo vacío para volver al valor por defecto.', 'Leave the field blank to revert to the default value.') %}
+          {% if s.kind == 'strategy_weights' %}
+          <div class="col-12">
+            <label class="form-label small fw-medium mb-1 d-flex align-items-center flex-wrap gap-1" for="us-{{ s.key }}">
+              <span>{{ s.label }}</span>
+              {% if s.help or tip_def %}
+                {{ info_tip('tip-set-' ~ s.key, tip_txt, tip_def) }}
+              {% endif %}
+              {% if s.overridden %}<span class="fed-pill fed-pill-gold ms-1" style="font-size:0.65rem;padding:0.08rem 0.42rem;">{{ _('personalizado', 'custom') }}</span>{% endif %}
+            </label>
+            <div class="input-group input-group-sm" style="max-width:300px;">
+              <input type="text" inputmode="decimal" name="{{ s.key }}" id="us-{{ s.key }}"
+                     value="{{ s.shown }}" placeholder="{{ s.default_shown }}" class="form-control num" />
+              {% if s.unit %}<span class="input-group-text">{{ s.unit }}</span>{% endif %}
+            </div>
+          </div>
+          {% else %}
           <div class="col-12 col-md-6 col-xl-4">
             <label class="form-label small fw-medium mb-1 d-flex align-items-center flex-wrap gap-1" for="us-{{ s.key }}">
               <span>{{ s.label }}</span>
@@ -219,6 +235,7 @@
               </details>
             {% endif %}
           </div>
+          {% endif %}
         {% endfor %}
       </div>
     {% endfor %}

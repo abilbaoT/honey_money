@@ -9,13 +9,15 @@
     "search_aria": "Search company by ticker or name",
     "search_btn": "Search company",
     "theme": "Theme",
+    "theme_light": "Light mode",
+    "theme_dark": "Dark mode",
     "theme_title": "Switch light/dark mode",
     "language_title": "Switch interface language",
     "demo_badge": "DEMO MODE",
     "demo_desc": "Synthetic data in a temporary SQLite database (4 fictional companies). Offline with no API keys; your real database is never touched.",
     "demo_cleanup": "The temporary directory is cleaned up when you close the app.",
     "close": "Close",
-    "disclaimer": "Not financial advice. Every investment involves risk."
+    "disclaimer": "Not financial advice or a recommendation to buy or sell; this application is an informational and analytical tool only. Every investment involves risk, including the possible loss of principal."
   },
   "nav": {
     "blocks": {
@@ -45,8 +47,8 @@
       "summary": "Analyzed company ranking, 10-question investment sheet, DCF scenarios, sensitivity, cited evidence and follow-up."
     },
     "lab": {
-      "short": "Strategy Lab",
-      "title": "Strategy Laboratory",
+      "short": "Lab",
+      "title": "Strategy Lab",
       "summary": "Create, clone, calibrate and validate custom fundamental strategies (FAST, DEEP and exits) with live screening and 2012–2026 backtesting."
     },
     "technical": {
@@ -230,6 +232,12 @@
       "GREEN": "Green",
       "AMBER": "Amber",
       "RED": "Red"
+    },
+    "risk_level": {
+      "bajo": "low",
+      "moderado": "moderate",
+      "alto": "high",
+      "sin_dato": "no data"
     },
     "states": {
       "estres": "stress",

@@ -140,6 +140,21 @@ TASK_STATUS_LABELS: Dict[str, str] = {
     "cancelled": "Cancelada",
 }
 
+RISK_LEVEL_LABELS: Dict[str, str] = {
+    "bajo": "bajo",
+    "moderado": "moderado",
+    "alto": "alto",
+    "sin_dato": "sin dato",
+}
+_RISK_LEVEL_ALIASES: Dict[str, str] = {
+    "low": "bajo",
+    "moderate": "moderado",
+    "medium": "moderado",
+    "high": "alto",
+    "no_data": "sin_dato",
+    "no data": "sin_dato",
+}
+
 
 def strategy_specs(include_inactive: bool = False) -> Tuple[Dict[str, Any], ...]:
     """Dynamic strategy spec dicts derived from `config/strategies/*.json`."""
@@ -168,6 +183,14 @@ def stage_label(stage: Optional[str], lang: Optional[str] = None) -> str:
 
 def stage_color(stage: Optional[str]) -> str:
     return STAGE_COLORS.get(str(stage or ""), "none")
+
+
+def risk_level_label(level: Optional[str], lang: Optional[str] = None) -> str:
+    raw = str(level or "").strip().lower()
+    if not raw:
+        return "—"
+    code = _RISK_LEVEL_ALIASES.get(raw, raw)
+    return i18n.t(f"labels.risk_level.{code}", lang=lang, default=RISK_LEVEL_LABELS.get(code, str(level)))
 
 
 def deep_stage_label(stage: Optional[str], lang: Optional[str] = None) -> str:

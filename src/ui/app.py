@@ -303,10 +303,11 @@ def create_app(
     @app.middleware("http")
     async def _i18n_middleware(request: Request, call_next):
         q_lang = request.query_params.get("lang")
-        with i18n.language_context(q_lang):
+        resolved_lang = i18n.active_lang(q_lang)
+        with i18n.language_context(resolved_lang):
             return await call_next(request)
 
-    from src.labels import projection_bias_label, reconcile_verdict_label, thesis_state_label
+    from src.labels import projection_bias_label, reconcile_verdict_label, risk_level_label, thesis_state_label
 
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.globals["t"] = i18n.t
@@ -319,6 +320,7 @@ def create_app(
     templates.env.filters["sector"] = sector_label
     templates.env.filters["industry"] = industry_label
     templates.env.filters["strategy"] = D.strategy_label
+    templates.env.filters["risk_level"] = risk_level_label
     templates.env.filters["thesis_state_label"] = thesis_state_label
     templates.env.filters["reconcile_verdict_label"] = reconcile_verdict_label
     templates.env.filters["projection_bias_label"] = projection_bias_label
@@ -1464,60 +1466,6 @@ def create_app(
             ),
         )
 
-    @app.post("/journal/note")
-    def journal_note_add(
-        ticker: str = Form(...),
-        content: str = Form(...),
-        note_date: str = Form(""),
-        tag: str = Form("reflexion"),
-        strategy_id: str = Form(""),
-        position_id: str = Form(""),
-        return_to: str = Form("/journal"),
-    ):
-        from src.portfolio import journal as pf_journal
-
-        dest = return_to if return_to.startswith("/") else "/journal"
-        conn = connect()
-        try:
-            pid = int(position_id) if position_id.strip().isdigit() else None
-            n = pf_journal.add_note(
-                conn,
-                ticker_or_cik=ticker,
-                content=content,
-                note_date=note_date or date.today().isoformat(),
-                tag=tag,
-                strategy_id=strategy_id,
-                position_id=pid,
-            )
-            return _redirect_msg(
-                dest,
-                msg=choose(
-                    f"Nota guardada para {n['ticker']} ({n['note_date']}).",
-                    f"Note saved for {n['ticker']} ({n['note_date']}).",
-                ),
-            )
-        except Exception as exc:
-            return _redirect_msg(dest, err=str(exc))
-        finally:
-            conn.close()
-
-    @app.post("/journal/note/{note_id}/archive")
-    def journal_note_archive(note_id: int, return_to: str = Form("/journal")):
-        from src.portfolio import journal as pf_journal
-
-        dest = return_to if return_to.startswith("/") else "/journal"
-        conn = connect()
-        try:
-            n = pf_journal.archive_note(conn, note_id)
-            return _redirect_msg(
-                dest,
-                msg=choose(f"Nota de {n['ticker']} archivada.", f"Note for {n['ticker']} archived."),
-            )
-        except Exception as exc:
-            return _redirect_msg(dest, err=str(exc))
-        finally:
-            conn.close()
-
     @app.get("/allocate", response_class=HTMLResponse)
     def allocate_page(
         request: Request,
@@ -2094,8 +2042,10 @@ def create_app(
             if inspect.strip():
                 inspected = LAB.inspect_company(sel_slug, inspect.strip())
 
-        valid_tabs = ("estrategias", "filtro", "puntuacion", "deep", "probar", "historico")
-        active_tab = tab if tab in valid_tabs else "estrategias"
+        open_filter = (tab == "filtro")
+        valid_tabs = ("estrategias", "puntuacion", "deep", "probar", "historico")
+        norm_tab = "puntuacion" if tab == "filtro" else tab
+        active_tab = norm_tab if norm_tab in valid_tabs else "estrategias"
         if draft is None and active_tab != "estrategias":
             active_tab = "estrategias"
 
@@ -2105,12 +2055,13 @@ def create_app(
             _ctx(
                 request,
                 "lab",
-                choose("Laboratorio de estrategias", "Strategy Laboratory"),
+                choose("Laboratorio de estrategias", "Strategy Lab"),
                 workspace=workspace,
                 catalog=catalog,
                 draft=draft,
                 selected_slug=draft["slug"] if draft else "",
                 active_tab=active_tab,
+                open_filter=open_filter,
                 validation=validation,
                 flat_rules=flat_rules,
                 has_complex_rules=has_complex_rules,
@@ -2137,10 +2088,10 @@ def create_app(
                 err=choose(f"No se pudo crear el borrador: {exc}", f"Could not create draft: {exc}"),
             )
         return _redirect_msg(
-            f"/lab?slug={quote(d['slug'])}&tab=filtro",
+            f"/lab?slug={quote(d['slug'])}&tab=puntuacion",
             msg=choose(
-                f"Borrador «{name}» creado. Ajusta el filtro y pulsa «Probar hoy» para ver el embudo real.",
-                f"Draft “{name}” created. Adjust the filter and click “Test today” to see the live funnel.",
+                f"Borrador «{name}» creado. Ajusta puntuación o filtro y pulsa «Probar hoy».",
+                f"Draft “{name}” created. Adjust scoring or filters and click “Test today”.",
             ),
         )
 
@@ -2152,33 +2103,48 @@ def create_app(
         if draft is None:
             return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         form = await request.form()
-        display_name = str(form.get("display_name") or "")
-        mcap_min_m = _opt_float(str(form.get("mcap_min_m") or ""))
-        mcap_max_m = _opt_float(str(form.get("mcap_max_m") or ""))
-        exclude_profiles = [str(x) for x in form.getlist("exclude_profiles")]
-        exclude_foreign = str(form.get("exclude_foreign") or "") == "1"
-        keep_complex = str(form.get("keep_complex_rules") or "1") == "1"
+        def _parse_filter_from_form(form_data):
+            from src.screening.sectors import industry_names as _all_industries, profile_names as _all_sector_profiles
 
-        metrics_l = [str(x) for x in form.getlist("rule_metric")]
-        ops_l = [str(x) for x in form.getlist("rule_op")]
-        vals_l = [str(x) for x in form.getlist("rule_value")]
-        reasons_l = [str(x) for x in form.getlist("rule_reason")]
-        miss_l = [str(x) for x in form.getlist("rule_if_missing")]
-        ids_l = [str(x) for x in form.getlist("rule_id")]
-        flat_rules: List[Dict[str, Any]] = []
-        for idx, m in enumerate(metrics_l):
-            m_clean = m.strip()
-            if not m_clean:
-                continue
-            v_num = _opt_float(vals_l[idx] if idx < len(vals_l) else "0")
-            flat_rules.append({
-                "metric": m_clean,
-                "op": (ops_l[idx] if idx < len(ops_l) else "GTE"),
-                "value": 0.0 if v_num is None else v_num,
-                "reason": (reasons_l[idx] if idx < len(reasons_l) else ""),
-                "if_missing": (miss_l[idx] if idx < len(miss_l) else "insufficient"),
-                "id": (ids_l[idx] if idx < len(ids_l) else ""),
-            })
+            d_name = str(form_data.get("display_name") or "")
+            m_min = _opt_float(str(form_data.get("mcap_min_m") or ""))
+            m_max = _opt_float(str(form_data.get("mcap_max_m") or ""))
+            if str(form_data.get("sectors_mode") or "") == "include":
+                included = set(str(x) for x in form_data.getlist("include_profiles"))
+                ex_profiles = [sp for sp in sorted(_all_sector_profiles()) if sp not in included]
+            else:
+                ex_profiles = [str(x) for x in form_data.getlist("exclude_profiles")]
+            if str(form_data.get("industries_mode") or "") == "include":
+                inc_ind = set(str(x) for x in form_data.getlist("include_industries"))
+                ex_industries: Optional[List[str]] = [ic for ic in _all_industries() if ic not in inc_ind]
+            else:
+                ex_industries = None
+            ex_foreign = str(form_data.get("exclude_foreign") or "") == "1"
+            keep_c = str(form_data.get("keep_complex_rules") or "1") == "1"
+
+            metrics_l = [str(x) for x in form_data.getlist("rule_metric")]
+            ops_l = [str(x) for x in form_data.getlist("rule_op")]
+            vals_l = [str(x) for x in form_data.getlist("rule_value")]
+            reasons_l = [str(x) for x in form_data.getlist("rule_reason")]
+            miss_l = [str(x) for x in form_data.getlist("rule_if_missing")]
+            ids_l = [str(x) for x in form_data.getlist("rule_id")]
+            f_rules: List[Dict[str, Any]] = []
+            for idx, m in enumerate(metrics_l):
+                m_clean = m.strip()
+                if not m_clean:
+                    continue
+                v_num = _opt_float(vals_l[idx] if idx < len(vals_l) else "0")
+                f_rules.append({
+                    "metric": m_clean,
+                    "op": (ops_l[idx] if idx < len(ops_l) else "GTE"),
+                    "value": 0.0 if v_num is None else v_num,
+                    "reason": (reasons_l[idx] if idx < len(reasons_l) else ""),
+                    "if_missing": (miss_l[idx] if idx < len(miss_l) else "insufficient"),
+                    "id": (ids_l[idx] if idx < len(ids_l) else ""),
+                })
+            return d_name, m_min, m_max, ex_profiles, ex_industries, ex_foreign, f_rules, keep_c
+
+        display_name, mcap_min_m, mcap_max_m, exclude_profiles, exclude_industries, exclude_foreign, flat_rules, keep_complex = _parse_filter_from_form(form)
 
         try:
             LAB.apply_filter_edits(
@@ -2187,6 +2153,7 @@ def create_app(
                 mcap_min_m=mcap_min_m,
                 mcap_max_m=mcap_max_m,
                 exclude_profiles=exclude_profiles,
+                exclude_industries=exclude_industries,
                 exclude_foreign=exclude_foreign,
                 flat_rules=flat_rules,
                 keep_complex_rules=keep_complex,
@@ -2195,13 +2162,13 @@ def create_app(
             v = LAB.validate_draft(draft)
             if not v["valid"]:
                 return _redirect_msg(
-                    f"/lab?slug={quote(slug)}&tab=filtro",
+                    f"/lab?slug={quote(slug)}&tab=puntuacion",
                     err=choose("Guardado con avisos de validación: ", "Saved with validation warnings: ") + " | ".join(v["errors"]),
                 )
         except Exception as exc:
-            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=filtro", err=str(exc))
+            return _redirect_msg(f"/lab?slug={quote(slug)}&tab=puntuacion", err=str(exc))
         return _redirect_msg(
-            f"/lab?slug={quote(slug)}&tab=filtro",
+            f"/lab?slug={quote(slug)}&tab=puntuacion",
             msg=choose(
                 "Filtro (higiene y mandato) guardado en el borrador.",
                 "Filter (hygiene & mandate) saved to draft.",
@@ -2211,12 +2178,64 @@ def create_app(
     @app.post("/lab/{slug}/save-scoring")
     async def lab_save_scoring(request: Request, slug: str):
         from src import lab as LAB
+        from src.screening.sectors import industry_names as _all_industries, profile_names as _all_sector_profiles
 
+        is_autosave = request.headers.get("X-Lab-Autosave") == "1"
         draft = LAB.load_draft(slug)
         if draft is None:
+            if is_autosave:
+                return JSONResponse({"ok": False, "error": "Draft not found"}, status_code=404)
             return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         form = await request.form()
         try:
+            if str(form.get("filter_included") or "") == "1":
+                display_name = str(form.get("display_name") or "")
+                mcap_min_m = _opt_float(str(form.get("mcap_min_m") or ""))
+                mcap_max_m = _opt_float(str(form.get("mcap_max_m") or ""))
+                if str(form.get("sectors_mode") or "") == "include":
+                    included = set(str(x) for x in form.getlist("include_profiles"))
+                    exclude_profiles = [sp for sp in sorted(_all_sector_profiles()) if sp not in included]
+                else:
+                    exclude_profiles = [str(x) for x in form.getlist("exclude_profiles")]
+                if str(form.get("industries_mode") or "") == "include":
+                    inc_ind = set(str(x) for x in form.getlist("include_industries"))
+                    exclude_industries: Optional[List[str]] = [ic for ic in _all_industries() if ic not in inc_ind]
+                else:
+                    exclude_industries = None
+                exclude_foreign = str(form.get("exclude_foreign") or "") == "1"
+                keep_complex = str(form.get("keep_complex_rules") or "1") == "1"
+                metrics_l = [str(x) for x in form.getlist("rule_metric")]
+                ops_l = [str(x) for x in form.getlist("rule_op")]
+                vals_l = [str(x) for x in form.getlist("rule_value")]
+                reasons_l = [str(x) for x in form.getlist("rule_reason")]
+                miss_l = [str(x) for x in form.getlist("rule_if_missing")]
+                ids_l = [str(x) for x in form.getlist("rule_id")]
+                flat_rules: List[Dict[str, Any]] = []
+                for idx, m in enumerate(metrics_l):
+                    m_clean = m.strip()
+                    if not m_clean:
+                        continue
+                    v_num = _opt_float(vals_l[idx] if idx < len(vals_l) else "0")
+                    flat_rules.append({
+                        "metric": m_clean,
+                        "op": (ops_l[idx] if idx < len(ops_l) else "GTE"),
+                        "value": 0.0 if v_num is None else v_num,
+                        "reason": (reasons_l[idx] if idx < len(reasons_l) else ""),
+                        "if_missing": (miss_l[idx] if idx < len(miss_l) else "insufficient"),
+                        "id": (ids_l[idx] if idx < len(ids_l) else ""),
+                    })
+                LAB.apply_filter_edits(
+                    draft,
+                    display_name=display_name,
+                    mcap_min_m=mcap_min_m,
+                    mcap_max_m=mcap_max_m,
+                    exclude_profiles=exclude_profiles,
+                    exclude_industries=exclude_industries,
+                    exclude_foreign=exclude_foreign,
+                    flat_rules=flat_rules,
+                    keep_complex_rules=keep_complex,
+                )
+
             pillars_payload = json.loads(str(form.get("pillars_json") or "[]"))
             val_yields = json.loads(str(form.get("valuation_yields_json") or "[]"))
             peer_group_by = str(form.get("peer_group_by") or "industry")
@@ -2243,12 +2262,16 @@ def create_app(
             )
             LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
+            if is_autosave:
+                return JSONResponse({"ok": v["valid"], "errors": v["errors"]})
             if not v["valid"]:
                 return _redirect_msg(
                     f"/lab?slug={quote(slug)}&tab=puntuacion",
                     err=choose("Guardado con errores: ", "Saved with errors: ") + " | ".join(v["errors"]),
                 )
         except Exception as exc:
+            if is_autosave:
+                return JSONResponse({"ok": False, "errors": [str(exc)]}, status_code=400)
             return _redirect_msg(
                 f"/lab?slug={quote(slug)}&tab=puntuacion",
                 err=choose(f"Error al guardar puntuación: {exc}", f"Error saving scoring: {exc}"),
@@ -2256,8 +2279,8 @@ def create_app(
         return _redirect_msg(
             f"/lab?slug={quote(slug)}&tab=puntuacion",
             msg=choose(
-                "Pilares, valoración y puertas guardados en el borrador.",
-                "Pillars, valuation, and gates saved to draft.",
+                "Filtro, puntuación y puertas guardados en el borrador.",
+                "Filter, scoring, and gates saved to draft.",
             ),
         )
 
@@ -2292,11 +2315,18 @@ def create_app(
     async def lab_save_deep(request: Request, slug: str):
         from src import lab as LAB
 
+        is_autosave = request.headers.get("X-Lab-Autosave") == "1"
         draft = LAB.load_draft(slug)
         if draft is None:
+            if is_autosave:
+                return JSONResponse({"ok": False, "errors": ["Draft not found"]}, status_code=404)
             return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         form = await request.form()
         try:
+            ov_mode_raw = str(form.get("overextension_mode") or "").strip()
+            ov_mode = ov_mode_raw if ov_mode_raw in ("none", "vprof_only", "vprof_and_sma") else (
+                "vprof_and_sma" if str(form.get("enable_overextension") or "") == "1" else "none"
+            )
             LAB.apply_deep_and_exit_edits(
                 draft,
                 deep_template_key=str(form.get("deep_template_key") or "").strip() or None,
@@ -2312,7 +2342,8 @@ def create_app(
                 combined_below=_opt_float(str(form.get("combined_below") or "75")),
                 deterioration_persist_runs=int(form.get("deterioration_persist_runs") or 2),
                 quality_drop_from_entry=_opt_float(str(form.get("quality_drop_from_entry") or "")),
-                enable_overextension=str(form.get("enable_overextension") or "") == "1",
+                enable_overextension=(ov_mode != "none"),
+                overextension_mode=ov_mode,
                 overextension_vprof_below=_opt_float(str(form.get("overextension_vprof_below") or "35")),
                 overextension_step1_sma_weeks=int(form.get("overextension_step1_sma_weeks") or 30),
                 overextension_sma_weeks=int(form.get("overextension_sma_weeks") or 50),
@@ -2321,12 +2352,16 @@ def create_app(
             )
             LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
+            if is_autosave:
+                return JSONResponse({"ok": v["valid"], "errors": v["errors"]})
             if not v["valid"]:
                 return _redirect_msg(
                     f"/lab?slug={quote(slug)}&tab=deep",
                     err=choose("Guardado con errores: ", "Saved with errors: ") + " | ".join(v["errors"]),
                 )
         except Exception as exc:
+            if is_autosave:
+                return JSONResponse({"ok": False, "errors": [str(exc)]}, status_code=400)
             return _redirect_msg(f"/lab?slug={quote(slug)}&tab=deep", err=str(exc))
         return _redirect_msg(
             f"/lab?slug={quote(slug)}&tab=deep",
@@ -2370,19 +2405,25 @@ def create_app(
     def lab_evaluate(request: Request, slug: str, sync: int = Form(0), force: int = Form(0), return_tab: str = Form("probar")):
         from src import lab as LAB
 
+        def _eval_redirect(url: str, *, msg: str = "", err: str = ""):
+            resp = _redirect_msg(url, msg=msg, err=err)
+            if request.headers.get("HX-Request"):
+                return HTMLResponse("", headers={"HX-Redirect": resp.headers["location"]})
+            return resp
+
         draft = LAB.load_draft(slug)
         if draft is None:
-            return _redirect_msg("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
+            return _eval_redirect("/lab", err=choose(f"Borrador «{slug}» no encontrado.", f"Draft “{slug}” not found."))
         v = LAB.validate_draft(draft)
         if not v["valid"]:
-            return _redirect_msg(
+            return _eval_redirect(
                 f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
                 err=choose("Corrige primero: ", "Fix first: ") + " | ".join(v["errors"]),
             )
 
         cut = LAB.latest_local_cutoff()
         if not cut:
-            return _redirect_msg(
+            return _eval_redirect(
                 f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
                 err=choose(
                     "Sin corte local de universo SEC en data/universe/.",
@@ -2395,7 +2436,7 @@ def create_app(
             try:
                 res = LAB.evaluate_draft_today(slug, cutoff=cut, force=bool(force))
                 fn = res["funnel"]
-                return _redirect_msg(
+                return _eval_redirect(
                     f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",
                     msg=choose(
                         f"Evaluación completada en {res['elapsed_s']} s: {fn['passed_mandate']} pasan mandato ({fn['auto_selected']} auto / {fn['manual_eligible']} manual).",
@@ -2403,7 +2444,7 @@ def create_app(
                     ),
                 )
             except Exception as exc:
-                return _redirect_msg(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err=str(exc))
+                return _eval_redirect(f"/lab?slug={quote(slug)}&tab={quote(return_tab)}", err=str(exc))
 
         # Launch background extraction job so UI remains responsive while reading companyfacts.zip
         cli_args = ["lab", "eval", "--slug", slug, "--cutoff", cut]
@@ -2494,11 +2535,12 @@ def create_app(
             res = LAB.activate_draft(slug)
         except Exception as exc:
             return _redirect_msg(f"/lab?slug={quote(slug)}&tab=estrategias", err=str(exc))
+        strat_lbl = D.strategy_label(res["strategy_id"])
         return _redirect_msg(
             f"/lab?slug={quote(slug)}&tab=estrategias",
             msg=choose(
-                f"Estrategia «{res['strategy_id']}» activada en la aplicación (FAST, DEEP, Macro, Cartera y Watchlist).",
-                f"Strategy “{res['strategy_id']}” activated across the app (FAST, DEEP, Macro, Portfolio & Watchlist).",
+                f"Estrategia «{strat_lbl}» activada en la aplicación (FAST, DEEP, Macro, Cartera y Watchlist).",
+                f"Strategy “{strat_lbl}” activated across the app (FAST, DEEP, Macro, Portfolio & Watchlist).",
             ),
         )
 
@@ -2517,15 +2559,16 @@ def create_app(
             res = LAB.set_strategy_active(slug_or_id, bool(active))
         except Exception as exc:
             return _redirect_msg("/lab", err=str(exc))
+        strat_lbl = D.strategy_label(res["strategy_id"])
         if res["active"]:
             msg = choose(
-                f"Estrategia «{res['strategy_id']}» reactivada.",
-                f"Strategy “{res['strategy_id']}” reactivated.",
+                f"Estrategia «{strat_lbl}» reactivada.",
+                f"Strategy “{strat_lbl}” reactivated.",
             )
         else:
             msg = choose(
-                f"Estrategia «{res['strategy_id']}» archivada (su historial se conserva en SQLite).",
-                f"Strategy “{res['strategy_id']}” archived (history is preserved in SQLite).",
+                f"Estrategia «{strat_lbl}» archivada (su historial se conserva en SQLite).",
+                f"Strategy “{strat_lbl}” archived (history is preserved in SQLite).",
             )
         return _redirect_msg("/lab", msg=msg)
 

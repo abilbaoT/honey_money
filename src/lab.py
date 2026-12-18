@@ -27,7 +27,7 @@ _SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,38}$")
 
 # Curated starter metrics grouped into 6 intuitive economic families.
 # All 155 metrics in `src/financials/catalog.py` remain accessible via "Mostrar catálogo completo".
-_FAMILIES: List[Tuple[str, str]] = [
+_FAMILIES_ES: List[Tuple[str, str]] = [
     ("crecimiento", "Crecimiento"),
     ("rentabilidad", "Rentabilidad del capital"),
     ("margenes_caja", "Márgenes y caja"),
@@ -35,6 +35,15 @@ _FAMILIES: List[Tuple[str, str]] = [
     ("accionista", "Accionista y contabilidad"),
     ("valoracion", "Valoración y mercado"),
 ]
+_FAMILIES_EN: List[Tuple[str, str]] = [
+    ("crecimiento", "Growth"),
+    ("rentabilidad", "Capital returns"),
+    ("margenes_caja", "Margins & cash"),
+    ("balance", "Balance sheet & solvency"),
+    ("accionista", "Shareholder & accounting"),
+    ("valoracion", "Valuation & market"),
+]
+_FAMILIES = _FAMILIES_ES
 
 _FEATURED_METRICS: Dict[str, Tuple[str, bool]] = {
     # (family_key, higher_is_better)
@@ -85,7 +94,7 @@ _FEATURED_METRICS: Dict[str, Tuple[str, bool]] = {
     "ev_to_gross_profit": ("valoracion", False),
 }
 
-_AGGREGATE_LABELS: Dict[str, str] = {
+_AGGREGATE_LABELS_ES: Dict[str, str] = {
     "latest": "Último dato de la serie",
     "recency_mean": "Media ponderada reciente",
     "recency_slope": "Tendencia reciente (pendiente)",
@@ -97,15 +106,113 @@ _AGGREGATE_LABELS: Dict[str, str] = {
     "change_std": "Volatilidad de cambios anuales",
     "decayed_drawdown": "Caída máxima amortiguada",
 }
-
-_SIGNAL_LABELS: Dict[str, str] = {
-    "restatement_material": "Reexpresión contable material",
-    "restatement_any": "Reexpresión contable (cualquiera)",
-    "material_weakness": "Debilidad material de control interno",
-    "adverse_icfr": "Opinión adversa sobre control interno",
-    "qualified_opinion": "Opinión de auditoría con salvedades",
-    "late_filing": "Presentación tardía (NT 10-K/10-Q)",
+_AGGREGATE_LABELS_EN: Dict[str, str] = {
+    "latest": "Latest value",
+    "recency_mean": "Recency-weighted mean",
+    "recency_slope": "Recent trend (slope)",
+    "recency_cv": "Stability (coeff. of variation)",
+    "cagr_blend": "Multi-horizon CAGR blend",
+    "incremental": "Incremental return (ROIIC)",
+    "growth_share": "Share of growth years",
+    "mean_change": "Mean annual change",
+    "change_std": "Annual change volatility",
+    "decayed_drawdown": "Decayed max drawdown",
 }
+_AGGREGATE_LABELS = _AGGREGATE_LABELS_ES
+
+# Accounting penalty signals exposed in Lab UI (`restatement_any` intentionally excluded from UI)
+_SIGNAL_SPECS: List[Tuple[str, str, str, str, str]] = [
+    (
+        "restatement_material",
+        "Reexpresión contable material",
+        "Material accounting restatement",
+        "La empresa tuvo que corregir errores graves en cuentas ya publicadas.",
+        "The company had to correct serious errors in previously published financial statements.",
+    ),
+    (
+        "material_weakness",
+        "Fallo grave en controles contables",
+        "Weak internal accounting controls",
+        "La auditoría detectó fallos importantes en los controles internos para elaborar las cuentas.",
+        "Auditors found material weaknesses in internal controls over financial reporting.",
+    ),
+    (
+        "adverse_icfr",
+        "Auditoría desfavorable de control contable",
+        "Failed internal control audit",
+        "El auditor concluyó que los controles contables internos de la empresa no son eficaces.",
+        "The external auditor concluded that internal financial controls are ineffective.",
+    ),
+    (
+        "qualified_opinion",
+        "Auditoría con reservas del auditor",
+        "Auditor reservations on financials",
+        "El auditor no dio una aprobación limpia de las cuentas anuales o señaló salvedades relevantes.",
+        "The external auditor issued a qualified opinion, flagging exceptions or scope limitations.",
+    ),
+    (
+        "late_filing",
+        "Retraso en informes SEC (NT 10-K/10-Q)",
+        "Late SEC filing (NT 10-K/10-Q)",
+        "La empresa notificó que no podía presentar a tiempo sus resultados trimestrales o anuales.",
+        "The company notified the SEC that it could not file its quarterly or annual report on time.",
+    ),
+]
+
+_SECTOR_PROFILE_LABELS: Dict[str, Tuple[str, str]] = {
+    "DEFAULT": ("Empresas operativas (general)", "Operating companies (general)"),
+    "BANK": ("Banca", "Banks"),
+    "INSURANCE": ("Aseguradoras", "Insurance"),
+    "REIT": ("REIT / Inmobiliario", "REITs / Real estate"),
+    "COMMODITY": ("Materias primas y energía", "Commodities & energy"),
+    "CYCLICAL": ("Cíclicas y utilities", "Cyclicals & utilities"),
+    "BIOTECH": ("Biotech clínica (< 10 M$)", "Clinical biotech (< $10M rev.)"),
+    "SPAC": ("SPACs", "SPACs"),
+    "FUND": ("Fondos y BDCs", "Funds & BDCs"),
+    "NO_COMMON": ("Sin acciones ordinarias", "Non-common shares"),
+}
+
+_METRIC_ACRONYMS: Dict[str, str] = {
+    "roic": "ROIC", "roiic": "ROIIC", "roa": "ROA", "roe": "ROE", "roce": "ROCE",
+    "fcf": "FCF", "ocf": "OCF", "cfo": "CFO", "sbc": "SBC", "ebitda": "EBITDA", "ebit": "EBIT",
+    "ev": "EV", "ttm": "TTM", "cagr": "CAGR", "yoy": "YoY", "qoq": "QoQ", "ntm": "NTM",
+    "rnd": "R&D", "capex": "CapEx", "da": "D&A", "sga": "SG&A", "eps": "EPS", "pe": "P/E",
+    "adv": "ADV", "wc": "WC", "gp": "GP", "cv": "CV", "std": "Std", "usd": "USD",
+    "1y": "1Y", "2y": "2Y", "3y": "3Y", "5y": "5Y", "10y": "10Y", "20d": "20D", "52w": "52W",
+    "f": "F", "z": "Z",
+}
+_METRIC_JOINERS: Dict[str, str] = {
+    "to": "/", "after": "after", "per": "per", "or": "or", "vs": "vs", "and": "&",
+    "of": "of", "in": "in", "with": "with", "from": "from", "ex": "ex",
+}
+
+
+def humanize_metric_name(name: str) -> str:
+    """Converts a snake_case metric identifier into a clean, underscore-free financial label."""
+    raw = str(name or "").strip()
+    if not raw:
+        return ""
+    tokens = [t for t in raw.split("_") if t]
+    out: List[str] = []
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i].lower()
+        if tok == "pre" and i + 1 < len(tokens):
+            nxt = tokens[i + 1].lower()
+            nxt_lbl = _METRIC_ACRONYMS.get(nxt, nxt)
+            out.append(("Pre-" if i == 0 else "pre-") + nxt_lbl)
+            i += 2
+            continue
+        if tok in _METRIC_ACRONYMS:
+            out.append(_METRIC_ACRONYMS[tok])
+        elif tok in _METRIC_JOINERS and i > 0:
+            out.append(_METRIC_JOINERS[tok])
+        elif i == 0:
+            out.append(tok.capitalize())
+        else:
+            out.append(tok)
+        i += 1
+    return " ".join(out)
 
 _LOWER_IS_BETTER_TOKENS = (
     "debt", "volatility", "sbc", "accrual", "dilut", "capex", "issuance",
@@ -205,20 +312,29 @@ def _instant_metric_names() -> set:
 
 
 def metric_catalog() -> Dict[str, Any]:
-    """Full 155-metric catalog enriched with Spanish families, featured flag & instant-cache indicator."""
+    """Full 155-metric catalog enriched with localized families, readable labels, featured flag & instant-cache indicator."""
+    from src import i18n
     from src.financials.catalog import catalog
     from src.scoring.aggregate import AGGREGATES
     from src.scoring.integrity import SIGNALS
     from src.screening.sectors import profile_names
     from src import strategy_registry as SR
 
+    is_en = i18n.active_lang() == "en"
+    families = _FAMILIES_EN if is_en else _FAMILIES_ES
+    agg_labels = _AGGREGATE_LABELS_EN if is_en else _AGGREGATE_LABELS_ES
+
     cat = catalog()
     instant_set = _instant_metric_names()
     items: List[Dict[str, Any]] = []
+    metric_labels: Dict[str, str] = {}
     for name, m in sorted(cat.items()):
         fam, hib = _infer_family(name, m.unit, m.window)
+        lbl = humanize_metric_name(name)
+        metric_labels[name] = lbl
         items.append({
             "name": name,
+            "label": lbl,
             "family": fam,
             "featured": name in _FEATURED_METRICS,
             "instant": name in instant_set,
@@ -229,32 +345,116 @@ def metric_catalog() -> Dict[str, Any]:
             "definition": m.definition,
         })
 
-    by_family: Dict[str, List[Dict[str, Any]]] = {k: [] for k, _ in _FAMILIES}
+    by_family: Dict[str, List[Dict[str, Any]]] = {k: [] for k, _ in families}
     for it in items:
         by_family.setdefault(it["family"], []).append(it)
 
-    return {
-        "families": [{"key": k, "label": lbl} for k, lbl in _FAMILIES],
-        "items": items,
-        "by_family": by_family,
-        "featured_count": sum(1 for x in items if x["featured"]),
-        "total_count": len(items),
-        "aggregates": [{"key": k, "label": _AGGREGATE_LABELS.get(k, k)} for k in sorted(AGGREGATES)],
-        "signals": [{"key": k, "label": _SIGNAL_LABELS.get(k, k)} for k in sorted(SIGNALS)],
-        "sector_profiles": sorted(profile_names()),
-        "macro_profiles": [
+    signals_out = [
+        {
+            "key": key,
+            "label": en_lbl if is_en else es_lbl,
+            "help": en_help if is_en else es_help,
+        }
+        for key, es_lbl, en_lbl, es_help, en_help in _SIGNAL_SPECS
+        if key in SIGNALS
+    ]
+
+    all_sector_profiles = sorted(profile_names())
+    # Put DEFAULT (Operating companies) first, then the rest alphabetically
+    ordered_profiles = (["DEFAULT"] if "DEFAULT" in all_sector_profiles else []) + [
+        p for p in all_sector_profiles if p != "DEFAULT"
+    ]
+    sector_profiles_info = [
+        {
+            "key": sp,
+            "label": (_SECTOR_PROFILE_LABELS.get(sp, (sp, sp))[1 if is_en else 0]),
+            "default_included": sp == "DEFAULT",
+        }
+        for sp in ordered_profiles
+    ]
+
+    macro_profiles = (
+        [
+            {"key": "defensive_value", "label": "Defensive / Value (low multiples & cash)"},
+            {"key": "quality_growth", "label": "Quality & growth (Compounder)"},
+            {"key": "small_asymmetry", "label": "Small Cap (asymmetry & high growth)"},
+            {"key": "neutral", "label": "Neutral (no macro tilt)"},
+        ]
+        if is_en
+        else [
             {"key": "defensive_value", "label": "Defensiva / Value (múltiplos bajos y caja)"},
             {"key": "quality_growth", "label": "Calidad y crecimiento (Compounder)"},
             {"key": "small_asymmetry", "label": "Small Cap (asimetría y alto crecimiento)"},
             {"key": "neutral", "label": "Neutral (sin sesgo macro)"},
-        ],
-        "operators": [
+        ]
+    )
+    macro_profile_labels = {mp["key"]: mp["label"] for mp in macro_profiles}
+
+    operators = (
+        [
+            {"key": "GTE", "label": "≥ (at least)"},
+            {"key": "GT", "label": "> (greater than)"},
+            {"key": "LTE", "label": "≤ (at most)"},
+            {"key": "LT", "label": "< (less than)"},
+            {"key": "EQ", "label": "= (equal to)"},
+        ]
+        if is_en
+        else [
             {"key": "GTE", "label": "≥ (mayor o igual)"},
             {"key": "GT", "label": "> (mayor que)"},
             {"key": "LTE", "label": "≤ (menor o igual)"},
             {"key": "LT", "label": "< (menor que)"},
             {"key": "EQ", "label": "= (igual a)"},
-        ],
+        ]
+    )
+
+    from src.deep import config as DC
+    from src.portfolio.market import FF12_LABELS, FF12_LABELS_EN
+    from src.screening.sectors import industry_names
+
+    ind_labels_map = FF12_LABELS_EN if is_en else FF12_LABELS
+    industries_info = [
+        {"key": code, "label": ind_labels_map.get(code, code)}
+        for code in industry_names()
+    ]
+
+    global_tg = float(DC.load()["valuation"]["terminal_growth"])
+    templates_out = []
+    for s in SR.all_strategies(include_inactive=False):
+        try:
+            dp_tpl = DC.strategy_profile(s.strategy_id)
+        except Exception:
+            dp_tpl = {}
+        sc_tpl = dp_tpl.get("scenarios") or {}
+        fr_tpl = dp_tpl.get("framing") or {}
+        tp_tpl = fr_tpl.get("thesis_prompt") or {}
+        templates_out.append({
+            "key": s.cli_key,
+            "strategy_id": s.strategy_id,
+            "label": s.display_name,
+            "short": s.short,
+            "color": s.color,
+            "discount_rate_pct": round(float(sc_tpl.get("discount_rate") or 0.10) * 100.0, 1),
+            "terminal_growth_pct": round(float(sc_tpl.get("terminal_growth") or global_tg) * 100.0, 2),
+            "danger_short_label": fr_tpl.get("danger_short_label") or "",
+            "strategy_focus": tp_tpl.get("strategy_focus") or "",
+        })
+
+    return {
+        "families": [{"key": k, "label": lbl} for k, lbl in families],
+        "items": items,
+        "metric_labels": metric_labels,
+        "by_family": by_family,
+        "featured_count": sum(1 for x in items if x["featured"]),
+        "total_count": len(items),
+        "aggregates": [{"key": k, "label": agg_labels.get(k, k)} for k in sorted(AGGREGATES)],
+        "signals": signals_out,
+        "sector_profiles": ordered_profiles,
+        "sector_profiles_info": sector_profiles_info,
+        "industries_info": industries_info,
+        "macro_profiles": macro_profiles,
+        "macro_profile_labels": macro_profile_labels,
+        "operators": operators,
         "yield_metrics": [
             it for it in items
             if it["window"] == "MARKET" and it["unit"] == "RATIO"
@@ -263,16 +463,7 @@ def metric_catalog() -> Dict[str, Any]:
             it for it in items
             if it["unit"] == "RATIO" and ("cagr" in it["name"] or "growth" in it["name"])
         ],
-        "templates": [
-            {
-                "key": s.cli_key,
-                "strategy_id": s.strategy_id,
-                "label": s.display_name,
-                "short": s.short,
-                "color": s.color,
-            }
-            for s in SR.all_strategies(include_inactive=False)
-        ],
+        "templates": templates_out,
     }
 
 
@@ -736,6 +927,7 @@ def apply_filter_edits(
     exclude_foreign: bool,
     flat_rules: List[Dict[str, Any]],
     keep_complex_rules: bool = True,
+    exclude_industries: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Updates Hygiene & Mandate rules cleanly while preserving any complex conditional/by_profile nodes if requested."""
     strat = draft["strategy"]
@@ -751,6 +943,12 @@ def apply_filter_edits(
     new_ex = list(dict.fromkeys(exclude_profiles))
     if set(new_ex) != set(hyg.get("exclude_profiles") or []):
         hyg["exclude_profiles"] = sorted(new_ex)
+    if exclude_industries is not None:
+        clean_ind = sorted(dict.fromkeys(exclude_industries))
+        if clean_ind:
+            hyg["exclude_industries"] = clean_ind
+        else:
+            hyg.pop("exclude_industries", None)
     hyg["exclude_foreign_issuers"] = bool(exclude_foreign)
     strat["hygiene"] = hyg
 
@@ -1009,6 +1207,7 @@ def apply_deep_and_exit_edits(
     overextension_sma_weeks: int,
     overextension_split_first: float,
     entry_tranche_expiry_weeks: int,
+    overextension_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Updates DEEP profile dials, exit monitoring rules, technical expiry & Macro profile."""
     from src import strategy as S
@@ -1062,38 +1261,51 @@ def apply_deep_and_exit_edits(
     # Exit monitoring block (strictly matching src/strategy.py KEYS["exit_monitoring"]).
     # The form does not edit the agile 1Q rule of Small Caps: it is kept as cloned (or as set in the JSON tab).
     prev_agile = (strat.get("exit_monitoring") or {}).get("agile_deterioration")
+    valid_dmodes = ("combined_below", "quality_or_mandate", "quality_only", "mandate_only")
+    clean_dmode = deterioration_mode if deterioration_mode in valid_dmodes else "quality_or_mandate"
     em: Dict[str, Any] = {
-        "deterioration_mode": deterioration_mode if deterioration_mode in ("combined_below", "quality_or_mandate") else "quality_or_mandate",
+        "deterioration_mode": clean_dmode,
         "entry_tranche_expiry_weeks": max(2, min(16, int(entry_tranche_expiry_weeks))),
     }
-    if em["deterioration_mode"] == "combined_below":
+    desc_parts: List[str] = []
+    if clean_dmode == "combined_below":
         em["combined_below"] = round(float(combined_below if combined_below is not None else 75.0), 1)
-        em["description"] = (
-            f"Salida por deterioro/pérdida de atractivo cuando la nota combinada FAST cae por debajo de {em['combined_below']:.0f}; "
-            f"tramos pendientes de entrada caducan a las {em['entry_tranche_expiry_weeks']} semanas."
-        )
+        desc_parts.append(f"nota combinada FAST < {em['combined_below']:.0f} o pérdida de mandato")
     else:
         em["deterioration_persist_runs"] = max(1, min(4, int(deterioration_persist_runs)))
-        if quality_drop_from_entry is not None and float(quality_drop_from_entry) > 0:
+        if clean_dmode != "mandate_only" and quality_drop_from_entry is not None and float(quality_drop_from_entry) > 0:
             em["quality_drop_from_entry"] = round(float(quality_drop_from_entry), 1)
-        desc_parts = [f"deterioro por pérdida de calidad mínima o mandato ({em['deterioration_persist_runs']} cortes)"]
+        if clean_dmode == "quality_only":
+            desc_parts.append(f"calidad FAST bajo mínimo ({em['deterioration_persist_runs']} cortes)")
+        elif clean_dmode == "mandate_only":
+            desc_parts.append(f"pérdida de mandato FAST ({em['deterioration_persist_runs']} cortes)")
+        else:
+            desc_parts.append(f"deterioro por pérdida de calidad mínima o mandato ({em['deterioration_persist_runs']} cortes)")
         if "quality_drop_from_entry" in em:
             desc_parts.append(f"caída brusca de calidad ≥ {em['quality_drop_from_entry']:.0f} pts")
         if isinstance(prev_agile, dict):
             em["agile_deterioration"] = copy.deepcopy(prev_agile)
             if prev_agile.get("enabled"):
                 desc_parts.append("deterioro ágil en 1 trimestre (demanda y margen o caja) o guarda de solvencia")
-        if enable_overextension and overextension_vprof_below is not None:
+
+    eff_ov_mode = overextension_mode if overextension_mode in ("none", "vprof_only", "vprof_and_sma") else (
+        "vprof_and_sma" if enable_overextension else "none"
+    )
+    if eff_ov_mode != "none" and overextension_vprof_below is not None:
+        em["overextension_vprof_below"] = round(float(overextension_vprof_below), 1)
+        if eff_ov_mode == "vprof_and_sma":
             s1_w = max(10, min(40, int(overextension_step1_sma_weeks)))
             s2_w = max(s1_w + 5, min(60, int(overextension_sma_weeks)))
             sp1 = round(max(0.25, min(0.80, float(overextension_split_first))), 2)
-            em["overextension_vprof_below"] = round(float(overextension_vprof_below), 1)
             em["overextension_step1_sma_weeks"] = s1_w
             em["overextension_sma_weeks"] = s2_w
             em["overextension_exit_split"] = [sp1, round(1.0 - sp1, 2)]
-            desc_parts.append(f"sobreextensión vProf < {em['overextension_vprof_below']:.0f} con salida semanal SMA {s1_w}s / {s2_w}s ({sp1:.0%}/{1-sp1:.0%})")
-        desc_parts.append(f"tramos de entrada caducan a las {em['entry_tranche_expiry_weeks']} semanas")
-        em["description"] = "Avisos en cartera: " + "; ".join(desc_parts) + "."
+            desc_parts.append(f"sobreextensión valoración < {em['overextension_vprof_below']:.0f} con salida semanal SMA {s1_w}s / {s2_w}s ({sp1:.0%}/{1-sp1:.0%})")
+        else:
+            desc_parts.append(f"sobreextensión directa por nota de valoración < {em['overextension_vprof_below']:.0f}")
+
+    desc_parts.append(f"tramos pendientes de entrada expiran a las {em['entry_tranche_expiry_weeks']} semanas")
+    em["description"] = "Avisos en cartera: " + "; ".join(desc_parts) + "."
     strat["exit_monitoring"] = em
     return draft
 
@@ -1655,11 +1867,20 @@ def run_backtest(
 
     # The draft's own exit rules, as the live app applies them (src/monitoring/triggers.py).
     d_mode = em.get("deterioration_mode", "quality_or_mandate")
-    sim_exit_mode = "fast_combined" if d_mode == "combined_below" else "fast_quality"
+    _sim_mode_map = {
+        "combined_below": "fast_combined",
+        "quality_or_mandate": "fast_quality",
+        "quality_only": "fast_quality_only",
+        "mandate_only": "fast_mandate_only",
+    }
+    sim_exit_mode = _sim_mode_map.get(d_mode, "fast_quality")
     val_exp = float(em.get("overextension_vprof_below") or 0.0)
     val_basis = "profitable" if em.get("overextension_vprof_below") else "all"
-    sma_w = int(em.get("overextension_sma_weeks") or cfg["exit"].get("sma_weeks", 40))
-    step1_w = int(em["overextension_step1_sma_weeks"]) if (val_exp and em.get("overextension_step1_sma_weeks")) else None
+    if val_exp > 0 and not em.get("overextension_sma_weeks"):
+        sma_w = 0
+    else:
+        sma_w = int(em.get("overextension_sma_weeks") or cfg["exit"].get("sma_weeks", 40))
+    step1_w = int(em["overextension_step1_sma_weeks"]) if (val_exp and sma_w > 0 and em.get("overextension_step1_sma_weeks")) else None
     split = C._parse_split(em.get("overextension_exit_split")) if step1_w else None
     persist_f = int(em.get("deterioration_persist_runs") or 1)
     q_drop = float(em["quality_drop_from_entry"]) if em.get("quality_drop_from_entry") else None

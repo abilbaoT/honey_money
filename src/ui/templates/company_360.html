@@ -57,7 +57,6 @@
         {% if pos or (ps and ps.is_investable) or view.selected_strategy in ('EXTERNAL', 'UNASSIGNED') %}
           <a href="/portfolio?tab=posiciones&prefill_ticker={{ view.ticker }}&prefill_strategy={{ pos.strategy_id if pos else view.selected_strategy }}#trade-panel" class="btn btn-sm btn-outline-primary">{{ _('Registrar operación', 'Record trade') }}</a>
         {% endif %}
-        <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=diario{{ orig_q }}" class="btn btn-sm btn-outline-secondary">{{ _('+ Nota', '+ Note') }}</a>
       </div>
     </div>
 
@@ -85,7 +84,7 @@
     {% else %}
     <div class="mt-2 small text-secondary">
       <span class="badge bg-secondary-lt text-secondary">{{ _('Sin tesis DEEP', 'No DEEP thesis') }}</span>
-      <span class="ms-1">{{ _('Seguimiento de mercado, novedades SEC y diario activos.', 'Market tracking, SEC filings, and journal active.') }}</span>
+      <span class="ms-1">{{ _('Seguimiento de mercado y novedades SEC activos.', 'Market tracking and SEC filings active.') }}</span>
     </div>
     {% endif %}
   </div>
@@ -93,7 +92,7 @@
 
 <div id="c360-job-banner" class="mb-2"></div>
 
-<!-- 7 Short Clean Navigation Tabs (single-row scrollable; aria-current="page" for page navigation) -->
+<!-- 6 Short Clean Navigation Tabs (single-row scrollable; Technical before Tracking) -->
 <nav class="hm-tabs" aria-label="{% if current_lang() == 'en' %}{{ view.ticker }} sections{% else %}Secciones de {{ view.ticker }}{% endif %}">
   <a class="hm-tab {% if view.active_tab == 'resumen' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=resumen{{ orig_q }}"
@@ -112,28 +111,22 @@
     {{ _('Escenarios', 'Scenarios') }}
     {% if dl.has_deep and dl.expected_return is not none %}<span class="hm-tab-count num">{{ dl.expected_return|pct(1) }}</span>{% endif %}
   </a>
+  <a class="hm-tab {% if view.active_tab == 'tecnico' %}active{% endif %}"
+     href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=tecnico{{ orig_q }}"
+     {% if view.active_tab == 'tecnico' %}aria-current="page"{% endif %}>
+    {{ _('Técnico', 'Technical') }}
+  </a>
   <a class="hm-tab {% if view.active_tab == 'seguimiento' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=seguimiento{{ orig_q }}"
      {% if view.active_tab == 'seguimiento' %}aria-current="page"{% endif %}>
     {{ _('Seguimiento', 'Tracking') }}
     {% if view.tracking.specific_rules %}<span class="hm-tab-count">{{ view.tracking.specific_rules|length }}</span>{% endif %}
   </a>
-  <a class="hm-tab {% if view.active_tab == 'tecnico' %}active{% endif %}"
-     href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=tecnico{{ orig_q }}"
-     {% if view.active_tab == 'tecnico' %}aria-current="page"{% endif %}>
-    {{ _('Técnico', 'Technical') }}
-  </a>
   <a class="hm-tab {% if view.active_tab == 'novedades' %}active{% endif %}"
      href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=novedades{{ orig_q }}"
      {% if view.active_tab == 'novedades' %}aria-current="page"{% endif %}>
     {{ _('Novedades', 'Updates') }}
     {% if view.pending_triggers %}<span class="hm-tab-count" style="background:var(--fed-red-bg);color:var(--fed-red);">{{ view.pending_triggers|length }}</span>{% endif %}
-  </a>
-  <a class="hm-tab {% if view.active_tab == 'diario' %}active{% endif %}"
-     href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=diario{{ orig_q }}"
-     {% if view.active_tab == 'diario' %}aria-current="page"{% endif %}>
-    {{ _('Diario', 'Journal') }}
-    {% if view.timeline %}<span class="hm-tab-count">{{ view.timeline|length }}</span>{% endif %}
   </a>
 </nav>
 
@@ -167,13 +160,13 @@
       </div>
       {% if dl.has_deep %}
         <div class="small text-secondary">{% if current_lang() == 'en' %}Thesis: <strong>{{ (dl.thesis_state or 'intact')|thesis_state_label }}</strong> (alert {{ dl.alert_level }}){% else %}Tesis: <strong>{{ (dl.thesis_state or 'intact')|thesis_state_label }}</strong> (alerta {{ dl.alert_level }}){% endif %}</div>
-        <div class="small text-secondary">{{ _('Riesgo trampa:', 'Trap risk:') }} {{ dl.risk_level }}{% if dl.low_reliability %} · <span class="text-warning">{{ _('fiabilidad baja', 'low reliability') }}</span>{% endif %}</div>
+        <div class="small text-secondary">{{ _('Riesgo trampa:', 'Trap risk:') }} {{ dl.risk_level|risk_level }}{% if dl.low_reliability %} · <span class="text-warning">{{ _('fiabilidad baja', 'low reliability') }}</span>{% endif %}</div>
       {% elif dl.basic %}
         <div class="small text-secondary">{{ _('Análisis mecánico sin escenarios calculables.', 'Mechanical analysis without computable scenarios.') }}</div>
-        <div class="small text-secondary">{{ _('Riesgo trampa:', 'Trap risk:') }} {{ dl.basic.risk_level }} · {{ _('fortalezas', 'strengths') }} {{ dl.basic.strengths_met }}/{{ dl.basic.strengths|length }}</div>
+        <div class="small text-secondary">{{ _('Riesgo trampa:', 'Trap risk:') }} {{ dl.basic.risk_level|risk_level }} · {{ _('fortalezas', 'strengths') }} {{ dl.basic.strengths_met }}/{{ dl.basic.strengths|length }}</div>
       {% elif view.deep_view %}
         <div class="small text-secondary">{{ _('Análisis DEEP sin escenarios calculables.', 'DEEP analysis without computable scenarios.') }}</div>
-        <div class="small text-secondary">{{ _('Riesgo trampa:', 'Trap risk:') }} {{ view.deep_view.risk_level }}{% if view.deep_view.strengths %} · {{ _('fortalezas', 'strengths') }} {{ view.deep_view.strengths_met }}/{{ view.deep_view.strengths|length }}{% endif %}</div>
+        <div class="small text-secondary">{{ _('Riesgo trampa:', 'Trap risk:') }} {{ view.deep_view.risk_level|risk_level }}{% if view.deep_view.strengths %} · {{ _('fortalezas', 'strengths') }} {{ view.deep_view.strengths_met }}/{{ view.deep_view.strengths|length }}{% endif %}</div>
       {% else %}
         <div class="small text-secondary">{{ _('Ejecuta DEEP para estimar escenarios', 'Run DEEP to estimate scenarios') }}</div>
       {% endif %}
@@ -241,10 +234,147 @@
 </div>
 {% endif %}
 
+<!-- PRIMARY HERO: Active DEEP thesis -->
+{% if view.deep_view %}
+<div class="hm-callout mb-3 {% if view.deep_view.risk_color == 'red' %}is-red{% elif view.deep_view.risk_color == 'amber' %}is-amber{% endif %}">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+    <div>
+      <span class="hm-eyebrow d-block">{{ _('Tesis principal', 'Core thesis') }}</span>
+      <h3 class="card-title m-0" style="font-size:1.1rem;">{{ _('Tesis DEEP activa', 'Active DEEP thesis') }}</h3>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=escenarios{{ orig_q }}" class="btn btn-sm btn-primary">{{ _('Escenarios →', 'Scenarios →') }}</a>
+      <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=deep{{ orig_q }}" class="btn btn-sm btn-outline-primary">{{ _('10 preguntas →', '10 questions →') }}</a>
+    </div>
+  </div>
+  <p class="mb-3" style="font-size:0.98rem;line-height:1.58;">{{ view.deep_view.headline_html|safe }}</p>
+  <div class="d-flex flex-wrap gap-2">
+    <span class="fed-pill fed-pill-{{ view.deep_view.risk_color }}">{{ _('Riesgo:', 'Risk:') }} {{ view.deep_view.risk_level|risk_level }}</span>
+    {% if view.deep_view.strengths %}
+      <span class="fed-pill fed-pill-{{ view.deep_view.strengths_color }}">{{ _('Fortalezas', 'Strengths') }} {{ view.deep_view.strengths_met }}/{{ view.deep_view.strengths|length }}</span>
+    {% endif %}
+    {% if view.milestones.confirm %}
+      <span class="fed-pill fed-pill-none">{{ _('Hitos:', 'Milestones:') }} {{ view.milestones.counts.met }}✓ / {{ view.milestones.counts.pending }}⏳ / {{ view.milestones.counts.missed }}✖</span>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="card mb-3">
+  <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2 small text-secondary">
+    <div>
+      {% if current_lang() == 'en' %}{{ view.ticker }} does not have a completed DEEP analysis in <strong>{{ view.selected_strategy_label }}</strong> yet.{% else %}{{ view.ticker }} todavía no tiene análisis DEEP cerrado en <strong>{{ view.selected_strategy_label }}</strong>.{% endif %}
+      {% if not (view.pair_state and view.pair_state.allowed_action == 'run_deep') %}
+        <span class="ms-1">{% if current_lang() == 'en' %}To run DEEP, the company must first pass the <a href="/fast">FAST</a> filter for this strategy.{% else %}Para lanzar DEEP, la empresa debe superar primero el filtro <a href="/fast">FAST</a> de esta estrategia.{% endif %}</span>
+      {% endif %}
+    </div>
+    {% if view.pair_state and view.pair_state.allowed_action == 'run_deep' %}
+      <form hx-post="/jobs/run" hx-target="#c360-job-banner" hx-swap="innerHTML" class="m-0">
+        <input type="hidden" name="action" value="deep_single" />
+        <input type="hidden" name="strategy" value="{{ view.selected_strategy }}" />
+        <input type="hidden" name="ticker" value="{{ view.ticker }}" />
+        <input type="hidden" name="inline_banner" value="1" />
+        <button type="submit" class="btn btn-sm btn-primary">{{ _('Analizar DEEP', 'Run DEEP analysis') }}</button>
+      </form>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<!-- SYMMETRIC ROW: Full timeline (7 cols) + Funnel status & Upcoming dates (5 cols) -->
 <div class="row row-cards mb-3">
-  <!-- Pipeline status & single link to unified trade form + Target Weight -->
   <div class="col-lg-7">
-    <div class="card mb-3">
+    <div class="card h-100 d-flex flex-column">
+      <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+        <h3 class="card-title m-0">{{ _('Línea temporal completa', 'Full timeline') }}</h3>
+        {% if view.company_closed %}
+          <a href="/journal?tab=diario&ticker={{ view.ticker }}" class="btn btn-sm btn-outline-secondary">{{ _('Posiciones cerradas →', 'Closed positions →') }}</a>
+        {% endif %}
+      </div>
+      <div class="card-body hm-scroll-panel flex-grow-1" style="max-block-size: 380px;">
+        {% if view.timeline %}
+        <ul class="hm-timeline small">
+          {% for ev in view.timeline %}
+          <li class="hm-timeline-item">
+            <span class="hm-timeline-dot is-{{ ev.color or 'none' }}"></span>
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
+              <div class="d-flex flex-wrap align-items-center gap-2 min-w-0">
+                <span class="num text-secondary">{{ ev.date }}</span>
+                <span class="fed-pill fed-pill-{{ ev.color or 'none' }}" style="font-size:0.68rem;">{{ ev.badge }}</span>
+                {% if ev.strategy_label %}
+                  <span class="badge bg-secondary-lt text-secondary">{{ ev.strategy_label }}</span>
+                {% endif %}
+                <strong class="text-body">{{ ev.title }}</strong>
+              </div>
+              {% if ev.url %}
+                <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm py-0 px-2 btn-outline-secondary flex-shrink-0">{{ _('Ver →', 'View →') }}</a>
+              {% endif %}
+            </div>
+            {% if ev.detail %}<div class="text-secondary">{{ ev.detail }}</div>{% endif %}
+            {% if ev.extra_text %}<div class="mt-1">{{ ev.extra_text }}</div>{% endif %}
+            {% if ev.snapshot %}
+            {% set sn = ev.snapshot %}
+            <details class="mt-2 border rounded p-2" style="background:var(--hm-surface-subtle);">
+              <summary class="small fw-semibold" style="cursor: pointer;">
+                {% if current_lang() == 'en' %}
+                  Frozen thesis snapshot on entry day ({{ sn.trade_date }})
+                  {% if sn.has_deep %}
+                    · Est. value {{ sn.weighted_value_usd|usd(2) }} · Entry exp. return {{ sn.expected_return_at_entry|pct(1) }}
+                  {% else %}
+                    · No DEEP thesis on that date
+                  {% endif %}
+                {% else %}
+                  Foto congelada de tesis el día de la entrada ({{ sn.trade_date }})
+                  {% if sn.has_deep %}
+                    · Valor est. {{ sn.weighted_value_usd|usd(2) }} · Rent. esp. entrada {{ sn.expected_return_at_entry|pct(1) }}
+                  {% else %}
+                    · Sin tesis DEEP en esa fecha
+                  {% endif %}
+                {% endif %}
+              </summary>
+              <div class="small mt-2">
+                {% if sn.has_deep %}
+                  {% if sn.thesis_headline %}<div class="mb-1"><strong>{{ _('Tesis congelada:', 'Frozen thesis:') }}</strong> {{ sn.thesis_headline }}</div>{% endif %}
+                  <div class="num text-secondary mb-1">
+                    {% if current_lang() == 'en' %}
+                      Analysis #{{ sn.analysis_id }} (cutoff {{ sn.deep_cutoff }}) ·
+                      Entry: {{ sn.entry_price_usd|usd(2) }} ·
+                      DEEP ceiling: {{ sn.max_acceptable_price_usd|usd(2) }} ·
+                      Range: {{ sn.bear_mid_usd|usd(0) }} / {{ sn.base_mid_usd|usd(0) }} / {{ sn.bull_mid_usd|usd(0) }} ·
+                      State: {{ sn.thesis_state_at_entry|thesis_state_label }} (L{{ sn.alert_level_at_entry }})
+                      {% if sn.strengths_summary %} · Strengths {{ sn.strengths_summary }}{% endif %}
+                    {% else %}
+                      Análisis #{{ sn.analysis_id }} (corte {{ sn.deep_cutoff }}) ·
+                      Entrada: {{ sn.entry_price_usd|usd(2) }} ·
+                      Techo DEEP: {{ sn.max_acceptable_price_usd|usd(2) }} ·
+                      Rango: {{ sn.bear_mid_usd|usd(0) }} / {{ sn.base_mid_usd|usd(0) }} / {{ sn.bull_mid_usd|usd(0) }} ·
+                      Estado: {{ sn.thesis_state_at_entry|thesis_state_label }} (N{{ sn.alert_level_at_entry }})
+                      {% if sn.strengths_summary %} · Fortalezas {{ sn.strengths_summary }}{% endif %}
+                    {% endif %}
+                  </div>
+                {% else %}
+                  <div class="text-secondary">{{ _('Entrada registrada sin análisis DEEP activo en esa fecha.', 'Entry recorded without an active DEEP analysis on that date.') }}</div>
+                {% endif %}
+              </div>
+            </details>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <div class="small text-secondary">
+          {% if current_lang() == 'en' %}
+            No events recorded for {{ view.ticker }} yet. As soon as you log a trade or run a DEEP analysis, its history will appear here automatically.
+          {% else %}
+            Aún no hay eventos registrados para {{ view.ticker }}. En cuanto registres una operación o análisis DEEP, su historial quedará documentado aquí automáticamente.
+          {% endif %}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-5 d-flex flex-column gap-3">
+    <div class="card">
       <div class="card-header d-flex align-items-center justify-content-between">
         <h3 class="card-title m-0">{{ _('Estado en el embudo y siguiente paso', 'Funnel status & next step') }}</h3>
         {% if view.pair_state %}
@@ -266,7 +396,7 @@
             {% else %}
               <span class="badge bg-secondary-lt text-secondary">{{ ps.allowed_action_label }}</span>
             {% endif %}
-            <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=seguimiento" class="btn btn-sm btn-outline-secondary">{{ _('Ver seguimiento completo →', 'View full tracking →') }}</a>
+            <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=seguimiento" class="btn btn-sm btn-outline-secondary">{{ _('Ver seguimiento →', 'View tracking →') }}</a>
           </div>
         {% else %}
           <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -277,87 +407,17 @@
       </div>
     </div>
 
-    {% if pos or view.watchlist_item %}
-    <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">{% if current_lang() == 'en' %}Target position weight for {{ view.ticker }}{% else %}Peso objetivo de posición para {{ view.ticker }}{% endif %}</h3></div>
-      <div class="card-body py-3">
-        <form method="post" action="/company/{{ view.ticker }}/target-weight" class="d-flex flex-wrap align-items-center justify-content-between gap-3">
-          <input type="hidden" name="strategy_id" value="{{ view.selected_strategy }}" />
-          <input type="hidden" name="return_to" value="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=resumen" />
-          <div style="min-width: 220px; flex: 1;">
-            <label for="c360-target-weight" class="form-label small fw-medium mb-1">{{ _('Tu peso máximo objetivo en cartera', 'Your maximum target weight in portfolio') }}</label>
-            <div class="text-secondary small">
-              {% if current_lang() == 'en' %}Recommended reference: {{ sz.default_target_weight|pct(0) }} (indicative). Technical tranches scale to this target.{% else %}Referencia recomendada: {{ sz.default_target_weight|pct(0) }} (orientativa). Los tramos técnicos se escalan a este objetivo.{% endif %}
-            </div>
-          </div>
-          <div class="d-flex align-items-center gap-2 flex-shrink-0">
-            <div class="input-group input-group-sm" style="width: 112px;">
-              <input id="c360-target-weight" type="number" step="0.5" min="1" max="50" name="target_weight_pct"
-                     value="{{ '%.1f'|format(sz.target_weight * 100) }}" class="form-control form-control-sm num text-end" />
-              <span class="input-group-text">%</span>
-            </div>
-            <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Guardar objetivo', 'Save target') }}</button>
-          </div>
-        </form>
-      </div>
-    </div>
-    {% endif %}
-  </div>
-
-  <!-- Quick Highlights: Thesis headline + Next calendar dates + Quick Note -->
-  <div class="col-lg-5">
-    {% if view.deep_view %}
-    <div class="card mb-3">
+    <div class="card flex-grow-1">
       <div class="card-header d-flex justify-content-between align-items-center">
-        <h3 class="card-title m-0">{{ _('Tesis DEEP activa', 'Active DEEP thesis') }}</h3>
-        <div class="d-flex gap-3 small">
-          <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=escenarios{{ orig_q }}">{{ _('Escenarios →', 'Scenarios →') }}</a>
-          <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=deep{{ orig_q }}">{{ _('10 preguntas →', '10 questions →') }}</a>
-        </div>
-      </div>
-      <div class="card-body small">
-        <p class="mb-2">{{ view.deep_view.headline_html|safe }}</p>
-        <div class="d-flex flex-wrap gap-1">
-          <span class="fed-pill fed-pill-{{ view.deep_view.risk_color }}">{{ _('Riesgo:', 'Risk:') }} {{ view.deep_view.risk_level }}</span>
-          {% if view.deep_view.strengths %}
-            <span class="fed-pill fed-pill-{{ view.deep_view.strengths_color }}">{{ _('Fortalezas', 'Strengths') }} {{ view.deep_view.strengths_met }}/{{ view.deep_view.strengths|length }}</span>
-          {% endif %}
-          {% if view.milestones.confirm %}
-            <span class="fed-pill fed-pill-none">{{ _('Hitos:', 'Milestones:') }} {{ view.milestones.counts.met }}✓ / {{ view.milestones.counts.pending }}⏳ / {{ view.milestones.counts.missed }}✖</span>
-          {% endif %}
-        </div>
-      </div>
-    </div>
-    {% else %}
-    <div class="card mb-3">
-      <div class="card-body small text-secondary">
-        {% if current_lang() == 'en' %}{{ view.ticker }} does not have a completed DEEP analysis in <strong>{{ view.selected_strategy_label }}</strong> yet.{% else %}{{ view.ticker }} todavía no tiene análisis DEEP cerrado en <strong>{{ view.selected_strategy_label }}</strong>.{% endif %}
-        {% if view.pair_state and view.pair_state.allowed_action == 'run_deep' %}
-          <form hx-post="/jobs/run" hx-target="#c360-job-banner" hx-swap="innerHTML" class="mt-2">
-            <input type="hidden" name="action" value="deep_single" />
-            <input type="hidden" name="strategy" value="{{ view.selected_strategy }}" />
-            <input type="hidden" name="ticker" value="{{ view.ticker }}" />
-            <input type="hidden" name="inline_banner" value="1" />
-            <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Analizar DEEP', 'Run DEEP analysis') }}</button>
-          </form>
-        {% else %}
-          <div class="mt-2">{% if current_lang() == 'en' %}To run DEEP, the company must first pass the <a href="/fast">FAST</a> filter for this strategy.{% else %}Para lanzar DEEP, la empresa debe superar primero el filtro <a href="/fast">FAST</a> de esta estrategia.{% endif %}</div>
-        {% endif %}
-      </div>
-    </div>
-    {% endif %}
-
-    <div class="card">
-      <div class="card-header d-flex justify-content-between align-items-center">
-        <h3 class="card-title m-0">{{ _('Próximas fechas y últimas notas', 'Upcoming dates & latest notes') }}</h3>
+        <h3 class="card-title m-0">{{ _('Próximas fechas', 'Upcoming dates') }}</h3>
         <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=novedades" class="small">{{ _('Ver todo →', 'View all →') }}</a>
       </div>
       <div class="card-body small">
         {% if view.calendar %}
-          <ul class="list-unstyled mb-2">
-            {% for ev in view.calendar[:4] %}
+          <ul class="list-unstyled mb-0">
+            {% for ev in view.calendar[:5] %}
               {% set ev_sub = ev.detail if (ev.detail and ev.event_type == 'milestone') else (ev.title if (ev.title and ev.title != ev.kind_es) else '') %}
-              <li class="d-flex justify-content-between align-items-start gap-2 py-1 border-bottom">
+              <li class="d-flex justify-content-between align-items-start gap-2 py-1 {% if not loop.last %}border-bottom{% endif %}">
                 <div style="min-width:0;">
                   <div><strong>{{ ev.kind_es }}</strong>{% if ev.strategy_label %} <span class="badge bg-secondary-lt text-secondary">{{ ev.strategy_label }}</span>{% endif %} <span class="text-secondary">({{ ev.status_es }})</span></div>
                   {% if ev_sub %}
@@ -369,9 +429,8 @@
             {% endfor %}
           </ul>
         {% else %}
-          <div class="text-secondary mb-2">{{ _('Sin eventos próximos en calendario.', 'No upcoming calendar events.') }}</div>
+          <div class="text-secondary">{{ _('Sin eventos próximos en calendario.', 'No upcoming calendar events.') }}</div>
         {% endif %}
-        <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=diario" class="btn btn-sm btn-outline-secondary w-100">{% if current_lang() == 'en' %}Open timeline and journal ({{ view.timeline|length }}){% else %}Abrir línea temporal y diario ({{ view.timeline|length }}){% endif %}</a>
       </div>
     </div>
   </div>
@@ -550,7 +609,7 @@
     <div class="list-group-item py-2">
       <div class="d-flex flex-wrap justify-content-between gap-2 mb-1">
         <div>
-          <strong>{{ rv.thesis_state|capitalize }}</strong>
+          <strong>{{ rv.thesis_state|thesis_state_label }}</strong>
           <span class="fed-pill fed-pill-{{ 'red' if (rv.alert_level or 0) >= 2 else ('amber' if (rv.alert_level or 0) == 1 else 'green') }} ms-1">
             {% if (rv.alert_level or 0) >= 2 %}{{ _('Crítico', 'Critical') }}{% elif (rv.alert_level or 0) == 1 %}{{ _('Vigilancia', 'Watch') }}{% else %}Normal{% endif %} · {{ _('N', 'L') }}{{ rv.alert_level }}
           </span>
@@ -571,9 +630,6 @@
       {% if not tr.reviews %}<span class="hm-eyebrow">{{ _('Bloque 3 · Evolución', 'Block 3 · Evolution') }}</span>{% endif %}
       <h3 class="card-title m-0">{% if current_lang() == 'en' %}FAST history ({{ view.selected_strategy_label }}){% else %}Historial FAST ({{ view.selected_strategy_label }}){% endif %}</h3>
     </div>
-    <a href="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=diario" class="btn btn-sm btn-outline-secondary">
-      {{ _('Ver línea temporal completa en Diario →', 'View full timeline in Journal →') }}
-    </a>
   </div>
   {% if tr.fast_history %}
   <div class="table-responsive">
@@ -747,13 +803,9 @@
     </div></div>
   {% endif %}
 
-<!-- TAB 4: NOVEDADES, SEC E INSIDERS -->
+<!-- TAB 6: NOVEDADES, SEC E INSIDERS -->
 {% elif view.active_tab == 'novedades' %}
   {% include "partials/company_news_panel.html" %}
-
-<!-- TAB 5: DIARIO E HITOS -->
-{% elif view.active_tab == 'diario' %}
-  {% include "partials/company_journal_panel.html" %}
 {% endif %}
 {% endblock %}
 

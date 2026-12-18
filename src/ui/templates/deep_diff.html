@@ -159,7 +159,7 @@
   <div class="col-md-3">
     <div class="card"><div class="card-body py-3">
       <div class="subheader">{{ _('Peligros y fortalezas', 'Risks & strengths') }}</div>
-      <div class="h3 mb-0">{{ d.checklist.risk_level_prev }} → {{ d.checklist.risk_level_new }}</div>
+      <div class="h3 mb-0">{{ d.checklist.risk_level_prev|risk_level }} → {{ d.checklist.risk_level_new|risk_level }}</div>
       <div class="small text-secondary">{{ _('Fortalezas', 'Strengths') }} {{ d.strengths.prev_met }}/{{ d.strengths.prev_total }} → {{ d.strengths.new_met }}/{{ d.strengths.new_total }}</div>
     </div></div>
   </div>

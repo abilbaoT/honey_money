@@ -530,13 +530,14 @@ def record_trade(
         raise ValueError(f"La fecha de la operación ({tdate}) es posterior a hoy. Registra solo operaciones ya ejecutadas.")
     qty = float(shares)
     px = float(price_usd)
-    default_comm = float((load().get("trades") or {}).get("default_commission_usd", 0.0))
-    comm = float(default_comm if commission_usd is None else commission_usd)
+    trades_cfg = load().get("trades") or {}
+    default_comm_eur = trades_cfg.get("default_commission_eur")
+    default_comm_usd_fallback = float(trades_cfg.get("default_commission_usd", 0.0))
     if not (math.isfinite(qty) and qty > 0):
         raise ValueError("El número de acciones debe ser mayor que 0.")
     if not (math.isfinite(px) and px > 0):
         raise ValueError("El precio en USD debe ser mayor que 0.")
-    if not (math.isfinite(comm) and comm >= 0):
+    if commission_usd is not None and not (math.isfinite(float(commission_usd)) and float(commission_usd) >= 0):
         raise ValueError("La comisión no puede ser negativa.")
 
     tw = _validate_target_weight(target_weight)
@@ -565,6 +566,15 @@ def record_trade(
             )
     else:
         fx = _check_fx(fx_eurusd)
+
+    if commission_usd is not None:
+        comm = float(commission_usd)
+    elif default_comm_eur is not None:
+        comm = round(float(default_comm_eur) * fx, 4)
+    else:
+        comm = default_comm_usd_fallback
+    if not (math.isfinite(comm) and comm >= 0):
+        raise ValueError("La comisión no puede ser negativa.")
 
     open_pos = conn.execute(
         "SELECT * FROM portfolio_position WHERE cik=? AND status='open' ORDER BY id DESC LIMIT 1",

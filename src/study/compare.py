@@ -419,13 +419,19 @@ def simulate_portfolio(
                                 reason = f"deterioro_deep_1rx{persist_q}q"
                         else:
                             pos["red_streak"] = 0
-            elif exit_mode == "fast_quality":
-                s2_bad = (not passed) or (not math.isfinite(qs)) or (qs < qmin)
+            elif exit_mode in ("fast_quality", "fast_quality_only", "fast_mandate_only"):
+                if exit_mode == "fast_quality_only":
+                    s2_bad = (not math.isfinite(qs)) or (qs < qmin)
+                elif exit_mode == "fast_mandate_only":
+                    s2_bad = (not passed)
+                else:
+                    s2_bad = (not passed) or (not math.isfinite(qs)) or (qs < qmin)
                 if deterioration_persist_filings > 1 or quality_drop_from_entry is not None:
                     if new_filing:
                         eq = pos.get("entry_quality")
                         if (
-                            quality_drop_from_entry is not None
+                            exit_mode != "fast_mandate_only"
+                            and quality_drop_from_entry is not None
                             and eq is not None
                             and math.isfinite(qs)
                             and (qs - eq) <= -float(quality_drop_from_entry)
@@ -445,40 +451,43 @@ def simulate_portfolio(
                 if (not passed) or (not math.isfinite(cs)) or (cs < fast_exit_th):
                     reason = "deterioro_fast"
 
-            # Rule 2: overextended price ("two keys": valuation < threshold AND close < SMA;
-            # supports 2-step weekly exit when `step1_sma_weeks` + `overextension_exit_split` are set)
+            # Rule 2: overextended price ("two keys": valuation < threshold AND close < SMA,
+            # or valuation-only exit when eff_sma == 0; supports 2-step weekly exit)
             if reason is None and val_expensive_below > 0 and math.isfinite(vs_ov) and vs_ov < val_expensive_below:
-                cl_w = float(arr["close"][sma_off + w])
-                smas_map = arr.get("smas")
-                sm_arr = smas_map[eff_sma] if (smas_map and eff_sma in smas_map) else arr["sma"]
-                sm_w = float(sm_arr[sma_off + w])
-                if math.isfinite(cl_w) and math.isfinite(sm_w) and cl_w < sm_w:
-                    if step1_sma_weeks:
-                        reason = f"dos_llaves_2esc_{int(step1_sma_weeks)}s_{eff_sma}s"
-                    else:
-                        reason = f"dos_llaves_precio_{eff_sma}s"
-                elif (
-                    step1_sma_weeks
-                    and overextension_exit_split
-                    and not pos.get("ov_step1_done")
-                    and smas_map
-                    and int(step1_sma_weeks) in smas_map
-                ):
-                    sm1_w = float(smas_map[int(step1_sma_weeks)][sma_off + w])
-                    frac1 = float(overextension_exit_split[0])
-                    if math.isfinite(cl_w) and math.isfinite(sm1_w) and cl_w < sm1_w and 0.0 < frac1 < 1.0:
-                        sell_u = pos["units"] * frac1
-                        gross_p = sell_u * pos["last_adj"]
-                        proc_p = gross_p * (1.0 - cost)
-                        pos["units"] -= sell_u
-                        pos["partial_gross"] = pos.get("partial_gross", 0.0) + gross_p
-                        pos["partial_proceeds"] = pos.get("partial_proceeds", 0.0) + proc_p
-                        pos["ov_step1_done"] = True
-                        cash_units += proc_p / cp
-                        sell_vol += gross_p
-                        n_trims += 1
-                        k_s1 = f"sobreext_esc1_{int(step1_sma_weeks)}s"
-                        exit_reasons[k_s1] = exit_reasons.get(k_s1, 0) + 1
+                if eff_sma <= 0:
+                    reason = "sobreextension_valoracion"
+                else:
+                    cl_w = float(arr["close"][sma_off + w])
+                    smas_map = arr.get("smas")
+                    sm_arr = smas_map[eff_sma] if (smas_map and eff_sma in smas_map) else arr["sma"]
+                    sm_w = float(sm_arr[sma_off + w])
+                    if math.isfinite(cl_w) and math.isfinite(sm_w) and cl_w < sm_w:
+                        if step1_sma_weeks:
+                            reason = f"dos_llaves_2esc_{int(step1_sma_weeks)}s_{eff_sma}s"
+                        else:
+                            reason = f"dos_llaves_precio_{eff_sma}s"
+                    elif (
+                        step1_sma_weeks
+                        and overextension_exit_split
+                        and not pos.get("ov_step1_done")
+                        and smas_map
+                        and int(step1_sma_weeks) in smas_map
+                    ):
+                        sm1_w = float(smas_map[int(step1_sma_weeks)][sma_off + w])
+                        frac1 = float(overextension_exit_split[0])
+                        if math.isfinite(cl_w) and math.isfinite(sm1_w) and cl_w < sm1_w and 0.0 < frac1 < 1.0:
+                            sell_u = pos["units"] * frac1
+                            gross_p = sell_u * pos["last_adj"]
+                            proc_p = gross_p * (1.0 - cost)
+                            pos["units"] -= sell_u
+                            pos["partial_gross"] = pos.get("partial_gross", 0.0) + gross_p
+                            pos["partial_proceeds"] = pos.get("partial_proceeds", 0.0) + proc_p
+                            pos["ov_step1_done"] = True
+                            cash_units += proc_p / cp
+                            sell_vol += gross_p
+                            n_trims += 1
+                            k_s1 = f"sobreext_esc1_{int(step1_sma_weeks)}s"
+                            exit_reasons[k_s1] = exit_reasons.get(k_s1, 0) + 1
 
             if reason is not None:
                 v_rec = vs_ov if reason.startswith("dos_llaves") else vs

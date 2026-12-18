@@ -610,15 +610,28 @@ def build_technical_profile(
     }
 
     # Contradictions & technical reliability
+    from src import i18n as _i18n
     contradictions: List[str] = []
     if "UPTREND" in regime["value"] and rs_info.get("summary") == "UNDERPERFORMING":
-        contradictions.append("Tendencia alcista en precio pero fuerza relativa débil frente al S&P 500")
+        contradictions.append(_i18n.choose(
+            "Tendencia alcista en precio pero fuerza relativa débil frente al S&P 500",
+            "Price in uptrend but weak relative strength vs S&P 500",
+        ))
     if "DOWNTREND" in regime["value"] and ext.get("extension_status") in ("OVERSOLD", "DEEPLY_OVERSOLD"):
-        contradictions.append("Tendencia bajista activa aunque con sobreventa a corto plazo")
+        contradictions.append(_i18n.choose(
+            "Tendencia bajista activa aunque con sobreventa a corto plazo",
+            "Active downtrend though oversold in the short term",
+        ))
     if exp.get("expansion_status") == "STRONG_EXPANSION" and regime["reliability"] == "LOW":
-        contradictions.append("Expansión fuerte de volatilidad con estructura poco clara")
+        contradictions.append(_i18n.choose(
+            "Expansión fuerte de volatilidad con estructura poco clara",
+            "Strong volatility expansion with unclear structure",
+        ))
     if broken:
-        contradictions.append(f"Zona técnica rota recientemente ({broken[0]['recently_broken']['role']} el {broken[0]['recently_broken']['date']})")
+        contradictions.append(_i18n.choose(
+            f"Zona técnica rota recientemente ({broken[0]['recently_broken']['role']} el {broken[0]['recently_broken']['date']})",
+            f"Recently broken technical zone ({broken[0]['recently_broken']['role']} on {broken[0]['recently_broken']['date']})",
+        ))
 
     if quality_status == "INVALID" or len(df_feat) < 200 or regime["reliability"] == "LOW":
         reliability = "LOW"

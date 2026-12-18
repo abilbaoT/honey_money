@@ -432,8 +432,7 @@
   </div>
 </div>
 
-<!-- ROW 2: Siguientes pasos recomendados (8 cols) + Próximos 15 días (4 cols, nunca más alto que Siguientes pasos) -->
-{% if summary.recommended_tasks %}
+<!-- ROW 2: Symmetric 2-column row: Recommended next steps (8 cols) + Compact Calendar & Next 15 days (4 cols) -->
 {% set _task_badges = {
   'review_deep': _('Revisar DEEP', 'Review DEEP'),
   'run_technical_exit': _('Salida técnica', 'Technical exit'),
@@ -443,13 +442,20 @@
   'run_technical': _('Técnico', 'Technical'),
   'run_deep': 'DEEP'
 } %}
-<div class="row row-cards mb-4 align-items-start">
+{% set hcal = summary.home_calendar %}
+<div class="row row-cards mb-4">
   <div class="col-lg-8">
-    <div class="card" id="home-steps-card">
+    <div class="card h-100 d-flex flex-column" id="home-steps-card">
       <div class="card-header d-flex align-items-center justify-content-between">
         <h3 class="card-title m-0">{{ _('Siguientes pasos recomendados', 'Recommended next steps') }}</h3>
+        {% if summary.recommended_tasks %}
+          <span class="fed-pill fed-pill-none num">{{ summary.recommended_tasks|length }}</span>
+        {% else %}
+          <span class="fed-pill fed-pill-green">{{ _('Al día', 'Up to date') }}</span>
+        {% endif %}
       </div>
-      <div class="list-group list-group-flush">
+      {% if summary.recommended_tasks %}
+      <div class="list-group list-group-flush hm-scroll-panel flex-grow-1" style="max-block-size: 390px;">
         {% for t in summary.recommended_tasks %}
         <div class="list-group-item py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
           <div style="min-width:220px;flex:1;">
@@ -461,72 +467,82 @@
         </div>
         {% endfor %}
       </div>
+      {% else %}
+      <div class="card-body d-flex flex-column justify-content-center text-secondary small">
+        <div class="fw-medium text-body mb-1">{{ _('Todo al día en tu flujo de análisis.', 'Your research workflow is up to date.') }}</div>
+        <div>{{ _('No hay revisiones pendientes ni cortes FAST caducados en este momento.', 'There are no pending reviews or stale FAST runs right now.') }}</div>
+      </div>
+      {% endif %}
     </div>
   </div>
 
   <div class="col-lg-4">
-    <div class="card" id="home-upcoming-card">
+    <div class="card h-100 d-flex flex-column" id="home-upcoming-card">
       <div class="card-header d-flex align-items-center justify-content-between">
         <h3 class="card-title m-0">{% if current_lang() == 'en' %}Next {{ summary.upcoming_days or 15 }} days{% else %}Próximos {{ summary.upcoming_days or 15 }} días{% endif %}</h3>
         <a href="/journal?tab=calendario" class="btn btn-sm btn-outline-secondary">{{ _('Calendario →', 'Calendar →') }}</a>
       </div>
+
+      {% if hcal %}
+      <div class="hm-minical border-bottom">
+        <div class="hm-minical-head">
+          <span>{{ hcal.month_label }}</span>
+          <span class="d-inline-flex align-items-center gap-2 fw-normal text-secondary" style="font-size:0.68rem;">
+            <span><span class="hm-minical-dot is-earnings d-inline-block me-1"></span>{{ _('Res.', 'Earn.') }}</span>
+            <span><span class="hm-minical-dot is-div d-inline-block me-1"></span>{{ _('Div.', 'Div.') }}</span>
+            <span><span class="hm-minical-dot is-milestone d-inline-block me-1"></span>{{ _('Hito', 'DEEP') }}</span>
+          </span>
+        </div>
+        <div class="hm-minical-grid" role="grid" aria-label="{{ hcal.month_label }}">
+          {% for dow in hcal.weekdays %}
+            <div class="hm-minical-dow">{{ dow }}</div>
+          {% endfor %}
+          {% for wk in hcal.weeks %}
+            {% for cell in wk %}
+              {% if cell.events %}
+                <a href="{{ cell.events[0].url }}"
+                   class="hm-minical-cell has-events {% if not cell.in_month %}is-outside{% endif %} {% if cell.is_today %}is-today{% endif %}"
+                   title="{{ cell.iso }} · {{ cell.tip }}">
+                  <span>{{ cell.day }}</span>
+                  <span class="hm-minical-dots">{% for dt in cell.dots %}<span class="hm-minical-dot {{ dt }}"></span>{% endfor %}</span>
+                </a>
+              {% else %}
+                <span class="hm-minical-cell {% if not cell.in_month %}is-outside{% endif %} {% if cell.is_today %}is-today{% endif %}">
+                  <span>{{ cell.day }}</span>
+                  <span class="hm-minical-dots"></span>
+                </span>
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
       {% if summary.upcoming_15d %}
-      <div class="list-group list-group-flush" id="home-upcoming-list">
+      <div class="list-group list-group-flush hm-scroll-panel flex-grow-1" style="max-block-size: 168px;" id="home-upcoming-list">
         {% for ev in summary.upcoming_15d %}
         <a href="{{ ev.url }}" class="list-group-item list-group-item-action py-2">
           <div class="d-flex justify-content-between align-items-center gap-2 small">
-            <div>
+            <div class="min-w-0 text-truncate">
               <strong>{{ ev.ticker }} · {{ ev.kind }}</strong>
-              <span class="fed-pill {% if ev.status == 'confirmed' %}fed-pill-green{% else %}fed-pill-none{% endif %} ms-1" style="font-size:0.68rem;">
+              <span class="fed-pill {% if ev.status == 'confirmed' %}fed-pill-green{% else %}fed-pill-none{% endif %} ms-1" style="font-size:0.65rem;padding:0.12rem 0.45rem;">
                 {% if current_lang() == 'en' %}{{ 'Confirmed' if ev.status == 'confirmed' else ('Estimated' if ev.status else ev.status_es) }}{% else %}{{ ev.status_es or ('Confirmada' if ev.status == 'confirmed' else 'Estimada') }}{% endif %}
               </span>
             </div>
-            <span class="num text-secondary text-nowrap flex-shrink-0">{{ ev.date }}</span>
+            <span class="num text-secondary text-nowrap flex-shrink-0" style="font-size:0.75rem;">{{ ev.date }}</span>
           </div>
-          <div class="text-secondary small text-wrap mt-1">{{ ev.title }}</div>
+          {% if ev.title %}<div class="text-secondary text-truncate mt-1" style="font-size:0.74rem;" title="{{ ev.title }}">{{ ev.title }}</div>{% endif %}
         </a>
         {% endfor %}
       </div>
-      <div class="card-footer py-2 small text-center d-none" id="home-upcoming-more">
-        <a href="/journal?tab=calendario" class="text-decoration-none">{{ _('Ver todos en Calendario →', 'View all in Calendar →') }}</a>
-      </div>
       {% else %}
-      <div class="card-body text-secondary small">
+      <div class="card-body py-3 text-secondary small d-flex align-items-center">
         {% if current_lang() == 'en' %}No earnings, dividends, or milestones in the next {{ summary.upcoming_days or 15 }} days.{% else %}Sin resultados, dividendos ni hitos en los próximos {{ summary.upcoming_days or 15 }} días.{% endif %}
-        <div class="mt-2"><a href="/journal?tab=calendario">{{ _('Abrir calendario →', 'Open calendar →') }}</a></div>
       </div>
       {% endif %}
     </div>
   </div>
 </div>
-{% else %}
-<div class="card mb-4">
-  <div class="card-header d-flex align-items-center justify-content-between">
-    <h3 class="card-title m-0">{% if current_lang() == 'en' %}Next {{ summary.upcoming_days or 15 }} days{% else %}Próximos {{ summary.upcoming_days or 15 }} días{% endif %}</h3>
-    <a href="/journal?tab=calendario" class="btn btn-sm btn-outline-secondary">{{ _('Calendario →', 'Calendar →') }}</a>
-  </div>
-  {% if summary.upcoming_15d %}
-  <div class="list-group list-group-flush">
-    {% for ev in summary.upcoming_15d[:5] %}
-    <a href="{{ ev.url }}" class="list-group-item list-group-item-action py-2 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
-      <div>
-        <strong>{{ ev.ticker }} · {{ ev.kind }}</strong>
-        <span class="fed-pill {% if ev.status == 'confirmed' %}fed-pill-green{% else %}fed-pill-none{% endif %} ms-1" style="font-size:0.68rem;">
-          {% if current_lang() == 'en' %}{{ 'Confirmed' if ev.status == 'confirmed' else ('Estimated' if ev.status else ev.status_es) }}{% else %}{{ ev.status_es or ('Confirmada' if ev.status == 'confirmed' else 'Estimada') }}{% endif %}
-        </span>
-        <span class="text-secondary ms-2">{{ ev.title }}</span>
-      </div>
-      <span class="num text-secondary text-nowrap">{{ ev.date }}</span>
-    </a>
-    {% endfor %}
-  </div>
-  {% else %}
-  <div class="card-body text-secondary small">
-    {% if current_lang() == 'en' %}No earnings, dividends, or milestones in the next {{ summary.upcoming_days or 15 }} days.{% else %}Sin resultados, dividendos ni hitos en los próximos {{ summary.upcoming_days or 15 }} días.{% endif %}
-  </div>
-  {% endif %}
-</div>
-{% endif %}
 
 <!-- ROW 3: Requiere tu atención (ancho completo) -->
 <div class="card mb-4">
@@ -662,46 +678,6 @@
 {% endblock %}
 
 {% block scripts %}
-{% if active_tab|default('resumen') == 'resumen' %}
-<script>
-(function() {
-  var MORE_PREFIX = {{ _('Ver ', 'View ')|tojson }};
-  var MORE_SUFFIX = {{ _(' más en Calendario →', ' more in Calendar →')|tojson }};
-  function clampUpcoming() {
-    var steps = document.getElementById("home-steps-card");
-    var upCard = document.getElementById("home-upcoming-card");
-    var list = document.getElementById("home-upcoming-list");
-    var more = document.getElementById("home-upcoming-more");
-    if (!steps || !upCard || !list) return;
-    var items = Array.prototype.slice.call(list.children);
-    items.forEach(function(el) { el.classList.remove("d-none"); });
-    if (more) more.classList.add("d-none");
-    if (window.innerWidth < 992 || items.length <= 1) return;
-    var maxH = steps.getBoundingClientRect().height;
-    var hidden = 0;
-    for (var i = items.length - 1; i >= 1; i--) {
-      if (upCard.getBoundingClientRect().height <= maxH + 1) break;
-      items[i].classList.add("d-none");
-      hidden++;
-      if (more && hidden === 1) {
-        more.classList.remove("d-none");
-        more.querySelector("a").textContent = MORE_PREFIX + hidden + MORE_SUFFIX;
-      }
-    }
-    if (hidden > 0 && more) {
-      more.querySelector("a").textContent = MORE_PREFIX + hidden + MORE_SUFFIX;
-      if (upCard.getBoundingClientRect().height > maxH + 1 && items.length - hidden > 1) {
-        items[items.length - hidden - 1].classList.add("d-none");
-        hidden++;
-        more.querySelector("a").textContent = MORE_PREFIX + hidden + MORE_SUFFIX;
-      }
-    }
-  }
-  clampUpcoming();
-  window.addEventListener("resize", clampUpcoming);
-})();
-</script>
-{% endif %}
 {% if active_tab|default('resumen') == 'resumen' and summary.portfolio.open_count > 0 %}
 <script>
 (function() {

@@ -21,28 +21,21 @@
   </div>
   {% if mv %}
   <div class="row row-deck row-cards mb-3">
-    <div class="col-6 col-lg-3">
+    <div class="col-md-4">
       <div class="card"><div class="card-body p-3">
         <div class="subheader">{{ _('Techo aceptable DEEP', 'DEEP acceptable ceiling') }}</div>
         <div class="h2 mb-1 num text-danger">{{ mv.max_acceptable_price|usd(2) }}</div>
         <div class="small text-secondary num">{{ _('Valor ponderado:', 'Weighted value:') }} {{ mv.weighted_value|usd(2) }}</div>
       </div></div>
     </div>
-    <div class="col-6 col-lg-3">
+    <div class="col-md-4">
       <div class="card"><div class="card-body p-3">
         <div class="subheader">{{ _('Rent. esperada ponderada', 'Weighted expected return') }}</div>
         <div class="h2 mb-1 num">{{ (dl.expected_return if dl is defined and dl and dl.has_deep else mv.weighted_return)|pct(1) }}</div>
         <div class="small text-secondary">{{ _('Al corte', 'At cutoff') }} ({{ b.cutoff }}): {{ mv.weighted_return|pct(1) }}</div>
       </div></div>
     </div>
-    <div class="col-6 col-lg-3">
-      <div class="card"><div class="card-body p-3">
-        <div class="subheader">{{ _('Qué crecimiento descuenta', 'Growth priced in') }}</div>
-        <div class="h2 mb-1 num">{{ b.reverse_dcf_growth|pct(1) if b.reverse_dcf_growth is not none else '—' }}</div>
-        <div class="small text-secondary">{{ _('Crec. anual a 5 años implícito en', '5-year annual growth implied at') }} {{ b.price|usd(2) }}</div>
-      </div></div>
-    </div>
-    <div class="col-6 col-lg-3">
+    <div class="col-md-4">
       <div class="card"><div class="card-body p-3">
         <div class="subheader">{{ _('Valor sin crecimiento', 'No-growth value') }}</div>
         <div class="h2 mb-1 num">{{ b.no_growth_value_per_share|usd(2) if b.no_growth_value_per_share is not none else '—' }}</div>
@@ -53,7 +46,7 @@
   <div class="card mb-3">
     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
       <h3 class="card-title m-0">{{ _('Escenarios mecánicos (P25 / P50 / P75)', 'Mechanical scenarios (P25 / P50 / P75)') }}</h3>
-      <span class="text-secondary small">{{ mv.base_rate_bucket or _('comparables', 'comparables') }} ({{ mv.base_rate_n or 0 }} {{ _('casos', 'cases') }}){% if mv.probability_basis %} · {{ mv.probability_basis }}{% endif %}</span>
+      <span class="text-secondary small">{{ mv.base_rate_bucket or _('comparables', 'comparables') }} ({{ mv.base_rate_n or 0 }} {{ _('casos', 'cases') }})</span>
     </div>
     <div class="card-body">
       {% if mv.scenarios %}
@@ -92,7 +85,7 @@
   {% if show_scenarios_kpi_strip|default(False) %}
   <!-- Top Valuation & Implied Return KPI Strip (Vista 360° Escenarios tab) -->
   <div class="row row-deck row-cards mb-3">
-    <div class="col-6 col-lg-3">
+    <div class="col-md-4">
       <div class="card"><div class="card-body p-3">
         <div class="subheader">{{ _('Valor ponderado y techo', 'Weighted value & ceiling') }}</div>
         <div class="h2 mb-1 num">{{ sm.weighted_value|usd(2) }}</div>
@@ -106,7 +99,7 @@
         {% endif %}
       </div></div>
     </div>
-    <div class="col-6 col-lg-3">
+    <div class="col-md-4">
       <div class="card"><div class="card-body p-3">
         <div class="subheader">{{ _('Rentabilidad implícita', 'Implied return') }}</div>
         {% set live_ret = dl.expected_return if (dl is defined and dl and dl.has_deep and dl.expected_return is not none) else sm.weighted_return %}
@@ -123,20 +116,7 @@
         {% endif %}
       </div></div>
     </div>
-    <div class="col-6 col-lg-3">
-      <div class="card"><div class="card-body p-3">
-        <div class="subheader">{{ _('Qué descuenta el precio', 'What the price implies') }}</div>
-        {% set r_mid = sm.reverse_by_rate[1] if (sm.reverse_by_rate and sm.reverse_by_rate|length > 1) else (sm.reverse_by_rate[0] if sm.reverse_by_rate else None) %}
-        <div class="h2 mb-1 num">{{ r_mid.growth|pct(1) if r_mid and r_mid.growth is not none else '—' }}</div>
-        {% if sm.reverse_by_rate %}
-          <div class="small text-secondary num">
-            {% for rr in sm.reverse_by_rate %}{{ rr.rate|pct(0) }}: {{ rr.growth|pct(1) }}{% if not loop.last %} · {% endif %}{% endfor %}
-          </div>
-        {% endif %}
-        <div class="small text-secondary">{{ _('Crec. anual a 5a exigido (DCF inverso)', 'Required 5y annual growth (reverse DCF)') }}</div>
-      </div></div>
-    </div>
-    <div class="col-6 col-lg-3">
+    <div class="col-md-4">
       <div class="card"><div class="card-body p-3">
         <div class="subheader">{{ _('Valor sin crecimiento y partida', 'No-growth value & baseline') }}</div>
         <div class="h2 mb-1 num">{{ sm.no_growth_value|usd(2) if sm.no_growth_value is not none else '—' }}</div>
@@ -155,9 +135,6 @@
   <div class="card mb-3">
     <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
       <h3 class="card-title m-0">{{ _('Escenarios, sensibilidad y proyección a 5 años', 'Scenarios, sensitivity & 5-year projection') }}</h3>
-      {% if sm.probability_basis %}
-        <span class="text-secondary small">{{ _('Probabilidades:', 'Probabilities:') }} {{ sm.probability_basis }}</span>
-      {% endif %}
     </div>
     <div class="card-body">
       {% if deep.scenario_table_html %}

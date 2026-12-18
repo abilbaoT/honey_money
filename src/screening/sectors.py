@@ -96,6 +96,11 @@ def industries() -> Dict[str, Any]:
     return json.loads(INDUSTRIES_FILE.read_text(encoding="utf-8"))
 
 
+def industry_names():
+    cfg = industries()
+    return tuple(cfg["industries"].keys()) + (cfg["other"],)
+
+
 def industry_of(sic: str) -> str:
     """Fama-French 12 industry of a SIC code (config/industries.json)."""
     try:

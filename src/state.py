@@ -583,6 +583,8 @@ def enrich_state_row(
     _vetos: Optional[Dict[Tuple[str, str], str]] = None,
     _val_avail_aids: Optional[set] = None,
     _tech_ceilings: Optional[Dict[int, Optional[float]]] = None,
+    _strat_labels: Optional[Dict[str, str]] = None,
+    _strat_cli_keys: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Computes freshness flags and the ONE primary allowed action for a state row."""
     today = _today_iso(as_of)
@@ -710,8 +712,8 @@ def enrich_state_row(
     return {
         **row,
         "ticker": ticker,
-        "strategy_label": strategy_label(sid),
-        "strategy_cli_key": strategy_cli_key(sid),
+        "strategy_label": _strat_labels[sid] if (_strat_labels is not None and sid in _strat_labels) else strategy_label(sid),
+        "strategy_cli_key": _strat_cli_keys[sid] if (_strat_cli_keys is not None and sid in _strat_cli_keys) else strategy_cli_key(sid),
         "stage_label": i18n.choose("Entrada habilitada", "Entry enabled") if stage == "technical_done" and investable else stage_label(stage),
         "stage_color": "green" if stage == "technical_done" and investable else stage_color(stage),
         "needs_deep_review": 1 if needs_rev else 0,
@@ -826,6 +828,10 @@ def list_states(
         ).fetchall():
             tech_ceilings[int(tr["id"])] = tr["max_acceptable_price"]
 
+    unique_sids = {str(r["strategy_id"]) for r in rows if r["strategy_id"]}
+    strat_labels = {s: strategy_label(s) for s in unique_sids}
+    strat_cli_keys = {s: strategy_cli_key(s) for s in unique_sids}
+
     states = [
         enrich_state_row(
             dict(r),
@@ -837,6 +843,8 @@ def list_states(
             _vetos=vetos,
             _val_avail_aids=val_avail_aids,
             _tech_ceilings=tech_ceilings,
+            _strat_labels=strat_labels,
+            _strat_cli_keys=strat_cli_keys,
         )
         for r in rows
     ]
@@ -1185,6 +1193,19 @@ _BIAS_GROUP_LABELS = {
     "blocked": "Descartadas",
 }
 
+_BIAS_GROUP_LABELS_EN = {
+    "universe": "Universe",
+    "survivors": "Survivors",
+    "scored": "Scored",
+    "selected": "Selected",
+    "top_decile": "Top 10%",
+    "top_10": "Top 10",
+    "top_20": "Top 20",
+    "top_30": "Top 30",
+    "manual": "Manual zone",
+    "blocked": "Blocked",
+}
+
 _BIAS_METRIC_LABELS: Dict[str, Tuple[str, str]] = {
     "count": ("Número de empresas", "int"),
     "market_cap_usd_median": ("Capitalización mediana", "musd"),
@@ -1208,6 +1229,78 @@ _BIAS_METRIC_LABELS: Dict[str, Tuple[str, str]] = {
     "profitability_share": ("Empresas rentables", "pct"),
     "positive_fcf_share": ("Con flujo de caja positivo", "pct"),
 }
+
+_BIAS_METRIC_LABELS_EN: Dict[str, Tuple[str, str]] = {
+    "count": ("Number of companies", "int"),
+    "market_cap_usd_median": ("Median market cap", "musd"),
+    "revenue_ttm_median": ("TTM revenue (median)", "musd"),
+    "revenue_cagr_3y_median": ("3y revenue growth (median)", "pct"),
+    "revenue_growth_ttm_yoy_median": ("12m revenue growth (median)", "pct"),
+    "roic_median": ("Median ROIC", "pct"),
+    "operating_margin_median": ("Median operating margin", "pct"),
+    "fcf_margin_median": ("Median FCF margin", "pct"),
+    "dividend_payers_share": ("Dividend-paying companies", "pct"),
+    "dividend_yield_median": ("Dividend yield (median)", "pct"),
+    "dividend_yield_mean": ("Dividend yield (mean)", "pct"),
+    "shareholder_yield_median": ("Shareholder yield (median)", "pct"),
+    "shareholder_yield_mean": ("Shareholder yield (mean)", "pct"),
+    "quality_median": ("Median quality", "num1"),
+    "valuation_median": ("Median valuation", "num1"),
+    "combined_median": ("Median combined score", "num1"),
+    "net_debt_to_ebitda_median": ("Net debt / EBITDA (median)", "num1"),
+    "beta_median": ("Median beta", "num2"),
+    "age_years_median": ("Listed history (years)", "num1"),
+    "profitability_share": ("Profitable companies", "pct"),
+    "positive_fcf_share": ("Positive free cash flow", "pct"),
+}
+
+
+def localize_bias_html(bias_html: str, lang: Optional[str] = None) -> str:
+    """Translates stored FAST statistical-summary HTML into English when `lang == 'en'`."""
+    if not bias_html or i18n.active_lang(lang) != "en":
+        return bias_html or ""
+    out = bias_html
+    # Static prose & table headers
+    phrases = [
+        ("Umbrales activos: calidad mínima ", "Active thresholds: minimum quality "),
+        (" · selección automática ", " · automatic selection "),
+        (" · zona manual ", " · manual zone "),
+        ("Empresas seleccionables (automáticas y manuales)", "Eligible companies (automatic and manual)"),
+        ("<th>Indicador</th>", "<th>Indicator</th>"),
+        ("<th>Empresa</th><th>Puerta</th><th class='text-end'>Combinada</th><th class='text-end'>Calidad</th>",
+         "<th>Company</th><th>Gate</th><th class='text-end'>Combined</th><th class='text-end'>Quality</th>"),
+        (">Automática<", ">Automatic<"),
+        (">Sí<", ">Yes<"),
+    ]
+    for es_s, en_s in phrases:
+        out = out.replace(es_s, en_s)
+    # Cohort headers
+    for k, es_lbl in _BIAS_GROUP_LABELS.items():
+        en_lbl = _BIAS_GROUP_LABELS_EN.get(k)
+        if en_lbl and en_lbl != es_lbl:
+            out = out.replace(f">{es_lbl}<", f">{en_lbl}<")
+    # Metric labels
+    for k, (es_lbl, _) in _BIAS_METRIC_LABELS.items():
+        en_pair = _BIAS_METRIC_LABELS_EN.get(k)
+        if en_pair and en_pair[0] != es_lbl:
+            out = out.replace(f">{es_lbl}<", f">{en_pair[0]}<")
+            out = out.replace(f"<strong>{es_lbl}:</strong>", f"<strong>{en_pair[0]}:</strong>")
+    # Spanish number formatting inside numeric cells: "12.830 M$" -> "$12,830M", "7,3 %" -> "7.3%", "50,5" -> "50.5"
+    def _en_num_cell(m: re.Match) -> str:
+        prefix, inner, suffix = m.group(1), m.group(2), m.group(3)
+        t = inner.strip()
+        if t.endswith(" M$"):
+            t = "$" + t[:-3].replace(".", ",") + "M"
+        elif t.endswith(" %"):
+            t = t[:-2].replace(".", "").replace(",", ".") + "%"
+        elif re.fullmatch(r"-?\d{1,3}(\.\d{3})+", t):
+            t = t.replace(".", ",")
+        elif re.fullmatch(r"-?\d+,\d+", t):
+            t = t.replace(",", ".")
+        return f"{prefix}{t}{suffix}"
+
+    out = re.sub(r"(<td class=['\"][^'\"]*\bnum\b[^'\"]*['\"]>)([^<]+)(</td>)", _en_num_cell, out)
+    return out
 
 
 def _fmt_bias_val(key: str, val: Any, kind: str = "auto") -> str:

@@ -457,4 +457,86 @@ def test_demo_mode_renders_all_routes_cleanly_in_english_and_spanish(tmp_path, m
         assert "No es asesoramiento financiero" in r.text
 
 
+def test_stored_spanish_summaries_and_signals_localize_cleanly_in_english():
+    from src import i18n, labels, state
+    from src.deep import report as DR
+    from src.macro import engine as ME
+
+    with i18n.language_context("en"):
+        # 1. Stored Spanish FAST statistical bias summary translates cleanly
+        sample_es = (
+            "<p>Umbrales activos: calidad mínima 55 · selección automática ≥ 85 · zona manual ≥ 75.</p>"
+            "<table><thead><tr><th>Indicador</th><th>Todas las puntuadas</th><th>Puerta automática</th></tr></thead>"
+            "<tbody><tr><td>Capitalización mediana</td><td class='num'>1.500 M$</td><td class='num'>8.400 M$</td></tr>"
+            "<tr><td>ROIC mediana</td><td class='num'>14,8 %</td><td class='num'>22,3 %</td></tr></tbody></table>"
+            "<div>Empresas seleccionables (automáticas y manuales)</div>"
+            "<table><thead><tr><th>Empresa</th><th>Puerta</th><th class='text-end'>Combinada</th><th class='text-end'>Calidad</th></tr></thead>"
+            "<tbody><tr><td>ACME</td><td>Automática</td><td class='num'>88,5</td><td class='num'>90,1</td></tr></tbody></table>"
+        )
+        en_html = state.localize_bias_html(sample_es, lang="en")
+        assert "Active thresholds: minimum quality 55" in en_html
+        assert "<th>Indicator</th>" in en_html
+        assert ">Automatic<" in en_html
+        assert "Eligible companies (automatic and manual)" in en_html
+        assert "$1,500M" in en_html
+        assert "14.8%" in en_html
+        assert "Umbrales activos" not in en_html
+
+        # 2. Stored Spanish Macro allocation reasons translate cleanly
+        snap = {
+            "allocation": {
+                "reasons": [
+                    "Tipos reales altos → algo más de peso a Value y disciplina en Small Caps que aún no ganan dinero (sin penalizar Compounders que se financian solos).",
+                    "Crédito (HY/CCC) ensanchándose o condiciones financieras en estrés → cautela en Small Caps y prioridad a caja neta.",
+                ]
+            }
+        }
+        loc_snap = ME.localize_macro_snapshot(snap, lang="en")
+        reasons_en = loc_snap["allocation"]["reasons"]
+        assert any("High real yields" in r for r in reasons_en)
+        assert any("Credit spreads (HY/CCC) widening" in r for r in reasons_en)
+        assert not any("Tipos reales" in r or "Crédito" in r for r in reasons_en)
+
+        # 3. Risk level & DEEP risk detail localize cleanly
+        assert labels.risk_level_label("moderado") == "moderate"
+        detail = DR._risk_detail({"critical_reds": 1, "warning_reds": 1})
+        assert "1 critical red of" in detail and "1 warning red" in detail
+
+    # 4. Bidirectional EN -> ES Macro snapshot localization (alerts, rates & credit implications)
+    en_snap = {
+        "rates": {
+            "implication": (
+                "High real yields demand valuation discipline in pre-profitable small caps and favor value; "
+                "self-funded compounders with net cash are less sensitive to the level than to rapid yield spikes."
+            )
+        },
+        "credit": {
+            "implication": (
+                "Credit sits in a normal absolute range: corporate financing shows no stress. "
+                "Watch out: the weakest tier (CCC) shows tension, an early warning for fragile small/micro caps. "
+                "Early warning: credit spreads (HY/CCC) widened rapidly over the past 3 months; "
+                "avoid leveraged firms and review the Watchlist."
+            )
+        },
+        "tactical": {
+            "alert_level": 2,
+            "alert_label": "Tension",
+            "alert_reasons": ["rapid HY and CCC spread widening", "pullback in Russell 2000"],
+            "note": (
+                "Rapid HY and CCC spread widening; pullback in Russell 2000. "
+                "Review the Watchlist: companies with intact DEEP theses may be pulled down with the market. "
+                "Entries switch to prudent tranches to preserve cash for deeper pullbacks."
+            ),
+        },
+    }
+    loc_es = ME.localize_macro_snapshot(en_snap, lang="es")
+    assert loc_es["tactical"]["alert_label"] == "Tensión"
+    assert "Revisa la Watchlist" in loc_es["tactical"]["note"]
+    assert "Rapid HY" not in loc_es["tactical"]["note"]
+    assert "Los tipos reales altos" in loc_es["rates"]["implication"]
+    assert "Crédito en zona normal" in loc_es["credit"]["implication"]
+    assert "Alerta temprana:" in loc_es["credit"]["implication"]
+
+
+
 

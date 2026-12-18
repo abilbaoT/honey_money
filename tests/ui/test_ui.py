@@ -397,19 +397,22 @@ def test_phase5_journal_allocate_and_company_360_ui_flows(tmp_path: Path, monkey
     assert r_buy.status_code == 303
     assert "Compra%20registrada" in r_buy.headers["location"]
 
-    # 3. 360° view shows strategy selector (2 strategies, VALUE marked as Tu posición), frozen snapshot & custom target weight
+    # 3. 360° view shows strategy selector (2 strategies, VALUE marked as Tu posición), prominent Active DEEP thesis & full timeline
     c360 = client.get("/company/DECK?tab=resumen").text.replace("\u00a0", " ")
     assert "Tu posición" in c360
-    assert "18,0 %" in c360
-    c360_j = client.get("/company/DECK?tab=diario").text
-    assert "Tesis DECK congelada" in c360_j
-    assert "Hito ventas DECK" in c360_j
+    assert "Tesis DEEP activa" in c360
+    assert "Tesis DECK congelada" in c360
+    assert "Línea temporal completa" in c360
+    assert "Peso objetivo en posición" not in c360
+    c360_sc = client.get("/company/DECK?tab=escenarios").text
+    assert "Lo que descuenta el precio" not in c360_sc
+    assert "Probabilidades:" not in c360_sc
+    c360_seg = client.get("/company/DECK?tab=seguimiento").text
+    assert "Hito ventas DECK" in c360_seg
 
-    # 4. Update target weight & add dated personal note
+    # 4. Update target weight endpoint still works (used from Watchlist/Portfolio)
     r_tw = client.post("/company/DECK/target-weight", data={"target_weight_pct": "20", "strategy_id": "VALUE_INVESTING"}, follow_redirects=False)
     assert r_tw.status_code == 303
-    r_note = client.post("/journal/note", data={"ticker": "DECK", "note_date": "2026-01-20", "tag": "tesis", "content": "Seguimiento inicial limpio."}, follow_redirects=False)
-    assert r_note.status_code == 303
 
     # 5. SELL without exit_reason rejected with error redirect; with exit_reason succeeds and appears in /journal
     r_bad_sell = client.post("/portfolio/trade", data={
@@ -428,7 +431,6 @@ def test_phase5_journal_allocate_and_company_360_ui_flows(tmp_path: Path, monkey
 
     j_html = client.get("/journal?tab=diario").text
     assert "Precio por encima de valor" in j_html
-    assert "Seguimiento inicial limpio." in j_html
     assert "Fotos congeladas al entrar" not in j_html
 
 

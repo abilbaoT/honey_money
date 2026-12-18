@@ -19,7 +19,7 @@ from typing import Any, Dict, List
 
 from src.financials.catalog import require
 from src.screening import rules
-from src.screening.sectors import profile_names
+from src.screening.sectors import industry_names, profile_names
 from src import strategy_registry as _reg
 
 from src.paths import config_dir
@@ -30,7 +30,7 @@ TOP_KEYS = {"strategy_id", "strategy_version", "schema_version", "description", 
             "quality", "penalties", "valuation", "selection", "exit_monitoring", "use_deep_entry_veto"}
 KEYS = {
     "metadata": {"display_name", "cli_key", "aliases", "short", "color", "benchmark", "macro_profile", "order", "active"},
-    "hygiene": {"description", "exclude_profiles", "exclude_foreign_issuers", "market_cap_usd", "required_metrics",
+    "hygiene": {"description", "exclude_profiles", "exclude_industries", "exclude_foreign_issuers", "market_cap_usd", "required_metrics",
                 "exclude_sic_codes", "exclude_ciks", "exclude_sic_when"},
     "quality": {"description", "recency", "peers", "business_model", "min_pillar_coverage", "pillars"},
     "recency": {"period_weights", "transition_weights", "cagr_span_weights", "drawdown_decay_per_year", "drawdown_min_factor"},
@@ -131,6 +131,9 @@ def _check(d: Dict[str, Any], where: str) -> None:
     bad = set(hyg.get("exclude_profiles", [])) - set(profile_names())
     if bad:
         raise StrategyError(f"{where}: hygiene.exclude_profiles names unknown profiles {sorted(bad)}")
+    bad_ind = set(hyg.get("exclude_industries", [])) - set(industry_names())
+    if bad_ind:
+        raise StrategyError(f"{where}: hygiene.exclude_industries names unknown industries {sorted(bad_ind)}")
     if "exclude_sic_codes" in hyg and not (isinstance(hyg["exclude_sic_codes"], list) and all(isinstance(x, str) for x in hyg["exclude_sic_codes"])):
         raise StrategyError(f"{where}: hygiene.exclude_sic_codes must be a list of SIC strings")
     if "exclude_ciks" in hyg and not (isinstance(hyg["exclude_ciks"], dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in hyg["exclude_ciks"].items())):

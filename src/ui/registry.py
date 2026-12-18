@@ -73,7 +73,7 @@ MODULES: Tuple[NavModule, ...] = (
     NavModule(
         slug="lab",
         title="Laboratorio de estrategias",
-        short_title="Laboratorio",
+        short_title="Lab",
         block="Análisis",
         url="/lab",
         icon="flask",

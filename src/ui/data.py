@@ -8,6 +8,7 @@ import html
 import json
 import os
 from pathlib import Path
+import re
 import sqlite3
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
@@ -18,6 +19,7 @@ from src.i18n import choose
 from src.labels import (
     all_strategies,
     default_strategy_id,
+    risk_level_label,
     strategy_choices,
     strategy_label as _reg_strategy_label,
     thesis_state_word,
@@ -164,7 +166,9 @@ def load_macro_view(cutoff: Optional[str] = None, years: int = 3) -> Dict[str, A
             return {"available": False, "cutoffs": [], "selected": None, "snap": None, "charts": {}, "last_review_run": last_rr}
 
         row = conn.execute("SELECT payload_json, charts_json FROM macro_snapshot WHERE cutoff = ?", (selected,)).fetchone()
-        snap = json.loads(row["payload_json"])
+        from src.macro.engine import localize_macro_snapshot
+
+        snap = localize_macro_snapshot(json.loads(row["payload_json"]))
         ch_raw = json.loads(row["charts_json"] or "{}")
 
         charts = {
@@ -368,7 +372,7 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
     try:
         fr_meta = conn.execute("SELECT summary_json, bias_html FROM fast_run WHERE id = ?", (selected_meta["id"],)).fetchone()
         saved_summary = json.loads(fr_meta["summary_json"] or "{}") if fr_meta else {}
-        bias_html = (fr_meta["bias_html"] or "") if fr_meta else ""
+        bias_html = st.localize_bias_html((fr_meta["bias_html"] or "") if fr_meta else "")
 
         rows = conn.execute(
             "SELECT * FROM fast_company_result WHERE fast_run_id = ? AND (passed_filter = 1 OR failure_type = 'ENTRY_VETO') "
@@ -651,7 +655,8 @@ def list_deep_analyses(strategy_filter: Optional[str] = None, latest_only: bool 
                 "weighted_change": comp.get("weighted_change"),
                 "mos_weighted": mos.get("weighted"),
                 "mos_no_growth": mos.get("no_growth"),
-                "risk_level": d["risk_level"],
+                "risk_level": risk_level_label(d["risk_level"]),
+                "risk_level_code": d["risk_level"],
                 "risk_color": HR._risk_color(d["risk_level"]),
                 "risk_detail": R._risk_detail(d, prof),
                 "critical_reds": d.get("critical_reds", 0),
@@ -761,7 +766,7 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
             ]
             one_offs_html = HR._lines_to_html(off_lines)
         evidence_html = HR._evidence_items_html(conn, d)
-        scenario_table_html = HR._scenario_table_html(d)
+        scenario_table_html = HR._scenario_table_html(d, include_price_row=False, include_footnotes=False)
 
         # Reviews history
         reviews = []
@@ -857,7 +862,8 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
             "mos": mos,
             "show_mos": "margin_of_safety" in (prof.get("primary_metrics") or []),
             "risk_label": i18n.pick(prof.get("framing") or {}, "danger_short_label", default=choose("Riesgo principal", "Main risk")),
-            "risk_level": d["risk_level"],
+            "risk_level": risk_level_label(d["risk_level"]),
+            "risk_level_code": d["risk_level"],
             "risk_color": HR._risk_color(d["risk_level"]),
             "risk_detail": R._risk_detail(d, prof),
             "strengths": st,
@@ -1278,6 +1284,28 @@ def _profile_chart(ticker, profile, cutoff):
     return load_technical_chart_data(ticker, cutoff=profile.get("market_data_as_of") or cutoff)
 
 
+def _localize_tech_text(text: Any) -> str:
+    """Translates stored Spanish technical contradictions/invalidation phrases when UI is in English."""
+    s = str(text or "")
+    if not s or i18n.active_lang() != "en":
+        return s
+    replacements = [
+        ("Tendencia alcista en precio pero fuerza relativa débil frente al S&P 500", "Price in uptrend but weak relative strength vs S&P 500"),
+        ("Tendencia bajista activa aunque con sobreventa a corto plazo", "Active downtrend though oversold in the short term"),
+        ("Expansión fuerte de volatilidad con estructura poco clara", "Strong volatility expansion with unclear structure"),
+        ("Zona técnica rota recientemente (", "Recently broken technical zone ("),
+        ("Cierre semanal por debajo de ", "Weekly close below "),
+        ("(pérdida del soporte ", "(loss of support "),
+        (" con margen de ", " with buffer of "),
+    ]
+    for es_s, en_s in replacements:
+        s = s.replace(es_s, en_s)
+    s = re.sub(r" el (\d{4}-\d{2}-\d{2})\)", r" on \1)", s)
+    s = re.sub(r"(\d+(?:\.\d+)?) \$", r"$\1", s)
+    s = re.sub(r"(\d+),(\d+) ATR", r"\1.\2 ATR", s)
+    return s
+
+
 def _build_technical_panel_payload(
     ticker: str,
     cutoff: Optional[str],
@@ -1286,6 +1314,20 @@ def _build_technical_panel_payload(
     explain: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Shared payload builder for `partials/technical_panel.html` (used by `/technical` and `/company/{ticker}`)."""
+    if i18n.active_lang() == "en":
+        profile = dict(profile)
+        if profile.get("contradictions"):
+            profile["contradictions"] = [_localize_tech_text(c) for c in profile["contradictions"]]
+        plan = dict(plan)
+        for wk in ("warnings", "material_warnings"):
+            if plan.get(wk):
+                plan[wk] = [_localize_tech_text(w) for w in plan[wk]]
+        if isinstance(plan.get("technical_invalidation"), dict):
+            inv_c = dict(plan["technical_invalidation"])
+            for k in ("text", "detail", "rule", "condition"):
+                if inv_c.get(k):
+                    inv_c[k] = _localize_tech_text(inv_c[k])
+            plan["technical_invalidation"] = inv_c
     chart = _profile_chart(ticker, profile, cutoff)
     align = plan["price_valuation_alignment"]
     inv = plan.get("technical_invalidation") or {}
@@ -1641,7 +1683,7 @@ def load_portfolio_view() -> Dict[str, Any]:
         "strategy_choices": strategy_choices(include_external=True),
         "exit_reasons": pf_journal.exit_reasons(cfg),
         "default_target_weight_pct": round(float(cfg["new_money"]["default_target_position_weight"]) * 100.0, 1),
-        "default_commission_usd": float((cfg.get("trades") or {}).get("default_commission_usd", 0.0)),
+        "default_commission_eur": float((cfg.get("trades") or {}).get("default_commission_eur", 0.0)),
     }
 
 
@@ -2063,13 +2105,15 @@ def load_company_360_view(
             ).fetchall()
         ]
         for cr in cal_rows:
-            cr["kind_es"] = _cal_kind(cr["event_type"])
-            cr["status_es"] = choose("Confirmada", "Confirmed") if cr["status"] == "confirmed" else choose("Estimada", "Estimated")
+            _localize_cal_row(cr)
             cr["strategy_label"] = strategy_label(cr["strategy_id"]) if cr["event_type"] == "milestone" and cr.get("strategy_id") else ""
 
-        # Milestones traffic light & unified Day-1 timeline & closed positions for this company
+        # Milestones traffic light & unified Day-1 timeline (excluding legacy notes) & closed positions
         milestones = pf_journal.load_company_milestones(conn, sel_aid)
-        timeline = pf_journal.build_company_timeline(conn, cik, strategy_id=None, cfg=cfg)
+        timeline = [
+            ev for ev in pf_journal.build_company_timeline(conn, cik, strategy_id=None, cfg=cfg)
+            if not ev.get("note_id")
+        ]
         closed_eval_all = pf_journal.evaluate_closed_positions(conn, pf, mkt, mkt.get(bench), today_iso, cfg=cfg)
         company_closed = [p for p in closed_eval_all["positions"] if p["cik"] == cik]
 
@@ -2081,7 +2125,7 @@ def load_company_360_view(
             ticker=ticker,
         )
 
-        valid_tabs = ("resumen", "seguimiento", "deep", "escenarios", "tecnico", "novedades", "diario")
+        valid_tabs = ("resumen", "deep", "escenarios", "tecnico", "seguimiento", "novedades")
         tab = active_tab if active_tab in valid_tabs else "resumen"
 
         return {
@@ -2501,6 +2545,40 @@ def _cal_short(event_type: str, default: Optional[str] = None) -> str:
     return table.get(event_type, event_type if default is None else default)
 
 
+def _localize_cal_text(text: str) -> str:
+    """Translates standard Spanish calendar strings stored in SQLite when viewing in English."""
+    if not text or i18n.active_lang() != "en":
+        return text or ""
+    t = str(text)
+    repls = (
+        (": resultados trimestrales", ": quarterly earnings"),
+        (": fecha ex-dividendo", ": ex-dividend date"),
+        (": pago de dividendo", ": dividend payment"),
+        (": hito DEEP", ": DEEP milestone"),
+        ("$/acc.", "/sh."),
+        ("Fecha estimada por Yahoo Finance.", "Estimated date from Yahoo Finance."),
+        ("Fecha confirmada por Yahoo Finance.", "Confirmed date from Yahoo Finance."),
+        ("Fecha estimada por calendario.", "Estimated calendar date."),
+        ("Fecha ex-dividendo anunciada (", "Announced ex-dividend date ("),
+        ("fuente Yahoo Finance", "source: Yahoo Finance"),
+        ("Pago de dividendo estimado (", "Estimated dividend payment ("),
+    )
+    for es_s, en_s in repls:
+        if es_s in t:
+            t = t.replace(es_s, en_s)
+    return t
+
+
+def _localize_cal_row(cr: Dict[str, Any]) -> Dict[str, Any]:
+    cr["kind_es"] = _cal_kind(cr["event_type"])
+    cr["status_es"] = choose("Confirmada", "Confirmed") if cr.get("status") == "confirmed" else choose("Estimada", "Estimated")
+    if cr.get("title"):
+        cr["title"] = _localize_cal_text(cr["title"])
+    if cr.get("detail"):
+        cr["detail"] = _localize_cal_text(cr["detail"])
+    return cr
+
+
 def search_company_token(query: str) -> Optional[str]:
     """Resolves a free-text search (ticker, CIK, or partial company name) into a valid US ticker/CIK."""
     raw = str(query or "").strip()
@@ -2701,8 +2779,7 @@ def load_news_calendar_view(
         agenda_end = (today_d + timedelta(days=win_days)).isoformat()
         agenda_raw = list_calendar_events(conn, today_iso, agenda_end, scope=scope, event_type=event_type)
         for ev in agenda_raw:
-            ev["kind_es"] = _cal_kind(ev["event_type"])
-            ev["status_es"] = choose("Confirmada", "Confirmed") if ev["status"] == "confirmed" else choose("Estimada", "Estimated")
+            _localize_cal_row(ev)
             ev["strategy_label"] = strategy_label(ev["strategy_id"]) if ev["strategy_id"] else ""
 
         fc_start = (today_d - timedelta(days=30)).isoformat()
@@ -2762,6 +2839,73 @@ def _calendar_cfg() -> Dict[str, Any]:
     return load_monitoring_cfg()["calendar"]
 
 
+def _home_mini_calendar(conn: Optional[sqlite3.Connection], today_iso: str) -> Dict[str, Any]:
+    """Builds a compact current-month calendar grid (Mon..Sun) with event dots for the Home page."""
+    import calendar as _cal
+
+    td = date.fromisoformat(today_iso)
+    year, month = td.year, td.month
+    first_day = date(year, month, 1)
+    last_dom = _cal.monthrange(year, month)[1]
+    last_day = date(year, month, last_dom)
+
+    events_by_day: Dict[str, List[Dict[str, Any]]] = {}
+    if conn is not None:
+        try:
+            from src.monitoring.calendar import list_calendar_events
+
+            for ev in list_calendar_events(conn, first_day.isoformat(), last_day.isoformat(), scope="all", event_type="all"):
+                dkey = str(ev["event_date"])[:10]
+                et = str(ev.get("event_type") or "")
+                dot_cls = (
+                    "is-earnings" if et == "earnings"
+                    else ("is-div" if et in ("ex_dividend", "dividend_pay") else "is-milestone")
+                )
+                events_by_day.setdefault(dkey, []).append({
+                    "ticker": ev["ticker"],
+                    "kind": _cal_kind(et),
+                    "dot": dot_cls,
+                    "title": _localize_cal_text(ev.get("title") or ""),
+                    "url": ev.get("url") or "/journal?tab=calendario",
+                })
+        except sqlite3.OperationalError:
+            pass
+
+    cal_obj = _cal.Calendar(firstweekday=0)  # Monday
+    weeks: List[List[Dict[str, Any]]] = []
+    for wk in cal_obj.monthdatescalendar(year, month):
+        row = []
+        for d in wk:
+            iso = d.isoformat()
+            day_evs = events_by_day.get(iso, [])
+            dots = []
+            for de in day_evs:
+                if de["dot"] not in dots:
+                    dots.append(de["dot"])
+            tip = " · ".join(f"{de['ticker']} ({de['kind']})" for de in day_evs[:4])
+            row.append({
+                "day": d.day,
+                "iso": iso,
+                "in_month": d.month == month,
+                "is_today": d == td,
+                "events": day_evs,
+                "dots": dots[:3],
+                "tip": tip,
+            })
+        weeks.append(row)
+
+    month_names_es = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre")
+    month_names_en = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
+    month_label = f"{(month_names_en if i18n.active_lang() == 'en' else month_names_es)[month - 1]} {year}"
+    weekdays = ("M", "T", "W", "T", "F", "S", "S") if i18n.active_lang() == "en" else ("L", "M", "X", "J", "V", "S", "D")
+    return {
+        "month_label": month_label,
+        "weekdays": weekdays,
+        "weeks": weeks,
+        "month_event_count": sum(len(v) for v in events_by_day.values()),
+    }
+
+
 def _upcoming_15_days(conn: Optional[sqlite3.Connection], today_iso: str) -> List[Dict[str, Any]]:
     """Upcoming days for Homepage (`calendar.upcoming_home_days`): reads unified `calendar_event` first,
     falling back to DEEP milestones."""
@@ -2781,8 +2925,8 @@ def _upcoming_15_days(conn: Optional[sqlite3.Connection], today_iso: str) -> Lis
                     "event_type": r["event_type"],
                     "status": r["status"],
                     "status_es": choose("Confirmada", "Confirmed") if r["status"] == "confirmed" else choose("Estimada", "Estimated"),
-                    "title": r["title"],
-                    "detail": r["detail"],
+                    "title": _localize_cal_text(r["title"]),
+                    "detail": _localize_cal_text(r["detail"]),
                     "url": r["url"],
                 }
                 for r in cal_rows[:12]
@@ -3271,6 +3415,7 @@ def load_dashboard_summary() -> Dict[str, Any]:
     # Objective monitoring events (Phase 4 triggers & context) + closed recommended tasks catalog
     conn = _connect_if_exists()
     upcoming: List[Dict[str, Any]] = []
+    home_calendar: Dict[str, Any] = _home_mini_calendar(None, today_iso)
     weekly: Optional[Dict[str, Any]] = None
     quiet_companies: List[Dict[str, Any]] = []
     recent_news_groups: List[Dict[str, Any]] = []
@@ -3282,6 +3427,7 @@ def load_dashboard_summary() -> Dict[str, Any]:
 
             recommended_tasks = st.recommended_tasks(conn, as_of=today_iso)
             upcoming = _upcoming_15_days(conn, today_iso)
+            home_calendar = _home_mini_calendar(conn, today_iso)
             try:
                 from src.monitoring.news import grouped_recent_news
                 from src.monitoring.triggers import tracked_targets
@@ -3433,6 +3579,7 @@ def load_dashboard_summary() -> Dict[str, Any]:
         "watchlist_count": len(wl["active"]),
         "deep_count": len(deep.get("rows") or []),
         "upcoming_15d": upcoming,
+        "home_calendar": home_calendar,
         "upcoming_days": int(_calendar_cfg()["upcoming_home_days"]),
         "queue": pending_llm_queue(),
         "first_steps": _first_steps(last_update, len(deep.get("rows") or []), len(wl["active"]), len(pf.get("trades") or [])),

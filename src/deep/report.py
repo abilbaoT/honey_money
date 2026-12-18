@@ -285,18 +285,30 @@ def _has_severity_tiers(profile: Optional[Dict[str, Any]]) -> bool:
 
 
 def _risk_detail(d: Dict[str, Any], profile: Optional[Dict[str, Any]] = None) -> str:
+    from src import i18n
+
     prof = profile or d.get("profile") or default_profile()
     tests_cfg = (prof.get("checklist") or {}).get("tests") or {}
+    is_en = i18n.active_lang() == "en"
     if _has_severity_tiers(prof):
         n_crit = sum(1 for t in tests_cfg.values() if t.get("severity", "critical") == "critical")
         cr, ca = d.get("critical_reds", 0), d.get("critical_ambers", 0)
         wr = d.get("warning_reds", 0)
-        parts = [f"{cr} críticas rojas de {n_crit}"]
-        if ca:
-            parts.append(f"{ca} críticas ámbar")
-        if wr:
-            parts.append(f"{wr} avisos rojos")
+        if is_en:
+            parts = [f"{cr} critical red of {n_crit}"]
+            if ca:
+                parts.append(f"{ca} critical amber")
+            if wr:
+                parts.append(f"{wr} warning red")
+        else:
+            parts = [f"{cr} críticas rojas de {n_crit}"]
+            if ca:
+                parts.append(f"{ca} críticas ámbar")
+            if wr:
+                parts.append(f"{wr} avisos rojos")
         return ", ".join(parts)
+    if is_en:
+        return f"{d['reds']} red signals of {len(tests_cfg)}"
     return f"{d['reds']} señales rojas de {len(tests_cfg)}"
 
 
@@ -590,35 +602,57 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
 
         elif blk == "checklist":
             from src import i18n
+            from src.labels import risk_level_label
             chk = _checklist(d, profile)
             tiered = _has_severity_tiers(profile)
+            is_en = i18n.active_lang() == "en"
             danger_title = i18n.pick(framing, "danger_title", default=i18n.choose("Riesgo principal", "Main risk"))
+            r_lvl = risk_level_label(d["risk_level"])
             if tiered:
                 c_reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity", "critical") == "critical"]
                 c_ambs = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "amber" and tests_cfg[n].get("severity", "critical") == "critical"]
                 w_reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity") == "warning"]
-                short_parts.append(
-                    f"{danger_title} {d['risk_level']} ({_risk_detail(d, profile)})"
-                    + (f" — críticas rojas: {', '.join(c_reds)}" if c_reds else "")
-                    + (f", críticas ámbar: {', '.join(c_ambs)}" if c_ambs else "")
-                    + (f"; avisos: {', '.join(w_reds)}" if w_reds else "")
-                )
+                if is_en:
+                    short_parts.append(
+                        f"{danger_title} {r_lvl} ({_risk_detail(d, profile)})"
+                        + (f" — critical red: {', '.join(c_reds)}" if c_reds else "")
+                        + (f", critical amber: {', '.join(c_ambs)}" if c_ambs else "")
+                        + (f"; warnings: {', '.join(w_reds)}" if w_reds else "")
+                    )
+                else:
+                    short_parts.append(
+                        f"{danger_title} {r_lvl} ({_risk_detail(d, profile)})"
+                        + (f" — críticas rojas: {', '.join(c_reds)}" if c_reds else "")
+                        + (f", críticas ámbar: {', '.join(c_ambs)}" if c_ambs else "")
+                        + (f"; avisos: {', '.join(w_reds)}" if w_reds else "")
+                    )
             else:
                 reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red"]
                 ambers = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "amber"]
-                short_parts.append(
-                    f"{danger_title} {d['risk_level']}: {len(reds)} rojas de {len(tests_cfg)}"
-                    + (f" ({', '.join(reds)})" if reds else "")
-                    + (f", ámbar: {', '.join(ambers)}" if ambers else "")
-                )
-            lines += [f"**Lista de comprobación ({framing.get('danger_name', 'peligro')})**", ""]
+                if is_en:
+                    short_parts.append(
+                        f"{danger_title} {r_lvl}: {len(reds)} red of {len(tests_cfg)}"
+                        + (f" ({', '.join(reds)})" if reds else "")
+                        + (f", amber: {', '.join(ambers)}" if ambers else "")
+                    )
+                else:
+                    short_parts.append(
+                        f"{danger_title} {r_lvl}: {len(reds)} rojas de {len(tests_cfg)}"
+                        + (f" ({', '.join(reds)})" if reds else "")
+                        + (f", ámbar: {', '.join(ambers)}" if ambers else "")
+                    )
+            danger_name = i18n.pick(framing, "danger_name", default=i18n.choose("peligro", "risk"))
+            lines += [f"**{i18n.choose('Lista de comprobación', 'Checklist')} ({danger_name})**", ""]
             for name, s in chk:
                 lbl = i18n.pick(tests_cfg[name], "label", default=name)
                 sev = tests_cfg[name].get("severity")
-                tag = "[crítica] " if (tiered and sev != "warning") else ("[aviso] " if tiered else "")
+                tag = (i18n.choose("[crítica] ", "[critical] ") if (tiered and sev != "warning") else (i18n.choose("[aviso] ", "[warning] ") if tiered else ""))
+                as_of_lbl = i18n.choose("dato a", "as of")
+                no_data_lbl = i18n.choose("sin dato", "no data")
+                rule_lbl = i18n.choose("regla", "rule")
                 lines.append(f"- {ICON[s['color'] if s else None]} {tag}{lbl}: "
-                             + (f"{fmt(s['name'], s['value'])} — {s['detail']}" + (f" (dato a {s['as_of']})" if s["as_of"] else "") if s else "sin dato")
-                             + f" · regla: {W.rule_text(tests_cfg[name])}")
+                             + (f"{fmt(s['name'], s['value'])} — {s['detail']}" + (f" ({as_of_lbl} {s['as_of']})" if s["as_of"] else "") if s else no_data_lbl)
+                             + f" · {rule_lbl}: {W.rule_text(tests_cfg[name])}")
 
         elif blk == "moat_disruption":
             moat = the.get("moat") or {}
