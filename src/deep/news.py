@@ -117,8 +117,8 @@ def tone(conn: sqlite3.Connection, aid: int, company: str, ticker: str, cutoff: 
         return "waiting"
     if errors:
         answer = {}
-    else:
-        answer["headlines"] = {r["id"]: r for r in rows}
+    # Market-view claims can cite the original headlines even when the tone was rejected.
+    answer["headlines"] = {r["id"]: r for r in rows}
     upsert(conn, "argument", {"analysis_id": aid, "kind": "news", "llm_key": key, "content": answer,
                               "valid": int(not errors), "errors": errors}, ["analysis_id", "kind"])
     conn.commit()

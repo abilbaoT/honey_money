@@ -96,6 +96,27 @@ def test_relaunch_requests_a_fresh_answer_after_validation_fails(tmp_path, monke
         assert answer == {"valid": True} and not errors
 
 
+def test_rejected_news_summary_keeps_original_headlines_and_stops_retrying(tmp_path, monkeypatch):
+    import json
+    from src.deep import llm, news
+
+    conn = db.connect(tmp_path / "news.db")
+    _analysis(conn, "A", _run(conn, "a", "VALUE_INVESTING"), "news", "a")
+    monkeypatch.setattr(llm, "queue_dir", lambda: tmp_path / "queue")
+    rows = [dict(id="N1", date="2026-01-01", source="Press", headline="Product launch", summary="")]
+
+    def step():
+        return news.tone(conn, 1, "Example", "A", "2026-01-02", False, rows=rows)
+
+    for _ in range(2):
+        assert step() == "waiting"
+        request, = llm.queue_dir().glob("*.request.json")
+        request.with_name(request.name.replace("request", "response")).write_text('{"summary":"Unsupported"}')
+    assert step() == step() == "invalid" and not llm.pending()
+    valid, content = conn.execute("SELECT valid,content FROM argument WHERE kind='news'").fetchone()
+    assert not valid and json.loads(content) == {"headlines": {"N1": rows[0]}}
+
+
 def test_cancel_is_scoped_to_strategy_and_preserves_ambiguous_cache(tmp_path, monkeypatch):
     import json
 
