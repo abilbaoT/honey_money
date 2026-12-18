@@ -591,6 +591,7 @@ def _analyse(
     if row and row["stage"] == "done" and not force_new:
         if row["mode"] == "llm":
             report.write(conn, row["id"], fast)
+            conn.commit()
         return "done"
     if row and row["stage"] == "done" and force_new:
         # Never overwrite a finished analysis; append a deterministic revision suffix for same-day forced re-runs

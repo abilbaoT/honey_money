@@ -204,7 +204,12 @@ def test_resume_each_document_stage_and_forced_revision(tmp_path, monkeypatch):
         assert stages == (["reading", "news"] if not cycle else []) + [
             "growth_bottom_up", "thesis", "antithesis", "smell_test", "write"]
         assert conn.execute("SELECT COUNT(*) FROM analysis WHERE stage='done'").fetchone()[0] == cycle + 1
+        conn.execute("UPDATE narrative SET text='stale' WHERE analysis_id=(SELECT MAX(id) FROM analysis)")
+        conn.commit()
         assert step() == "done" and not llm.pending()
+        conn.close()
+        conn = db.connect(tmp_path / "test.db")
+        assert not conn.execute("SELECT 1 FROM narrative WHERE text='stale'").fetchone()
     assert conn.execute("SELECT COUNT(DISTINCT value_mid) FROM scenario WHERE name='base'").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM narrative WHERE valid=1").fetchone()[0] == 22
 
