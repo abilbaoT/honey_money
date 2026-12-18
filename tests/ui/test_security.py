@@ -75,3 +75,12 @@ def test_host_and_origin_rules():
     assert security.same_origin("GET", "x", "https://evil.example", "cross-site", None)
     assert security.same_origin("POST", "127.0.0.1:8000", "https://127.0.0.1:8000", None, None)
     assert not security.same_origin("POST", "127.0.0.1:8000", "http://127.0.0.1:8001", None, None)
+
+
+def test_language_button_wins_over_the_launch_language(tmp_path, monkeypatch):
+    """`honey_money ui --lang en` sets the session language; the ES/EN button must still switch it."""
+    monkeypatch.setenv("HONEY_MONEY_LANG", "en")
+    c = _client(tmp_path, monkeypatch)
+    assert "Settings" in c.get("/settings").text
+    c.post("/settings/language", data={"lang": "es", "next_url": "/settings"}, follow_redirects=False)
+    assert "Ajustes" in c.get("/settings").text

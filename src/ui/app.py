@@ -393,6 +393,11 @@ def create_app(
             **extra,
         }
 
+    def _follow_language(code: str) -> None:
+        """A session started with `--lang` follows the language the user picks afterwards in the app."""
+        if os.getenv("HONEY_MONEY_LANG"):
+            os.environ["HONEY_MONEY_LANG"] = code
+
     # --- App lifecycle: browser heartbeat & explicit shutdown ---
     @app.post("/settings/language")
     def settings_language_toggle(
@@ -405,6 +410,7 @@ def create_app(
         code = i18n.normalize_lang(lang) or i18n.DEFAULT_LANG
         with closing(connect()) as conn:
             user_settings.save(conn, {"ui_language": code})
+        _follow_language(code)
         target = next_url.strip()
         if not (target.startswith("/") and not target.startswith("//")):
             ref = request.headers.get("referer") or ""
@@ -1147,6 +1153,8 @@ def create_app(
                 raw = str(form[k]).strip()
                 values[k] = user_settings.validate(k, raw) if raw else user_settings.default(k)
             changed = user_settings.save(conn, values)
+            if "ui_language" in changed:
+                _follow_language(values["ui_language"])
             return _redirect_msg(
                 "/settings",
                 msg=(
