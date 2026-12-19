@@ -2,7 +2,7 @@
 
 CLI entry point: `honey_money study growth-model [--rebuild] [--workers 6] [--offline]`
 
-Strictly point-in-time (zero look-ahead) and survivorship-aware:
+June snapshots with filing-date filters and explicit GDP vintage limitations:
 1. Builds (and caches in `data/cache/study/growth_model_panel.parquet`) a full 2011-2025
    non-financial SEC operating-company panel using the exact 4 blocks of `src/deep/growth_model.py`
    plus FRED US Nominal GDP (`fred_GDP.csv`).
@@ -16,6 +16,8 @@ Strictly point-in-time (zero look-ahead) and survivorship-aware:
 from __future__ import annotations
 
 from concurrent.futures import ProcessPoolExecutor
+import csv
+from datetime import date, timedelta
 import json
 import logging
 import math
@@ -31,8 +33,12 @@ import pandas as pd
 
 from src.deep import growth_model as gm
 from src.financials.config import load_config as load_fin_cfg
-from src.macro.fetch import nominal_gdp_by_year, nominal_gdp_context
+from src.financials.facts import Fact, _fiscal_year_label
+from src.macro.config import load as load_macro_cfg
+from src.macro.fetch import cache_dir, fetch_fred, nominal_gdp_context
 from src.screening.config.settings import settings
+from src.portfolio.config import load as load_portfolio_cfg
+from src.study.panel import cache_key, save_parquet
 
 logger = logging.getLogger(__name__)
 
@@ -102,10 +108,94 @@ MARGIN_FEATURES: Tuple[str, ...] = (
 )
 
 _ZIP_POOL: Dict[str, zipfile.ZipFile] = {}
+LAST_OUTCOME_YEAR = 2025
+STUDY_VERSION = "3.0.0"
 
 
-def _worker_extract_company(args) -> Optional[Tuple[str, str, str, Dict[int, gm.AnnualRecord]]]:
-    zip_path, cik, sic4, ff48, concept_tags, max_cutoff = args
+def _cutoff(cohort: int) -> str:
+    return f"{cohort + 1}-06-30"
+
+
+def _matches_horizon(base: str, end: str, years: int, tolerance: int) -> bool:
+    """Use the registry's reporting-date tolerance, not the potentially repeated fiscal label."""
+    start = date.fromisoformat(base)
+    try:
+        target = start.replace(year=start.year + years)
+    except ValueError:  # 29 February in a non-leap destination year
+        target = start.replace(year=start.year + years, day=28)
+    return abs((date.fromisoformat(end) - target).days) <= tolerance
+
+
+def _read_gdp_vintages(source: Path) -> list[tuple[str, str, float, bool]]:
+    """Read FRED cache or dated observations; undated revisions are not true vintages."""
+    lag = timedelta(days=load_macro_cfg()["fred"]["series"]["us_nominal_gdp"]["release_lag_days"])
+    records = []
+    with source.open(encoding="utf-8-sig", newline="") as stream:
+        for row in csv.DictReader(stream):
+            try:
+                start = date.fromisoformat(row["date"])
+                value = float(row["value"])
+                release = row.get("realtime_start") or row.get("published") or row.get("released")
+                available = date.fromisoformat(release) if release else start + lag
+            except (KeyError, ValueError, TypeError):
+                continue
+            if available >= start and math.isfinite(value) and value > 0:
+                records.append((available.isoformat(), start.isoformat(), value * 1e9, bool(release)))
+    return sorted(records)
+
+
+def _gdp_as_of(vintages, cutoff: str) -> dict[int, float]:
+    quarters = {}
+    for available, start, value, _ in vintages:
+        if available > cutoff:
+            break
+        quarters[start] = value
+    years = {}
+    for start, value in quarters.items():
+        years.setdefault(int(start[:4]), []).append(value)
+    return {year: statistics.mean(values) for year, values in years.items()}
+
+
+def _annual_snapshots(facts, concept_tags, first, last):
+    """Use the same annual extractor as DEEP, but at *each* June, including for peers.
+
+    Group by the June observation window, not the issuer's FY label. A January or
+    February close belongs to the following June, not to June of the next year.
+    """
+    periods = {}
+    first_filed = {}
+    for ns in ("us-gaap", "ifrs-full"):
+        for tag in concept_tags["revenue"]:
+            for row in facts.get(ns, {}).get(tag, {}).get("units", {}).get("USD", []):
+                if row.get("form") not in ("10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"):
+                    continue
+                try:
+                    start, end = date.fromisoformat(row["start"]), date.fromisoformat(row["end"])
+                    filed = date.fromisoformat(row["filed"])
+                    value = float(row["val"])
+                except (KeyError, ValueError, TypeError):
+                    continue
+                if not 335 <= (end - start).days <= 395 or filed < end:
+                    continue
+                cohort = filed.year - int(filed.month <= 6)
+                first_filed[end] = min(first_filed.get(end, cohort), cohort)
+                if first <= cohort <= last and end.year >= cohort:
+                    periods.setdefault(cohort, {})[(gm.fiscal_year_of(row["end"]), row["filed"], value)] = (
+                        row["start"], row["end"])
+    snapshots = {}
+    for cohort, candidates in periods.items():
+        hist = gm.extract_annual_history_from_usgaap(facts, _cutoff(cohort), concept_tags)
+        if not hist:
+            continue
+        current = hist[max(hist)]
+        period = candidates.get((current.fy, current.filed, current.revenue))
+        if period and first_filed[date.fromisoformat(period[1])] == cohort:
+            snapshots[cohort] = hist, period
+    return snapshots
+
+
+def _worker_extract_company(args):
+    zip_path, cik, sic4, ff48, concept_tags, first = args
     z = _ZIP_POOL.get(zip_path)
     if z is None:
         z = zipfile.ZipFile(zip_path)
@@ -114,10 +204,9 @@ def _worker_extract_company(args) -> Optional[Tuple[str, str, str, Dict[int, gm.
         raw = json.loads(z.read(f"CIK{cik}.json"))
     except (KeyError, ValueError):
         return None
-    hist = gm.extract_annual_history_from_usgaap(raw.get("facts") or {}, max_cutoff, concept_tags)
-    if len(hist) < 2:
-        return None
-    return cik, sic4, ff48, hist
+    snapshots = _annual_snapshots(raw.get("facts") or {}, concept_tags, first, LAST_OUTCOME_YEAR)
+    if snapshots:
+        return cik, sic4, ff48, snapshots
 
 
 def _cache_panel_path() -> Path:
@@ -365,18 +454,17 @@ def build_panel(
 ) -> pd.DataFrame:
     """Build or load the point-in-time 2011-2024 operating-company panel with realized forward outcomes."""
     cache_p = _cache_panel_path()
-    if cache_p.is_file() and not rebuild:
-        logger.info("Loading cached growth study panel from %s", cache_p)
-        return pd.read_parquet(cache_p)
-
     t0 = time.perf_counter()
-    sic_path = settings.DATA_DIR / "sec_edgar" / "sic_codes.json"
+    sic_path = settings.SEC_DIR / "sic_codes.json"
     if not (settings.FACTS_ZIP_PATH.is_file() and sic_path.is_file()):
         raise FileNotFoundError("Missing companyfacts.zip or sic_codes.json in data/sec_edgar/")
 
-    max_cutoff = "2026-12-31"
-    gdp_map = nominal_gdp_by_year(max_cutoff, online=online)
-    if not gdp_map:
+    series = load_macro_cfg()["fred"]["series"]["us_nominal_gdp"]
+    source = cache_dir() / f"fred_{series['id']}.csv"
+    if online and (not source.exists() or source.read_text(encoding="utf-8").startswith("date,value\n")):
+        fetch_fred(series["id"], _cutoff(LAST_OUTCOME_YEAR), online=True)
+    vintages = _read_gdp_vintages(source) if source.exists() else []
+    if not vintages:
         raise RuntimeError("US Nominal GDP series (FRED GDP) is unavailable; run online once to cache fred_GDP.csv.")
 
     fin_cfg = load_fin_cfg().concepts
@@ -384,6 +472,19 @@ def build_panel(
         k: list(spec.tags.get("us-gaap") or ()) + list(spec.tags.get("ifrs-full") or ())
         for k, spec in fin_cfg.items()
     }
+    cfg = gm.load_config()
+    tolerance = int(load_portfolio_cfg()["track_record"]["match_tolerance_days"])
+    key = cache_key({"version": STUDY_VERSION, "range": [min_fy, max_fy, LAST_OUTCOME_YEAR],
+                     "minimum": min_revenue_usd, "online": online, "model": cfg,
+                     "tags": concept_tags, "gdp": series, "match_tolerance_days": tolerance},
+                    settings.FACTS_ZIP_PATH, sic_path, source, Path(gm.__file__), Path(__file__),
+                    Path(__file__).parents[1] / "financials" / "facts.py",
+                    Path(__file__).parents[1] / "macro" / "fetch.py")
+    if cache_p.is_file() and not rebuild:
+        cached = pd.read_parquet(cache_p)
+        if cached.attrs.get("cache_key") == key:
+            logger.info("Loading cached growth study panel from %s", cache_p)
+            return cached
     sic_map = json.loads(sic_path.read_text(encoding="utf-8"))
     zip_path = str(settings.FACTS_ZIP_PATH)
     with zipfile.ZipFile(zip_path) as z:
@@ -399,10 +500,10 @@ def build_panel(
         if ff48 in FINANCIAL_FF48:
             skipped_fin += 1
             continue
-        tasks.append((zip_path, cik, sic4, ff48, concept_tags, max_cutoff))
+        tasks.append((zip_path, cik, sic4, ff48, concept_tags, min_fy))
 
     logger.info("Extracting annual SEC histories for %d non-financial companies (excluded %d financials)...", len(tasks), skipped_fin)
-    companies: Dict[str, Tuple[str, str, Dict[int, gm.AnnualRecord]]] = {}
+    companies = {}
     with ProcessPoolExecutor(max_workers=workers) as ex:
         for res in ex.map(_worker_extract_company, tasks, chunksize=150):
             if res is not None:
@@ -412,38 +513,39 @@ def build_panel(
     logger.info("Extracted %d operating companies in %.1fs; assembling point-in-time panel %d..%d...",
                 len(companies), time.perf_counter() - t0, min_fy, max_fy)
 
-    cfg = gm.load_config()
     rows: List[Dict[str, Any]] = []
-    max_obs_fy = 2025  # latest complete realized annual FY available in 2026 filings
+    gdp = {year: _gdp_as_of(vintages, _cutoff(year)) for year in range(min_fy, LAST_OUTCOME_YEAR + 1)}
 
-    for fy in range(min_fy, max_fy + 1):
-        pit_cutoff = f"{fy + 1}-06-30"
-        gdp_ctx = nominal_gdp_context(fy, pit_cutoff, gdp_by_year=gdp_map)
+    for cohort in range(min_fy, max_fy + 1):
+        pit_cutoff = _cutoff(cohort)
+        gdp_ctx = nominal_gdp_context(cohort, pit_cutoff, gdp_by_year=gdp[cohort])
 
         # Build point-in-time peer universe for this exact year `fy`
         yr_peers: List[gm.PeerPoint] = []
-        yr_entries: List[Tuple[str, str, str, Dict[int, gm.AnnualRecord], Dict[int, gm.AnnualRecord]]] = []
-        for cik, (sic4, ff48, full_hist) in companies.items():
-            rec = full_hist.get(fy)
-            prev = full_hist.get(fy - 1)
+        yr_entries = []
+        for cik, (sic4, ff48, snapshots) in companies.items():
+            if cohort not in snapshots:
+                continue
+            pit_hist, period = snapshots[cohort]
+            fy = max(pit_hist)
+            rec = pit_hist[fy]
+            prev = pit_hist.get(fy - 1)
             if rec is None or prev is None or rec.revenue < min_revenue_usd or prev.revenue <= 0:
                 continue
             g1_raw = rec.revenue / prev.revenue - 1.0
             if not (-0.60 <= g1_raw <= 3.0):
                 continue
-            # Strictly point-in-time history <= fy
-            pit_hist = {y: r for y, r in full_hist.items() if y <= fy}
             pt = gm.make_peer_point(cik, sic4, pit_hist, fy, cfg=cfg)
             if pt is None:
                 continue
             yr_peers.append(pt)
-            yr_entries.append((cik, sic4, ff48, pit_hist, full_hist))
+            yr_entries.append((cik, sic4, ff48, fy, period, pit_hist, snapshots))
 
         if len(yr_peers) < 50:
             continue
         pindex = _build_year_peer_index(yr_peers, cfg)
 
-        for idx_i, (cik, sic4, ff48, pit_hist, full_hist) in enumerate(yr_entries):
+        for idx_i, (cik, sic4, ff48, fy, period, pit_hist, snapshots) in enumerate(yr_entries):
             rec = pit_hist[fy]
             fp = gm._economic_footprint(pit_hist, fy)
             eco = gm.classify_economic_archetype(fp, ff48=ff48, sic4=sic4, cfg=cfg)
@@ -459,6 +561,11 @@ def build_panel(
                 "reinvestment": rei, "scale": sc, "trajectory": tr,
             }
             vec = gm.extract_feature_vector(ev)
+            days = (date.fromisoformat(period[1]) - date.fromisoformat(period[0])).days + 1
+            fiscal_year = _fiscal_year_label(Fact(end=period[1], val=rec.revenue))
+            vec.update(fy=cohort, fiscal_year=fiscal_year, cutoff=pit_cutoff, period_start=period[0],
+                       period_end=period[1], filed=rec.filed, period_days=days,
+                       gdp_g1_pit=gdp_ctx["gdp_g1"], gdp_g5_pit=gdp_ctx["gdp_g5"])
             vec["revenue_usd"] = rec.revenue
             vec["legacy_scurve_cagr5"] = _legacy_s_curve_cagr5(
                 rec.revenue, mom["g1"] or 0.0,
@@ -466,7 +573,19 @@ def build_panel(
             )
 
             # Realized forward outcomes & survivorship flags
-            last_fy_company = max(full_hist)
+            full_hist = {fy: rec}
+            for h in range(1, 6):
+                target = cohort + h
+                if target in snapshots:
+                    hist, (_, end) = snapshots[target]
+                    future = hist[max(hist)]
+                    if _matches_horizon(period[1], end, h, tolerance):
+                        full_hist[fy + h] = future
+                        vec[f"outcome_end_{h}"] = end
+                        vec[f"outcome_filed_{h}"] = future.filed
+                if h != 4:
+                    vec[f"gdp_fwd_cagr_{h}"] = nominal_gdp_return(gdp.get(target, {}), cohort, h)
+                    vec[f"stopped_{h}y"] = int(max(snapshots) < target) if target <= LAST_OUTCOME_YEAR else np.nan
             r0 = rec.revenue
             for step in (1, 2, 3, 4, 5):
                 r_fut = full_hist.get(fy + step)
@@ -494,14 +613,17 @@ def build_panel(
             vec["actual_m3"] = _clip_m(r3)
             vec["actual_m5"] = _clip_m(r5)
             m345 = [m for m in (_clip_m(r3), _clip_m(r4), _clip_m(r5)) if math.isfinite(m)]
-            vec["actual_m_avg35"] = (sum(m345) / len(m345)) if len(m345) >= 2 else np.nan
-            vec["stopped_1y"] = int((fy + 1 <= max_obs_fy) and (last_fy_company < fy + 1))
-            vec["stopped_3y"] = int((fy + 3 <= max_obs_fy) and (last_fy_company < fy + 3))
-            vec["stopped_5y"] = int((fy + 5 <= max_obs_fy) and (last_fy_company < fy + 5))
+            vec["actual_m_avg35"] = (sum(m345) / len(m345)) if len(m345) >= 2 and cohort + 5 <= LAST_OUTCOME_YEAR else np.nan
             rows.append(vec)
 
     df = pd.DataFrame(rows)
-    df.to_parquet(cache_p, index=False)
+    if df.empty:
+        raise RuntimeError("No eligible growth cohorts; previous panel preserved.")
+    df.attrs.update(cache_key=key, study_version=STUDY_VERSION, model_version=cfg.get("version"),
+                    match_tolerance_days=tolerance,
+                    gdp_vintage="dated" if all(v[3] for v in vintages) else "latest_revision_reconstruction",
+                    gdp_release_lag_days=series["release_lag_days"], outcome_cutoff=_cutoff(LAST_OUTCOME_YEAR))
+    save_parquet(df, cache_p)
     logger.info("Built and cached growth study panel: %d observations across %d companies in %.1fs",
                 len(df), df["cik"].nunique(), time.perf_counter() - t0)
     return df
@@ -805,32 +927,29 @@ def _calibrate_structural_decay(
     return pred25, pred50, pred75, {"horizon": horizon, "by_size": params_by_size}
 
 
+def nominal_gdp_return(years: dict[int, float], year: int, horizon: int) -> float:
+    base, final = years.get(year), years.get(year + horizon)
+    return (final / base) ** (1.0 / horizon) - 1.0 if base and final else np.nan
+
+
 def _enrich_features_and_gdp(df: pd.DataFrame, gdp_map: Optional[Dict[int, float]] = None) -> pd.DataFrame:
     """Add non-collinear GDP-excess features, interpretable interactions, and PIT / forward GDP anchors."""
     out = df.copy()
     gmap = gdp_map or {}
 
-    def _trail_gdp_cagr(fy: int, n: int) -> float:
-        cur = gmap.get(int(fy))
-        prev = gmap.get(int(fy) - n)
-        if cur and prev and cur > 0 and prev > 0:
-            return float((cur / prev) ** (1.0 / n) - 1.0)
-        return 0.045
-
-    def _fwd_gdp_cagr(fy: int, n: int) -> float:
-        cur = gmap.get(int(fy))
-        fut = gmap.get(int(fy) + n)
-        if cur and fut and cur > 0 and fut > 0:
-            return float((fut / cur) ** (1.0 / n) - 1.0)
-        return 0.045
-
     fys = out["fy"].astype(int).to_numpy()
-    gdp_g1_pit = np.array([_trail_gdp_cagr(y, 1) for y in fys], dtype=np.float64)
-    gdp_g5_pit = np.array([_trail_gdp_cagr(y, 5) for y in fys], dtype=np.float64)
+    def trailing(h):
+        key = f"gdp_g{h}_pit"
+        if key in out:
+            return out[key].fillna(0.045).to_numpy(dtype=float)
+        return np.nan_to_num([nominal_gdp_return(gmap, y - h, h) for y in fys], nan=0.045)
+
+    gdp_g1_pit, gdp_g5_pit = trailing(1), trailing(5)
     # Point-in-time expected nominal GDP anchor (strictly backward-looking, damped toward 4.5% long-run US nominal GDP)
     out["gdp_anchor_pit"] = np.clip(0.45 * gdp_g5_pit + 0.55 * 0.045, 0.035, 0.055)
     for h in (1, 2, 3, 5):
-        out[f"gdp_fwd_cagr_{h}"] = np.array([_fwd_gdp_cagr(y, h) for y in fys], dtype=np.float64)
+        if f"gdp_fwd_cagr_{h}" not in out:
+            out[f"gdp_fwd_cagr_{h}"] = [nominal_gdp_return(gmap, y, h) for y in fys]
 
     org_g1 = pd.to_numeric(out["estimated_organic_g1"], errors="coerce").fillna(
         pd.to_numeric(out["g1"], errors="coerce")
@@ -869,6 +988,29 @@ def _enrich_features_and_gdp(df: pd.DataFrame, gdp_map: Optional[Dict[int, float
 solve_coherent_path = gm.solve_coherent_path
 
 
+def _temporal_split(df: pd.DataFrame, train_max_fy: int, horizon: int):
+    """Purge labels not yet public at the first test June, including all margin years."""
+    train = df[(df["fy"] <= train_max_fy) & (df["fy"] + horizon <= train_max_fy + 1)]
+    test = df[df["fy"] > train_max_fy]
+    return train.reset_index(drop=True), test.reset_index(drop=True)
+
+
+def _validation_groups(test, actual, predictions):
+    """One breakdown per dimension; errors are forecast minus realization."""
+    dimensions = {"sector": test["ff48"], "size": _size_bucket(test), "archetype": test["archetype"]}
+    if "period_end" in test:
+        dimensions["close"] = np.where(test["period_end"].str[5:7].isin(["01", "02"]), "Jan-Feb", "Mar-Dec")
+        dimensions["period"] = test["period_days"].map({364: "52w", 371: "53w"}).fillna("other")
+    result = {}
+    for name, labels in dimensions.items():
+        groups = {}
+        for label, indices in test.groupby(labels, dropna=False).indices.items():
+            groups[str(label)] = {model: _metrics(actual[indices], pred[indices])
+                                  for model, pred in predictions.items()}
+        result[name] = groups
+    return result
+
+
 def _evaluate_horizon(df: pd.DataFrame, target_col: str, horizon: int, train_max_fy: int) -> Dict[str, Any]:
     """Run strict temporal OOS evaluation for one horizon (`y1`, `cagr2`, `cagr3`, `cagr5`).
 
@@ -876,9 +1018,8 @@ def _evaluate_horizon(df: pd.DataFrame, target_col: str, horizon: int, train_max
     then adds back strictly point-in-time `gdp_anchor_pit` at test time (zero look-ahead) so
     inflation waves like 2021-2022 do not distort structural coefficients.
     """
-    sub = df[df[target_col].notna()].copy()
-    train_df = sub[sub["fy"] <= train_max_fy].reset_index(drop=True)
-    test_df = sub[sub["fy"] > train_max_fy].reset_index(drop=True)
+    sub = df.dropna(subset=[target_col, f"gdp_fwd_cagr_{horizon}"])
+    train_df, test_df = _temporal_split(sub, train_max_fy, horizon)
     y_tr = train_df[target_col].to_numpy(dtype=np.float64)
     y_te = test_df[target_col].to_numpy(dtype=np.float64)
 
@@ -1008,6 +1149,9 @@ def _evaluate_horizon(df: pd.DataFrame, target_col: str, horizon: int, train_max
     return {
         "target": target_col,
         "horizon": horizon,
+        "validation": _validation_groups(test_df, y_te, {
+            "naive": b0_pred, "base_rates": b1_50, "knn": b2_50, "prior": b4_pred, "M2": m2_50,
+        }),
         "train_years": f"{int(train_df['fy'].min())}..{int(train_df['fy'].max())}",
         "test_years": f"{int(test_df['fy'].min())}..{int(test_df['fy'].max())}",
         "n_train": int(len(train_df)),
@@ -1057,9 +1201,22 @@ def _empirical_decay_curves(df: pd.DataFrame) -> Dict[str, Any]:
 
 def _survivorship_summary(df: pd.DataFrame) -> Dict[str, Any]:
     """Quantify 5-year attrition (`stopped_5y`) across archetypes and size buckets."""
-    elig = df[df["fy"] <= 2020].copy()
+    elig = df[df["fy"] <= LAST_OUTCOME_YEAR - 5].copy()
     elig["size"] = _size_bucket(elig)
+    coverage = {}
+    for h, target in ((1, "actual_y1"), (2, "actual_cagr2"), (3, "actual_cagr3"), (5, "actual_cagr5")):
+        cohort = df[df["fy"] + h <= LAST_OUTCOME_YEAR].copy()
+        cohort["size"] = _size_bucket(cohort)
+        def counts(group):
+            observed = int(group[target].notna().sum())
+            stopped = int(group[f"stopped_{h}y"].sum())
+            return {"eligible": len(group), "observed": observed, "stopped": stopped,
+                    "gap": len(group) - observed - stopped}
+        coverage[h] = {"overall": counts(cohort), "pending": len(df) - len(cohort)}
+        for dim in ("size", "ff48", "archetype"):
+            coverage[h][dim] = {k: counts(g) for k, g in cohort.groupby(dim, dropna=False)}
     return {
+        "coverage": coverage,
         "eligible_n": int(len(elig)),
         "overall_stopped_5y_pct": round(float(elig["stopped_5y"].mean()), 4) if len(elig) else None,
         "by_size": {
@@ -1077,7 +1234,7 @@ def _fit_final_calibrated_models(df: pd.DataFrame) -> Dict[str, Any]:
     """Fit final excess-over-GDP quantile models (Global + Size-Shrunk) on ALL closed historical data."""
     out: Dict[str, Any] = {}
     for hk, col, hor in (("y1", "actual_y1", 1), ("cagr5", "actual_cagr5", 5)):
-        sub = df[df[col].notna()].reset_index(drop=True)
+        sub = df.dropna(subset=[col, f"gdp_fwd_cagr_{hor}"]).reset_index(drop=True)
         y_ex = sub[col].to_numpy(dtype=np.float64) - sub[f"gdp_fwd_cagr_{hor}"].to_numpy(dtype=np.float64)
         X, _, feat_names, scaler = _prep_design_matrix(sub, sub.iloc[:1], MODEL_FEATURES, include_archetype_dummies=True)
         b50_g, c50_g = fit_quantile_irls(X, y_ex, tau=0.50, l2=80.0)
@@ -1152,7 +1309,7 @@ def _preview_live_deep_companies(
 ) -> List[Dict[str, Any]]:
     """Evaluate our live DEEP companies on fresh FY2025/2026 SEC accounts + real 2Q YoY quarterly momentum."""
     db_p = settings.DATA_DIR / "federales.db"
-    sic_path = settings.DATA_DIR / "sec_edgar" / "sic_codes.json"
+    sic_path = settings.SEC_DIR / "sic_codes.json"
     if not (db_p.is_file() and settings.FACTS_ZIP_PATH.is_file() and sic_path.is_file()):
         return []
     conn = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)
@@ -1173,7 +1330,7 @@ def _preview_live_deep_companies(
 
     from src.financials import facts as fin_facts
 
-    cutoff = "2026-12-31"
+    cutoff = min("2026-12-31", date.today().isoformat())
     cfg = gm.load_config()
     fin_cfg = load_fin_cfg().concepts
     concept_tags = {
@@ -1304,8 +1461,7 @@ def _evaluate_margin_horizon(df: pd.DataFrame, target_col: str, train_max_fy: in
     """Strict temporal OOS evaluation for future (FCF - SBC) margin (`actual_m5` or `actual_m_avg35`)."""
     sub = df[df[target_col].notna() & df["fcf_sbc_margin"].notna()].copy()
     sub = sub[(sub["fcf_sbc_margin"] >= -0.60) & (sub["fcf_sbc_margin"] <= 0.70)].copy()
-    train_df = sub[sub["fy"] <= train_max_fy].reset_index(drop=True)
-    test_df = sub[sub["fy"] > train_max_fy].reset_index(drop=True)
+    train_df, test_df = _temporal_split(sub, train_max_fy, 5)
     y_tr = train_df[target_col].to_numpy(dtype=np.float64)
     y_te = test_df[target_col].to_numpy(dtype=np.float64)
 
@@ -1406,6 +1562,9 @@ def _evaluate_margin_horizon(df: pd.DataFrame, target_col: str, train_max_fy: in
 
     return {
         "target": target_col,
+        "validation": _validation_groups(test_df, y_te, {
+            "frozen": b0_pred, "base_rates": b1_50, "own_median": b2_pred, "M2": m2_50,
+        }),
         "train_years": f"{int(train_df['fy'].min())}..{int(train_df['fy'].max())}",
         "test_years": f"{int(test_df['fy'].min())}..{int(test_df['fy'].max())}",
         "n_train": int(len(train_df)),
@@ -1496,10 +1655,15 @@ def _pct(x: Optional[float], d: int = 1) -> str:
 
 def _render_report(res: Dict[str, Any]) -> str:
     L: List[str] = [
-        "# Estudio empírico del modelo de crecimiento (`growth-model` — 2.ª pasada refinada)",
+        f"# Estudio empírico del modelo de crecimiento (`growth-model` {res['panel']['study_version']})",
         "",
         f"- **Panel:** {res['panel']['rows']:,} observaciones empresa-año ({res['panel']['companies']:,} empresas no financieras, años base `{res['panel']['years']}`)",
-        f"- **Supervivencia a 5 años (base ≤ 2020):** {res['survivorship']['eligible_n']:,} casos elegibles, **{_pct(res['survivorship']['overall_stopped_5y_pct'])}** dejaron de presentar 10-K antes del año 5.",
+        f"- **Cobertura a 5 años (base ≤ 2020):** {res['survivorship']['eligible_n']:,} casos elegibles, **{_pct(res['survivorship']['overall_stopped_5y_pct'])}** sin más cierres observables antes del año 5. No prueba una baja bursátil.",
+        "- Cohorte Y: último ejercicio publicado entre julio de Y y junio de Y+1, sin repetir ejercicios reexpresados. Sector reconstruido con el SIC disponible; errores solo de pares observables. Las bajas no se imputan como rendimiento.",
+        ("- PIB reconstruido con la última revisión de FRED; disponibilidad estimada con "
+         f"{res['panel']['gdp_release_lag_days']} días de retraso, no es la serie original de cada fecha."
+         if res["panel"]["gdp_vintage"] != "dated" else "- PIB según fechas de publicación y revisión disponibles."),
+        "- Validación temporal: solo se entrenan resultados conocidos al primer corte de prueba. Repetición histórica, no validación prospectiva independiente de la elección del modelo. No se actualizan parámetros publicados.",
         "- **Refinamiento:** entrenamiento en **exceso sobre el PIB nominal realizado** (limpiando olas inflacionarias), sin colinealidad `g3`/`g3_vs_gdp`, con interacciones no lineales (`SOFTWARE_DIGITAL × org_g1`, `IP_PHARMA_RND × org_g1`, `scale_drag × org_g1`, bisagra `>25 %`) y curva coherente `A1..A5`.",
         "",
         "---",
@@ -1656,7 +1820,7 @@ def _render_report(res: Dict[str, Any]) -> str:
             L.append("")
 
     if res.get("live_preview"):
-        L.append("## 6. Vista previa calibrada en nuestras 7 empresas DEEP vivas (FY2025/2026 + 2T YoY, sin LLM)")
+        L.append("## 6. Vista previa diagnóstica en empresas DEEP (FY2025/2026 + 2T YoY, sin LLM)")
         L.append("")
         L.append("| Empresa | FY | Arquetipo | `g1` / `2T YoY` | Curva coherente `A1 → A5` | CAGR 5a (`P25 / P50 / P75`) | Margen `FCF-SBC` hoy / mant. / 5a med. | Margen 5a calibrado (`P25 / P50 / P75`) | Terminal teórico |")
         L.append("|---|---:|---|---:|---|---:|---:|---:|---:|")
@@ -1677,8 +1841,10 @@ def _render_report(res: Dict[str, Any]) -> str:
 def run(*, rebuild: bool = False, workers: int = 6, online: bool = True) -> Tuple[Path, Path]:
     """Execute the full empirical growth + FCF-SBC margin study and write report.md + results.json."""
     df_raw = build_panel(rebuild=rebuild, workers=workers, online=online)
-    gdp_map = nominal_gdp_by_year("2026-12-31", online=online)
-    df = _enrich_features_and_gdp(df_raw, gdp_map)
+    series = load_macro_cfg()["fred"]["series"]["us_nominal_gdp"]
+    vintages = _read_gdp_vintages(cache_dir() / f"fred_{series['id']}.csv")
+    gdp_map = _gdp_as_of(vintages, min("2026-12-31", date.today().isoformat()))
+    df = _enrich_features_and_gdp(df_raw)
 
     h_specs = (
         ("y1", "actual_y1", 1, 2019),
@@ -1702,6 +1868,7 @@ def run(*, rebuild: bool = False, workers: int = 6, online: bool = True) -> Tupl
 
     res = {
         "panel": {
+            **df_raw.attrs,
             "rows": int(len(df)),
             "companies": int(df["cik"].nunique()),
             "years": f"{int(df['fy'].min())}..{int(df['fy'].max())}",

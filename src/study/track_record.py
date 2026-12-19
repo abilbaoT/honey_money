@@ -7,7 +7,8 @@
    margin (`projection` table) contrasted against subsequent reported SEC XBRL actuals.
 """
 import calendar
-from datetime import date, datetime, timedelta
+from dataclasses import replace
+from datetime import date
 import json
 from pathlib import Path
 import sqlite3
@@ -72,6 +73,13 @@ def _lean_strategy(sdata: Dict[str, Any]) -> Dict[str, Any]:
     th_out: Dict[str, Any] = {}
     for th, esc_map in (sdata.get("thresholds") or {}).items():
         th_out[th] = {eid: _lean_block(blk) for eid, blk in esc_map.items()}
+    policies = {}
+    for threshold, policy in (sdata.get("policy_by_threshold") or {}).items():
+        entry = {key: policy.get(key) for key in ("threshold", "automatic_threshold", "a1", "a2",
+                                                "mean_positions", "mean_exposure", "cash_only_weeks")}
+        entry["manual_entries"] = [{k: t.get(k) for k in ("ticker", "cik", "entry_date", "entry_combined")}
+                                   for t in policy.get("manual_entries", [])]
+        policies[threshold] = entry
     return {
         "meta": sdata.get("meta") or {},
         "strategy_id": sdata.get("strategy_id"),
@@ -82,6 +90,7 @@ def _lean_strategy(sdata: Dict[str, Any]) -> Dict[str, Any]:
         "benchmarks": sdata.get("benchmarks") or [],
         "exit_policy": sdata.get("exit_policy") or {},
         "approved_policy": _lean_block(sdata.get("approved_policy")),
+        "policy_by_threshold": policies,
         "exit_matrix": sdata.get("exit_matrix") or {},
         "thresholds": th_out,
     }
@@ -233,6 +242,26 @@ def _close_on_or_before(df: Any, target_iso: str) -> Tuple[Optional[float], Opti
         return None, None
 
 
+def _total_return(df, start, end, entry_price):
+    """Same two sessions for the security and SPY; reinvest distributions only in (start, end]."""
+    if df is None or not start or not end or start > end or not entry_price or entry_price <= 0:
+        return None
+    window = df.loc[(df["date"] >= start) & (df["date"] <= end)]
+    if window.empty or window["date"].iloc[0] != start or window["date"].iloc[-1] != end:
+        return None
+    initial, last = window.iloc[0], window.iloc[-1]
+    if initial["close"] <= 0 or last["close"] <= 0:
+        return None
+    if "adj_close" in window and initial["adj_close"] > 0 and last["adj_close"] > 0:
+        if initial["adj_close"] != initial["close"] or last["adj_close"] != last["close"]:
+            return float(last["adj_close"] / initial["adj_close"] * initial["close"] / entry_price - 1)
+    shares = 1.0
+    if "dividends" in window:
+        cash = window.iloc[1:]
+        shares = (1 + cash["dividends"].fillna(0) / cash["close"]).prod()
+    return float(shares * last["close"] / entry_price - 1)
+
+
 def load_forward_registry(
     conn: sqlite3.Connection,
     cutoff: Optional[str] = None,
@@ -244,17 +273,20 @@ def load_forward_registry(
     ref_dt = cutoff or date.today().isoformat()
     q_rows = conn.execute(
         "SELECT ds.fast_run_id, ds.cik, ds.rank, ds.quality, ds.valuation, ds.combined, ds.reason, "
-        "       f.run_dir, f.strategy_id, f.strategy_version, f.data_cutoff, "
-        "       c.ticker, c.name, a.id AS analysis_id, a.stage AS analysis_stage, a.price AS analysis_price, "
+        "       f.run_dir, f.is_control, f.strategy_id, f.strategy_version, f.data_cutoff, "
+        "       COALESCE(NULLIF(fc.ticker,''), c.ticker) AS ticker, c.name, a.id AS analysis_id, "
+        "       a.stage AS analysis_stage, a.price AS analysis_price, "
         "       a.cutoff AS analysis_cutoff "
         "FROM deep_selection ds "
         "JOIN fast_run f ON f.id=ds.fast_run_id "
         "JOIN company c ON c.cik=ds.cik "
+        "LEFT JOIN fast_company_result fc ON fc.fast_run_id=f.id AND fc.cik=ds.cik "
         "LEFT JOIN analysis a ON a.id = ("
         "    SELECT x.id FROM analysis x WHERE x.fast_run_id=ds.fast_run_id AND x.cik=ds.cik "
-        "    AND x.cutoff <= ? ORDER BY (x.stage='done') DESC, x.id DESC LIMIT 1) "
+        "    AND x.strategy_id=f.strategy_id AND x.cutoff <= ? "
+        "    ORDER BY (x.stage='done') DESC, x.cutoff, x.id DESC LIMIT 1) "
         "WHERE f.data_cutoff <= ? "
-        "ORDER BY f.data_cutoff DESC, f.strategy_id, ds.rank ASC",
+        "ORDER BY f.data_cutoff DESC, f.strategy_id, f.id DESC, ds.rank ASC",
         (ref_dt, ref_dt),
     ).fetchall()
 
@@ -272,18 +304,25 @@ def load_forward_registry(
             except Exception:
                 pass
 
-    raw_rows = [dict(r) for r in q_rows]
-    control_count = sum(1 for r in raw_rows if _is_control_run(r.get("run_dir")))
-    filtered = [r for r in raw_rows if include_controls or not _is_control_run(r.get("run_dir"))]
+    unique = {}
+    for row in q_rows:
+        r = dict(row)
+        r["is_control"] = bool(r["is_control"]) or _is_control_run(r["run_dir"])
+        unique.setdefault((r["cik"], r["strategy_id"], r["data_cutoff"], r["is_control"]), r)
+    raw_rows = list(unique.values())
+    control_count = sum(r["is_control"] for r in raw_rows)
+    filtered = [r for r in raw_rows if include_controls or not r["is_control"]]
     if strategy_filter:
         sf = strategy_filter.strip().upper().replace("-", "_")
         filtered = [r for r in filtered if (r.get("strategy_id") or "").upper() == sf]
 
-    tks = ["SPY"] + [r["ticker"] for r in filtered if r.get("ticker")]
+    from src.portfolio.market import quote_symbol, split_factor_between
+    for r in filtered:
+        r["quote_symbol"] = quote_symbol(conn, r["cik"], r["ticker"], ref_dt) if r["ticker"] else None
+    tks = ["SPY"] + [r["quote_symbol"] for r in filtered if r["quote_symbol"]]
     px_map = _lookup_prices_local(tks, ref_dt)
     spy_df = px_map.get("SPY")
-    spy_now, spy_now_dt = _close_on_or_before(spy_df, ref_dt)
-    from src.portfolio.market import split_factor_between
+    _, spy_now_dt = _close_on_or_before(spy_df, ref_dt)
     from src.portfolio.store import splits_for_ciks
 
     splits_by_cik = splits_for_ciks(conn, [r["cik"] for r in filtered if r.get("analysis_price")])
@@ -292,22 +331,19 @@ def load_forward_registry(
     for r in filtered:
         tk = (r.get("ticker") or "").upper()
         c_dt = str(r.get("data_cutoff") or "")[:10]
-        is_ctrl = _is_control_run(r.get("run_dir"))
-        df_t = px_map.get(tk)
+        df_t = px_map.get(r["quote_symbol"])
         cur_px, cur_dt = _close_on_or_before(df_t, ref_dt)
         # Entry: the DEEP price (traded that day), taken to today's share basis; else the close at the FAST cutoff.
-        entry_dt = c_dt
-        entry_px = None
-        if r.get("analysis_price"):
-            entry_dt = str(r.get("analysis_cutoff") or c_dt)[:10]
+        deep_price = r.get("analysis_price") if r.get("analysis_stage") == "done" else None
+        price_cutoff = str(r.get("analysis_cutoff") or c_dt)[:10] if deep_price else c_dt
+        entry_px, entry_dt = _close_on_or_before(df_t, price_cutoff)
+        if deep_price and entry_dt:
             fac = split_factor_between(splits_by_cik.get(r["cik"], []), entry_dt, cur_dt or ref_dt)
-            entry_px = float(r["analysis_price"]) / fac
-        elif c_dt:
-            entry_px, _ = _close_on_or_before(df_t, c_dt)
+            entry_px = float(deep_price) / fac
         spy_entry, _ = _close_on_or_before(spy_df, entry_dt) if entry_dt else (None, None)
 
-        ret_pct = (cur_px / entry_px - 1.0) if (entry_px and cur_px and entry_px > 0) else None
-        spy_ret = (spy_now / spy_entry - 1.0) if (spy_entry and spy_now and spy_entry > 0) else None
+        ret_pct = _total_return(df_t, entry_dt, cur_dt, entry_px)
+        spy_ret = _total_return(spy_df, entry_dt, cur_dt, spy_entry)
         excess = (ret_pct - spy_ret) if (ret_pct is not None and spy_ret is not None) else None
         days_held = None
         if entry_dt and cur_dt:
@@ -331,7 +367,9 @@ def load_forward_registry(
             "valuation": r.get("valuation"),
             "combined": r.get("combined"),
             "reason": r.get("reason") or "",
-            "is_control": is_ctrl,
+            "is_control": r["is_control"],
+            "quote_symbol": r["quote_symbol"],
+            "price_cutoff": price_cutoff,
             "analysis_id": aid,
             "analysis_stage": r.get("analysis_stage") or "pendiente",
             "weighted_return": wret_by_aid.get(int(aid)) if aid is not None else None,
@@ -519,10 +557,10 @@ def _annual_fcf_sbc(cf: Any, target_date: date, max_days: int) -> Optional[float
 
     ocf = _closest(ocf_pts)
     cap = _closest(cap_pts)
-    if ocf is None or cap is None:
-        return None
     sbc = _closest(sbc_pts)
-    return ocf[1] - cap[1] - (sbc[1] if sbc is not None else 0.0)
+    if ocf is None or cap is None or sbc is None:
+        return None
+    return ocf[1] - cap[1] - sbc[1]
 
 
 def _match_actual_period(
@@ -778,16 +816,19 @@ def load_projection_calibration(
 
     ref_dt = cutoff or date.today().isoformat()
     ref_date = date.fromisoformat(ref_dt[:10])
-    close_cutoff_iso = (ref_date + timedelta(days=tol_days)).isoformat()
+    close_cutoff_iso = ref_date.isoformat()
 
     analyses = current_analyses(conn, cutoff=ref_dt, exclude_controls=not include_controls)
+    if not include_controls:
+        analyses = [a for a in analyses if not _is_control_run(a["run_dir"])]
     current_ids = {int(a["id"]) for a in analyses}
     current_sorted = sorted([dict(a) for a in analyses], key=lambda a: (a["cutoff"], a["ticker"] or ""), reverse=True)
     # The scorecard keeps the original prediction: every analysis that was the current one at some date counts,
     # and for each company, strategy and period only the earliest prediction is scored (a later DEEP review
     # never replaces it). Oldest first, so the first one seen for a period is the original.
-    selected = [dict(a) for a in ever_current_analyses(conn, cutoff=ref_dt, exclude_controls=not include_controls)]
-    seen_periods: set = set()
+    selected = [dict(a) for a in ever_current_analyses(conn, cutoff=ref_dt, exclude_controls=not include_controls)
+                if include_controls or not _is_control_run(a["run_dir"])]
+    seen_periods: dict[tuple[str, str], list[date]] = {}
     closed_rows: List[Dict[str, Any]] = []
     pending_rows: List[Dict[str, Any]] = []
     cf_cache: Dict[str, Any] = {}
@@ -799,6 +840,15 @@ def load_projection_calibration(
                 cf_cache[cik] = store.load(cik, ref_dt)
             except Exception:
                 cf_cache[cik] = None
+            cf = cf_cache[cik]
+            if cf is not None:
+                def available(fact):
+                    return fact.end <= ref_dt and (fact.filed or "") <= ref_dt
+                cf_cache[cik] = replace(
+                    cf,
+                    annual={k: {d: f for d, f in rows.items() if available(f)} for k, rows in cf.annual.items()},
+                    quarters={k: [f for f in rows if available(f)] for k, rows in cf.quarters.items()},
+                )
             fcal_cache[cik] = _detect_fiscal_calendar(cf_cache[cik]) if cf_cache[cik] is not None else {
                 "end_month": None, "end_day": None, "is_52_53_week": False, "label": "", "latest_annual_end": None,
             }
@@ -865,10 +915,17 @@ def load_projection_calibration(
             if not base_r or not base_r["period_end"]:
                 continue
             pend = str(base_r["period_end"])[:10]
-            period_key = (a["cik"], str(a.get("strategy_id") or "").upper(), pend)
-            if period_key in seen_periods:
-                continue
-            seen_periods.add(period_key)
+            pair = (a["cik"], str(a.get("strategy_id") or "").upper())
+            try:
+                projected_end = date.fromisoformat(pend)
+            except ValueError:
+                projected_end = None
+            if projected_end:
+                # A 53-week close can move a few days between two forecasts of the same period.
+                prior = seen_periods.setdefault(pair, [])
+                if any(abs((projected_end - end).days) <= tol_days for end in prior):
+                    continue
+                prior.append(projected_end)
             bear_r, bull_r = sc_map.get("bear"), sc_map.get("bull")
             base_rev_f = float(base_r["revenue"]) if base_r["revenue"] is not None else None
             base_g_f = float(base_r["growth"]) if base_r["growth"] is not None else None
@@ -919,7 +976,7 @@ def load_projection_calibration(
                 "bull_margin": float(bull_r["fcf_margin"]) if (bull_r and bull_r["fcf_margin"] is not None) else None,
             }
 
-            if pend <= close_cutoff_iso and cf is not None:
+            if projected_end and pend <= close_cutoff_iso and cf is not None:
                 act_rev, act_m, act_end, act_src = _match_actual_period(
                     cf, pend, tolerance_days=tol_days, fcf_tolerance_days=fcf_tol_days,
                 )
@@ -976,10 +1033,7 @@ def load_projection_calibration(
                     closed_rows.append(rec)
                     continue
 
-            try:
-                rec["days_to_close"] = (date.fromisoformat(pend) - ref_date).days
-            except ValueError:
-                rec["days_to_close"] = None
+            rec["days_to_close"] = (projected_end - ref_date).days if projected_end else None
             if yr == 1 and cf is not None:
                 rec["interim"] = _compute_interim_progress(
                     cf, start_as_of, start_rev, pend, rec["base_cagr"], tol_days, fcf_tol_days,

@@ -71,7 +71,7 @@ def _chunk(args) -> List[Dict[str, Any]]:
     return rows
 
 
-def run(cfg: Dict[str, Any], strategy_names: List[str], top_n: int) -> Dict[str, Any]:
+def run(cfg: Dict[str, Any], strategy_names: List[str], top_n: int, *, rebuild=False, offline=False) -> Dict[str, Any]:
     from src.fetch.sec_universe import load_sic_codes
     from src.scoring.engine import score_universe
     from src.screening.parallel import chunked, parallel_map
@@ -81,11 +81,11 @@ def run(cfg: Dict[str, Any], strategy_names: List[str], top_n: int) -> Dict[str,
     strategies = {key_of(n): load(n) for n in strategy_names}
     cohorts = cfg["backtest"]["cohorts"]
     pop = cfg["population"]
-    spy = P.spy_close(pop["reference_date"])
+    spy = P.spy_close(pop["reference_date"], offline=offline)
     scales = {t0: P.size_threshold(spy, t0, {"min_market_cap_usd": 1.0, "reference_date": pop["reference_date"]}) for t0 in cohorts}
 
     # Candidates: the companies that reach the study's mid/large size at some cohort and still trade.
-    sc = P.scan(cfg)
+    sc = P.scan(cfg, rebuild=rebuild)
     tick = P.universe_tickers()
     sic = load_sic_codes()
     min_scale = cfg["backtest"]["candidate_min_market_cap_usd"]
@@ -94,12 +94,14 @@ def run(cfg: Dict[str, Any], strategy_names: List[str], top_n: int) -> Dict[str,
         if not r.us_gaap or r.cik not in tick:
             continue
         floats = [tuple(x) for x in json.loads(r.floats)]
-        if any((fl := P.float_at(floats, t0, pop["max_float_age_days"])) and fl[1] >= min_scale * scales[t0] for t0 in cohorts):
-            cands.append(r)
-    px = P.price_history(cfg, {tick[r.cik] for r in cands})
+        dates = [t0 for t0 in cohorts if (fl := P.float_at(floats, t0, pop["max_float_age_days"]))
+                 and fl[1] >= min_scale * scales[t0]]
+        if dates:
+            cands.append((r, dates))
+    px = P.price_history(cfg, {tick[r.cik] for r, _ in cands}, offline=offline)
     tasks = []
-    for r in cands:
-        prices = {t0: p for t0 in cohorts for p in [traded_price(px, tick[r.cik], t0)] if p}
+    for r, dates in cands:
+        prices = {t0: p for t0 in dates for p in [traded_price(px, tick[r.cik], t0)] if p}
         if prices:
             tasks.append({"cik": r.cik, "ticker": tick[r.cik], "name": r.name,
                           "sic": (sic.get(r.cik) or {}).get("sic", ""), "prices": prices})
@@ -133,7 +135,9 @@ def run(cfg: Dict[str, Any], strategy_names: List[str], top_n: int) -> Dict[str,
                           "auto": sum(1 for x in records if x["selection"]["gate"] == "auto"),
                           "picks": [(x["ticker"], round(x["quality"]["score"] or 0, 1), round(x["valuation"]["score"] or 0, 1),
                                      x["selection"]["combined"]) for x in top],
-                          "return": float(np.mean(rets)) if rets else None, "spy": spy_r})
+                          "picked_ciks": [x["cik"] for x in top],
+                          "observed_returns": len(rets), "missing_returns": len(top) - len(rets) if end <= last else None,
+                          "return": float(np.mean(rets)) if rets and len(rets) == len(top) else None, "spy": spy_r})
         results[key] = {"strategy_id": strat["strategy_id"], "version": strat["strategy_version"], "years": years}
     return results
 
@@ -157,7 +161,7 @@ def report(cfg: Dict[str, Any], results: Dict[str, Any], top_n: int, path: Path)
          "esa fecha, precio de ese día, higiene + mandato + calidad + penalizaciones de datos + valoración + selección de cada "
          "estrategia (sin documentos de quiebra ni de integridad), tamaño deflactado por el SPY; se compran las "
          f"{top_n} de mayor nota combinada sin bloqueo y se mantienen un año. Solo cotizan hoy las que tienen precio "
-         "(sesgo de supervivencia).\n",
+         "(sesgo de supervivencia). Sin rentabilidad agregada si falta un retorno; no se sustituyen las bajas.\n",
          "| Estrategia | Años | Rentab. anual | SPY | Diferencia | Años que gana | Peor año vs SPY | Diferencia 2017+ |",
          "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for key, r in results.items():
@@ -175,9 +179,9 @@ def report(cfg: Dict[str, Any], results: Dict[str, Any], top_n: int, path: Path)
     path.write_text("\n".join(L) + "\n", encoding="utf-8")
 
 
-def main(study: str, strategy_names: List[str], top_n: int) -> Path:
+def main(study: str, strategy_names: List[str], top_n: int, *, rebuild=False, offline=False) -> Path:
     cfg = P.load_config(study)
-    results = run(cfg, strategy_names, top_n)
+    results = run(cfg, strategy_names, top_n, rebuild=rebuild, offline=offline)
     out = P.out_dir(cfg)
     (out / "backtest.json").write_text(json.dumps(results, indent=1, default=str), encoding="utf-8")
     path = out / "backtest.md"

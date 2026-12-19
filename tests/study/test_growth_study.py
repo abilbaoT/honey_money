@@ -9,6 +9,71 @@ from src.deep import growth_model as gm
 from src.study import growth_study as gs
 
 
+def test_gdp_release_and_revision_change_only_subsequent_cutoffs(tmp_path):
+    source = tmp_path / "fred_GDP.csv"
+    source.write_text("date,value,realtime_start\n"
+                      "2021-01-01,100,2021-04-29\n"
+                      "2021-01-01,150,2023-03-02\n"
+                      "2021-04-01,200,2021-07-30\n")
+    vintages = gs._read_gdp_vintages(source)
+    assert not gs._gdp_as_of(vintages, "2021-04-28")
+    assert gs._gdp_as_of(vintages, "2021-04-29") == {2021: 100e9}
+    assert gs._gdp_as_of(vintages, "2021-07-30") == {2021: 150e9}
+    assert gs._gdp_as_of(vintages, "2023-03-02") == {2021: 175e9}
+
+
+def test_future_gdp_cannot_change_input_anchor_or_organic_growth():
+    rows = pd.DataFrame([dict(fy=2021, gdp_g1_pit=0.03, gdp_g5_pit=0.04, g1=0.10,
+                              estimated_organic_g1=0.09, scale_drag=0.4, archetype="GENERAL_MIXED")])
+    a = gs._enrich_features_and_gdp(rows, {2016: 100, 2020: 105, 2021: 110, 2022: 125})
+    b = gs._enrich_features_and_gdp(rows, {2016: 100, 2020: 105, 2021: 150, 2022: 180})
+    assert a.gdp_fwd_cagr_1.iloc[0] != b.gdp_fwd_cagr_1.iloc[0]
+    assert a.gdp_anchor_pit.equals(b.gdp_anchor_pit)
+    assert a.organic_g1_vs_gdp.equals(b.organic_g1_vs_gdp)
+    assert pd.isna(a.gdp_fwd_cagr_5.iloc[0])
+
+
+def test_sec_pit_preserves_actual_52_53_week_periods_and_excludes_late_facts():
+    def annual(start, end, filed, val):
+        return dict(form="10-K", start=start, end=end, filed=filed, val=val)
+
+    rows = [annual("2020-12-27", "2022-01-01", "2022-03-01", 100e6),
+            annual("2022-01-02", "2022-12-31", "2023-06-30", 125e6),
+            annual("2022-01-02", "2022-12-31", "2023-07-01", 150e6),
+            annual("2023-01-01", "2023-12-30", "2024-07-01", 175e6)]
+    facts = {"us-gaap": {"Sales": {"units": {"USD": rows}}}}
+    snapshots = gs._annual_snapshots(facts, {"revenue": ["Sales"]}, 2021, 2023)
+    hist, period = snapshots[2022]
+    assert hist[2022].revenue / hist[2021].revenue == pytest.approx(1.25)
+    assert period == ("2022-01-02", "2022-12-31")
+    assert 2023 not in snapshots
+
+
+def test_june_close_is_observable_next_june_and_february_in_the_same_year():
+    def snapshot(start, end, filed):
+        rows = [dict(form="10-K", start=start, end=end, filed=filed, val=125e6)]
+        facts = {"us-gaap": {"Sales": {"units": {"USD": rows}}}}
+        return gs._annual_snapshots(facts, {"revenue": ["Sales"]}, 2021, 2023)
+
+    assert list(snapshot("2021-07-01", "2022-06-30", "2022-08-25")) == [2022]
+    assert list(snapshot("2022-02-01", "2023-01-31", "2023-03-21")) == [2022]
+    assert list(snapshot("2022-03-01", "2023-02-28", "2023-04-19")) == [2022]
+
+
+def test_temporal_validation_purges_unpublished_training_targets():
+    panel = pd.DataFrame({"fy": [2011, 2012, 2013, 2016, 2017, 2018]})
+    train, test = gs._temporal_split(panel, train_max_fy=2016, horizon=5)
+    assert train.fy.tolist() == [2011, 2012]
+    assert test.fy.tolist() == [2017, 2018]
+
+
+def test_matching_uses_the_reported_close_not_a_colliding_fiscal_label():
+    # Two consecutive 52-week periods can both be labelled FY2014.
+    assert gs._matches_horizon("2014-03-01", "2015-02-28", 1, 21)
+    assert gs._matches_horizon("2022-01-01", "2022-12-31", 1, 21)
+    assert not gs._matches_horizon("2017-03-31", "2017-12-31", 1, 21)
+
+
 def test_quantile_irls_recovers_median_and_interquartile_bounds():
     rng = np.random.default_rng(42)
     n = 600
@@ -70,7 +135,7 @@ def test_evaluate_horizon_runs_end_to_end_on_synthetic_panel():
     rng = np.random.default_rng(7)
     rows = []
     archs = ["SOFTWARE_DIGITAL", "ASSET_LIGHT_BRAND_PLATFORM", "INDUSTRIAL_CYCLICAL"]
-    for fy in range(2012, 2021):
+    for fy in range(2009, 2021):
         for i in range(80):
             g1 = float(rng.normal(0.10, 0.12))
             g3 = float(0.6 * g1 + rng.normal(0.03, 0.05))
@@ -125,7 +190,7 @@ def test_evaluate_margin_horizon_beats_frozen_margin_on_synthetic_panel():
     rng = np.random.default_rng(19)
     rows = []
     archs = ["SOFTWARE_DIGITAL", "INDUSTRIAL_CYCLICAL"]
-    for fy in range(2012, 2021):
+    for fy in range(2009, 2021):
         for i in range(90):
             arch = archs[i % 2]
             maint = float(rng.normal(0.24 if arch == "SOFTWARE_DIGITAL" else 0.11, 0.06))

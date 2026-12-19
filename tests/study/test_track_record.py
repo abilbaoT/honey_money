@@ -138,6 +138,75 @@ def test_forward_registry_limits_both_fast_and_deep_to_cutoff(tmp_path, monkeypa
         assert at_deep["items"][0]["analysis_id"] == aid
 
 
+def test_registry_uses_traded_dates_renamed_class_and_dividends_without_future_splits(tmp_path, monkeypatch):
+    import pandas as pd
+
+    closes = {
+        "NEW": pd.DataFrame({"date": ["2026-01-02", "2026-01-05", "2026-01-08"],
+                             "close": [100, 100, 105], "dividends": [5, 1, 0]}),
+        "SPY": pd.DataFrame({"date": ["2026-01-02", "2026-01-08", "2026-01-09"],
+                             "close": [400, 420, 440], "dividends": [0, 4, 0]}),
+    }
+    monkeypatch.setattr(TR, "_lookup_prices_local", lambda tickers, _: {t: closes[t] for t in tickers if t in closes})
+    with connect(tmp_path / "t.db") as conn:
+        cik = "0000910521"
+        _seed_analysis(conn, cik=cik, ticker="OLD", cutoff="2026-01-04", projections=[])
+        conn.execute("INSERT INTO deep_selection (fast_run_id, cik) SELECT fast_run_id, cik FROM analysis")
+        conn.executemany("INSERT INTO security_symbol VALUES (?,?,?)",
+                         [("2026-01-02", cik, "OLD"), ("2026-01-05", cik, "NEW")])
+        conn.execute("INSERT INTO corporate_split (cik, ticker, split_date, ratio, source, created_at) "
+                     "VALUES (?, 'NEW', '2026-01-12', 2, 'manual', '2026-01-12')", (cik,))
+        item = TR.load_forward_registry(conn, cutoff="2026-01-09")["items"][0]
+        assert item["entry_date"] == "2026-01-02" and item["price_date"] == "2026-01-08"
+        assert item["return_pct"] == pytest.approx(105 / 100 * 1.01 - 1)
+        assert item["spy_return_pct"] == pytest.approx(424 / 400 - 1)
+        closes["SPY"] = closes["SPY"].drop(index=1)
+        assert TR.load_forward_registry(conn, cutoff="2026-01-09")["items"][0]["excess_spy_pct"] is None
+        conn.execute("INSERT INTO security_symbol VALUES ('2026-01-08', '0000000002', 'NEW')")
+        assert TR.load_forward_registry(conn, cutoff="2026-01-09")["items"][0]["current_price"] is None
+
+
+def test_registry_separates_flagged_controls_and_deduplicates_reruns(tmp_path, monkeypatch):
+    monkeypatch.setattr(TR, "_lookup_prices_local", lambda *_: {})
+    with connect(tmp_path / "t.db") as conn:
+        for index in range(3):
+            _seed_analysis(conn, cik="0000910521", ticker="DECK", projections=[])
+            conn.execute("UPDATE fast_run SET run_dir=?, is_control=? WHERE id=(SELECT max(id) FROM fast_run)",
+                         (f"runs/test{index}", int(index == 2)))
+        conn.execute("INSERT INTO deep_selection (fast_run_id, cik) SELECT fast_run_id, cik FROM analysis")
+        ordinary = TR.load_forward_registry(conn, cutoff="2026-12-01")
+        assert ordinary["control_count"] == 1
+        assert [r["fast_run_id"] for r in ordinary["items"]] == [2]
+        all_rows = TR.load_forward_registry(conn, cutoff="2026-12-01", include_controls=True)
+        assert sorted(r["is_control"] for r in all_rows["items"]) == [False, True]
+
+
+def test_summary_retains_automatic_comparison_without_trade_or_curve_payload():
+    entry = {"cik": "0000910521", "ticker": "DECK", "entry_date": "2018-12-31", "entry_combined": 87}
+    policy = {"threshold": 85, "automatic_threshold": 90, "mean_positions": 4, "mean_exposure": 0.4,
+              "cash_only_weeks": 3, "manual_entries": [{**entry, "cash": 9000}],
+              "trades": [entry], "a1_nav": [100, 109], "a1": {"cagr": 0.09}, "a2": {"cagr": 0.11}}
+    summary = TR._lean_strategy({"policy_by_threshold": {"85": policy}})["policy_by_threshold"]["85"]
+    assert summary["manual_entries"] == [entry] and summary["a2"] == {"cagr": 0.11}
+    assert "trades" not in summary and "a1_nav" not in summary
+
+
+def test_three_quarters_and_early_close_do_not_count_before_maturity_or_publication(tmp_path, monkeypatch):
+    cik = "0000910521"
+    dates = ["2026-09-30", "2026-12-31", "2027-03-31", "2027-06-30"]
+    cf = _mk_cf(cik, [(d, 260e6) for d in dates])
+    monkeypatch.setattr(fstore, "load", lambda *_: cf)
+    with connect(tmp_path / "t.db") as conn:
+        _seed_analysis(conn, cik=cik, ticker="DECK", projections=[(1, "2027-09-30", 0.1, 1100e6, 0.2)])
+        view = TR.load_projection_calibration(conn, cutoff="2027-08-10")
+        assert view["pending_y1"][0]["interim"]["quarters_elapsed"] == 3
+        assert not view["closed"]
+        cf.annual["revenue"] = {"2027-09-26": Fact(end="2027-09-26", filed="2027-10-25", val=1110e6, form="10-K")}
+        for cutoff in ("2027-09-26", "2027-09-30", "2027-10-24"):
+            assert not TR.load_projection_calibration(conn, cutoff=cutoff)["closed"]
+        assert TR.load_projection_calibration(conn, cutoff="2027-10-25")["closed"][0]["actual_rev"] == 1110e6
+
+
 def test_calibration_selects_the_analysis_available_at_the_cutoff(tmp_path):
     with connect(tmp_path / "t.db") as conn:
         company = {"cik": "0000910521", "ticker": "DECK"}
@@ -155,6 +224,23 @@ def test_calibration_selects_the_analysis_available_at_the_cutoff(tmp_path):
         # The analysis of 5/12 predicts the same period: the original prediction of 22/11 is the one scored.
         assert pending_ids("2026-12-05") == [first]
         assert later not in pending_ids("2026-12-05")
+
+
+def test_revision_of_53_week_close_does_not_double_score_the_same_annual_report(tmp_path, monkeypatch):
+    cik = "0000089439"
+    company = {"cik": cik, "ticker": "MLI"}
+    cf = _mk_cf(cik, [], annual_rev={"2027-10-02": 1110e6, "2026-09-26": 1000e6})
+    monkeypatch.setattr(fstore, "load", lambda *_: cf)
+    with connect(tmp_path / "t.db") as conn:
+        first = _seed_analysis(conn, **company, cutoff="2026-11-22",
+                               projections=[(1, "2027-09-26", 0.10, 1100e6, 0.20)])
+        _seed_analysis(conn, **company, cutoff="2027-03-02",
+                       projections=[(1, "2027-10-02", 0.25, 1250e6, 0.20)])
+        another = _seed_analysis(conn, **company, cutoff="2027-03-02", strategy_id="MID_LARGE_COMPOUNDER",
+                                 projections=[(1, "2027-10-02", 0.15, 1150e6, 0.20)])
+        view = TR.load_projection_calibration(conn, cutoff="2027-12-01")
+        assert sorted(row["analysis_id"] for row in view["closed"]) == [first, another]
+        assert view["pathway_scorecard"][0]["count"] == 2
 
 
 def test_non_december_fiscal_close_interim_then_closed(tmp_path: Path, monkeypatch):
