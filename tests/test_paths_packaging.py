@@ -115,3 +115,31 @@ def test_duplicate_ids_and_aliases_cannot_shadow_an_installed_strategy(tmp_path)
         clone.write_text(json.dumps(cfg), encoding="utf-8")
         with pytest.raises(ValueError):
             reg._load_specs((reg.STRATEGIES_DIR, tmp_path), ())
+
+
+def test_checkout_moves_only_local_pairs_and_reopening_is_idempotent(tmp_path, monkeypatch):
+    import subprocess
+    from src.screening.config.settings import settings
+    from src import lab
+    cfg = tmp_path / "config"
+    shutil.copytree(paths.config_dir(), cfg)
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "add", "config"], cwd=tmp_path, check=True, capture_output=True)
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
+    draft = lab.create_draft("value-investing", "Local trial", slug="local_trial")
+    for folder, key in (("strategies", "strategy"), ("deep_strategies", "deep_profile")):
+        (cfg / folder / "local_trial.json").write_text(json.dumps(draft[key]), encoding="utf-8")
+    monkeypatch.setattr(paths, "_REPO_ROOT", tmp_path)
+    monkeypatch.setattr(reg, "STRATEGIES_DIR", cfg / "strategies")
+    monkeypatch.setattr(reg, "DEEP_STRATEGIES_DIR", cfg / "deep_strategies")
+    reg.clear_cache()
+    try:
+        for _ in range(2):
+            reg.migrate_checkout_strategies()
+            assert (cfg / "strategies/value_investing.json").exists()
+            assert (cfg / "deep_strategies/value_investing.json").exists()
+            assert reg.get_strategy("local-trial").config_path.parent == settings.DATA_DIR / "custom_strategies"
+            assert (settings.DATA_DIR / "custom_deep_strategies/local_trial.json").exists()
+            assert not (cfg / "strategies/local_trial.json").exists()
+    finally:
+        reg.clear_cache()

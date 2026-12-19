@@ -23,7 +23,7 @@ La aplicación combina varias fuentes gratuitas, cada una para lo que mejor hace
 SQLite conserva tus operaciones, análisis y preferencias. Los borradores del Laboratorio, los JSON de estrategias propias, las series de precios y los informes del estudio histórico se guardan en archivos separados.
 
 ### Qué se conserva siempre
-- Todas tus posiciones de **Cartera** (abiertas y cerradas), operaciones, dividendos, desdoblamientos y notas del **Diario** (nada se borra nunca).
+- Todas tus posiciones de **Cartera** (abiertas y cerradas), operaciones, dividendos, desdoblamientos y notas antiguas del **Diario**.
 - Tu **Watchlist** activa y el historial de empresas archivadas.
 - Todos los análisis **DEEP** terminados de empresas en Cartera o Watchlist (incluyendo versiones anteriores para poder comparar diferencias).
 - Las lecturas de informes ya procesadas por el asistente de IA, para no repetir trabajo innecesario.
@@ -34,12 +34,13 @@ SQLite conserva tus operaciones, análisis y preferencias. Los borradores del La
 Para que la base de datos no crezca indefinidamente con datos que ya no usas, la limpieza automática aplica estos plazos (definidos en los ajustes de seguimiento):
 - **A los 45 días:** se retiran las filas antiguas de empresas *sin seguimiento* en cortes FAST pasados, los análisis DEEP abandonados o sustituidos por otro más reciente de empresas que nunca seguiste y sus planes técnicos asociados (respetando siempre el análisis vigente y las referencias del Diario).
 - **A los 90 días:** se retiran cortes Macro antiguos, protegiendo siempre el más reciente.
-- **Cachés en disco (una vez por semana):** un mantenimiento automático revisa las carpetas de caché descargable y, si superan el límite configurable (por defecto `2.500 MB`), elimina primero los archivos más antiguos (protegiendo siempre las empresas en Cartera/Watchlist y sin tocar nunca `federales.db`, `companyfacts.zip`, tus estrategias, tus copias de seguridad ni los datos que solo se recuperan descargándolos de nuevo: el XBRL de los informes, los estados de los 10-K y el historial de desdoblamientos, que un FAST sin conexión necesita para repetir un corte, y los precios diarios de los estudios históricos y del Laboratorio).
+- **Cachés en disco (una vez por semana):** un mantenimiento automático revisa las carpetas de caché descargable y, si superan el límite configurable (por defecto `2.500 MB`), prioriza retirar generaciones antiguas de la extracción. El objetivo de `sec_facts` es 2.000 MB. Ajustes muestra el exceso que queda protegido. Se conservan las entradas necesarias sin conexión (protegiendo siempre las empresas en Cartera/Watchlist y sin tocar nunca `federales.db`, `companyfacts.zip`, tus estrategias, tus copias de seguridad ni los datos que solo se recuperan descargándolos de nuevo: el XBRL de los informes, los estados de los 10-K y el historial de desdoblamientos, que un FAST sin conexión necesita para repetir un corte, y los precios diarios de los estudios históricos y del Laboratorio).
 
 ### Copia de seguridad y restauración
 En **Ajustes → Tus ajustes** tienes dos botones en un clic:
-- **Descargar copia de seguridad:** guarda la base `.db` con tu cartera, Watchlist, análisis almacenados, Diario y preferencias. Si cambias de equipo, copia aparte los borradores y los JSON de tus estrategias. Las cachés y los estudios históricos también quedan fuera de la copia.
-- **Restaurar copia:** te permite recuperar un archivo `.db` anterior. Antes de aplicarlo, la app comprueba que no haya tareas en marcha, verifica la integridad del archivo, lo adapta a la versión actual en una carpeta temporal y guarda automáticamente una copia del estado actual (`federales.pre_restore_<fecha>.bak`) por si necesitas volver atrás. Si la copia procede de una versión más reciente de Honey Money o no se puede adaptar, se rechaza sin tocar tu base de datos.
+- **Copia SQLite (.db).** Incluye operaciones, posiciones, citas de los análisis, decisiones de calidad y preferencias. Las notas históricas se conservan. Las etiquetas aceptadas se aplican al catálogo al cargarlo.
+- **Copia portátil (.zip).** Para cambiar de equipo, descarga este paquete desde Ajustes. Añade estrategias y perfiles propios, borradores y resultados del Laboratorio y resultados de estudios. No lleva credenciales, colas, tareas transitorias, registros ni cachés. Guarda el paquete en un lugar privado. Para repetir cálculos necesitarás las fuentes originales o conexión para recuperarlas.
+- **Restaurar.** Comprueba los contenidos, tamaños y ausencias que muestra Ajustes. Cierra las tareas antes de confirmar. La aplicación valida y migra la copia en una carpeta temporal. El ZIP reemplaza también los recursos indicados, incluidos los que falten en la copia. Se guarda la base anterior junto a federales.db y, para el ZIP, un paquete de recuperación. En Ajustes puedes consultar las copias anteriores y eliminar cada una explícitamente.
 - **Actualizaciones de la app:** cuando una versión nueva cambia la estructura de la base de datos, antes se guarda una copia automática (`federales.pre_migration_v<N>.bak`) junto a `federales.db`.
 
 ### Quién puede hablar con la app

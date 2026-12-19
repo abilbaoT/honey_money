@@ -258,6 +258,9 @@ def resolve_us_company(conn: sqlite3.Connection, ticker_or_cik: str) -> Dict[str
             raise ValueError(i18n.choose("Símbolo ambiguo. Indica el CIK.", "Ambiguous symbol. Enter the CIK."))
         if row is None and uni_rec:
             row = conn.execute("SELECT * FROM company WHERE cik=?", (uni_rec["cik"],)).fetchone()
+        if row is None and not uni_rec and len(owners) == 1:
+            # Portable restores retain the dated class history without the raw SEC snapshots.
+            row = conn.execute("SELECT * FROM company WHERE cik=?", (next(iter(owners)),)).fetchone()
     if row is None and uni_rec is None and not raw.isdigit():
         # A former ticker still written on the user's own records (a position, Watchlist item or trade
         # kept after the issuer changed symbol) leads to the same CIK, so its links keep working.
@@ -297,9 +300,9 @@ def resolve_us_company(conn: sqlite3.Connection, ticker_or_cik: str) -> Dict[str
 
     canonical = by_cik.get(cik, {}).get("ticker") or ticker
     upsert(conn, "company", {"cik": cik, "ticker": canonical, "name": name, "sic": sic, "industry": ff12}, ["cik"])
-    if uni_rec and not raw.isdigit():
+    if not raw.isdigit():
         ticker = raw
-    elif raw.isdigit() and uni_rec:
+    elif uni_rec:
         ticker = canonical
     return {
         "cik": cik,

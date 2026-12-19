@@ -97,6 +97,8 @@ This creates a temporary SQLite database with **four fictional companies** (`ALD
    ```dotenv
    SEC_USER_AGENT=Your Name your-email@example.com
    ```
+
+   Replace the example with your own details. The application rejects the placeholder before contacting the SEC.
 2. Run your first FAST screen (the initial `companyfacts.zip` download takes a few minutes; subsequent runs are incremental):
    ```bash
    honey_money run --strategy value-investing

@@ -4,6 +4,7 @@ from datetime import datetime
 import io
 import json
 from pathlib import Path, PureWindowsPath
+from functools import lru_cache
 import re
 import sqlite3
 import stat
@@ -143,14 +144,20 @@ def _validate_resources(root, conn):
                 "funnel" if path.stem.endswith("_eval") else "escalones"
             ) not in data:
                 raise ValueError(name)
+        if group == "studies" and not data:
+            raise ValueError(name)
         if group.startswith("custom_"):
             sid = data.get("strategy_id")
-            if not sid or sid in ("UNASSIGNED", "EXTERNAL"):
+            if not isinstance(sid, str) or not re.fullmatch(r"[A-Z0-9_-]+", sid) or sid in ("UNASSIGNED", "EXTERNAL"):
                 raise ValueError(name)
             (strategies if group == "custom_strategies" else profiles)[path.name] = data
-    if strategies.keys() != profiles.keys():
+    if not profiles.keys() <= strategies.keys():
         raise ValueError("Unpaired custom strategy")
     for filename, strategy in strategies.items():
+        if filename not in profiles:
+            from src import strategy as fast
+            fast._check(strategy, filename)
+            continue
         result = lab.validate_draft({"strategy": strategy, "deep_profile": profiles[filename]})
         if not result["valid"]:
             raise ValueError(f"{filename}: {result['errors']}")
@@ -158,10 +165,10 @@ def _validate_resources(root, conn):
                                  (registry.DEEP_STRATEGIES_DIR, root / GROUPS[1]))
     by_id = {s.strategy_id: s for s in specs}
     archived = set()
-    for sid, key, filename, active in conn.execute("SELECT strategy_id, cli_key, config_file, active FROM strategy_registry"):
+    for sid, key, filename, active, needs_profile in conn.execute("SELECT strategy_id, cli_key, config_file, active, has_deep_profile FROM strategy_registry"):
         if sid in by_id:
             spec = by_id[sid]
-            if (spec.config_file, spec.cli_key) != (filename, key):
+            if (spec.config_file, spec.cli_key) != (filename, key) or (needs_profile and not spec.has_deep_profile):
                 raise ValueError(f"Strategy mismatch: {sid}")
         elif active:
             raise ValueError(f"Missing active strategy: {sid}")
@@ -170,6 +177,28 @@ def _validate_resources(root, conn):
     for (sid,) in conn.execute("SELECT strategy_id FROM portfolio_position UNION SELECT strategy_id FROM watchlist_item"):
         if sid not in by_id and sid not in archived and sid != registry.EXTERNAL_STRATEGY_ID:
             raise ValueError(f"Unknown strategy: {sid}")
+
+
+def _structure(conn):
+    """Compare actual columns and executable objects, allowing historical SQL formatting."""
+    tables = {}
+    objects = {}
+    for kind, name, sql in conn.execute(
+        "SELECT type,name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND type!='index'"
+    ):
+        if kind == "table":
+            tables[name] = tuple(r[0] for r in conn.execute("SELECT name FROM pragma_table_info(?)", (name,)))
+        else:
+            objects[name] = " ".join(sql.split())
+    return tables, objects
+
+
+@lru_cache(maxsize=1)
+def _expected_structure():
+    with closing(sqlite3.connect(":memory:")) as reference:
+        for script in db.MIGRATIONS:
+            reference.executescript(script)
+        return _structure(reference)
 
 
 def _validate_database(path, schema):
@@ -184,12 +213,16 @@ def _validate_database(path, schema):
         if not {"company", "analysis", "portfolio_position", "watchlist_item"} <= tables:
             raise ValueError("Invalid Honey Money database")
         db.migrate(conn)
+        if _structure(conn) != _expected_structure():
+            raise ValueError("Incomplete or unexpected SQLite schema")
         if conn.execute("PRAGMA foreign_key_check").fetchone() or conn.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("SQLite integrity / foreign keys")
         catalog(conn)
         if schema is not None:
             _validate_resources(path.parent, conn)
-        conn.execute("DELETE FROM background_task")
+            conn.execute("DELETE FROM background_task")
+        else:
+            conn.execute("DELETE FROM background_task WHERE status='running'")
         conn.commit()
 
 

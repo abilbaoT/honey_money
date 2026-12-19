@@ -1,4 +1,5 @@
 """FastAPI application for the local federales web interface."""
+import asyncio
 from contextlib import asynccontextmanager, closing
 from datetime import date
 import json
@@ -301,6 +302,7 @@ def create_app(
     from src.ui import security as _sec
 
     _extra_hosts = _sec.allowed_hosts(trusted_hosts)
+    writes = asyncio.Lock()
 
     @app.middleware("http")
     async def _local_guard(request: Request, call_next):
@@ -324,7 +326,12 @@ def create_app(
                 ),
                 status_code=403, media_type="text/plain; charset=utf-8",
             )
-        resp = await call_next(request)
+        if request.method in {"GET", "HEAD", "OPTIONS"} and request.url.path != "/settings/portable":
+            resp = await call_next(request)
+        else:
+            # A second tab cannot start a job or save a draft in the middle of a restore.
+            async with writes:
+                resp = await call_next(request)
         resp.headers.setdefault("X-Frame-Options", "DENY")
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "same-origin")

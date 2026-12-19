@@ -97,6 +97,8 @@ Se creará una base SQLite temporal con **cuatro empresas ficticias** (`ALDR`, `
    ```dotenv
    SEC_USER_AGENT=Tu Nombre tu-correo@ejemplo.com
    ```
+
+   Sustituye el ejemplo por tus datos. La aplicación rechaza el identificador de muestra antes de contactar con la SEC.
 2. Ejecuta tu primer cribado FAST (la primera descarga de `companyfacts.zip` tarda unos minutos; las siguientes son incrementales):
    ```bash
    honey_money run --strategy value-investing

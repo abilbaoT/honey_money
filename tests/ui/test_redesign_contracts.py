@@ -902,4 +902,24 @@ def test_class_rename_and_reused_symbol_are_not_interchangeable(tmp_path, monkey
         assert market.quote_symbol(conn, "0000000003", "REUSE", "2026-01-02") is None
         with pytest.raises(ValueError):
             market.resolve_us_company(conn, "REUSE")
+        monkeypatch.setattr(market, "_latest_universe_index", lambda: ({}, {}))
+        assert market.resolve_us_company(conn, "B")["ticker"] == "B"
+        assert market.resolve_us_company(conn, "2")["ticker"] == "A"
     conn.close()
+
+
+def test_restore_refuses_missing_history_and_broken_quality_rules(tmp_path, monkeypatch):
+    from src import recovery
+    from src.screening.config.settings import settings
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    for sql in ("DROP TABLE journal_note",
+                "INSERT INTO data_quality_proposal(ticker,cik,type,concept,tag,status) "
+                "VALUES ('X','1','add_tag','missing','us-gaap:Unknown','accepted')"):
+        path = tmp_path / ("lost.db" if sql.startswith("DROP") else "quality.db")
+        conn = db.connect(path)
+        conn.execute(sql)
+        conn.commit()
+        conn.close()
+        with pytest.raises(ValueError):
+            recovery.preview(path.read_bytes())

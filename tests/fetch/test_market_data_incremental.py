@@ -126,6 +126,13 @@ def test_incremental_equals_full_and_handles_splits_and_cache_hits(tmp_path: Pat
     current_world.update(day1_world)
     p1 = MD.run("2026-12-04")
     assert p1.is_file()
+    snapshot = pd.read_parquet(p1)
+    issuer = snapshot[snapshot.canonical_ticker == "AAPL"].set_index("field_id")
+    assert issuer.at["current_price", "point_in_time_verified"]
+    for field in ("market_cap", "shares_outstanding"):
+        assert issuer.at[field, "value"] > 0
+        assert not issuer.at[field, "point_in_time_verified"]
+        assert issuer.at[field, "status"] == "NOT_POINT_IN_TIME_VERIFIED"
     assert (tmp_path / "market_data" / MD.CACHE_PARQUET_NAME).is_file()
     assert (tmp_path / "market_data" / MD.CACHE_META_NAME).is_file()
 

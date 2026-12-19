@@ -94,7 +94,7 @@ def _is_input(p: Path, cache_root: Path) -> bool:
         first = rel.parts[0]
     except (ValueError, IndexError):
         return False
-    return (first in INPUT_CACHE_PATHS or (first == "deep" and len(rel.parts)>1 and rel.parts[1] != "companyfacts")
+    return (first in INPUT_CACHE_PATHS or (first == "deep" and len(rel.parts) > 1 and rel.parts[1] != "companyfacts")
             or any(rel.match(g) for g in INPUT_CACHE_GLOBS))
 
 

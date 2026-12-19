@@ -33,7 +33,7 @@
   <summary>{{ _('Desdoblamientos', 'Splits') }} · {{ view.splits.scan_failures|length }} {{ _('fallos de escaneo', 'scan failures') }} · {{ view.splits.discrepancy_count }} {{ _('divergencias', 'discrepancies') }}</summary>
   {% if not view.splits.registry_present %}{{ _('Registro no disponible', 'Registry unavailable') }}{% endif %}
   {% for cik, reason in view.splits.scan_failures.items() %}<div>{{ cik }} · {{ reason }}</div>{% endfor %}
-  {% for item in view.splits['items'] %}<div>{{ item.ticker }} · {{ item.cik }} · {{ item.kind }} · {{ item.date }}</div>{% endfor %}
+  {% for item in view.splits['items'] %}<div>{{ item.ticker }} · {{ item.cik }} · {{ item.kind }} · {{ item.date }} · {{ item.detail }}</div>{% endfor %}
 </details>
 <div id="settings-job-banner" class="mb-2"></div>
 
@@ -294,7 +294,7 @@
         </div>
         <form id="restore-form" method="post" action="/settings/restore" enctype="multipart/form-data" class="d-flex flex-wrap align-items-center gap-2"
               onsubmit="return confirm('{{ _('¿Restaurar esta copia de seguridad? Se guardará antes un respaldo automático de tus datos actuales.', 'Restore this backup? An automatic backup of your current data will be saved first.') }}');">
-          <input type="file" name="backup_file" aria-label="{{ _('Copia de seguridad (.db)', 'Backup file (.db)') }}" accept=".zip,.db,.sqlite,.sqlite3" class="form-control form-control-sm" style="max-width:260px;" required />
+          <input type="file" name="backup_file" aria-label="{{ _('Copia de seguridad (.db, .zip)', 'Backup file (.db, .zip)') }}" accept=".zip,.db,.sqlite,.sqlite3" class="form-control form-control-sm" style="max-width:260px;" required />
           <div class="w-100 small text-break" id="restore-preview" role="status"></div>
           <button type="submit" disabled class="btn btn-primary btn-sm">{{ _('Restaurar', 'Restore') }}</button>
         </form>
