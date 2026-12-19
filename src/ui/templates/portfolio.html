@@ -246,6 +246,11 @@
               </td>
               <td class="text-end num text-nowrap">
                 <div>{{ p.price_usd|usd(2) }}</div>
+                {% if p.price_stale %}
+                <div class="text-warning" style="font-size:0.7rem;" title="{{ _('Precio sin actualizar', 'Price not up to date') }}">
+                  {% if p.price_source == 'market' %}{{ _('precio sin actualizar', 'price not up to date') }}: {{ p.price_date }} ({{ p.price_age_sessions }} {{ _('ses.', 'sess.') }}){% else %}{{ _('precio sin actualizar', 'price not up to date') }}: {{ _('el de tu operación', 'your trade price') }}{% endif %}
+                </div>
+                {% endif %}
                 <div class="text-secondary" style="font-size:0.7rem;">{{ _('Coste', 'Cost') }} {{ p.avg_cost_usd|usd(2) }}</div>
               </td>
               <td class="text-end num text-nowrap">
