@@ -18,11 +18,18 @@ from src.cli import main
 ])
 def test_user_mistakes_give_one_clear_line(argv, expected, tmp_path, capsys, monkeypatch):
     monkeypatch.delenv("HONEY_MONEY_DEBUG", raising=False)
+    monkeypatch.setenv("HONEY_MONEY_LANG", "en")
     argv = [a.replace("{tmp}", str(tmp_path)) for a in argv]
     assert main(argv) == 2
     err = capsys.readouterr().err
     assert f"honey_money {argv[0]}: error:" in err and expected in err
     assert "Traceback" not in err
+
+
+def test_missing_draft_in_spanish_is_still_a_cli_error(capsys, monkeypatch):
+    monkeypatch.setenv("HONEY_MONEY_LANG", "es")
+    assert main(["lab", "eval", "--slug", "no_such_draft"]) == 2
+    assert "No existe el borrador «no_such_draft»" in capsys.readouterr().err
 
 
 def test_debug_variable_keeps_the_traceback(monkeypatch):

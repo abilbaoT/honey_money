@@ -395,6 +395,20 @@ def test_first_difference_ignores_display_format_but_not_a_different_rule():
     assert LAB._first_difference({"1": old}, {"1": new}, "2026-12-18")["rule"] == "branches"
 
 
+@pytest.mark.parametrize("lang,label", [("es", "Mandato"), ("en", "Mandate")])
+def test_lab_cli_reports_the_funnel_in_the_active_language(monkeypatch, capsys, lang, label):
+    from src import cli, i18n
+
+    monkeypatch.setattr(LAB, "load_draft", lambda slug: {})
+    monkeypatch.setattr(LAB, "evaluate_draft_today", lambda *a, **kw: {
+        "cutoff": "2026-12-18", "elapsed_s": 1, "used_cache": True,
+        "funnel": dict(total_sec=200, passed_hygiene=90, passed_mandate=12, auto_selected=2, manual_eligible=4),
+    })
+    with i18n.language_context(lang):
+        cli.main(["lab", "eval", "--slug", "clone"])
+    assert f"{label} 12" in capsys.readouterr().out
+
+
 def test_ff12_edit_invalidates_inspection_and_calibration_sample(tmp_path, monkeypatch):
     _isolate_lab(tmp_path, monkeypatch)
     d = LAB.create_draft("value-investing", "Sector")

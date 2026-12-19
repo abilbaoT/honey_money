@@ -306,6 +306,8 @@ def _with_agent(step, args) -> None:
 
 
 def _study(args) -> None:
+    from src.i18n import choose
+
     if args.study == "compare":
         from src.study import compare
 
@@ -317,7 +319,8 @@ def _study(args) -> None:
             offline=args.offline,
             workers=args.workers,
         )
-        print(f"Strategy comparison complete:\n  Markdown: {md_p}\n  HTML:     {html_p}\n  JSON:     {json_p}")
+        print(choose("Comparativa de estrategias completada", "Strategy comparison complete")
+              + f":\n  Markdown: {md_p}\n  HTML:     {html_p}\n  JSON:     {json_p}")
         return
     if args.study == "growth-model":
         from src.study import growth_study
@@ -327,7 +330,8 @@ def _study(args) -> None:
             workers=args.workers,
             online=not args.offline,
         )
-        print(f"Growth model study complete:\n  Markdown: {md_p}\n  JSON:     {json_p}")
+        print(choose("Estudio de crecimiento completado", "Growth model study complete")
+              + f":\n  Markdown: {md_p}\n  JSON:     {json_p}")
         return
     if args.study == "exit-deterioration":
         from src.study import exit_study
@@ -336,14 +340,17 @@ def _study(args) -> None:
             rebuild=args.rebuild,
             workers=args.workers,
         )
-        print(f"Exit deterioration study complete:\n  Markdown: {md_p}\n  JSON:     {json_p}")
+        print(choose("Estudio de deterioro completado", "Exit deterioration study complete")
+              + f":\n  Markdown: {md_p}\n  JSON:     {json_p}")
         return
     if args.study == "technical":
         from src.study import technical_study
 
         res = technical_study.run(offline=args.offline, rebuild=args.rebuild)
         out_d = technical_study._out_dir()
-        print(f"Technical study complete ({res['n_episodes']} episodes, {res['n_tickers']} tickers):\n  Markdown: {out_d / 'report.md'}\n  JSON:     {out_d / 'results.json'}")
+        print(choose("Estudio técnico completado", "Technical study complete")
+              + f" ({res['n_episodes']} {choose('episodios', 'episodes')}, {res['n_tickers']} tickers):"
+              + f"\n  Markdown: {out_d / 'report.md'}\n  JSON:     {out_d / 'results.json'}")
         return
     from src.study import analysis, panel
 
@@ -367,16 +374,20 @@ def _study(args) -> None:
 
 def _lab(args) -> None:
     from src import lab as LAB
+    from src.i18n import choose
 
     if LAB.load_draft(args.slug) is None:
-        known = ", ".join(sorted(d["slug"] for d in LAB.list_drafts())) or "none"
-        raise UserError(f"Lab draft {args.slug!r} not found (drafts: {known}).")
+        known = ", ".join(sorted(d["slug"] for d in LAB.list_drafts())) or choose("ninguno", "none")
+        raise UserError(choose(f"No existe el borrador «{args.slug}» (borradores: {known}).",
+                               f"Lab draft {args.slug!r} not found (drafts: {known})."))
     if args.lab_cmd == "eval":
         res = LAB.evaluate_draft_today(args.slug, cutoff=args.cutoff, limit=args.limit, force=args.force)
         fn = res["funnel"]
         print(
-            f"Lab eval '{args.slug}' ({res['cutoff']}, {res['elapsed_s']}s, cache={res['used_cache']}): "
-            f"SEC {fn['total_sec']} -> Higiene {fn['passed_hygiene']} -> Mandato {fn['passed_mandate']} "
+            f"{choose('Evaluación', 'Lab eval')} '{args.slug}' ({res['cutoff']}, {res['elapsed_s']}s, "
+            f"{choose('caché', 'cache')}={res['used_cache']}): "
+            f"SEC {fn['total_sec']} -> {choose('Higiene', 'Hygiene')} {fn['passed_hygiene']} -> "
+            f"{choose('Mandato', 'Mandate')} {fn['passed_mandate']} "
             f"(auto {fn['auto_selected']}, manual {fn['manual_eligible']})"
         )
         return
@@ -386,11 +397,14 @@ def _lab(args) -> None:
             rebuild=args.rebuild, workers=args.workers, offline=args.offline,
         )
         a1 = res["escalones"]["e1_fast"]["a1"]
+        alpha = choose("n/d", "n/a") if a1["alpha_spy"] is None else f"{a1['alpha_spy']:+.1%}"
+        sharpe = choose("n/d", "n/a") if a1["sharpe"] is None else format(a1["sharpe"], ".2f")
         print(
-            f"Lab backtest '{args.slug}' ({res['mode']}, {res['period']['start']}->{res['period']['end']}, {res['elapsed_s']}s): "
+            f"{choose('Simulación', 'Lab backtest')} '{args.slug}' ({res['mode']}, "
+            f"{res['period']['start']}->{res['period']['end']}, {res['elapsed_s']}s): "
             f"CAGR A1 {a1['cagr']*100:.1f}%, MaxDD {a1['max_drawdown']*100:.1f}%, "
-            f"Sharpe {'n/a' if a1['sharpe'] is None else format(a1['sharpe'], '.2f')}, cost {res['cost_bps']:.0f} bp, "
-            f"Alpha vs SPY {(a1['alpha_spy'] or 0)*100:+.1f}%"
+            f"Sharpe {sharpe}, {choose('coste', 'cost')} {res['cost_bps']:.0f} {choose('pb', 'bp')}, "
+            f"{choose('Alfa frente a SPY', 'Alpha vs SPY')} {alpha}"
         )
         return
 
