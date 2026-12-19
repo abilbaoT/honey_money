@@ -123,7 +123,7 @@ def _latest_macro_context_line(conn: Optional[sqlite3.Connection] = None) -> str
         conn = connect()
         own_conn = True
     try:
-        row = conn.execute("SELECT payload_json FROM macro_snapshot ORDER BY cutoff DESC LIMIT 1").fetchone()
+        row = conn.execute("SELECT payload_json FROM macro_snapshot WHERE complete = 1 ORDER BY cutoff DESC LIMIT 1").fetchone()
         if not row or not row["payload_json"]:
             return ""
         snap = json.loads(row["payload_json"])

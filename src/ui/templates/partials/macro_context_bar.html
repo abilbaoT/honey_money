@@ -12,7 +12,9 @@
   {% set _vix = (_mc.tactical.vix.value if _is_snap and _mc.tactical.vix is defined else _mc.vix) %}
   {% set _tranche = (None if _is_snap else _mc.tranche_scheme_label) %}
   {% set _note = (_mc.tactical.note if _is_snap else _mc.get('note')) %}
+  {% set _incomplete = (_mc.complete is defined and _mc.complete == False) %}
 {% else %}
+  {% set _incomplete = False %}
   {% set _avail = False %}
   {% set _lvl = 0 %}
   {% set _lbl = 'Normal' %}
@@ -22,13 +24,15 @@
   {% set _tranche = None %}
   {% set _note = None %}
 {% endif %}
-<div class="card mb-3 {% if _lvl and _lvl >= 3 %}border-danger{% elif _lvl %}border-warning{% endif %}">
+<div class="card mb-3 {% if _incomplete %}border-secondary{% elif _lvl and _lvl >= 3 %}border-danger{% elif _lvl %}border-warning{% endif %}">
   <div class="card-body py-2 px-3 small">
     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
       <div class="d-flex flex-wrap align-items-center gap-2">
         <strong>{{ _('Contexto Macro', 'Macro Context') }}</strong>
         {% if _avail %}
-          {% if _lvl %}
+          {% if _incomplete %}
+            <span class="fed-pill fed-pill-none">{{ _('Lectura incompleta', 'Incomplete reading') }}</span>
+          {% elif _lvl %}
             <span class="fed-pill fed-pill-{{ 'red' if _lvl >= 3 else 'amber' }}">{{ _lbl }} ({{ _('N', 'L') }}{{ _lvl }}/3)</span>
           {% else %}
             <span class="fed-pill fed-pill-green">{{ _('Normal', 'Normal') }}</span>
@@ -45,7 +49,7 @@
         <a href="/macro" class="btn btn-sm btn-outline-secondary py-0">{{ _('Ver Macro →', 'View Macro →') }}</a>
       {% endif %}
     </div>
-    {% if macro_bar_show_note|default(False) and _lvl %}
+    {% if macro_bar_show_note|default(False) and _lvl and not _incomplete %}
       <div class="text-secondary mt-2 pt-2 border-top">
         {% if current_lang() == 'en' %}
           <strong>Macro Alert “{{ _lbl }}” (level {{ _lvl }} of 3):</strong> {{ _note or '' }}

@@ -2,7 +2,7 @@
 
 Never looks ahead of `cutoff`. In offline mode reads strictly from `data/cache/macro/`.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -28,10 +28,36 @@ def cache_dir() -> Path:
 
 
 def _is_fresh(path: Path, max_age_hours: float) -> bool:
+    """A cached download is reused for `max_age_hours`, but never past the next US session close:
+    an intraday file is stale as soon as the session it was taken in has closed."""
+    from src.fetch.sessions import closed_since
+
     if not path.is_file():
         return False
-    age_sec = datetime.now().timestamp() - path.stat().st_mtime
-    return age_sec < max_age_hours * 3600.0
+    mtime = path.stat().st_mtime
+    if datetime.now().timestamp() - mtime >= max_age_hours * 3600.0:
+        return False
+    return not closed_since(datetime.fromtimestamp(mtime).astimezone())
+
+
+def _cache_path(key: str, cfg: Dict[str, Any]) -> Optional[Path]:
+    if key in cfg["fred"]["series"]:
+        return cache_dir() / f"fred_{cfg['fred']['series'][key]['id']}.csv"
+    if key in cfg["yahoo"]["series"]:
+        sym = cfg["yahoo"]["series"][key]["symbol"]
+        return cache_dir() / f"yahoo_{sym.replace('^', '').replace('/', '_').upper()}.csv"
+    return None
+
+
+def series_downloads(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
+    """When each series was last downloaded (UTC, from its cache file), None when never."""
+    c = cfg or load()
+    out: Dict[str, Optional[str]] = {}
+    for key in list(c["fred"]["series"]) + list(c["yahoo"]["series"]):
+        path = _cache_path(key, c)
+        out[key] = (datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+                    if path is not None and path.is_file() else None)
+    return out
 
 
 def _parse_csv(path: Path, cutoff: str) -> SeriesPoints:

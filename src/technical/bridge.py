@@ -416,7 +416,7 @@ def load_macro_contract(cutoff: str, online: bool = False, conn: Optional[sqlite
         if conn is not None:
             row = conn.execute(
                 "SELECT cutoff, payload_json, technical_contract_json FROM macro_snapshot "
-                "WHERE cutoff <= ? ORDER BY cutoff DESC LIMIT 1",
+                "WHERE cutoff <= ? AND complete = 1 ORDER BY cutoff DESC LIMIT 1",
                 (cutoff,),
             ).fetchone()
             if row is not None:
@@ -436,11 +436,16 @@ def load_macro_contract(cutoff: str, online: bool = False, conn: Optional[sqlite
         if own_conn and conn is not None:
             conn.close()
 
-    # Fallback: evaluate deterministically from cached/online macro series
+    # Fallback: evaluate deterministically from cached/online macro series. Without proof that the decisive
+    # series are current the reading cannot switch tranches automatically.
     series = load_all_series(cutoff, online=online)
     snap = macro_engine.evaluate(series, cutoff, internal={})
-    return {
+    contract = {
         **snap["technical_contract"],
         "source": "evaluated_on_the_fly",
         "deep_context_line": snap.get("deep_context_line", ""),
     }
+    if not snap.get("complete", True):
+        contract.update({"stressed_tranches": False, "incomplete": True,
+                         "incomplete_series": snap.get("incomplete_series") or []})
+    return contract

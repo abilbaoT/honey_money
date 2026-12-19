@@ -43,6 +43,50 @@
 {% set macro_bar_show_note = True %}
 {% include "partials/macro_context_bar.html" %}
 
+{% if not view.complete %}
+<div class="alert alert-warning mb-3" role="status">
+  <strong>{{ _('Lectura incompleta.', 'Incomplete reading.') }}</strong>
+  {{ _('No se puede probar que estén al día:', 'These series cannot be proven current:') }}
+  {% for k in s.incomplete_series or [] %}{% set f = (s.freshness or {}).get(k) or {} %}<strong>{{ k|upper }}</strong>
+  ({% if f.observed %}{{ _('último dato', 'last value') }} {{ f.observed }}, {{ _('esperado', 'expected') }} {{ f.expected }}{% else %}{{ _('sin dato', 'no data') }}{% endif %}){% if not loop.last %}, {% endif %}{% endfor %}.
+  {% if view.last_complete_cutoff %}
+  {{ _('El nivel de aviso de este corte no se aplica: tramos, avisos y Dinero nuevo siguen el último cálculo completo, del', 'This cutoff’s alert level is not applied: tranches, alerts and New Money follow the last complete reading, from') }}
+  <a href="/macro?cutoff={{ view.last_complete_cutoff }}">{{ view.last_complete_cutoff }}</a> ({{ _('histórico', 'historical') }}).
+  {% else %}
+  {{ _('No hay ningún cálculo completo anterior: no se aplica ningún cambio automático.', 'There is no earlier complete reading: no automatic change is applied.') }}
+  {% endif %}
+</div>
+{% endif %}
+{% if s.freshness %}
+<details class="mb-3" id="macro-freshness">
+  <summary class="small text-secondary">{{ _('Vigencia de cada serie (observación, publicación, descarga)', 'Freshness of each series (observation, publication, download)') }}</summary>
+  <div class="table-responsive mt-2">
+    <table class="table table-sm table-vcenter small mb-0">
+      <thead><tr>
+        <th>{{ _('Serie', 'Series') }}</th><th>{{ _('Frecuencia', 'Frequency') }}</th><th>{{ _('Último dato', 'Last value') }}</th>
+        <th>{{ _('Publicado', 'Published') }}</th><th>{{ _('Esperado al corte', 'Expected at cutoff') }}</th>
+        <th>{{ _('Próxima publicación', 'Next publication') }}</th><th>{{ _('Descargado', 'Downloaded') }}</th><th>{{ _('Estado', 'Status') }}</th>
+      </tr></thead>
+      <tbody>
+      {% for k, f in s.freshness.items() %}
+        <tr>
+          <td>{{ k|upper }}</td>
+          <td>{{ {'daily': _('diaria', 'daily'), 'weekly': _('semanal', 'weekly'), 'quarterly': _('trimestral', 'quarterly')}.get(f.frequency, f.frequency or '—') }}</td>
+          <td class="num">{{ f.observed or '—' }}</td><td class="num">{{ f.published or '—' }}</td>
+          <td class="num">{{ f.expected or '—' }}</td><td class="num">{{ f.next_publication or '—' }}</td>
+          <td class="num">{{ (f.downloaded_at or '—')[:16]|replace('T', ' ') }}</td>
+          <td>{% if f.status == 'stale' %}<span class="fed-pill fed-pill-amber">{{ _('fuente atrasada', 'source behind') }}</span>
+              {% elif f.status == 'missing' %}<span class="fed-pill fed-pill-red">{{ _('sin dato', 'missing') }}</span>
+              {% elif f.status == 'market_closed' %}<span class="fed-pill fed-pill-blue">{{ _('mercado cerrado (festivo o fin de semana)', 'market closed (holiday or weekend)') }}</span>
+              {% else %}<span class="fed-pill fed-pill-green">{{ _('al día', 'current') }}</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</details>
+{% endif %}
+
 <!-- 5 Daily Variables KPI Strip -->
 <div class="row row-deck row-cards mb-3">
   <div class="col-sm-6 col-lg-2">

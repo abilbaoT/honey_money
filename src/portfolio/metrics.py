@@ -642,7 +642,7 @@ def _latest_macro_bands(conn: Optional[sqlite3.Connection] = None) -> Dict[str, 
         conn = connect()
         own_conn = True
     try:
-        row = conn.execute("SELECT payload_json FROM macro_snapshot ORDER BY cutoff DESC LIMIT 1").fetchone()
+        row = conn.execute("SELECT payload_json FROM macro_snapshot WHERE complete = 1 ORDER BY cutoff DESC LIMIT 1").fetchone()
         if not row or not row["payload_json"]:
             return {}
         snap = json.loads(row["payload_json"])
@@ -899,9 +899,17 @@ def evaluate_portfolio(
     # never parity. Without either there is nothing in EUR to value but the cash.
     fx_now = fx_on_date(fx_df, as_of)
     fx_source = "series" if fx_now else None
+    fx_date: Optional[str] = None
+    if fx_now and fx_df is not None and not fx_df.empty:
+        prior = fx_df[fx_df["date"] <= as_of]
+        fx_date = str(prior["date"].iloc[-1]) if not prior.empty else None
     if not fx_now:
         fx_now = _recorded_fx([t for t in all_trades if t["trade_date"] <= as_of], as_of, "trade_date")
         fx_source = "last_trade" if fx_now else None
+    mcfg = c["market"]
+    fx_age_days = (date.fromisoformat(as_of) - date.fromisoformat(fx_date)).days if fx_date else None
+    fx_stale = bool(fx_now) and (fx_source == "last_trade" or fx_age_days is None
+                                 or fx_age_days > int(mcfg["max_fx_age_days"]))
 
     from src.financials import splits as splits_reg
     from src.deep.current import current_analyses, has_pending_llm_trigger, pending_llm_triggers_map
@@ -993,6 +1001,8 @@ def evaluate_portfolio(
         px, px_date = latest_close(market_data.get(tk), cutoff=as_of)
         eff_px = px if px is not None else last_trade_price_adj
         is_open = held_shares > 1e-6          # on `as_of` (a position closed later was still open then)
+        from src.fetch.sessions import price_age_sessions
+        px_age = price_age_sessions(px_date, as_of)
 
         mkt_u = (held_shares * eff_px) if (is_open and eff_px is not None) else 0.0
         mkt_e = mkt_u / fx_now if fx_now else 0.0
@@ -1036,6 +1046,9 @@ def evaluate_portfolio(
             "avg_cost_usd": round(avg_cost_usd, 2) if avg_cost_usd is not None else None,
             "price_usd": eff_px,
             "price_date": px_date,
+            "price_source": "market" if px is not None else ("last_trade" if eff_px is not None else None),
+            "price_age_sessions": px_age,
+            "price_stale": px is None or (px_age is not None and px_age > int(mcfg["max_price_age_sessions"])),
             "market_value_usd": round(mkt_u, 2),
             "market_value_eur": round(mkt_e, 2),
             "cost_basis_usd": round(cost_basis_usd, 2),
@@ -1124,6 +1137,26 @@ def evaluate_portfolio(
         p["position_fill_pct"] = round(w / eff_tw, 4) if eff_tw > 0 else 0.0
         p["concentration_level"] = "red" if w >= w_red else "amber" if w >= w_amber else "none"
 
+        if p["price_stale"]:
+            alerts.append({
+                "kind": "stale_price",
+                "severity": "amber",
+                "ticker": p["ticker"],
+                "title": i18n.choose(
+                    f"{p['ticker']}: precio sin actualizar",
+                    f"{p['ticker']}: price not up to date",
+                ),
+                "detail": (i18n.choose(
+                    f"Último cierre del {p['price_date']}, {p['price_age_sessions']} sesiones atrás "
+                    f"(aviso a partir de {mcfg['max_price_age_sessions']}). Pesos y valor usan ese cierre.",
+                    f"Last close on {p['price_date']}, {p['price_age_sessions']} sessions ago "
+                    f"(warning beyond {mcfg['max_price_age_sessions']}). Weights and value use that close.",
+                ) if p["price_source"] == "market" else i18n.choose(
+                    "Sin cotización descargada: se valora al precio de tu última operación.",
+                    "No downloaded quote: valued at the price of your last trade.",
+                )),
+                "url": "/portfolio",
+            })
         if p["concentration_level"] in ("amber", "red"):
             alerts.append({
                 "kind": "concentration_position",
@@ -1316,6 +1349,9 @@ def evaluate_portfolio(
         "as_of": as_of,
         "fx_eurusd": round(fx_now, 4) if fx_now else None,
         "fx_source": fx_source,
+        "fx_date": fx_date,
+        "fx_age_days": fx_age_days,
+        "fx_stale": fx_stale,
         "summary": {
             "open_count": len(open_positions),
             "closed_count": len(closed_positions),

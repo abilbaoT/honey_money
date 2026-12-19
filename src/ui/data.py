@@ -171,6 +171,14 @@ def load_macro_view(cutoff: Optional[str] = None, years: int = 3) -> Dict[str, A
 
         snap = localize_macro_snapshot(json.loads(row["payload_json"]))
         ch_raw = json.loads(row["charts_json"] or "{}")
+        # The last complete reading is the one automatic decisions use; an incomplete one is shown as such.
+        complete_row = conn.execute(
+            "SELECT cutoff, payload_json FROM macro_snapshot WHERE complete = 1 AND cutoff <= ? "
+            "ORDER BY cutoff DESC LIMIT 1", (selected,),
+        ).fetchone()
+        is_complete = snap.get("complete", True) is not False
+        complete_snap = snap if is_complete else (
+            localize_macro_snapshot(json.loads(complete_row["payload_json"])) if complete_row else None)
 
         charts = {
             "rates": {
@@ -197,6 +205,9 @@ def load_macro_view(cutoff: Optional[str] = None, years: int = 3) -> Dict[str, A
             "selected": selected,
             "years": years,
             "snap": snap,
+            "complete": is_complete,
+            "complete_snap": complete_snap,
+            "last_complete_cutoff": complete_row["cutoff"] if complete_row else None,
             "charts": charts,
             "last_review_run": last_rr,
         }
@@ -496,10 +507,18 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
         }
 
         industries = sorted({c["industry"] for c in companies if c["industry"]})
+        from src.fetch.sessions import price_age_sessions
+        from src.portfolio.config import load as load_pf_cfg
+
+        px_age = price_age_sessions(selected_meta.get("data_cutoff"), date.today().isoformat())
+        max_px_age = int(load_pf_cfg()["market"]["max_price_age_sessions"])
         return {
             "available": True,
             "runs": runs,
             "selected": selected_meta,
+            "price_age_sessions": px_age,
+            "price_stale": px_age is not None and px_age > max_px_age,
+            "max_price_age_sessions": max_px_age,
             "summary": funnel,
             "exclusions": exclusions,
             "inflections": [ticker for ticker, _, _, _, spike in exclusions if spike],
@@ -1858,7 +1877,7 @@ def load_allocate_view(
     cfg = load_pf_cfg()
     pf, wl, last_update = _load_portfolio_and_watchlist(as_of=today_iso)
     macro_view = load_macro_view(years=1)
-    macro_snap = macro_view.get("snap") if macro_view.get("available") else None
+    macro_snap = macro_view.get("complete_snap") if macro_view.get("available") else None
 
     conn = _connect_if_exists()
     if conn is None:
@@ -3431,7 +3450,7 @@ def load_dashboard_summary() -> Dict[str, Any]:
     needs_review: List[Dict[str, Any]] = []
     context_items: List[Dict[str, Any]] = []
 
-    m = macro.get("snap") if macro.get("available") else None
+    m = macro.get("complete_snap") if macro.get("available") else None
     tac = (m or {}).get("tactical") or {}
     if tac.get("alert_level"):
         context_items.append({

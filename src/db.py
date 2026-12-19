@@ -1459,9 +1459,16 @@ SCHEMA_22 = """
 ALTER TABLE fast_run ADD COLUMN exclusions_json TEXT NOT NULL DEFAULT '[]';
 """
 
+SCHEMA_23 = """
+-- A Macro reading whose decisive series could not be proven current is stored but marked incomplete:
+-- automatic changes keep the last complete one. A confirmed dividend records the cash it added (once).
+ALTER TABLE macro_snapshot ADD COLUMN complete INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE portfolio_dividend ADD COLUMN cash_delta_eur REAL NOT NULL DEFAULT 0;
+"""
+
 MIGRATIONS = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10,
               SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18, SCHEMA_19,
-              SCHEMA_20, SCHEMA_21, SCHEMA_22]     # applied in order; an applied migration is never edited
+              SCHEMA_20, SCHEMA_21, SCHEMA_22, SCHEMA_23]     # applied in order; an applied migration is never edited
 
 
 def db_path() -> Path:

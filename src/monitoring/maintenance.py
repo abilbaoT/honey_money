@@ -346,7 +346,7 @@ def fast_refresh_recommendation(
     latest_macro = None
     try:
         latest_macro = conn.execute(
-            "SELECT cutoff, alert_level, alert_label FROM macro_snapshot WHERE cutoff <= ? ORDER BY cutoff DESC LIMIT 1",
+            "SELECT cutoff, alert_level, alert_label FROM macro_snapshot WHERE cutoff <= ? AND complete = 1 ORDER BY cutoff DESC LIMIT 1",
             (today.isoformat(),),
         ).fetchone()
     except sqlite3.OperationalError:
@@ -381,7 +381,7 @@ def fast_refresh_recommendation(
         # Signal 1: Macro alert level changed since the last FAST cutoff
         if use_macro and latest_macro is not None and str(latest_macro["cutoff"])[:10] > last_cut_s:
             prev_macro = conn.execute(
-                "SELECT alert_level, alert_label FROM macro_snapshot WHERE cutoff <= ? ORDER BY cutoff DESC LIMIT 1",
+                "SELECT alert_level, alert_label FROM macro_snapshot WHERE cutoff <= ? AND complete = 1 ORDER BY cutoff DESC LIMIT 1",
                 (last_cut_s,),
             ).fetchone()
             cur_lvl = int(latest_macro["alert_level"] or 0)

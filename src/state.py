@@ -875,10 +875,33 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
 
     # 1. Revisar Macro (Actualización general) if missing or > macro_max_days
     macro_row = conn.execute(
-        "SELECT cutoff, alert_level, alert_label, payload_json FROM macro_snapshot ORDER BY cutoff DESC LIMIT 1"
+        "SELECT cutoff, alert_level, alert_label, payload_json FROM macro_snapshot WHERE complete = 1 "
+        "ORDER BY cutoff DESC LIMIT 1"
+    ).fetchone()
+    incomplete_row = conn.execute(
+        "SELECT cutoff, payload_json FROM macro_snapshot WHERE complete = 0 AND cutoff > ? ORDER BY cutoff DESC LIMIT 1",
+        (macro_row["cutoff"] if macro_row else "",),
     ).fetchone()
     macro_age = _days_between(macro_row["cutoff"], today) if macro_row else None
-    if macro_row is None or (macro_age is not None and macro_age > fcfg["macro_max_days"]):
+    if incomplete_row is not None:
+        missing = ", ".join(json.loads(incomplete_row["payload_json"]).get("incomplete_series") or [])
+        tasks.append({
+            "kind": "macro_incomplete",
+            "priority": 1,
+            "severity": "amber",
+            "title": i18n.choose("Lectura Macro incompleta", "Incomplete Macro reading"),
+            "detail": i18n.choose(
+                f"El corte del {incomplete_row['cutoff']} no puede probar la vigencia de: {missing}. "
+                f"Los tramos y avisos siguen el último cálculo completo"
+                + (f" ({macro_row['cutoff']})." if macro_row else "; aún no hay ninguno."),
+                f"The {incomplete_row['cutoff']} reading cannot prove these series are current: {missing}. "
+                f"Tranches and alerts follow the last complete reading"
+                + (f" ({macro_row['cutoff']})." if macro_row else "; there is none yet."),
+            ),
+            "url": "/macro",
+            "cta": i18n.choose("Ir a Macro", "Go to Macro"),
+        })
+    elif macro_row is None or (macro_age is not None and macro_age > fcfg["macro_max_days"]):
         tasks.append({
             "kind": "macro_update",
             "priority": 1,
@@ -1166,13 +1189,13 @@ def _macro_fast_suggestions(conn, latest):
     if latest is None:
         return set(), None
     previous = conn.execute(
-        "SELECT cutoff, payload_json FROM macro_snapshot WHERE cutoff < ? AND alert_level <> ? "
+        "SELECT cutoff, payload_json FROM macro_snapshot WHERE cutoff < ? AND alert_level <> ? AND complete = 1 "
         "ORDER BY cutoff DESC LIMIT 1", (latest["cutoff"], latest["alert_level"]),
     ).fetchone()
     if previous is None:
         return set(), None
     transition = conn.execute(
-        "SELECT cutoff, created_at, payload_json FROM macro_snapshot WHERE cutoff > ? AND cutoff <= ? "
+        "SELECT cutoff, created_at, payload_json FROM macro_snapshot WHERE cutoff > ? AND cutoff <= ? AND complete = 1 "
         "ORDER BY cutoff LIMIT 1", (previous["cutoff"], latest["cutoff"]),
     ).fetchone()
     before = (json.loads(previous["payload_json"]).get("allocation") or {}).get("suggested_weights") or {}
@@ -1746,6 +1769,7 @@ def save_macro_snapshot(
             "technical_contract_json": snap.get("technical_contract") or {},
             "charts_json": ch,
             "explain_json": snap.get("llm_commentary"),
+            "complete": 0 if snap.get("complete") is False else 1,
             "created_at": _now(),
         },
         ["cutoff"],

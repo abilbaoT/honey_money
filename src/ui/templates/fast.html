@@ -46,6 +46,9 @@
       <div class="subheader">{{ _('Estrategia', 'Strategy') }}</div>
       <div class="fw-bold mb-1" style="font-size: 1.05rem;">{{ view.selected.strategy_id|strategy }}</div>
       <div class="small text-secondary">v{{ view.selected.strategy_version }} · {{ _('corte', 'cutoff') }} {{ view.selected.data_cutoff }}</div>
+      {% if view.price_stale %}
+      <div class="small text-warning mt-1" role="status">{{ _('Precios de hace', 'Prices from') }} {{ view.price_age_sessions }} {{ _('sesiones (aviso a partir de', 'sessions ago (warning beyond') }} {{ view.max_price_age_sessions }}): {{ _('valoración y puerta corresponden a ese corte; reejecuta FAST para usar cierres recientes.', 'valuation and gate belong to that cutoff; run FAST again to use recent closes.') }}</div>
+      {% endif %}
     </div></div>
   </div>
   <div class="col-6 col-lg-3">

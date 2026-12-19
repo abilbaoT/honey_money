@@ -1,5 +1,5 @@
 {
-  "version": "1.3.5",
+  "version": "1.3.6",
   "description": "Configuration for Portfolio, Watchlist, Investment Journal, New Money Assistant, fast market updates, dividend withholding defaults and portfolio risk alerts.",
   "base_currency": "EUR",
   "market": {
@@ -8,7 +8,9 @@
     "fx_fred_series": "DEXUSEU",
     "fx_fred_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}",
     "cache_max_age_hours": 6,
-    "history_years": 5
+    "history_years": 5,
+    "max_price_age_sessions": 5,
+    "max_fx_age_days": 7
   },
   "dividends": {
     "default_withholding_rate": 0.15

@@ -79,6 +79,99 @@ def _series_stats(pts: SeriesPoints, windows: Dict[str, int], history_years: int
     }
 
 
+def _series_specs(cfg: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    return {**cfg["fred"]["series"], **cfg["yahoo"]["series"]}
+
+
+def _expected_observation(spec: Dict[str, Any], ref: date) -> Tuple[Optional[date], Optional[date], Optional[date]]:
+    """(latest observation the source's own calendar makes available at `ref`, the date that observation is
+    published, the date the next one is due). Daily series follow US equity sessions; weekly series are dated
+    on Friday; quarterly ones on the first day of the quarter."""
+    from src.fetch.sessions import add_sessions, session_on_or_before
+
+    freq = spec.get("frequency")
+    if freq == "daily":
+        lag = int(spec.get("publication_lag_sessions", 0))
+        obs = add_sessions(session_on_or_before(ref), -lag)
+        return obs, add_sessions(obs, lag), add_sessions(obs, 1 + lag)
+    if freq == "weekly":
+        lag = timedelta(days=int(spec.get("publication_lag_days", 0)))
+        fri = ref - timedelta(days=(ref.weekday() - 4) % 7)
+        while fri + lag > ref:
+            fri -= timedelta(days=7)
+        return fri, fri + lag, fri + timedelta(days=7) + lag
+    if freq == "quarterly":
+        lag = timedelta(days=int(spec.get("release_lag_days", 0)))
+        q = date(ref.year, 3 * ((ref.month - 1) // 3) + 1, 1)
+        while q + lag > ref:
+            q = date(q.year - (q.month == 1), 12 if q.month == 1 else q.month - 3, 1)
+        nq = date(q.year + (q.month == 10), 1 if q.month == 10 else q.month + 3, 1)
+        return q, q + lag, nq + lag
+    return None, None, None
+
+
+def _publication_date(spec: Dict[str, Any], obs: date) -> date:
+    """Estimated date an observation became available (its source's publication lag)."""
+    from src.fetch.sessions import add_sessions
+
+    freq = spec.get("frequency")
+    if freq == "daily":
+        lag = int(spec.get("publication_lag_sessions", 0))
+        return add_sessions(obs, lag) if lag else obs
+    days = spec.get("publication_lag_days" if freq == "weekly" else "release_lag_days", 0)
+    return obs + timedelta(days=int(days))
+
+
+def series_freshness(series: Dict[str, SeriesPoints], cutoff: str, cfg: Dict[str, Any],
+                     downloads: Optional[Dict[str, Optional[str]]] = None,
+                     now: Optional[Any] = None) -> Dict[str, Dict[str, Any]]:
+    """Per series: observation date, estimated publication, download time, expected observation at the cutoff,
+    next expected publication and a status: `current`, `stale` (source behind its own calendar beyond the
+    tolerance), `missing` (no observation) or `market_closed` (current; the cutoff is a weekend or holiday)."""
+    from src.fetch.sessions import is_session, last_closed_session, sessions_between
+
+    cut = date.fromisoformat(cutoff[:10])
+    ref = min(cut, last_closed_session(now))
+    out: Dict[str, Dict[str, Any]] = {}
+    decisive = set(cfg["freshness"]["decisive_series"])
+    for key, spec in _series_specs(cfg).items():
+        if key not in series and key not in decisive:
+            continue
+        pts = series.get(key) or []
+        obs = date.fromisoformat(pts[-1][0][:10]) if pts else None
+        expected, _, next_pub = _expected_observation(spec, ref)
+        row: Dict[str, Any] = {
+            "frequency": spec.get("frequency"),
+            "observed": obs.isoformat() if obs else None,
+            "expected": expected.isoformat() if expected else None,
+            "next_publication": next_pub.isoformat() if next_pub else None,
+            "downloaded_at": (downloads or {}).get(key),
+        }
+        row["published"] = _publication_date(spec, obs).isoformat() if obs else None
+        if obs is None:
+            status, behind = "missing", None
+        elif expected is None:
+            status, behind = "current", None
+        elif spec.get("frequency") == "daily":
+            behind = sessions_between(obs, expected)
+            status = "stale" if behind > int(spec.get("tolerance_sessions", 0)) else "current"
+        else:
+            behind = max(0, (expected - obs).days)
+            status = "stale" if behind > int(spec.get("tolerance_days", 0)) else "current"
+        if status == "current" and spec.get("frequency") == "daily" and not is_session(cut):
+            status = "market_closed"
+        row["status"] = status
+        row["behind"] = behind
+        out[key] = row
+    return out
+
+
+def completeness(freshness: Dict[str, Dict[str, Any]], cfg: Dict[str, Any]) -> List[str]:
+    """Decisive series whose current value cannot be proven (stale or missing): empty when complete."""
+    return [k for k in cfg["freshness"]["decisive_series"]
+            if (freshness.get(k) or {}).get("status") in ("stale", "missing", None)]
+
+
 def _rate_trend(chg_3m: Optional[float], threshold: float) -> str:
     if chg_3m is None:
         return "sin_dato"
@@ -982,9 +1075,22 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
     elif rates["level"] == "bajos":
         _apply("low_real_rates", c(*_ALLOCATION_REASON_PAIRS["low_real_rates"]))
 
-    if any(rates.get(k) == "bajando" for k in ("us2y_trend_3m", "trend_3m", "real_trend_3m")):
+    trend_keys = {"us2y_trend_3m": c("2 años", "2Y"), "trend_3m": c("10 años nominal", "10Y nominal"),
+                  "real_trend_3m": c("10 años real", "10Y real")}
+    falling = [lbl for k, lbl in trend_keys.items() if rates.get(k) == "bajando"]
+    rising = [lbl for k, lbl in trend_keys.items() if rates.get(k) == "subiendo"]
+    rate_conflict = bool(falling and rising)
+    if falling:
         _apply("rates_falling_fast", c(*_ALLOCATION_REASON_PAIRS["rates_falling_fast"]))
-    elif any(rates.get(k) == "subiendo" for k in ("us2y_trend_3m", "trend_3m", "real_trend_3m")):
+        if rate_conflict:
+            # Opposite fast moves: the fall keeps its priority (approved rule) and the contradiction is shown.
+            reasons.append(c(
+                f"Direcciones opuestas: baja rápido {', '.join(falling)} y sube rápido {', '.join(rising)}; "
+                "se mantiene la prioridad de la bajada.",
+                f"Opposite directions: {', '.join(falling)} falling fast while {', '.join(rising)} rising fast; "
+                "the fall keeps priority.",
+            ))
+    elif rising:
         _apply("rates_rising_fast", c(*_ALLOCATION_REASON_PAIRS["rates_rising_fast"]))
 
     # 2. Credit: direction + weakest tier (CCC/NFCI) separated from static level
@@ -1105,6 +1211,7 @@ def suggest_allocation(rates: Dict[str, Any], credit: Dict[str, Any], tactical: 
         "suggested_weights": final_w,
         "labels": labels,
         "reasons": reasons,
+        "rate_direction_conflict": rate_conflict,
         "internal_note": internal_note,
     }
 
@@ -1137,8 +1244,13 @@ def deep_context_line(snap: Dict[str, Any]) -> str:
 
 def evaluate(series: Dict[str, SeriesPoints], cutoff: str,
              internal: Optional[Dict[str, Dict[str, Any]]] = None,
-             cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """Pure deterministic evaluation from pre-loaded series (easy to unit-test without network)."""
+             cfg: Optional[Dict[str, Any]] = None,
+             downloads: Optional[Dict[str, Optional[str]]] = None,
+             now: Optional[Any] = None) -> Dict[str, Any]:
+    """Pure deterministic evaluation from pre-loaded series (easy to unit-test without network).
+
+    `freshness` dates every series against its own calendar; without proof that every decisive series is
+    current the snapshot is `complete: False` and consumers keep the last complete reading."""
     c = cfg or load()
     win = c["windows_trading_days"]
     hyrs = c["history_years"]
@@ -1147,8 +1259,11 @@ def evaluate(series: Dict[str, SeriesPoints], cutoff: str,
     keys = ("us2y", "us10y", "us10y_real", "curve_10y_2y", "hy_oas", "bbb_oas", "ccc_oas", "nfci",
             "vix", "vix3m", "spy", "qqq", "iwm")
     # Keep the last revision of a date, never a later observation.
+    present = [k for k in _series_specs(c) if k in keys or series.get(k)]
     series = {k: sorted({d: v for d, v in series.get(k) or []
-                         if d <= cutoff and math.isfinite(v)}.items()) for k in keys}
+                         if d <= cutoff and math.isfinite(v)}.items()) for k in present}
+    freshness = series_freshness(series, cutoff, c, downloads, now)
+    unproven = completeness(freshness, c)
     stats = {k: _series_stats(series.get(k) or [], win, hyrs, cutoff, min_pyrs) for k in keys}
     rates = _evaluate_rates(stats["us2y"], stats["us10y"], stats["us10y_real"], c)
     credit = _evaluate_credit(stats["hy_oas"], stats["bbb_oas"], stats["ccc_oas"], stats["nfci"], c)
@@ -1195,6 +1310,9 @@ def evaluate(series: Dict[str, SeriesPoints], cutoff: str,
             "stressed_tranches": tactical["alert_level"] >= c["thresholds"]["alert_levels"]["stressed_tranches_from_level"],
         },
     }
+    snap["freshness"] = freshness
+    snap["complete"] = not unproven
+    snap["incomplete_series"] = unproven
     snap["deep_context_line"] = deep_context_line(snap)
     return snap
 
@@ -1236,7 +1354,8 @@ def run(cutoff: Optional[str] = None, online: bool = True,
 
     cut = cutoff or date.today().isoformat()
     series = load_all_series(cut, online=online)
-    snap = evaluate(series, cut)
+    from src.macro.fetch import series_downloads
+    snap = evaluate(series, cut, downloads=series_downloads())
 
     if explain:
         if not _is_llm_enabled():

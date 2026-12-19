@@ -9,7 +9,6 @@ Covers:
   - Returns, drawdowns, relative strength vs SPY, and 2y weekly beta/correlation vs SPY
 """
 from datetime import date, timedelta
-from functools import lru_cache
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -140,33 +139,7 @@ def add_all_indicators(df_daily: pd.DataFrame, cfg: Dict[str, Any]) -> pd.DataFr
     return df
 
 
-@lru_cache(maxsize=32)
-def _market_holidays(year: int) -> set[date]:
-    """Recurring full-day US equity market closures. Early closes count as sessions."""
-    from pandas.tseries.holiday import (
-        AbstractHolidayCalendar, GoodFriday, Holiday, USLaborDay, USMartinLutherKingJr,
-        USMemorialDay, USPresidentsDay, USThanksgivingDay, nearest_workday, sunday_to_monday,
-    )
-    cal = AbstractHolidayCalendar(rules=[
-        Holiday("New Year", month=1, day=1, observance=sunday_to_monday),
-        USMartinLutherKingJr, USPresidentsDay, GoodFriday, USMemorialDay,
-        Holiday("Juneteenth", month=6, day=19, start_date="2022-01-01", observance=nearest_workday),
-        Holiday("Independence", month=7, day=4, observance=nearest_workday),
-        USLaborDay, USThanksgivingDay,
-        Holiday("Christmas", month=12, day=25, observance=nearest_workday),
-    ])
-    return set(cal.holidays(f"{year}-01-01", f"{year}-12-31").date)
-
-
-def is_session(day: date) -> bool:
-    return day.weekday() < 5 and day not in _market_holidays(day.year)
-
-
-@lru_cache(maxsize=2048)
-def week_end_session(friday: date) -> date:
-    while not is_session(friday):
-        friday -= timedelta(days=1)
-    return friday
+from src.fetch.sessions import is_session, week_end_session  # noqa: E402  (one calendar for all)
 
 
 def complete_week_rows(dates: pd.DatetimeIndex, cutoff: str) -> pd.Series:

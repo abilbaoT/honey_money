@@ -161,6 +161,7 @@ def insert_macro(conn, cutoff, level, weights):
     assert contract["alert_level"] == level
     label = contract["alert_label"] or ""
     payload["allocation"]["suggested_weights"] = weights
+    payload.update(complete=True, incomplete_series=[])      # a complete reading: the other series are current
     conn.execute(
         "INSERT INTO macro_snapshot(cutoff,alert_level,alert_label,payload_json,technical_contract_json,created_at) "
         "VALUES(?,?,?,?,?,?)", (cutoff, level, label, json.dumps(payload), json.dumps(contract), cutoff + "T13:00:00"),
