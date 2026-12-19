@@ -354,7 +354,7 @@ def test_value_investing_severity_tiers_strengths_and_value_focus_isolated_from_
     assert S.risk_level(reds_2, val, rows_2) == "alto"
 
     # Strict 5 recalibrated strengths evaluation (value_investing 1.5.0)
-    assert val["version"] == "1.5.1"
+    assert val["version"] == "1.5.2"
     sig_map = {
         "no_growth_value_to_price": Signal("no_growth_value_to_price", 1.15, None, ""),
         "goodwill_to_assets": Signal("goodwill_to_assets", 0.05, None, ""),
@@ -445,7 +445,7 @@ def test_compounder_checklist_conditional_red_slowdown_and_expectations():
     assert exp2.value < 0.5                               # the maintenance-capex variant wins when there is one
 
     # gross_margin_falling must stay RED even when revenue_ttm_yoy is negative (no red_requires downgrade)
-    assert mid["version"] == "2.2.1"
+    assert mid["version"] == "2.2.2"
     gm_fall_mid = [Signal("gross_margin_vs_3y", -0.035, None, ""), Signal("revenue_ttm_yoy", -0.11, None, "")]
     S.checklist(gm_fall_mid, mid)
     assert gm_fall_mid[0].color == "red"
@@ -538,7 +538,7 @@ def test_reverse_dcf_implied_margin_recovers_target_for_pre_profitable_company()
 
 def test_small_cap_profile_v2_checklist_strengths_prompt_and_asymmetry_rendering(tmp_path):
     sml = C.strategy_profile("SMALL_CAP_ASYMMETRY")
-    assert sml["version"] == "2.2.1"
+    assert sml["version"] == "2.2.2"
     assert sml["scenarios"]["discount_rate"] == 0.11
     assert sml["scenarios"]["recovery"] is True
     assert sml["scenarios"]["growth_triangulation"] is True

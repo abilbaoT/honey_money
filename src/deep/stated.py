@@ -159,14 +159,48 @@ def adjusted_signal(conn, doc_ids: List[str],
 # ---------------------------------------------------------------------------
 
 def tax_rate(cf: CompanyFacts) -> float:
-    lo, hi = load()["valuation"]["tax_rate_bounds"]
+    v = load()["valuation"]
+    lo, hi = v["tax_rate_bounds"]
     tax, pre = ttm(quarters(cf, "income_tax_expense")), ttm(quarters(cf, "pretax_income"))
-    rate = tax[1] / pre[1] if tax and pre and pre[1] > 0 else 0.21
+    rate = tax[1] / pre[1] if tax and pre and pre[1] > 0 else float(v["fallback_tax_rate"])
     return min(hi, max(lo, rate))
 
 
 NON_CASH = re.compile(r"(?i)impair|deterior|write.?(down|off)|non.?cash|amortiz|depreci|stock.?based|acciones")
 GAIN = re.compile(r"(?i)refund|gain|benefit|reimburs|recover|devoluci|reembols|ganancia|beneficio|recuper")
+# Cash actually paid or received in the period, in the original English of the filing or in a translation.
+_PAID = re.compile(r"(?i)\b(?:paid|pays?|payments?|cash outflows?|disbursed|settled in cash|remitted|pag(?:o|ó|ado|ada|amos|aron)|desembols\w*|abon(?:o|ó|ado))\b")
+_RECEIVED = re.compile(r"(?i)\b(?:received|collected|cash inflows?|proceeds|cobr(?:o|ó|ado|ada|amos)|recibi(?:do|da|mos|eron))\b")
+_NO_CASH = re.compile(r"(?i)\b(?:reversal|reversed|revers\w*|provision\w*|provisi[oó]n\w*|accru\w*|devengo|reserve[sd]?|dotaci[oó]n)\b")
+_TAX_ITEM = re.compile(r"(?i)\b(?:tax(?:es)?|impuestos?|icms|difal|vat|iva|withholding|retenci[oó]n)\b")
+_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s*(mil millones|millones|million|billion|thousand|miles|mil)?\b", re.I)
+_AMOUNT_SCALE = {"thousand": 1e3, "miles": 1e3, "mil": 1e3, "million": 1e6, "millones": 1e6, "billion": 1e9, "mil millones": 1e9}
+
+
+def cash_evidence(amount: float, quote: str, fields: Dict[str, Any], gain: bool) -> Dict[str, Any]:
+    """The part of a one-off proven to have been paid (or, for a gain, received) in cash in its period.
+
+    An explicit `cash_paid_usd` written in the quote counts; otherwise the quote must say the money was paid
+    (received) and give the amount next to it, or name the one-off amount itself together with that verb.
+    A provision, its reversal or an accrual is not a payment. A partial payment is prorated."""
+    explicit = fields.get("cash_paid_usd")
+    if isinstance(explicit, (int, float)) and number_in(float(explicit), quote, "usd"):
+        paid = min(abs(float(explicit)), abs(amount))
+        return {"cash": paid, "share": paid / abs(amount) if amount else 0.0, "basis": "cash_paid_usd"}
+    verb = (_RECEIVED if gain else _PAID).search(quote or "")
+    if not verb:
+        why = "provisión, reversión o devengo sin pago" if _NO_CASH.search(quote or "") else "la cita no acredita un pago"
+        return {"cash": 0.0, "share": 0.0, "basis": why}
+    tail = quote[verb.end():verb.end() + 120]
+    m = _AMOUNT.search(tail)
+    if m:
+        paid = float(m.group(1).replace(",", "")) * _AMOUNT_SCALE.get((m.group(2) or "").lower(), 1.0)
+        if paid > 0:
+            paid = min(paid, abs(amount))
+            return {"cash": paid, "share": paid / abs(amount) if amount else 0.0, "basis": "importe pagado en la cita"}
+    if number_in(abs(amount), quote, "usd") and not _NO_CASH.search(quote[:verb.start()][-40:]):
+        return {"cash": abs(amount), "share": 1.0, "basis": "pago del importe citado"}
+    return {"cash": 0.0, "share": 0.0, "basis": "pago sin importe comprobable"}
 
 
 def scaled(amount: float, period_revenue: Optional[float]) -> float:
@@ -236,11 +270,15 @@ def one_offs(conn, doc_ids: List[str], cf: CompanyFacts, ttm_end: str,
             amount = scaled(float(amount), base)
         if amount is None:
             continue
-        sign = -1.0 if GAIN.search(str(f.get("concept", ""))) else 1.0
+        gain = bool(GAIN.search(str(f.get("concept", ""))))
+        sign = -1.0 if gain else 1.0
         signed_amt = sign * abs(float(amount))
+        ce = cash_evidence(abs(float(amount)), d["quote"] or "", f, gain)
         candidates.append({
             "concept": f.get("concept"), "amount": signed_amt, "months": months, "end": end,
-            "quote": d["quote"], "url": d["url"], "form": d["form"],
+            "quote": d["quote"], "url": d["url"], "form": d["form"], "datum": d["id"],
+            "cash": sign * ce["cash"], "cash_basis": ce["basis"],
+            "tax_item": bool(_TAX_ITEM.search(f"{f.get('concept', '')} {d['quote'] or ''}")),
             "_key": str(f.get("concept", "")).strip().lower(),
             "_tokens": _concept_tokens(f.get("concept", "")),
         })
@@ -270,9 +308,20 @@ def one_offs(conn, doc_ids: List[str], cf: CompanyFacts, ttm_end: str,
                     break
         if not subsumed:
             kept.append(cand)
-    items = [{k: v for k, v in it.items() if not k.startswith("_")} for it in kept]
-    return {"items": items, "pre_tax": sum(i["amount"] for i in items), "after_tax": sum(i["amount"] for i in items) * (1 - rate),
-            "tax_rate": rate}
+    items, sensitivity = [], []
+    for it in kept:
+        row = {k: v for k, v in it.items() if not k.startswith("_")}
+        # A tax item is already a tax: it gets no further tax shield.
+        row["after_tax"] = row["cash"] * (1.0 if row["tax_item"] else 1 - rate)
+        if row["cash"]:
+            items.append(row)
+        else:
+            row["after_tax_if_paid"] = row["amount"] * (1.0 if row["tax_item"] else 1 - rate)
+            sensitivity.append(row)
+    return {"items": items, "pre_tax": sum(i["cash"] for i in items), "after_tax": sum(i["after_tax"] for i in items),
+            "tax_rate": rate, "sensitivity": sensitivity,
+            "sensitivity_after_tax": sum(i["after_tax_if_paid"] for i in sensitivity),
+            "rule": "solo el pago no recurrente comprobado en caja del periodo; sin evidencia, ajuste cero y sensibilidad aparte"}
 
 
 def organic(conn, doc_ids: List[str], cf: CompanyFacts,

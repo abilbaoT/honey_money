@@ -267,6 +267,8 @@ def _load(conn: sqlite3.Connection, aid: int, profile: Optional[Dict[str, Any]] 
         "rank": W.rank(conn, a),
     }
     d["unconfirmed"] = _unconfirmed(conn, d)
+    from src.deep import permission as P
+    d["permission"] = P.evaluate(conn, aid)
     chk_rows = _checklist(d, prof)
     tests_cfg = (prof.get("checklist") or {}).get("tests") or {}
     d["reds"] = sum(1 for _, s in chk_rows if s and s["color"] == "red")
@@ -1107,30 +1109,37 @@ def _analysis_data(conn, a, profile, evidence):
 
 
 def _unconfirmed(conn, d):
-    """Recheck historic citations at display time without rewriting past analyses."""
-    from src.deep.read import supported_percentages, valid_fields
+    """Recheck citations at display time without rewriting past analyses: every F/D identifier of the
+    thesis, antithesis, smell test, assumptions, rules and narrative, also those written only in prose.
+    A sheet with an evidence inventory also rejects references outside the evidence of its own run."""
+    from src.deep import trace as T
 
-    refs = {e for obj in (d["the"], d["anti"]) for e in _all_ev(obj) if re.fullmatch(r"[FD]\d+", e)}
-    for row in d["narrative"].values():
-        refs.update(m[1].split(".")[0] for m in W.MARKER.finditer(row["template"] or "") if m[1][0] in "FD")
-    pending = refs.copy()
-    for prefix, table in (("F", "fact"), ("D", "datum")):
-        ids = [ref[1:] for ref in refs if ref.startswith(prefix)]
-        if not ids:
-            continue
-        rows = conn.execute(
-            f"SELECT x.* FROM {table} x JOIN document d ON d.id=x.document_id "
-            "WHERE x.id IN (SELECT value FROM json_each(?)) AND x.verified=1 AND d.cik=? AND d.filed_at<=?",
-            (json.dumps(ids), d["a"]["cik"], d["a"]["cutoff"]))
-        for r in rows:
-            if (supported_percentages(r["statement"], r["quote"]) if prefix == "F" else
-                    valid_fields(r["kind"], json.loads(r["fields"]), r["quote"])):
-                pending.discard(f"{prefix}{r['id']}")
+    a = d["a"]
+    try:
+        aid = int(a["id"])
+    except (KeyError, IndexError, TypeError):
+        aid = None
+    trees = [d.get("the") or {}, d.get("anti") or {}, {k: (r["template"] or "") for k, r in d["narrative"].items()}]
+    if aid is not None:
+        src = T._sources(conn, aid)
+        trees += [src.get(k) for k in ("smell_test", "assumptions", "rules", "result.growth_triangulation") if src.get(k)]
+    refs = {r for tree in trees for r in T.refs_in(tree) if r[0] in "FD"}
+    evidence = (d.get("res") or {}).get("evidence")
+    pending = []
+    for ref in sorted(refs):
+        if T.check_document_ref(conn, a, ref, evidence):
+            pending.append(ref)
     return sorted(pending)
 
 
 def _invalid(d) -> List[str]:
     out = []
+    perm = d.get("permission") or {}
+    if perm.get("blocks_entry"):
+        from src.deep import permission as P
+        causes = " ".join(perm.get("causes") or [])
+        out.append(i18n.choose(f"> ⛔ Sin permiso de nueva entrada ni ampliación ({P.label(perm['status'])}). {causes} {perm.get('retry') or ''}".rstrip(),
+                               f"> ⛔ No permission for new entries or add-ons ({P.label(perm['status'])}). {causes} {perm.get('retry') or ''}".rstrip()))
     if d.get("unconfirmed"):
         refs = ", ".join(d["unconfirmed"])
         out.append(i18n.choose(f"Revisar las citas {refs}. La comprobación actual no confirma el dato o su fuente.",
@@ -1294,9 +1303,13 @@ def detail(conn, d, fast, text: Dict[str, str]) -> str:
     offs = d["res"].get("one_offs") or {}
     if offs.get("items"):
         L += ["", "## Extraordinarios quitados del margen de partida", ""]
-        L += [f"- {i['concept']}: {F.usd(i['amount'], 0, True)} al margen ({i['months']} meses a {i['end']}, "
+        L += [f"- {i['concept']}: {F.usd(i.get('cash', i['amount']), 0, True)} pagados en caja al margen ({i['months']} meses a {i['end']}, "
               f"[{i['form']}]({i['url']})) — «{i['quote']}»"
               for i in offs["items"]]
+    if offs.get("sensitivity"):
+        L += ["", "## Extraordinarios sin pago en caja comprobado (sensibilidad, ajuste cero)", ""]
+        L += [f"- {i['concept']}: {F.usd(i['amount'], 0, True)} ({i['cash_basis']}; [{i['form']}]({i['url']})) — «{i['quote']}»"
+              for i in offs["sensitivity"]]
     L.append("\n## Evidencia citada\n")
     narr = " ".join(r["template"] or "" for r in d["narrative"].values())
     cited = {e for blob in (the, anti) for e in _all_ev(blob)} | {m.group(1) for m in W.MARKER.finditer(narr) if m.group(1)[0] in "FD" and "." not in m.group(1)}

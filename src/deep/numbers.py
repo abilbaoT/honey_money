@@ -69,6 +69,7 @@ def _fcf_sbc_with_meta(cf: CompanyFacts) -> Tuple[List[Tuple[str, float]], Optio
 
     out: List[Tuple[str, float]] = []
     fallback_quarters = 0
+    sbc_absent: List[str] = []
     for e, v in ocf:
         if e in capex:
             out.append((e, v - capex[e] - sbc.get(e, 0.0)))
@@ -80,17 +81,40 @@ def _fcf_sbc_with_meta(cf: CompanyFacts) -> Tuple[List[Tuple[str, float]], Optio
             if -365 < gap <= _ANNUAL_CAPEX_FALLBACK_MAX_DAYS:
                 out.append((e, v - (ann[1] / 4.0) - sbc.get(e, 0.0)))
                 fallback_quarters += 1
-    meta = (
-        {"annual_capex": ann[1], "annual_as_of": ann[0], "quarters_prorated": fallback_quarters}
-        if fallback_quarters > 0 and ann is not None
-        else None
-    )
-    return out, meta
+            else:
+                continue
+        else:
+            continue
+        if e not in sbc:
+            sbc_absent.append(e)          # not published for that quarter: unknown, kept apart from a declared zero
+    meta: Dict[str, Any] = {}
+    if fallback_quarters > 0 and ann is not None:
+        meta.update(annual_capex=ann[1], annual_as_of=ann[0], quarters_prorated=fallback_quarters)
+    window = [e for e, _ in out[:4]]
+    missing = [e for e in window if e in sbc_absent]
+    if missing:
+        last = max(sbc) if sbc else None
+        meta.update(sbc_missing_quarters=missing, sbc_last_reported=last)
+    return out, (meta or None)
 
 
 def _fcf_sbc(cf: CompanyFacts) -> List[Tuple[str, float]]:
     rows, _ = _fcf_sbc_with_meta(cf)
     return rows
+
+
+def _sbc_missing_effect(cf: CompanyFacts, missing: List[str], last: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Margin points the starting margin would lose if stock-based pay kept its last known weight on revenue."""
+    if not last:
+        return None
+    sbc_q, rev_q = quarters(cf, "stock_based_compensation"), quarters(cf, "revenue")
+    s_t = S.ttm_at(sbc_q, last)
+    r_t = S.ttm_at(rev_q, last)
+    if not s_t or not r_t or not r_t[1]:
+        return None
+    share = s_t[1] / r_t[1]
+    age = (date.fromisoformat(max(missing)[:10]) - date.fromisoformat(last[:10])).days
+    return {"share": share, "points": -share * len(missing) / 4.0, "age_days": age}
 
 
 def history(cf: CompanyFacts, tax: float) -> Dict[str, Optional[float]]:
@@ -133,21 +157,35 @@ def base(cf: CompanyFacts, price: float, shares: float, net_debt: float, one_off
     h = history(cf, tax)
     margin = cash[1] / rev[1]
     sigs = []
-    if capex_fb is not None:
-        sigs.append(Signal(
-            "fcf_after_sbc_margin_ttm",
-            margin,
-            rev[0],
-            f"(FCF − remuneración en acciones) / ingresos, 12 meses · "
-            f"capex trimestral ausente en {capex_fb['quarters_prorated']} trimestre(s): "
-            f"prorrateado del último 10-K ({capex_fb['annual_capex'] / 1e6:,.2f} M$ a {capex_fb['annual_as_of']})",
-        ))
+    notes = []
+    if capex_fb and capex_fb.get("quarters_prorated"):
+        notes.append(f"capex trimestral ausente en {capex_fb['quarters_prorated']} trimestre(s): "
+                     f"prorrateado del último 10-K ({capex_fb['annual_capex'] / 1e6:,.2f} M$ a {capex_fb['annual_as_of']})")
+    if capex_fb and capex_fb.get("sbc_missing_quarters"):
+        n = len(capex_fb["sbc_missing_quarters"])
+        last = capex_fb.get("sbc_last_reported")
+        notes.append(f"remuneración en acciones no publicada en {n} de los 4 trimestres"
+                     + (f" (último dato {last})" if last else " (nunca publicada)") + ": dato ausente, no cero declarado")
+        effect = _sbc_missing_effect(cf, capex_fb["sbc_missing_quarters"], last)
+        if effect is not None:
+            sigs.append(Signal("sbc_missing_margin_effect", effect["points"], last,
+                               f"si la remuneración en acciones mantuviera su último peso conocido ({effect['share']:.2%} de los "
+                               f"ingresos a {last}), el margen de partida bajaría {abs(effect['points']) * 100:.2f} puntos; "
+                               f"antigüedad del dato {effect['age_days']} días · sensibilidad, no entra en el DCF"))
+    if notes:
+        sigs.append(Signal("fcf_after_sbc_margin_ttm", margin, rev[0],
+                           "(FCF − remuneración en acciones) / ingresos, 12 meses · " + " · ".join(notes)))
     if one_offs["items"]:
         margin += one_offs["after_tax"] / rev[1]
         sigs.append(Signal("fcf_after_sbc_margin_adjusted", margin, rev[0],
-                           f"margen de partida sin extraordinarios: {cash[1] / rev[1]:.1%} {one_offs['after_tax'] / 1e6:+,.0f} M$ "
+                           f"margen de partida sin extraordinarios pagados en caja: {cash[1] / rev[1]:.1%} {one_offs['after_tax'] / 1e6:+,.0f} M$ "
                            f"después de impuestos ({one_offs['tax_rate']:.0%}) de " + "; ".join(
-                               f"{i['concept']} {i['amount'] / 1e6:+,.0f} M$ ({i['months']} meses a {i['end']})" for i in one_offs["items"])))
+                               f"{i['concept']} {i['cash'] / 1e6:+,.0f} M$ pagados ({i['months']} meses a {i['end']})" for i in one_offs["items"])))
+    if one_offs.get("sensitivity"):
+        sigs.append(Signal("one_off_unpaid_sensitivity", one_offs["sensitivity_after_tax"] / rev[1], rev[0],
+                           "sensibilidad, no entra en el DCF: extraordinarios sin pago en caja comprobado (" + "; ".join(
+                               f"{i['concept']} {i['amount'] / 1e6:+,.0f} M$: {i['cash_basis']}" for i in one_offs["sensitivity"])
+                           + f") moverían el margen de partida {one_offs['sensitivity_after_tax'] / rev[1] * 100:+.2f} puntos"))
     b = V.Base(revenue=rev[1], margin=margin, net_debt=net_debt, shares=shares, price=price, as_of=rev[0],
                net_margin_gap=h["net_margin_gap"], share_change=min(hi, max(lo, share_change or 0.0)),
                reinvestment_rate=h["reinvestment_rate"], sales_to_capital=h["sales_to_capital"])
@@ -606,15 +644,19 @@ def guidance_contrast(res: Dict[str, Any], checks: List[Dict[str, Any]], b: V.Ba
             "eps": {k: res["scenarios"][k]["rows"][0].get("eps") for k in ("bear", "base", "bull")}}
 
 
-def store(conn: sqlite3.Connection, aid: int, sc: Dict[str, Dict[str, Any]], res: Dict[str, Any], pol: V.Policy) -> None:
+def store(conn: sqlite3.Connection, aid: int, sc: Dict[str, Dict[str, Any]], res: Dict[str, Any], pol: V.Policy,
+          diagnostic: bool = False) -> None:
+    """Scenario rows, assumptions and the projection. A sheet not valuable by this method (`diagnostic`)
+    keeps only the assumptions: without scenario rows no screen can derive a ceiling from it."""
     probs = res.get("probabilities") or load()["valuation"]["scenario_probabilities"]
     basis = res.get("probability_basis") or "fija por política (config/deep.json)"
     for name, x in res["scenarios"].items():
         s = sc[name]
-        upsert(conn, "scenario", {"analysis_id": aid, "name": name, "probability": probs.get(name),
-                                  "probability_basis": basis if name in probs else "DCF inverso",
-                                  "value_low": x["range"]["low"], "value_mid": x["range"]["mid"], "value_high": x["range"]["high"],
-                                  "implied_return": x["implied_return"]}, ["analysis_id", "name"])
+        if not diagnostic:
+            upsert(conn, "scenario", {"analysis_id": aid, "name": name, "probability": probs.get(name),
+                                      "probability_basis": basis if name in probs else "DCF inverso",
+                                      "value_low": x["range"]["low"], "value_mid": x["range"]["mid"], "value_high": x["range"]["high"],
+                                      "implied_return": x["implied_return"]}, ["analysis_id", "name"])
         assums = [("revenue_growth", (1, pol.explicit_years), x["revenue_growth"]),
                   ("fcf_margin", (pol.explicit_years, pol.explicit_years), x["fcf_margin"])]
         if x.get("half_life_years") is not None:
@@ -626,11 +668,16 @@ def store(conn: sqlite3.Connection, aid: int, sc: Dict[str, Dict[str, Any]], res
             assums.append(("terminal_growth", (pol.explicit_years + pol.fade_years, pol.explicit_years + pol.fade_years), x["terminal_growth"]))
         if x.get("margin_terminal") is not None and abs(x["margin_terminal"] - x["fcf_margin"]) > 1e-4:
             assums.append(("margin_terminal", (pol.explicit_years + pol.fade_years, pol.explicit_years + pol.fade_years), x["margin_terminal"]))
+        rationale = s.get("narrative", "")
+        if s.get("adjusted_by_smell_test"):
+            # The value in force comes from the plausibility review: keep its reason next to the first one.
+            rationale = (f"{rationale} · Revisión de plausibilidad: {s.get('smell_test_why') or 'sin motivo escrito'}"
+                         if rationale else f"Revisión de plausibilidad: {s.get('smell_test_why') or 'sin motivo escrito'}")
         for var, years, val in assums:
             upsert(conn, "assumption", {"analysis_id": aid, "scenario": name, "variable": var, "year_from": years[0],
-                                        "year_to": years[1], "value": val, "rationale": s.get("narrative", ""),
+                                        "year_to": years[1], "value": val, "rationale": rationale,
                                         "evidence": s.get("evidence", [])}, ["analysis_id", "scenario", "variable"])
-        for r in x["rows"]:
+        for r in ([] if diagnostic else x["rows"]):
             upsert(conn, "projection", {"analysis_id": aid, "scenario": name, "year": r["year"], "period_end": r["period_end"],
                                         "growth": r["growth"], "revenue": r["revenue"], "fcf_margin": r["margin"],
                                         "cash_flow": r["cash_flow"], "net_margin": r.get("net_margin"), "net_income": r.get("net_income"),

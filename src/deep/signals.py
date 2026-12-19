@@ -86,6 +86,17 @@ def ttm(points: List[Tuple[str, float]], start: int = 0) -> Optional[Tuple[str, 
     return window[0][0], sum(v for _, v in window)
 
 
+def ttm_at(points: List[Tuple[str, float]], end: Optional[str], tol: int = 20) -> Optional[Tuple[str, float]]:
+    """Twelve months of a series ending on `end` (± `tol` days): two series are only combined in a ratio
+    when both cover the same period. None when the series has no window ending there (absent, not zero)."""
+    if not end:
+        return None
+    for i, (e, _) in enumerate(points):
+        if abs((_d(e) - _d(end)).days) <= tol:
+            return ttm(points, i)
+    return None
+
+
 def ttm_series(points: List[Tuple[str, float]], n: int = 16) -> List[Tuple[str, float]]:
     return [t for t in (ttm(points, i) for i in range(n)) if t]
 
@@ -143,7 +154,8 @@ def series(cf: CompanyFacts) -> Dict[str, List[Tuple[str, float]]]:
 # ---------------------------------------------------------------------------
 
 def _ttm_ratio(num, den, start=0):
-    a, b = ttm(num, start), ttm(den, start)
+    b = ttm(den, start)
+    a = ttm_at(num, b[0]) if b else None
     return a[1] / b[1] if a and b and b[1] else None
 
 
@@ -255,12 +267,18 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
                               f"(rango {min(gm_ann):.1%}–{max(gm_ann):.1%}, mediana {statistics.median(gm_ann):.1%})"))
 
     # Round 7 E3: maintenance FCF margin (capex capped at D&A) + expansion reinvestment metrics
-    ocf_t = ttm(quarters(cf, "operating_cash_flow"), 0)
-    capex_t = ttm(quarters(cf, "capex"), 0)
-    da_t = ttm(quarters(cf, "depreciation_and_amortization"), 0)
-    sbc_t = ttm(quarters(cf, "stock_based_compensation"), 0)
-    rnd_t = ttm(quarters(cf, "research_and_development"), 0)
+    # Every flow is taken over the same twelve months as revenue: a series that stopped earlier is absent.
     rev_t = ttm(rev, 0)
+    rev_end = rev_t[0] if rev_t else None
+    ocf_t = ttm_at(quarters(cf, "operating_cash_flow"), rev_end)
+    capex_t = ttm_at(quarters(cf, "capex"), rev_end)
+    da_t = ttm_at(quarters(cf, "depreciation_and_amortization"), rev_end)
+    sbc_t = ttm_at(quarters(cf, "stock_based_compensation"), rev_end)
+    rnd_t = ttm_at(quarters(cf, "research_and_development"), rev_end)
+    sbc_all = quarters(cf, "stock_based_compensation")
+    sbc_note = ""
+    if sbc_t is None and sbc_all:
+        sbc_note = f"; remuneración en acciones no publicada para estos 12 meses (último dato {sbc_all[0][0]}), no se resta"
     maint_fcf_now: Optional[float] = None
     maint_m_now: Optional[float] = None
     if ocf_t and capex_t and rev_t and rev_t[1] > 0:
@@ -271,7 +289,7 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
         da_note = f", amortización {da_t[1] / 1e6:,.0f} M$" if da_t else ", sin amortización separada"
         out.append(Signal("maintenance_fcf_margin_ttm", maint_m_now, rev_t[0],
                           f"(flujo operativo − capex limitado a la amortización − SBC) / ingresos, 12 meses "
-                          f"(capex {capex_t[1] / 1e6:,.0f} M${da_note})"))
+                          f"(capex {capex_t[1] / 1e6:,.0f} M${da_note}{sbc_note})"))
         if da_t:
             growth_cap = max(0.0, capex_t[1] - da_t[1])
             out.append(Signal("growth_capex_to_revenue", growth_cap / rev_t[1], rev_t[0],
@@ -304,8 +322,9 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
     if fm:
         past_fm = []
         for k in (1, 2, 3):
-            rk, ok, ck = ttm(rev, 4 * k), ttm(ocf_q, 4 * k), ttm(capex_q, 4 * k)
-            sk = ttm(sbc_q, 4 * k)
+            rk = ttm(rev, 4 * k)
+            end_k = rk[0] if rk else None
+            ok, ck, sk = ttm_at(ocf_q, end_k), ttm_at(capex_q, end_k), ttm_at(sbc_q, end_k)
             if rk and rk[1] > 0 and ok and ck:
                 past_fm.append((ok[1] - ck[1] - (sk[1] if sk else 0.0)) / rk[1])
         if past_fm:
@@ -314,8 +333,9 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
     if maint_m_now is not None:
         past_mm = []
         for k in (1, 2, 3):
-            rk, ok, ck, dk = ttm(rev, 4 * k), ttm(ocf_q, 4 * k), ttm(capex_q, 4 * k), ttm(da_q, 4 * k)
-            sk = ttm(sbc_q, 4 * k)
+            rk = ttm(rev, 4 * k)
+            end_k = rk[0] if rk else None
+            ok, ck, dk, sk = (ttm_at(ocf_q, end_k), ttm_at(capex_q, end_k), ttm_at(da_q, end_k), ttm_at(sbc_q, end_k))
             if rk and rk[1] > 0 and ok and ck:
                 mc_k = min(ck[1], dk[1]) if dk else ck[1]
                 past_mm.append((ok[1] - mc_k - (sk[1] if sk else 0.0)) / rk[1])
@@ -325,7 +345,7 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
             rel_s = f" ({diff_m / pm:+.0%} relativo)" if pm > 0 else ""
             out.append(Signal("maintenance_fcf_margin_vs_3y", diff_m, as_of_rev,
                               f"margen de caja de mantenimiento − SBC ({maint_m_now:.1%}) menos su media de {len(past_mm)} años ({pm:.1%}){rel_s}"))
-    if fcf_now_val is not None:
+    if fcf_now_val is not None and sbc_t is not None:
         if fcf_now_val > 0:
             out.append(Signal("sbc_to_fcf_ttm", sbc_now_val / fcf_now_val, as_of_rev,
                               f"remuneración en acciones ({sbc_now_val / 1e6:,.0f} M$) sobre FCF ({fcf_now_val / 1e6:,.0f} M$)"))
@@ -352,12 +372,12 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
             if eq_k is not None:
                 ic_k = eq_k + debt_k - cash_k
                 if ic_k > 0:
-                    nopat_k = oi_k[1] * 0.79
+                    nopat_k = oi_k[1] * (1 - float(load()["valuation"]["fallback_tax_rate"]))
                     roics.append((k, nopat_k / ic_k))
                     nopat_ic[k] = (nopat_k, ic_k)
     if roics and roics[0][0] == 0:
         out.append(Signal("roic_ttm", roics[0][1], as_of_rev,
-                          "ROIC estimado de 12 meses (NOPAT al 21 % fiscal / capital invertido)"))
+                          f"ROIC estimado de 12 meses (NOPAT al {load()['valuation']['fallback_tax_rate']:.0%} fiscal / capital invertido)"))
     if 0 in nopat_ic and 12 in nopat_ic:
         dnopat = nopat_ic[0][0] - nopat_ic[12][0]
         dic = nopat_ic[0][1] - nopat_ic[12][1]
@@ -385,7 +405,8 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
         if fcf_now_val is not None:
             if fcf_now_val > 0:
                 out.append(Signal("net_debt_to_fcf", nd0 / fcf_now_val, nd_as_of,
-                                  f"deuda neta ({nd0 / 1e6:,.0f} M$) / FCF de 12 meses ({fcf_now_val / 1e6:,.0f} M$)"))
+                                  f"deuda neta ({nd0 / 1e6:,.0f} M$: deuda financiera sin arrendamientos − caja, sin inversiones a corto) "
+                                  f"/ FCF de 12 meses ({fcf_now_val / 1e6:,.0f} M$)"))
             elif nd0 > 0:
                 out.append(Signal("net_debt_to_fcf", 99.0, nd_as_of,
                                   f"deuda neta positiva ({nd0 / 1e6:,.0f} M$) con FCF negativo o nulo ({fcf_now_val / 1e6:,.0f} M$)"))
@@ -405,15 +426,16 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
                                   f"caja neta ({-nd0 / 1e6:,.0f} M$)"))
         # Debt-funded shareholder payout (dividends + buybacks vs FCF over 3y when carrying net debt, or uncovered dividend)
         div_q, bb_q = quarters(cf, "dividends_paid"), quarters(cf, "share_repurchases")
-        div0_t = ttm(div_q, 0)
+        div0_t = ttm_at(div_q, ocf_t[0] if ocf_t else None)
         div0 = abs(div0_t[1]) if div0_t else 0.0
         div_fcf = (div0 / fcf_now_val) if (div0 > 0 and fcf_now_val and fcf_now_val > 0) else (
             9.9 if (div0 > 0 and fcf_now_val is not None and fcf_now_val <= 0) else 0.0
         )
         tot_pay, tot_fcf = 0.0, 0.0
         for k in (0, 4, 8):
-            ok, ck = ttm(ocf_q, k), ttm(capex_q, k)
-            dk, bk = ttm(div_q, k), ttm(bb_q, k)
+            ok = ttm(ocf_q, k)
+            end_k = ok[0] if ok else None
+            ck, dk, bk = ttm_at(capex_q, end_k), ttm_at(div_q, end_k), ttm_at(bb_q, end_k)
             if ok and ck:
                 tot_fcf += (ok[1] - ck[1])
                 tot_pay += (abs(dk[1]) if dk else 0.0) + (abs(bk[1]) if bk else 0.0)
@@ -425,7 +447,7 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
                               + (" con caja neta" if nd0 <= 0 else f" con deuda neta ({nd0 / 1e6:,.0f} M$)")))
 
     oi0_t = ttm(oi_q, 0)
-    ie0_t = ttm(quarters(cf, "interest_expense"), 0)
+    ie0_t = ttm_at(quarters(cf, "interest_expense"), oi0_t[0] if oi0_t else None)
     if oi0_t and ie0_t and abs(ie0_t[1]) > 0:
         out.append(Signal("interest_coverage", oi0_t[1] / abs(ie0_t[1]), oi0_t[0],
                           f"beneficio operativo ({oi0_t[1] / 1e6:,.0f} M$) / gasto por intereses ({abs(ie0_t[1]) / 1e6:,.0f} M$)"))

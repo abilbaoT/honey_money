@@ -1,6 +1,6 @@
 {
   "strategy_id": "VALUE_INVESTING",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "DEEP profile for value_investing: good business cheap against prudent/no-growth value, 3-way growth triangulation (bottom-up Y1-2, calibrated general growth model, FF48+phase historical analogs) with data-anchored terminal growth, recovery scenarios for atypical year 1 with conservative asymmetric extremes, severity-tiered critical/warning checklist, calibrated value strengths, 3 qualitative focus checks, dividends & insider ownership, prudent buybacks, smell test, margin of safety + weighted return.",
   "framing": {
     "thesis_prompt": {
@@ -707,6 +707,8 @@
         "revenue_run_rate_growth",
         "fcf_after_sbc_margin_ttm",
         "fcf_after_sbc_margin_adjusted",
+        "one_off_unpaid_sensitivity",
+        "sbc_missing_margin_effect",
         "maintenance_fcf_margin_ttm",
         "share_count_change",
         "capex_to_da",

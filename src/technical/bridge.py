@@ -339,6 +339,14 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
 
     upcoming_events = load_events(conn, a["cik"], cutoff, c) if include_events else []
 
+    # One permission rule for every path: a sheet with a damaged state, missing material evidence in LLM
+    # mode, unresolved citations or cash that cannot be reconciled never backs a new entry or an add-on.
+    from src.deep import permission as deep_permission
+
+    perm = deep_permission.evaluate(conn, int(a["id"]))
+    if perm["blocks_entry"]:
+        pending_triggers.append(deep_permission.label(perm["status"]))
+
     if needs_llm_override is not None:
         needs_llm_rev = bool(needs_llm_override)
     else:
@@ -385,6 +393,7 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
             "pending_deep_review": bool(pending_triggers),
             "pending_review_triggers": pending_triggers,
             "needs_llm_review": needs_llm_rev,
+            "permission": perm,
         },
         "invalidation_conditions": invalidation_rules,
         "upcoming_events": upcoming_events,

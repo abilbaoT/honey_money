@@ -1436,8 +1436,24 @@ CREATE INDEX symbol_owner ON security_symbol(symbol, as_of, cik);
 CREATE INDEX issuer_classes ON security_symbol(cik, as_of, symbol);
 """
 
+SCHEMA_20 = """
+-- What each reading attempt received and what survived verification, and the context of every
+-- citation (heading and excerpt of its chunk) so it can be shown after the text cache is pruned.
+ALTER TABLE reading ADD COLUMN content_key TEXT;      -- key of the first prompt for this chunk
+ALTER TABLE reading ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reading ADD COLUMN outcome TEXT;          -- facts | empty | confirmed_empty | unsupported
+ALTER TABLE reading ADD COLUMN received INTEGER;      -- facts + data in the answer
+ALTER TABLE reading ADD COLUMN confirmed INTEGER;     -- facts + data verified against the chunk
+ALTER TABLE reading ADD COLUMN empty_reason TEXT;
+ALTER TABLE fact ADD COLUMN heading TEXT;
+ALTER TABLE fact ADD COLUMN excerpt TEXT;
+ALTER TABLE datum ADD COLUMN heading TEXT;
+ALTER TABLE datum ADD COLUMN excerpt TEXT;
+"""
+
 MIGRATIONS = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10,
-              SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18, SCHEMA_19]     # applied in order; an applied migration is never edited
+              SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18, SCHEMA_19,
+              SCHEMA_20]     # applied in order; an applied migration is never edited
 
 
 def db_path() -> Path:

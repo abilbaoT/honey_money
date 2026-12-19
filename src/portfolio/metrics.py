@@ -214,7 +214,7 @@ _NO_DEEP_KEYS = (
     "deep_cutoff", "discount_rate", "expected_return", "expected_return_at_analysis",
     "weighted_value", "max_acceptable_price", "attractive_low", "attractive_high", "distance_to_max_pct",
     "thesis_state", "alert_level", "alert_label", "risk_level", "fast_quality_fallback", "tech_status",
-    "tech_status_es", "basic", "expected_return_color",
+    "tech_status_es", "basic", "expected_return_color", "entry_blocked", "permission",
 )
 
 
@@ -310,7 +310,10 @@ def deep_snapshot_for_pair(
             _bundle=_bundle,
         )
     except ValueError:
-        # Mechanical analysis without calculable valuation scenarios (e.g. missing market price / base rates)
+        # Analysis without calculable valuation scenarios (missing market price, or not valuable by this method)
+        from src.deep import permission as deep_permission
+
+        perm = deep_permission.evaluate(conn, aid)
         return {
             **no_deep_snapshot(),
             "analysis_id": aid,
@@ -319,6 +322,8 @@ def deep_snapshot_for_pair(
             "needs_llm_review": needs_llm,
             "deep_cutoff": row["cutoff"],
             "basic": basic_payload,
+            "entry_blocked": True,
+            "permission": perm,
         }
     num = ctx.get("numbers") or {}
     if _bundle is not None:
@@ -412,6 +417,8 @@ def deep_snapshot_for_pair(
         "tech_status": tp["plan_status"] if tp else None,
         "tech_status_es": tech_report.status_label(tp["plan_status"]) if tp else None,
         "basic": basic_payload,
+        "entry_blocked": bool((rev.get("permission") or {}).get("blocks_entry")),
+        "permission": rev.get("permission"),
     }
 
 

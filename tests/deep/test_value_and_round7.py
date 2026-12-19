@@ -270,7 +270,7 @@ def test_stated_one_offs_deduplicates_across_consecutive_8ks(tmp_path):
     f2 = json.dumps({"concept": "Gastos compensacion FCP", "amount_usd": 6.5e6, "months": 3, "period_end": "2026-06-30"})
     conn.execute(
         "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES "
-        "('d1',?,'one_off',?,'q1',1),('d2',?,'one_off',?,'q2',1)",
+        "('d1',?,'one_off',?,'We paid $6.5 million to FCP holders',1),('d2',?,'one_off',?,'Payments of $6.5 million',1)",
         (reading_version(), f1, reading_version(), f2),
     )
     cf = _sample_cf()
@@ -279,7 +279,7 @@ def test_stated_one_offs_deduplicates_across_consecutive_8ks(tmp_path):
     assert abs(res["pre_tax"] - 6.5e6) < 1.0
     fields = json.dumps({"concept": "Legal settlement", "amount_usd": 50_000, "months": 3})
     conn.execute("INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) "
-                 "VALUES ('d2',?,'one_off',?,'Legal settlement of $50,000.',1)", (reading_version(), fields))
+                 "VALUES ('d2',?,'one_off',?,'We paid a legal settlement of $50,000.',1)", (reading_version(), fields))
     assert stated.one_offs(conn, ["d1", "d2"], cf, "2026-09-30")["pre_tax"] == 6_550_000
 
 
@@ -472,9 +472,10 @@ def test_stated_one_offs_deduplicates_overlapping_cumulative_periods_and_preserv
         ("q3", {"concept": "Honorarios profesionales incurridos por la adquisición de FCP (9M 2026)", "amount_usd": 4.3e6, "months": 9, "period_end": "2026-09-30"}),
     ]
     for doc_id, fields in fhi_items:
+        # Only cash actually paid in the period moves the starting margin: the quote says so.
         conn.execute(
-            "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES (?,?,'one_off',?,'q',1)",
-            (doc_id, reading_version(), json.dumps(fields)),
+            "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES (?,?,'one_off',?,?,1)",
+            (doc_id, reading_version(), json.dumps(fields), f"We paid ${fields['amount_usd'] / 1e6:g} million in cash."),
         )
     # DECK-like distinct same-quarter items (-46M tariff refund + -3M interest)
     deck_items = [
@@ -483,8 +484,8 @@ def test_stated_one_offs_deduplicates_overlapping_cumulative_periods_and_preserv
     ]
     for doc_id, fields in deck_items:
         conn.execute(
-            "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES (?,?,'one_off',?,'q',1)",
-            (doc_id, reading_version(), json.dumps(fields)),
+            "INSERT INTO datum(document_id, questionnaire_version, kind, fields, quote, verified) VALUES (?,?,'one_off',?,?,1)",
+            (doc_id, reading_version(), json.dumps(fields), f"We received ${fields['amount_usd'] / 1e6:g} million in cash."),
         )
     cf = _sample_cf()
     res_fhi = stated.one_offs(conn, ["k1", "q3"], cf, "2026-09-30")
@@ -526,7 +527,8 @@ def test_collect_invalidates_readings_when_document_text_changes(tmp_path, monke
     monkeypatch.setattr(COL, "_download", lambda cik, r, online: {"MDA": "short old text"})
     ids = COL.collect(conn, "0000000001", "2026-11-22", online=True)
     assert ids == ["0001-26-000010:MDA"]
-    conn.execute("INSERT INTO reading VALUES ('0001-26-000010:MDA', '2', 0, 'k1', 'done', '2026-11-22')")
+    conn.execute("INSERT INTO reading (document_id, questionnaire_version, chunk, llm_key, status, created_at) "
+                 "VALUES ('0001-26-000010:MDA', '2', 0, 'k1', 'done', '2026-11-22')")
     conn.execute("INSERT INTO fact(document_id,verified) VALUES (?,1)", (ids[0],))
     conn.execute("INSERT INTO datum(document_id,verified) VALUES (?,1)", (ids[0],))
     conn.commit()

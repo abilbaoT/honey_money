@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from src.db import connect, resolve_path, stored_path, upsert
+from src.deep import cash_quality as CQ
 from src.deep import (argue, base_rates, capital, fmt as F, growth as G, growth_model as GM, insiders, llm, news, numbers as N, read, report, segments,
                       signals as S, stated, tracking, valuation as V, write)
 from src.deep.baseline import percentile_of
@@ -206,7 +207,8 @@ def _market(cik: str, ticker: str, cutoff: str, cf) -> Optional[Dict[str, float]
             fcf = fcf_ttm[1]
     if not (price and cap and rev and fcf is not None and nd is not None):
         return None
-    return {"price": price, "shares": cap / price, "net_debt": nd}
+    leases = c.value("finance_lease_liability")
+    return {"price": price, "shares": cap / price, "net_debt": nd, "finance_leases": leases}
 
 
 def policy(profile_or_id: Union[Dict[str, Any], str]) -> V.Policy:
@@ -506,10 +508,12 @@ def _rules(conn, aid: int, cik: str, the, anti, cf, cutoff: str, auto_ms: Option
     for kind, src, r in rules:
         if check_rules([r], available, "rule"):
             continue
+        # Who proposed it (thesis or antithesis pass), the signal, the horizon in periods and the reason.
         cur = conn.execute(
-            "INSERT INTO rule (analysis_id, cik, kind, metric, operator, threshold, periods, description, created_at, source) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (aid, cik, kind, r["metric"], r["operator"], float(r["threshold"]), int(r["periods"]), r.get("description", ""), cutoff, src),
+            "INSERT INTO rule (analysis_id, cik, kind, metric, operator, threshold, periods, description, created_at, source, "
+            "rationale, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (aid, cik, kind, r["metric"], r["operator"], float(r["threshold"]), int(r["periods"]), r.get("description", ""), cutoff, src,
+             r.get("why") or r.get("rationale") or r.get("description", ""), json.dumps(r.get("evidence") or [], ensure_ascii=False)),
         )
         status, last = evaluate(r, ser[r["metric"]])
         record(conn, cur.lastrowid, cutoff, status, last)
@@ -636,12 +640,24 @@ def _analyse(
     sigs = _signals(conn, comp.cik, comp.ticker, cf, doc_ids, industry_rows, market,
                     comp.classification.get("business_model"), cutoff, online, profile, pol.discount_rate)
     _store_signals(conn, aid, sigs, profile)
+    reading_state = None
     if not no_llm:
         stage("reading")
         waiting = sum(read.read_document(conn, d, comp.name, profile=profile)[1] for d in doc_ids)
         if waiting:
             logger.info(f"  {comp.ticker}: {waiting} fragmentos esperan al LLM")
             return "reading"
+        # Control before the thesis: a set without support, or a material section without anything verified,
+        # gets a targeted re-read of its empty chunks (within the configured retries) before going on.
+        reading_state = read.status(conn, doc_ids, profile)
+        if reading_state["unsupported"]:
+            why = ("ningún fragmento del conjunto tiene hechos verificados" if not reading_state["confirmed"]
+                   else "apartado material sin hechos verificados")
+            waiting = sum(read.reread(conn, d, comp.name, profile=profile, why=why)[1] for d in reading_state["unsupported"])
+            if waiting:
+                logger.info(f"  {comp.ticker}: {waiting} relecturas dirigidas esperan al LLM")
+                return "reading"
+            reading_state = read.status(conn, doc_ids, profile)
 
     # What the company says, checked against the numbers (only in LLM mode; mechanical mode never reads LLM datum/fact)
     if no_llm:
@@ -660,6 +676,7 @@ def _analyse(
     ngv_ps = by_pre.get("no_growth_value_per_share")
     has_ngv = "no_growth_value_per_share" in wanted
     b = reported = None
+    not_valuable = False
     if market and not N.has_starting_point(cf):
         logger.warning(f"  {comp.ticker}: sin 12 meses completos de ingresos y de flujo de caja (FCF - SBC); "
                        "se sigue sin valoración (escenarios ni DCF inverso)")
@@ -674,9 +691,23 @@ def _analyse(
         b, extra = N.base(cf, market["price"], market["shares"], market["net_debt"], offs, share, stated.tax_rate(cf))
         reported = b.margin - (offs["after_tax"] / b.revenue if offs["items"] else 0.0)
         sigs += extra
+        # Whether the starting cash flow belongs to the operating business (financial activity documented by
+        # line items). When it cannot be isolated, the scenarios are diagnostic only: no ceiling, no
+        # no-growth price, no permission.
+        ocf_t, cap_t = S.ttm(S.quarters(cf, "operating_cash_flow")), S.ttm(S.quarters(cf, "capex"))
+        cash_q = CQ.assess(conn, comp.cik, cutoff, doc_ids, revenue_ttm=b.revenue,
+                           ocf_ttm=ocf_t[1] if ocf_t else None, capex_ttm=cap_t[1] if cap_t else None)
+        _result(conn, aid, "cash_quality", cash_q)
+        if not cash_q["valuable"]:
+            not_valuable = True
+            sigs = [x for x in sigs if x.name != "no_growth_value_per_share"]
+            ngv_ps = None
         sigs += [S.Signal("price", b.price, cutoff, "precio en la fecha de corte (instantánea de mercado de FAST)"),
                  S.Signal("market_cap", b.market_cap, cutoff, "capitalización"),
-                 S.Signal("net_debt", b.net_debt, None, "deuda neta (con arrendamientos financieros)"),
+                 S.Signal("net_debt", b.net_debt, None,
+                          "deuda neta del DCF: deuda financiera con arrendamientos financieros − caja − inversiones a corto plazo"
+                          + (f" (sin arrendamientos financieros: {(b.net_debt - market['finance_leases']) / 1e6:,.0f} M$)"
+                             if market.get("finance_leases") else "")),
                  S.Signal("enterprise_value", b.enterprise_value, cutoff, "capitalización + deuda neta"),
                  S.Signal("revenue_ttm", b.revenue, b.as_of, "ingresos de 12 meses")]
         vcfg = load()["valuation"]
@@ -707,8 +738,8 @@ def _analyse(
         maint_m_sig = by_pre.get("maintenance_fcf_margin_ttm")
         cap_da_sig = by_pre.get("capex_to_da")
         ecp = vcfg.get("expansion_capex_peak") or {}
-        min_cap_da = float(ecp.get("min_capex_to_da", 1.5))
-        min_m_gap = float(ecp.get("min_margin_gap_pts", 0.03))
+        min_cap_da = float(ecp["min_capex_to_da"])
+        min_m_gap = float(ecp["min_margin_gap_pts"])
         rev_maint_g = None
         if cap_da_sig is not None and cap_da_sig > min_cap_da and maint_m_sig is not None and maint_m_sig > b.margin + min_m_gap:
             b_maint = replace(b, margin=maint_m_sig)
@@ -783,7 +814,10 @@ def _analyse(
                 "net_margin_gap": b.net_margin_gap, "share_change": b.share_change, "shares": b.shares,
                 "price": b.price, "no_growth_value": ngv_ps, "run_rate_revenue": run_rate_rev,
             }
-            N.store(conn, aid, mech_sc, mech_res, pol)
+            if not_valuable:
+                mech_res["valuation_status"] = "diagnostic"
+                mech_res["cash_quality"] = cash_q
+            N.store(conn, aid, mech_sc, mech_res, pol, diagnostic=not_valuable)
             for k in ("bear", "base", "bull", "price"):
                 if k in mech_res["scenarios"]:
                     mech_res["scenarios"][k].pop("rows", None)
@@ -824,7 +858,8 @@ def _analyse(
     # Anchor base-rate margin bucket & change check to maintenance margin when heavy expansion capex depresses FCF margin
     maint_m = by.get("maintenance_fcf_margin_ttm")
     cap_da = by.get("capex_to_da")
-    heavy_capex = bool(b is not None and cap_da is not None and cap_da > 1.3 and maint_m is not None and maint_m > b.margin)
+    heavy_min = float(load()["valuation"]["heavy_capex_warning"]["min_capex_to_da"])
+    heavy_capex = bool(b is not None and cap_da is not None and cap_da > heavy_min and maint_m is not None and maint_m > b.margin)
     margin_ref = max(b.margin, maint_m) if heavy_capex else (b.margin if b else None)
     margin_now = margin_ref
     lim = base_rates.limits(conn, cutoff, growth_now, margin_now, revenue_now=b.revenue if b else None)
@@ -842,9 +877,18 @@ def _analyse(
     ev = argue.evidence(conn, aid, comp.cik, cutoff, doc_ids, heads, profile=profile)
     coverage = ev["coverage"]
     covered = set(coverage["documents"])
-    coverage["missing"] = sorted(set(missing + [
-        d for d in doc_ids if d not in covered and d.endswith((":1", ":1A", ":7", ":MDA", ":BODY", ":EX99"))
+    rs = reading_state or read.status(conn, doc_ids, profile)
+    coverage["missing"] = sorted(set(missing + rs["unsupported"] + rs["exhausted"] + [
+        d for d in doc_ids if d not in covered and read.material_section(d) and d not in rs["confirmed_empty"]
     ]))
+    coverage["confirmed_empty"] = rs["confirmed_empty"]
+    coverage["reading"] = {
+        d: {"form": x["form"], "section": x["section"], "accession": x["accession"], "material": x["material"],
+            "chunks": len(x["chunks"]), "received": x["received"], "confirmed": x["confirmed"],
+            "attempts": max((int(c["attempt"] or 0) for c in x["chunks"]), default=0),
+            "outcomes": [c["outcome"] for c in x["chunks"]],
+            "empty_reasons": [c["empty_reason"] for c in x["chunks"] if c["empty_reason"]]}
+        for d, x in rs["documents"].items()}
     _result(conn, aid, "evidence", coverage)
     if not covered or coverage["missing"]:
         ev["facts"] += "\nLectura incompleta. Declara las lagunas y no deduzcas que no hay riesgos. " + ", ".join(coverage["missing"])
@@ -1004,9 +1048,13 @@ def _analyse(
                 "evidence": smell.get("evidence") or [],
                 "before": before_summary,
             }
-        N.store(conn, aid, sc, res, pol)
+        if not_valuable:
+            res["valuation_status"] = "diagnostic"
+            res["cash_quality"] = cash_q
+        N.store(conn, aid, sc, res, pol, diagnostic=not_valuable)
         discarded_ms: List[str] = []
-        auto_ms = tracking.auto_milestones(b, res, checks, run_rate_rev=run_rate_rev, discarded_out=discarded_ms)
+        auto_ms = [] if not_valuable else tracking.auto_milestones(b, res, checks, run_rate_rev=run_rate_rev,
+                                                                   discarded_out=discarded_ms)
         if discarded_ms:
             res["discarded_milestones"] = discarded_ms
         coh_tbl = tracking.coherence_table(sc, b, res, lim, hist_cagr, checks, the, tracking_ok=True, run_rate_rev=run_rate_rev)
@@ -1054,13 +1102,16 @@ def _analyse(
     has_base_sc = bool(conn.execute(
         "SELECT 1 FROM scenario WHERE analysis_id=? AND name='base' LIMIT 1", (aid,)
     ).fetchone())
-    if b is None or not has_base_sc:
+    if b is None or not (has_base_sc or not_valuable):
         return _stop(
             conn, aid, "numbers",
             comp.ticker,
             "la valoración",
             ["Faltan datos de mercado o flujo de caja para calcular escenarios y proyecciones; no se marca como completado."],
         )
+    from src.deep import trace as T
+
+    _result(conn, aid, "trace", T.trace(conn, aid))
     stage("done", commit=False)
     report.write(conn, aid, fast)
     conn.commit()

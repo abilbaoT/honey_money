@@ -81,47 +81,174 @@ def _inject_extra_questions(base_prompt: str, extra: List[str]) -> str:
     return base_prompt + "\n" + block
 
 
-def read_document(conn: sqlite3.Connection, doc_id: str, company: str,
-                  profile: Optional[Dict[str, Any]] = None) -> Tuple[int, int]:
-    """Reads what is missing of one document; returns (chunks done, chunks waiting for the LLM)."""
+def _valid_answer(answer: Any) -> bool:
+    return (isinstance(answer, dict) and isinstance(answer.get("facts"), list) and isinstance(answer.get("data", []), list)
+            and all(isinstance(item, dict) for name in ("facts", "data") for item in answer.get(name, [])))
+
+
+def _record(conn, doc_id: str, version: str, chunk_no: int, *, key: str, content_key: str, status: str,
+            attempt: int = 0, outcome: Optional[str] = None, received: Optional[int] = None,
+            confirmed: Optional[int] = None, empty_reason: Optional[str] = None) -> None:
+    upsert(conn, "reading", {"document_id": doc_id, "questionnaire_version": version, "chunk": chunk_no, "llm_key": key,
+                             "status": status, "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                             "content_key": content_key, "attempt": attempt, "outcome": outcome, "received": received,
+                             "confirmed": confirmed, "empty_reason": empty_reason},
+           ["document_id", "questionnaire_version", "chunk"])
+
+
+def _outcome(received: int, confirmed: int, empty_reason: Optional[str], attempt: int) -> str:
+    if confirmed:
+        return "facts"
+    if received:
+        return "unsupported"                     # something came back but nothing survived the checks
+    return "confirmed_empty" if attempt and empty_reason else "empty"
+
+
+def _prompts(conn, doc, company: str, profile: Optional[Dict[str, Any]]):
     cfg = load()["reading"]
-    version = reading_version(profile)
-    doc = conn.execute("SELECT * FROM document WHERE id=?", (doc_id,)).fetchone()
     chunks, scope = plan(conn, doc, profile=profile)
-    max_facts = cfg["max_facts_per_chunk"]
-    system = prompt("read_system.md").replace("{max_facts}", str(max_facts))
+    system = prompt("read_system.md").replace("{max_facts}", str(cfg["max_facts_per_chunk"]))
     extra_q = (((profile or {}).get("reading") or {}).get("extra_questions") or {}).get(doc_kind(doc)) or []
-    done = waiting = 0
+    users = []
     for i, chunk in enumerate(chunks):
         note = f"Fragmento {i + 1} de {len(chunks)}. {scope}".strip()
         tmpl = _inject_extra_questions(prompt(questionnaire(doc)), extra_q)
-        user = tmpl.format(section=doc["section"], company=company, filed=doc["filed_at"],
-                           period=doc["period_end"], items=doc["items"], scope=note, text=chunk)
+        users.append(tmpl.format(section=doc["section"], company=company, filed=doc["filed_at"],
+                                 period=doc["period_end"], items=doc["items"], scope=note, text=chunk))
+    return chunks, system, users
+
+
+def read_document(conn: sqlite3.Connection, doc_id: str, company: str,
+                  profile: Optional[Dict[str, Any]] = None) -> Tuple[int, int]:
+    """Reads what is missing of one document; returns (chunks done, chunks waiting for the LLM).
+
+    A chunk already answered for the same prompt is never asked again, including one completed by a
+    targeted re-read (`reread`). Each answer records what came back and what survived verification."""
+    version = reading_version(profile)
+    doc = conn.execute("SELECT * FROM document WHERE id=?", (doc_id,)).fetchone()
+    chunks, system, users = _prompts(conn, doc, company, profile)
+    done = waiting = 0
+    for i, (chunk, user) in enumerate(zip(chunks, users)):
         stage = f"reading:{doc_id}:{i}"
-        row = conn.execute("SELECT status,llm_key FROM reading WHERE document_id=? AND questionnaire_version=? AND chunk=?",
-                           (doc_id, version, i)).fetchone()
-        if row and row["status"] == "done" and row["llm_key"] == llm._key(stage, system, user):
+        content_key = llm._key(stage, system, user)
+        row = conn.execute("SELECT status, llm_key, content_key, attempt, outcome FROM reading "
+                           "WHERE document_id=? AND questionnaire_version=? AND chunk=?", (doc_id, version, i)).fetchone()
+        if row and row["status"] == "done" and content_key in (row["llm_key"], row["content_key"]):
+            if row["outcome"] is None:
+                _backfill_outcome(conn, doc_id, version, i)
             done += 1
             continue
         key, answer = llm.ask(conn, stage, system, user)
-        status = "waiting" if answer is None else "done"
-        if answer is not None:
-            if not isinstance(answer.get("facts"), list) or not isinstance(answer.get("data", []), list) or not all(
-                isinstance(item, dict) for name in ("facts", "data") for item in answer.get(name, [])
-            ):
-                conn.execute("DELETE FROM llm_call WHERE key=?", (key,))
-                conn.commit()
-                raise ValueError(f"{stage}: respuesta de lectura inválida")
-            _store_facts(conn, doc_id, version, i, chunk, answer)
-            done += 1
-        else:
+        if answer is None:
             waiting += 1
-        upsert(conn, "reading", {"document_id": doc_id, "questionnaire_version": version, "chunk": i, "llm_key": key,
-                                 "status": status, "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds")},
-               ["document_id", "questionnaire_version", "chunk"])
+            _record(conn, doc_id, version, i, key=key, content_key=content_key, status="waiting")
+            continue
+        if not _valid_answer(answer):
+            conn.execute("DELETE FROM llm_call WHERE key=?", (key,))
+            conn.commit()
+            raise ValueError(f"{stage}: respuesta de lectura inválida")
+        received, confirmed = _store_facts(conn, doc_id, version, i, chunk, answer)
+        _record(conn, doc_id, version, i, key=key, content_key=content_key, status="done",
+                outcome=_outcome(received, confirmed, None, 0), received=received, confirmed=confirmed)
+        done += 1
     for action in ("DELETE FROM reading", "UPDATE fact SET verified=0", "UPDATE datum SET verified=0"):
         conn.execute(f"{action} WHERE document_id=? AND questionnaire_version=? AND chunk>=?",
                      (doc_id, version, len(chunks)))
+    conn.commit()
+    return done, waiting
+
+
+def _backfill_outcome(conn, doc_id: str, version: str, chunk_no: int) -> None:
+    """Readings stored before outcomes were recorded: count what the chunk kept."""
+    n = {t: conn.execute(f"SELECT COUNT(*), SUM(verified) FROM {t} WHERE document_id=? AND questionnaire_version=? AND chunk=?",
+                         (doc_id, version, chunk_no)).fetchone() for t in ("fact", "datum")}
+    received = sum(int(r[0] or 0) for r in n.values())
+    confirmed = sum(int(r[1] or 0) for r in n.values())
+    conn.execute("UPDATE reading SET outcome=?, received=?, confirmed=? WHERE document_id=? AND questionnaire_version=? AND chunk=?",
+                 (_outcome(received, confirmed, None, 0), received, confirmed, doc_id, version, chunk_no))
+
+
+def material_section(doc_id: str) -> bool:
+    return doc_id.endswith(tuple(load()["reading"]["material_sections"]))
+
+
+def status(conn: sqlite3.Connection, doc_ids: List[str], profile: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """What the reading of a set of documents received and confirmed, by filing, section and chunk.
+
+    `unsupported` lists the material sections with nothing verified that a targeted re-read may still fix;
+    `exhausted` those for which the configured re-reads were spent; `confirmed_empty` the sections whose
+    re-read confirmed, with a reason, that they hold nothing relevant."""
+    version = reading_version(profile)
+    limit = int(load()["llm"]["max_validation_retries"])
+    docs: Dict[str, Any] = {}
+    for d in doc_ids:
+        rows = conn.execute("SELECT chunk, status, attempt, outcome, received, confirmed, empty_reason FROM reading "
+                            "WHERE document_id=? AND questionnaire_version=? ORDER BY chunk", (d, version)).fetchall()
+        meta = conn.execute("SELECT form, section, accession, filed_at, url FROM document WHERE id=?", (d,)).fetchone()
+        chunks = [dict(r) for r in rows]
+        docs[d] = {"form": meta["form"] if meta else None, "section": meta["section"] if meta else None,
+                   "accession": meta["accession"] if meta else None, "filed_at": meta["filed_at"] if meta else None,
+                   "material": material_section(d), "chunks": chunks,
+                   "received": sum(int(c["received"] or 0) for c in chunks),
+                   "confirmed": sum(int(c["confirmed"] or 0) for c in chunks),
+                   "pending": sum(1 for c in chunks if c["status"] != "done")}
+    total_confirmed = sum(x["confirmed"] for x in docs.values())
+    unsupported, exhausted, confirmed_empty = [], [], []
+    for d, x in docs.items():
+        if x["pending"] or x["confirmed"] or not x["chunks"]:
+            continue
+        if all(c["outcome"] == "confirmed_empty" for c in x["chunks"]):
+            confirmed_empty.append(d)
+            continue
+        if not (x["material"] or total_confirmed == 0):
+            continue
+        if min(int(c["attempt"] or 0) for c in x["chunks"]) >= limit:
+            exhausted.append(d)
+        else:
+            unsupported.append(d)
+    return {"version": version, "documents": docs, "confirmed": total_confirmed, "unsupported": unsupported,
+            "exhausted": exhausted, "confirmed_empty": confirmed_empty, "limit": limit}
+
+
+def reread(conn: sqlite3.Connection, doc_id: str, company: str, profile: Optional[Dict[str, Any]] = None,
+           why: str = "") -> Tuple[int, int]:
+    """Targeted re-read of the chunks of one document that came back without anything verified.
+
+    The request carries extraction instructions and the table headers of the chunk, and a key of its own
+    (content, reading version with language and profile, attempt). Chunks with verified facts are never
+    asked again; earlier answers and their citations are kept, so a failed retry cannot undo them."""
+    version = reading_version(profile)
+    limit = int(load()["llm"]["max_validation_retries"])
+    doc = conn.execute("SELECT * FROM document WHERE id=?", (doc_id,)).fetchone()
+    chunks, system, users = _prompts(conn, doc, company, profile)
+    done = waiting = 0
+    for i, (chunk, user) in enumerate(zip(chunks, users)):
+        row = conn.execute("SELECT * FROM reading WHERE document_id=? AND questionnaire_version=? AND chunk=?",
+                           (doc_id, version, i)).fetchone()
+        if not row or row["status"] != "done" or row["outcome"] in ("facts", "confirmed_empty") \
+                or int(row["attempt"] or 0) >= limit:
+            continue
+        attempt = int(row["attempt"] or 0) + 1
+        table = "; ".join(D.table_context(chunk)) or "ninguno"
+        targeted = prompt(load()["reading"]["targeted_prompt"]).format(
+            version=version, attempt=attempt, form=doc["form"], section=doc["section"], company=company,
+            filed=doc["filed_at"], period=doc["period_end"], why=why or doc_id, table_context=table, questionnaire=user)
+        key, answer = llm.ask(conn, f"reading:{doc_id}:{i}:targeted{attempt}", system, targeted)
+        if answer is None:
+            waiting += 1
+            continue
+        if not _valid_answer(answer):
+            conn.execute("DELETE FROM llm_call WHERE key=?", (key,))
+            conn.execute("UPDATE reading SET attempt=?, outcome='invalid' WHERE document_id=? AND questionnaire_version=? AND chunk=?",
+                         (attempt, doc_id, version, i))
+            conn.commit()
+            continue
+        received, confirmed = _store_facts(conn, doc_id, version, i, chunk, answer, keep_previous=True)
+        reason = str(answer.get("empty_reason") or "").strip() or None
+        _record(conn, doc_id, version, i, key=key, content_key=row["content_key"] or row["llm_key"], status="done",
+                attempt=attempt, outcome=_outcome(received, confirmed, reason, attempt), received=received,
+                confirmed=confirmed, empty_reason=reason if not confirmed else None)
+        done += 1
     conn.commit()
     return done, waiting
 
@@ -131,15 +258,21 @@ def supported_percentages(statement: str, quote: str) -> bool:
                for x in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", statement))
 
 
-def _store_facts(conn: sqlite3.Connection, doc_id: str, version: str, chunk_no: int, chunk: str, answer: Dict) -> None:
+def _store_facts(conn: sqlite3.Connection, doc_id: str, version: str, chunk_no: int, chunk: str, answer: Dict,
+                 keep_previous: bool = False) -> Tuple[int, int]:
+    """Stores the facts and data of one answer; returns (received, verified). A targeted re-read keeps
+    the rows of earlier answers (`keep_previous`) so their identifiers and citations stay valid."""
     from src.contracts import normalize_fact_topic, normalize_fact_type
 
     cfg = load()["reading"]
-    for table in ("fact", "datum"):
-        # Keep primary keys stable for references from earlier analyses.
-        conn.execute(f"UPDATE {table} SET verified=0 WHERE document_id=? AND questionnaire_version=? AND chunk=?",
-                     (doc_id, version, chunk_no))
+    if not keep_previous:
+        for table in ("fact", "datum"):
+            # Keep primary keys stable for references from earlier analyses.
+            conn.execute(f"UPDATE {table} SET verified=0 WHERE document_id=? AND questionnaire_version=? AND chunk=?",
+                         (doc_id, version, chunk_no))
+    received = confirmed = 0
     for f in answer.get("facts", []):
+        received += 1
         quote = str(f.get("quote", ""))
         ft_norm = normalize_fact_type(f.get("type"), default="inference")
         ftype = ft_norm if ft_norm in cfg["fact_types"] else "inference"
@@ -147,16 +280,24 @@ def _store_facts(conn: sqlite3.Connection, doc_id: str, version: str, chunk_no: 
         topic = tp_norm if tp_norm in cfg["topics"] else "other"
         statement = str(f.get("statement") or "").strip()
         ok = bool(statement) and D.quote_in(quote, chunk) and supported_percentages(statement, quote)
-        conn.execute("INSERT INTO fact (document_id, questionnaire_version, chunk, topic, type, statement, quote, verified) "
-                     "VALUES (?,?,?,?,?,?,?,?)",
-                     (doc_id, version, chunk_no, topic, ftype, statement, quote, int(ok)))
+        ctx = D.quote_context(quote, chunk) if ok else {"heading": None, "excerpt": None}
+        conn.execute("INSERT INTO fact (document_id, questionnaire_version, chunk, topic, type, statement, quote, verified, "
+                     "heading, excerpt) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (doc_id, version, chunk_no, topic, ftype, statement, quote, int(ok), ctx["heading"], ctx["excerpt"]))
+        confirmed += int(ok)
     for d in answer.get("data", []) or []:
+        received += 1
         if d.get("kind") not in cfg["data_kinds"] or not isinstance(d.get("fields"), dict):
             continue
         quote = str(d.get("quote", ""))
         ok = D.quote_in(quote, chunk) and valid_fields(d["kind"], d["fields"], quote)
-        conn.execute("INSERT INTO datum (document_id, questionnaire_version, chunk, kind, fields, quote, verified) VALUES (?,?,?,?,?,?,?)",
-                     (doc_id, version, chunk_no, d["kind"], json.dumps(d["fields"], ensure_ascii=False), quote, int(ok)))
+        ctx = D.quote_context(quote, chunk) if ok else {"heading": None, "excerpt": None}
+        conn.execute("INSERT INTO datum (document_id, questionnaire_version, chunk, kind, fields, quote, verified, heading, excerpt) "
+                     "VALUES (?,?,?,?,?,?,?,?,?)",
+                     (doc_id, version, chunk_no, d["kind"], json.dumps(d["fields"], ensure_ascii=False), quote, int(ok),
+                      ctx["heading"], ctx["excerpt"]))
+        confirmed += int(ok)
+    return received, confirmed
 
 
 NUMERIC = ("low", "high", "gaap", "adjusted", "amount_usd", "margin_points", "shares", "price", "volume")

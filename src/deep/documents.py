@@ -5,7 +5,7 @@ Pure functions (no network, no database), so they can be tested with small texts
 import difflib
 import html
 import re
-from typing import Dict, List, Tuple
+from typing import Optional, Dict, List, Tuple
 
 TENK_ITEMS = ("1A", "1B", "1C", "1", "2", "3", "4", "5", "6", "7A", "7", "8", "9A", "9B", "9C", "9", "10")
 _INLINE_REJECT = (
@@ -262,3 +262,47 @@ def quote_in(quote: str, text: str) -> bool:
             return False
         pos = i + len(part)
     return True
+
+
+_SCALE_HEADER = re.compile(r"\(?\s*(?:in|en)\s+(thousands|millions|billions|miles|millones)\b[^)\n]{0,60}\)?", re.I)
+
+
+def table_context(text: str, limit: int = 3) -> List[str]:
+    """Lines of a chunk that state the scale of its tables («in millions, except per share data»)."""
+    seen: List[str] = []
+    for line in text.splitlines():
+        m = _SCALE_HEADER.search(line)
+        if m and len(line) <= 200 and line.strip() not in seen:
+            seen.append(line.strip())
+        if len(seen) >= limit:
+            break
+    return seen
+
+
+def _looks_like_heading(line: str) -> bool:
+    """A short title line: no figures beyond an item or note number, no amounts, no closing punctuation."""
+    s = line.strip()
+    return (3 <= len(s) <= 120 and not s.endswith((".", ";", ",", ":")) and "$" not in s and "%" not in s
+            and sum(ch.isdigit() for ch in s) <= 4 and not s.startswith("("))
+
+
+def quote_context(quote: str, text: str, width: int = 400) -> Dict[str, Optional[str]]:
+    """Where a verified quote sits in its chunk: the nearest heading above it, the scale header of its
+    table and an excerpt of the surrounding lines. Kept in SQLite so the citation survives cache pruning."""
+    parts = [normalize_quote(x) for x in re.split(r"\.\.\.|…", quote) if x.strip()]
+    lines = text.splitlines()
+    hit = None
+    if parts:
+        for i, line in enumerate(lines):
+            if parts[0][:40] and parts[0][:40] in normalize_quote(line):
+                hit = i
+                break
+    if hit is None:
+        return {"heading": None, "excerpt": None}
+    heading = next((lines[j].strip() for j in range(hit - 1, max(-1, hit - 40), -1) if _looks_like_heading(lines[j])), None)
+    scale = next((lines[j].strip() for j in range(hit, max(-1, hit - 60), -1) if _SCALE_HEADER.search(lines[j])), None)
+    if scale and scale != heading:
+        heading = f"{heading} · {scale}" if heading else scale
+    lo, hi = max(0, hit - 1), min(len(lines), hit + 2)
+    excerpt = "\n".join(x.strip() for x in lines[lo:hi] if x.strip())
+    return {"heading": heading[:300] if heading else None, "excerpt": excerpt[:width] or None}

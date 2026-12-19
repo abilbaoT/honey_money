@@ -140,7 +140,8 @@ def test_changed_numbers_reach_the_reader_even_when_prose_is_unchanged(tmp_path)
         text.write_text(f"Same heading\nRevenue increased by {amount}% over last year.")
         conn.execute("INSERT INTO document (id,cik,form,filed_at,text_path,prior_id) VALUES (?,?,'10-K',?,?,?)",
                      (doc, "1", "2026-01-01", str(text), "prior" if doc == "now" else None))
-    conn.execute("INSERT INTO reading VALUES ('prior',?,0,'k','done','2026-01-01')", (read.reading_version(),))
+    conn.execute("INSERT INTO reading (document_id, questionnaire_version, chunk, llm_key, status, created_at) "
+                 "VALUES ('prior',?,0,'k','done','2026-01-01')", (read.reading_version(),))
     text.with_suffix(".changes.json").write_text('["same"]')
     chunks, _ = read.plan(conn, conn.execute("SELECT * FROM document WHERE id='now'").fetchone())
     assert chunks == ["Revenue increased by 12% over last year."]
