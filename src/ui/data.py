@@ -155,6 +155,27 @@ def _latest_review_run(conn: sqlite3.Connection) -> Optional[Dict[str, Any]]:
         return None
 
 
+def legacy_commission_preview() -> Optional[Dict[str, Any]]:
+    """Ajustes: a default commission an earlier version saved in USD, with its EUR value at the latest rate."""
+    from src import user_settings
+    from src.portfolio.market import fetch_eurusd, fx_on_date
+
+    usd = user_settings.legacy_commission_usd()
+    if usd is None:
+        return None
+    today = date.today().isoformat()
+    try:
+        fx_df = fetch_eurusd(today, online=False)
+    except Exception:
+        fx_df = None
+    fx = fx_on_date(fx_df, today) if fx_df is not None else None
+    fx_date = None
+    if fx and fx_df is not None and not fx_df.empty:
+        prior = fx_df[fx_df["date"] <= today]
+        fx_date = str(prior["date"].iloc[-1]) if not prior.empty else None
+    return {"usd": usd, "fx": fx, "fx_date": fx_date, "eur": round(usd / fx, 2) if fx else None}
+
+
 def load_macro_view(cutoff: Optional[str] = None, years: int = 3) -> Dict[str, Any]:
     conn = _connect_if_exists()
     if conn is None:
@@ -1784,8 +1805,11 @@ def load_journal_view(ticker_filter: Optional[str] = None, strategy_filter: Opti
     try:
         bench = cfg["market"]["benchmark_symbol"]
         closed_tks = [cp["ticker"] for cp in pf.get("closed_positions") or []]
-        mkt = tracked_quotes(conn, sorted(set(closed_tks) | {bench}), today_iso, online=False, cfg=cfg)
+        sold_tks = [str(r[0]).upper() for r in conn.execute(
+            "SELECT DISTINCT ticker FROM portfolio_trade WHERE trade_type='SELL' AND voided_at IS NULL").fetchall()]
+        mkt = tracked_quotes(conn, sorted(set(closed_tks) | set(sold_tks) | {bench}), today_iso, online=False, cfg=cfg)
         closed_eval = pf_journal.evaluate_closed_positions(conn, pf, mkt, mkt.get(bench), today_iso, cfg=cfg)
+        sales_eval = pf_journal.evaluate_sales(conn, mkt, mkt.get(bench), today_iso, cfg=cfg)
 
         raw_f = (ticker_filter or "").strip()
         tk_low = raw_f.lower()
@@ -1844,9 +1868,13 @@ def load_journal_view(ticker_filter: Optional[str] = None, strategy_filter: Opti
         known_tickers = sorted({str(r["ticker"]).upper() for r in known_rows if r["ticker"]})
         resolved_ticker = raw_f.upper() if raw_f.upper() in known_tickers else (search_company_token(raw_f) or "" if raw_f else "")
 
+        if tk_low or st_f:
+            sales_eval["sales"] = [s for s in sales_eval["sales"]
+                                   if _matches_query(s["ticker"]) and (not st_f or s["strategy_id"] == st_f)]
         return {
             "available": True,
             "closed_eval": closed_eval,
+            "sales_eval": sales_eval,
             "snapshots": snapshots,
             "notes": notes,
             "open_positions": pf.get("open_positions") or [],

@@ -483,6 +483,18 @@ def _declared_cash_eur(conn: sqlite3.Connection) -> float:
     return float(json.loads(row["value"])) if row and row["value"] else float(user_settings.value("cash_eur") or 0.0)
 
 
+def _move_declared_cash(conn: sqlite3.Connection, delta_eur: float) -> Optional[float]:
+    """Adds `delta_eur` to the declared cash (never below zero) and saves it, committing with the caller's
+    changes. None when there is nothing to move."""
+    if abs(delta_eur) < 0.005:
+        return None
+    from src import user_settings
+
+    new_cash = round(max(0.0, _declared_cash_eur(conn) + delta_eur), 2)
+    user_settings.save(conn, {"cash_eur": new_cash})
+    return new_cash
+
+
 def _fx_recorded_for(conn: sqlite3.Connection, cik: str, on_or_before: str) -> Optional[float]:
     """EUR/USD the user recorded with their latest trade of the company on or before a date."""
     row = conn.execute(
@@ -570,10 +582,15 @@ def record_trade(
     else:
         fx = _check_fx(fx_eurusd)
 
+    from src import user_settings
+
+    legacy_usd = user_settings.legacy_commission_usd()
     if commission_usd is not None:
-        comm = float(commission_usd)
+        comm = float(commission_usd)                   # typed for this trade (an explicit 0 wins)
+    elif legacy_usd is not None:
+        comm = legacy_usd                              # unconfirmed default of an earlier version: still USD
     elif default_comm_eur is not None:
-        comm = round(float(default_comm_eur) * fx, 4)
+        comm = round(float(default_comm_eur) * fx, 4)  # EUR default converted once, at the trade's rate
     else:
         comm = default_comm_usd_fallback
     if not (math.isfinite(comm) and comm >= 0):
@@ -646,6 +663,10 @@ def record_trade(
             new_cash_eur = round(cur_cash + delta_eur, 2)
         cash_delta_eur = round(new_cash_eur - cur_cash, 2)
 
+    later = conn.execute(
+        "SELECT COUNT(*), MAX(trade_date) FROM portfolio_trade WHERE position_id=? AND voided_at IS NULL "
+        "AND trade_date > ?", (pos_id, tdate),
+    ).fetchone()
     cur = conn.execute(
         "INSERT INTO portfolio_trade (position_id, cik, ticker, trade_type, trade_date, shares, price_usd, "
         "fx_eurusd, commission_usd, notes, exit_reason, cash_delta_eur, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -676,6 +697,8 @@ def record_trade(
         "trade": trade_dict,
         "position": pos_dict,
         "snapshot": snapshot,
+        "proceeds_eur": round(max(0.0, qty * px - comm) / fx, 2) if ttype == "SELL" else None,
+        "retroactive": {"later_trades": int(later[0]), "latest": later[1]} if later[0] else None,
         "cash_delta_eur": cash_delta_eur,
         "new_cash_eur": new_cash_eur,
         "cash_shortfall_eur": cash_shortfall_eur,
@@ -885,8 +908,13 @@ def decide_dividend(
     withholding_rate: Optional[float] = None,
     amount_per_share_usd: Optional[float] = None,
     fx_eurusd: Optional[float] = None,
+    add_to_cash: bool = False,
 ) -> Dict[str, Any]:
-    """Confirms (with optional edited withholding/amount/FX) or dismisses a proposed dividend."""
+    """Confirms (with optional edited withholding/amount/FX) or dismisses a proposed dividend.
+
+    The declared cash moves only when the user ticks `add_to_cash`, by the net amount in EUR at the
+    dividend's rate. The movement is recorded with the dividend (`cash_delta_eur`): confirming again or
+    correcting replaces it, dismissing reverses it, so each dividend affects the cash once."""
     row = conn.execute("SELECT * FROM portfolio_dividend WHERE id=?", (div_id,)).fetchone()
     if not row:
         raise ValueError(f"Dividendo {div_id} no encontrado.")
@@ -912,13 +940,18 @@ def decide_dividend(
     gross = round(float(row["shares_at_ex"]) * amt, 4)
     wh = round(gross * wh_rate, 4)
     net = round(gross - wh, 4)
+    old_cash = float(row["cash_delta_eur"] or 0.0)
+    new_cash_delta = round(net / fx, 2) if (new_status == "confirmed" and add_to_cash) else 0.0
     conn.execute(
         "UPDATE portfolio_dividend SET amount_per_share_usd=?, gross_usd=?, withholding_rate=?, "
-        "withholding_usd=?, net_usd=?, fx_eurusd=?, status=?, decided_at=? WHERE id=?",
-        (amt, gross, wh_rate, wh, net, fx, new_status, _now(), div_id),
+        "withholding_usd=?, net_usd=?, fx_eurusd=?, status=?, decided_at=?, cash_delta_eur=? WHERE id=?",
+        (amt, gross, wh_rate, wh, net, fx, new_status, _now(), new_cash_delta, div_id),
     )
+    new_cash = _move_declared_cash(conn, new_cash_delta - old_cash)
     conn.commit()
-    return dict(conn.execute("SELECT * FROM portfolio_dividend WHERE id=?", (div_id,)).fetchone())
+    out = dict(conn.execute("SELECT * FROM portfolio_dividend WHERE id=?", (div_id,)).fetchone())
+    out["new_cash_eur"] = new_cash
+    return out
 
 
 def record_manual_dividend(
@@ -931,7 +964,10 @@ def record_manual_dividend(
     fx_eurusd: Optional[float] = None,
     pay_date: Optional[str] = None,
     online: bool = False,
+    add_to_cash: bool = False,
 ) -> Dict[str, Any]:
+    """Records a dividend by hand; it replaces any automatic one of the same ex-date. Cash as in
+    `decide_dividend`: only with `add_to_cash`, and a replaced dividend gives back what it had added."""
     ex_dt = str(ex_date).strip()[:10]
     date.fromisoformat(ex_dt)
     amt = float(amount_per_share_usd)
@@ -967,8 +1003,12 @@ def record_manual_dividend(
     # The hand-recorded dividend replaces the automatic one of the same ex-date (proposed or already
     # confirmed: this is how a confirmed amount is corrected), which stays as dismissed: never counted twice.
     pid = int(pos["id"])
+    replaced_cash = conn.execute(
+        "SELECT COALESCE(SUM(cash_delta_eur), 0) FROM portfolio_dividend WHERE position_id=? AND ex_date=?",
+        (pid, ex_dt),
+    ).fetchone()[0]
     conn.execute(
-        "UPDATE portfolio_dividend SET status='dismissed', decided_at=? "
+        "UPDATE portfolio_dividend SET status='dismissed', decided_at=?, cash_delta_eur=0 "
         "WHERE position_id=? AND ex_date=? AND source<>'manual' AND status<>'dismissed'",
         (_now(), pid, ex_dt),
     )
@@ -997,13 +1037,17 @@ def record_manual_dividend(
             "source": "manual",
             "created_at": now,
             "decided_at": now,
+            "cash_delta_eur": round(net / fx, 2) if add_to_cash else 0.0,
         },
         ["position_id", "ex_date", "source"],
     )
+    new_cash = _move_declared_cash(conn, (round(net / fx, 2) if add_to_cash else 0.0) - float(replaced_cash or 0.0))
     conn.commit()
-    return dict(
+    out = dict(
         conn.execute(
             "SELECT * FROM portfolio_dividend WHERE position_id=? AND ex_date=? AND source='manual'",
             (int(pos["id"]), ex_dt),
         ).fetchone()
     )
+    out["new_cash_eur"] = new_cash
+    return out

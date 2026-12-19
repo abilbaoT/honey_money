@@ -229,6 +229,19 @@ def _opt_float(raw: Optional[str]) -> Optional[float]:
     return float(str(raw).strip().replace(",", "."))
 
 
+def _opt_amount(raw: Optional[str], label: str) -> Optional[float]:
+    """An optional Cartera amount: empty is None (not zero); otherwise `parse_amount` (both languages,
+    ambiguous thousands refused)."""
+    if raw is None or not str(raw).strip():
+        return None
+    return _amount(raw, label)
+
+
+def _amount(raw: str, label: str) -> float:
+    from src.user_settings import parse_amount
+    return parse_amount(raw, label)
+
+
 def _redirect_msg(url: str, msg: str = "", err: str = "") -> RedirectResponse:
     sep = "&" if "?" in url else "?"
     if err:
@@ -896,7 +909,7 @@ def create_app(
         try:
             tk_clean = ticker.strip().upper().split("|", 1)[0]
             td = trade_date or date.today().isoformat()
-            px = float(price_usd.replace(",", "."))
+            px = _amount(price_usd, choose("Precio", "Price"))
             warn = pf_store.check_trade_price(conn, tk_clean, td, px, online=False)
             if warn is None and not os.getenv("PYTEST_CURRENT_TEST"):
                 # Brand-new external ticker not yet in local cache: fetch close once online so BUY is checked like SELL
@@ -942,7 +955,7 @@ def create_app(
             if entry_mode.strip().lower() == "external":
                 sid_clean = "EXTERNAL"
 
-            px = float(price_usd.replace(",", "."))
+            px = _amount(price_usd, choose("Precio", "Price"))
             is_sell = str(trade_type or "").strip().upper() == "SELL"
             if not is_sell and entry_mode.strip().lower() != "external" and sid_clean and sid_clean != "EXTERNAL":
                 from src.portfolio.metrics import deep_snapshot_for_pair
@@ -984,16 +997,16 @@ def create_app(
                     )
             tw_raw = _opt_float(target_weight_pct)
             tw = (tw_raw / 100.0) if tw_raw is not None else None
-            comm_opt = _opt_float(commission_usd)
+            comm_opt = _opt_amount(commission_usd, choose("Comisión", "Commission"))
             res = pf_store.record_trade(
                 conn,
                 ticker_or_cik=tk_clean,
                 trade_type=trade_type,
                 trade_date=trade_date or date.today().isoformat(),
-                shares=float(shares.replace(",", ".")),
+                shares=_amount(shares, choose("Acciones", "Shares")),
                 price_usd=px,
                 strategy_id=sid_clean or None,
-                fx_eurusd=_opt_float(fx_eurusd),
+                fx_eurusd=_opt_amount(fx_eurusd, "EUR/USD"),
                 commission_usd=comm_opt,
                 notes=notes,
                 close_reason=close_reason,
@@ -1014,12 +1027,29 @@ def create_app(
                     f" Liquidez actualizada a {_fmt_eur(res['new_cash_eur'], 2)}.",
                     f" Cash updated to {_fmt_eur(res['new_cash_eur'], 2)}.",
                 )
+            elif res.get("proceeds_eur") is not None:
+                cash_note = choose(
+                    f" Tu liquidez declarada no cambia: los {_fmt_eur(res['proceeds_eur'], 2)} netos quedan fuera "
+                    "(elige «Sumar a liquidez» para sumarlos).",
+                    f" Your declared cash is unchanged: the net {_fmt_eur(res['proceeds_eur'], 2)} stay outside it "
+                    "(choose «Add to cash» to add them).",
+                )
             if res.get("cash_shortfall_eur"):
                 cash_note += choose(
                     f" La compra superaba tu liquidez declarada en {_fmt_eur(res['cash_shortfall_eur'], 2)}: "
                     "esa parte cuenta como dinero nuevo.",
                     f" The purchase exceeded your declared cash by {_fmt_eur(res['cash_shortfall_eur'], 2)}: "
                     "that part counts as new money.",
+                )
+            if res.get("retroactive"):
+                rt = res["retroactive"]
+                cash_note += choose(
+                    f" Atención: es anterior a {rt['later_trades']} operación(es) ya registradas de {tr['ticker']} "
+                    f"(la última, del {rt['latest']}); las acciones, el coste y la rentabilidad se recalculan desde "
+                    "esa fecha sin modificar las demás operaciones.",
+                    f" Note: it predates {rt['later_trades']} trade(s) already recorded for {tr['ticker']} "
+                    f"(latest on {rt['latest']}); shares, cost and returns are recomputed from that date without "
+                    "changing the other trades.",
                 )
             shares_disp = _fmt_num(tr["shares"], 4).rstrip("0").rstrip(",.")
             return _redirect_msg(
@@ -1083,7 +1113,7 @@ def create_app(
     ):
         conn = connect()
         try:
-            sp = pf_store.record_split(conn, ticker, split_date, float(ratio.replace(",", ".")), source="manual")
+            sp = pf_store.record_split(conn, ticker, split_date, _amount(ratio, choose("Relación", "Ratio")), source="manual")
             return _redirect_msg(
                 "/portfolio",
                 msg=choose(
@@ -1107,15 +1137,15 @@ def create_app(
     ):
         conn = connect()
         try:
-            wh = (float(withholding_pct.replace(",", ".")) / 100.0) if withholding_pct.strip() else None
+            wh = (_amount(withholding_pct, choose("Retención", "Withholding")) / 100.0) if withholding_pct.strip() else None
             dv = pf_store.record_manual_dividend(
                 conn,
                 ticker_or_cik=ticker,
                 ex_date=ex_date,
-                amount_per_share_usd=float(amount_per_share_usd.replace(",", ".")),
-                shares_at_ex=_opt_float(shares_at_ex),
+                amount_per_share_usd=_amount(amount_per_share_usd, choose("Dividendo por acción", "Dividend per share")),
+                shares_at_ex=_opt_amount(shares_at_ex, choose("Acciones", "Shares")),
                 withholding_rate=wh,
-                fx_eurusd=_opt_float(fx_eurusd),
+                fx_eurusd=_opt_amount(fx_eurusd, "EUR/USD"),
                 online=False,
             )
             return _redirect_msg(
@@ -1137,23 +1167,29 @@ def create_app(
         withholding_pct: str = Form(""),
         amount_per_share_usd: str = Form(""),
         fx_eurusd: str = Form(""),
+        add_to_cash: str = Form(""),
     ):
         conn = connect()
         try:
-            wh = (float(withholding_pct.replace(",", ".")) / 100.0) if withholding_pct.strip() else None
+            wh = (_amount(withholding_pct, choose("Retención", "Withholding")) / 100.0) if withholding_pct.strip() else None
             dv = pf_store.decide_dividend(
                 conn,
                 div_id=div_id,
                 action=action,
                 withholding_rate=wh,
-                amount_per_share_usd=_opt_float(amount_per_share_usd),
-                fx_eurusd=_opt_float(fx_eurusd),
+                amount_per_share_usd=_opt_amount(amount_per_share_usd, choose("Dividendo por acción", "Dividend per share")),
+                fx_eurusd=_opt_amount(fx_eurusd, "EUR/USD"),
+                add_to_cash=add_to_cash == "1",
             )
             if dv["status"] == "confirmed":
                 msg = choose(
                     f"Dividendo de {dv['ticker']} ({dv['ex_date']}) confirmado.",
                     f"Dividend for {dv['ticker']} ({dv['ex_date']}) confirmed.",
-                )
+                ) + (choose(
+                    f" Liquidez declarada: {_fmt_eur(dv['new_cash_eur'], 2)}.",
+                    f" Declared cash: {_fmt_eur(dv['new_cash_eur'], 2)}.",
+                ) if dv.get("new_cash_eur") is not None else choose(
+                    " Tu liquidez declarada no cambia.", " Your declared cash is unchanged."))
             else:
                 msg = choose(
                     f"Dividendo de {dv['ticker']} ({dv['ex_date']}) descartado.",
@@ -1174,7 +1210,8 @@ def create_app(
             request,
             "settings.html",
             _ctx(request, "settings", choose("Ajustes", "Settings"), view=view, user=D.load_user_settings_view(), active_tab=active_tab,
-                 inventory=recovery.inventory(settings.DATA_DIR), copies=recovery.old_copies()),
+                 inventory=recovery.inventory(settings.DATA_DIR), copies=recovery.old_copies(),
+                 legacy_commission=D.legacy_commission_preview()),
         )
 
     @app.post("/settings/user")
@@ -1200,6 +1237,24 @@ def create_app(
                     else choose("Sin cambios.", "No changes.")
                 ),
             )
+        except ValueError as exc:
+            return _redirect_msg("/settings", err=str(exc))
+        finally:
+            conn.close()
+
+    @app.post("/settings/commission-currency")
+    def settings_commission_currency(amount_eur: str = Form(...)):
+        from src import user_settings
+
+        conn = connect()
+        try:
+            user_settings.confirm_commission_eur(conn, amount_eur)
+            return _redirect_msg("/settings", msg=choose(
+                "Comisión por defecto confirmada en euros: las operaciones nuevas la convierten con su tipo de cambio. "
+                "Las comisiones ya registradas no cambian.",
+                "Default commission confirmed in euros: new trades convert it with their own exchange rate. "
+                "Commissions already recorded do not change.",
+            ))
         except ValueError as exc:
             return _redirect_msg("/settings", err=str(exc))
         finally:

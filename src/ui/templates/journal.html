@@ -197,6 +197,47 @@
   </div>
 </div>
 
+{% set se = view.sales_eval %}
+{% if se and se.sales %}
+<details class="card mb-3" id="journal-sales" open>
+  <summary class="card-header small"><strong>{{ _('Cada venta a 6 y 12 meses frente al S&P 500', 'Each sale at 6 and 12 months vs the S&P 500') }}</strong></summary>
+  <div class="card-body small">
+    <p class="text-secondary mb-2">{{ _('Desde la fecha de cada venta, con dividendos y desdoblamientos en la empresa y en el S&P 500 durante la misma ventana. Las medias ponderan por el importe vendido en euros al tipo de la operación; no incluyen anulaciones ni plazos sin cumplir.', 'From each sale’s own date, with dividends and splits for the company and the S&P 500 over the same window. Averages weight by the amount sold in euros at the trade’s rate; voided sales and horizons not reached yet are left out.') }}</p>
+    <div class="table-responsive mb-2">
+      <table class="table table-sm table-vcenter mb-0 num">
+        <thead><tr><th></th><th class="text-end">{{ _('Vencidas 6 m', 'Matured 6 mo') }}</th><th class="text-end">{{ _('Exceso 6 m', 'Excess 6 mo') }}</th><th class="text-end">{{ _('Vencidas 12 m', 'Matured 12 mo') }}</th><th class="text-end">{{ _('Exceso 12 m', 'Excess 12 mo') }}</th></tr></thead>
+        <tbody>
+        {% for kind, lbl in (('partial', _('Ventas parciales', 'Partial sales')), ('final', _('Cierres definitivos', 'Final closes'))) %}
+          {% set g = se.summary[kind] %}
+          <tr><td>{{ lbl }}</td>
+            <td class="text-end">{{ g['6m'].matured }}{% if g['6m'].pending %} <span class="text-secondary">(+{{ g['6m'].pending }} {{ _('pend.', 'pend.') }})</span>{% endif %}</td>
+            <td class="text-end">{{ g['6m'].excess_vs_spy|pct(1, true) }}</td>
+            <td class="text-end">{{ g['12m'].matured }}{% if g['12m'].pending %} <span class="text-secondary">(+{{ g['12m'].pending }} {{ _('pend.', 'pend.') }})</span>{% endif %}</td>
+            <td class="text-end">{{ g['12m'].excess_vs_spy|pct(1, true) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter mb-0 num">
+        <thead><tr><th>{{ _('Fecha', 'Date') }}</th><th>{{ _('Empresa', 'Company') }}</th><th>{{ _('Tipo', 'Type') }}</th><th class="text-end">{{ _('Vendido', 'Sold') }}</th><th class="text-end">6 m</th><th class="text-end">12 m</th></tr></thead>
+        <tbody>
+        {% for s in se.sales %}
+          <tr><td>{{ s.sale_date }}</td><td><strong>{{ s.ticker }}</strong></td>
+            <td>{{ _('cierre', 'close') if s.kind == 'final' else _('parcial', 'partial') }}</td>
+            <td class="text-end">{{ s.realized_eur|eur(0) }}</td>
+            {% for w in (s.post_6m, s.post_12m) %}
+            <td class="text-end">{% if not w.matured %}<span class="text-secondary">{{ _('en', 'in') }} {{ w.days_remaining }} d</span>{% elif w.excess_vs_spy is none %}<span class="text-secondary">{{ _('sin precio', 'no price') }}</span>{% else %}{{ w.stock_return|pct(1, true) }} <span class="text-secondary">({{ w.excess_vs_spy|pct(1, true) }})</span>{% endif %}</td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</details>
+{% endif %}
+
 <!-- 1. Deterministic Lessons Summary -->
 <div class="row row-cards mb-3">
   <div class="col-lg-6">

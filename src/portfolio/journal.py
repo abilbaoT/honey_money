@@ -693,20 +693,23 @@ def _post_sale_window(
                 "excess_vs_spy": None,
             }
         target_iso = (c_dt + timedelta(days=horizon_days)).isoformat()
-        px_end, dt_end = _series_price_on_or_after(stock_df, target_iso, "close")
+        px_end, dt_end = _total_return_price(stock_df, target_iso, after=True)
         if px_end is None:
-            px_end, dt_end = _series_price_on_or_before(stock_df, as_of, "close")
+            px_end, dt_end = _total_return_price(stock_df, as_of, after=False)
         spy_end, _ = _series_price_on_or_after(spy_df, target_iso, "adj_close")
         if spy_end is None:
             spy_end, _ = _series_price_on_or_before(spy_df, as_of, "adj_close")
     else:
         target_iso = as_of
-        px_end, dt_end = _series_price_on_or_before(stock_df, as_of, "close")
+        px_end, dt_end = _total_return_price(stock_df, as_of, after=False)
         spy_end, _ = _series_price_on_or_before(spy_df, as_of, "adj_close")
 
-    px_start = exit_price_adj
-    if px_start is None:
-        px_start, _ = _series_price_on_or_before(stock_df, close_date, "close")
+    # Stock and S&P 500 both in total-return terms (dividends after the sale count on both sides)
+    close_d, _ = _series_price_on_or_before(stock_df, close_date, "close")
+    adj_d, _ = _total_return_price(stock_df, close_date, after=False)
+    px_start = exit_price_adj if exit_price_adj is not None else close_d
+    if px_start is not None and close_d and adj_d:
+        px_start = px_start * adj_d / close_d
     spy_start, _ = _series_price_on_or_before(spy_df, close_date, "adj_close")
 
     s_ret = round(px_end / px_start - 1.0, 4) if (px_end and px_start and px_start > 0) else None
@@ -743,6 +746,95 @@ def _classify_exit_outcome(w6: Dict[str, Any], w12: Dict[str, Any], wnow: Dict[s
             or (exc is None and s_ret >= lessons["early_return_no_benchmark_min"])):
         return {"code": "early", "label": i18n.choose("Salida prematura", "Early exit") + suffix, "color": "amber"}
     return {"code": "neutral", "label": i18n.choose("En línea con el mercado", "In line with the market") + suffix, "color": "none"}
+
+
+def _total_return_price(df: Optional[pd.DataFrame], target: str, after: bool) -> Tuple[Optional[float], Optional[str]]:
+    """Dividend- and split-adjusted close (`adj_close`, else `close`) on/after or on/before `target`."""
+    col = "adj_close" if (df is not None and "adj_close" in df.columns) else "close"
+    return (_series_price_on_or_after if after else _series_price_on_or_before)(df, target, col)
+
+
+def _sale_window(stock_df: Optional[pd.DataFrame], spy_df: Optional[pd.DataFrame], sale_date: str,
+                 start_adj: Optional[float], spy_start: Optional[float], as_of: str, days: int) -> Dict[str, Any]:
+    target = (date.fromisoformat(sale_date) + timedelta(days=days)).isoformat()
+    if as_of < target:
+        return {"matured": False, "target_date": target,
+                "days_remaining": (date.fromisoformat(target) - date.fromisoformat(as_of)).days}
+    end, end_dt = _total_return_price(stock_df, target, after=True)
+    spy_end, _ = _total_return_price(spy_df, target, after=True)
+    if end_dt is None or end_dt > as_of:
+        end, spy_end = None, None
+    s_ret = round(end / start_adj - 1.0, 4) if (end and start_adj) else None
+    m_ret = round(spy_end / spy_start - 1.0, 4) if (spy_end and spy_start) else None
+    return {"matured": True, "target_date": end_dt or target, "stock_return": s_ret, "spy_return": m_ret,
+            "excess_vs_spy": round(s_ret - m_ret, 4) if (s_ret is not None and m_ret is not None) else None}
+
+
+def evaluate_sales(
+    conn: sqlite3.Connection,
+    market_data: Dict[str, pd.DataFrame],
+    spy_df: Optional[pd.DataFrame],
+    as_of: str,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Every active sale, partial or final, followed 6 and 12 months from its own date with total-return
+    prices (dividends and splits comparable) for the stock and the S&P 500 over the same window.
+
+    Summaries weight the matured sales by the amount realized, in EUR at the trade's own rate; voided sales
+    and horizons not reached yet stay out, and partial sales are kept apart from the closing ones."""
+    c = cfg or load_portfolio_cfg()
+    horizons = list((c.get("journal") or {}).get("post_sale_horizons_days") or [182, 365])
+    h6, h12 = int(horizons[0]), int(horizons[1])
+    rows = [dict(r) for r in conn.execute(
+        "SELECT t.*, p.strategy_id FROM portfolio_trade t JOIN portfolio_position p ON p.id = t.position_id "
+        "WHERE t.trade_type='SELL' AND t.voided_at IS NULL AND t.trade_date <= ? ORDER BY t.trade_date, t.id",
+        (as_of,),
+    ).fetchall()]
+    splits_by_cik: Dict[str, List[Tuple[str, float]]] = {}
+    sales: List[Dict[str, Any]] = []
+    for t in rows:
+        cik, tk, sdate = t["cik"], str(t["ticker"]).upper(), str(t["trade_date"])[:10]
+        if cik not in splits_by_cik:
+            splits_by_cik[cik] = splits_for_cik(conn, cik)
+        left = conn.execute(
+            "SELECT COALESCE(SUM(CASE WHEN trade_type='BUY' THEN shares ELSE -shares END), 0) FROM portfolio_trade "
+            "WHERE position_id=? AND voided_at IS NULL AND (trade_date < ? OR (trade_date = ? AND id <= ?))",
+            (t["position_id"], sdate, sdate, t["id"]),
+        ).fetchone()[0]
+        stock_df = market_data.get(tk)
+        # Start: the sale price on the as-of share basis, carried to total-return terms with that day's ratio
+        px_adj = float(t["price_usd"]) / split_factor_between(splits_by_cik[cik], sdate, as_of)
+        close_d, _ = _series_price_on_or_before(stock_df, sdate, "close")
+        adj_d, _ = _total_return_price(stock_df, sdate, after=False)
+        start = px_adj * (adj_d / close_d) if (close_d and adj_d) else px_adj
+        spy_start, _ = _total_return_price(spy_df, sdate, after=False)
+        sales.append({
+            "trade_id": int(t["id"]), "ticker": tk, "cik": cik, "strategy_id": t["strategy_id"],
+            "sale_date": sdate, "shares": float(t["shares"]), "price_usd": float(t["price_usd"]),
+            "realized_eur": round(float(t["shares"]) * float(t["price_usd"]) / float(t["fx_eurusd"]), 2),
+            "kind": "final" if abs(float(left)) <= 1e-6 else "partial",
+            "post_6m": _sale_window(stock_df, spy_df, sdate, start, spy_start, as_of, h6),
+            "post_12m": _sale_window(stock_df, spy_df, sdate, start, spy_start, as_of, h12),
+        })
+
+    def _summary(items: List[Dict[str, Any]], key: str) -> Dict[str, Any]:
+        done = [s for s in items if s[key]["matured"] and s[key].get("excess_vs_spy") is not None]
+        weight = sum(s["realized_eur"] for s in done)
+
+        def _w(field: str) -> Optional[float]:
+            return round(sum(s["realized_eur"] * s[key][field] for s in done) / weight, 4) if weight > 0 else None
+
+        return {"matured": len(done), "pending": sum(1 for s in items if not s[key]["matured"]),
+                "without_price": sum(1 for s in items if s[key]["matured"] and s[key].get("excess_vs_spy") is None),
+                "realized_eur": round(weight, 2), "stock_return": _w("stock_return"),
+                "spy_return": _w("spy_return"), "excess_vs_spy": _w("excess_vs_spy")}
+
+    groups = {"partial": [s for s in sales if s["kind"] == "partial"], "final": [s for s in sales if s["kind"] == "final"]}
+    return {
+        "sales": list(reversed(sales)),
+        "summary": {kind: {"6m": _summary(items, "post_6m"), "12m": _summary(items, "post_12m")}
+                    for kind, items in groups.items()},
+    }
 
 
 def evaluate_closed_positions(

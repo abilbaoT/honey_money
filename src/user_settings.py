@@ -274,11 +274,33 @@ def stored() -> Dict[str, Any]:
     except sqlite3.Error:
         return {}
     raw_map = {k: json.loads(v) for k, v in rows}
-    if "trades.default_commission_eur" not in raw_map and "trades.default_commission_usd" in raw_map:
-        raw_map["trades.default_commission_eur"] = raw_map["trades.default_commission_usd"]
     data = {k: v for k, v in raw_map.items() if k in _BY_KEY}
-    _STORED_CACHE = (sig, data)
+    legacy = raw_map.get(LEGACY_COMMISSION_USD) if "trades.default_commission_eur" not in raw_map else None
+    _STORED_CACHE = (sig, data, legacy)
     return dict(data)
+
+
+LEGACY_COMMISSION_USD = "trades.default_commission_usd"
+
+
+def confirm_commission_eur(conn: sqlite3.Connection, amount_eur: float) -> None:
+    """The user confirms the default commission in EUR: it replaces the USD amount of an earlier version
+    (also when the confirmed amount is zero, the default)."""
+    val = validate("trades.default_commission_eur", amount_eur)
+    conn.execute("DELETE FROM user_setting WHERE key=?", (LEGACY_COMMISSION_USD,))
+    save(conn, {"trades.default_commission_eur": val})
+
+
+def legacy_commission_usd() -> Optional[float]:
+    """A default commission saved in USD by an earlier version and not yet confirmed in EUR: it keeps its
+    currency (never copied as the same number of euros) until the user confirms the EUR preference."""
+    stored()
+    raw = _STORED_CACHE[2] if _STORED_CACHE is not None else None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) and val > 0 else None
 
 
 i18n.register_persisted_lang_provider(lambda: stored().get("ui_language"))
@@ -461,6 +483,42 @@ def _label(spec: Dict[str, Any]) -> str:
     if i18n.active_lang() == "en":
         return (_EN_SETTING_META.get(spec["key"]) or {}).get("label") or spec["label"]
     return spec["label"]
+
+
+def parse_amount(raw: Any, label: str) -> float:
+    """A trade or dividend amount typed in either language. Both separators: the last one is the decimal
+    mark (1.234,56 or 1,234.56). A single separator followed by exactly three digits (1.234, 1,234) could be
+    a thousands group or a decimal: refused with both readings instead of guessing."""
+    s = str(raw).strip().replace("€", "").replace("$", "").replace(" ", "").replace("\u00a0", "")
+    bad = ValueError(i18n.choose(f"{label}: «{raw}» no es un número.", f"{label}: «{raw}» is not a number."))
+    if not re.fullmatch(r"[-+]?\d[\d.,]*", s):
+        raise bad
+    if "," in s and "." in s:
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        s = s.replace("." if dec == "," else ",", "").replace(dec, ".")
+    elif "," in s or "." in s:
+        sep = "," if "," in s else "."
+        if s.count(sep) > 1:
+            if not re.fullmatch(rf"[-+]?\d{{1,3}}(\{sep}\d{{3}})+", s):
+                raise bad
+            s = s.replace(sep, "")
+        elif re.fullmatch(rf"[-+]?[1-9]\d{{0,2}}\{sep}\d{{3}}", s):
+            whole, frac = s.lstrip("+-").split(sep)
+            raise ValueError(i18n.choose(
+                f"{label}: «{raw}» es ambiguo: puede ser {whole}{frac} o {whole}{sep}{frac} con decimales. "
+                f"Escribe {whole}{frac} si son miles o {whole}{sep}{frac}0 si son decimales.",
+                f"{label}: «{raw}» is ambiguous: it may be {whole}{frac} or {whole}{sep}{frac} with decimals. "
+                f"Type {whole}{frac} for thousands or {whole}{sep}{frac}0 for decimals.",
+            ))
+        else:
+            s = s.replace(sep, ".")
+    try:
+        num = float(s)
+    except ValueError:
+        raise bad from None
+    if not math.isfinite(num):
+        raise bad
+    return num
 
 
 def _number(raw: Any, spec: Dict[str, Any]) -> float:

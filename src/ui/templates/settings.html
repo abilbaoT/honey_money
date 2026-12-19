@@ -184,6 +184,35 @@
 
 {% else %}
 <!-- ==================== TAB 1: TUS AJUSTES (compact with (i) toggletips) ==================== -->
+{% if legacy_commission %}
+<form method="post" action="/settings/commission-currency" class="card mb-4 border-warning" id="legacy-commission">
+  <div class="card-body">
+    <h3 class="card-title mb-2">{{ _('Comisión por defecto guardada en dólares', 'Default commission saved in dollars') }}</h3>
+    <p class="small mb-2">
+      {{ _('Una versión anterior guardó tu comisión por defecto como', 'An earlier version saved your default commission as') }}
+      <strong class="num">{{ legacy_commission.usd|usd(2) }}</strong>.
+      {{ _('Se sigue aplicando en dólares, sin convertirla, hasta que confirmes aquí tu preferencia en euros. Después, cada operación nueva convierte la comisión en euros con su propio tipo de cambio; las ya registradas no cambian.', 'It is still applied in dollars, unconverted, until you confirm your preference in euros here. Then each new trade converts the euro commission with its own exchange rate; trades already recorded do not change.') }}
+    </p>
+    <p class="small text-secondary mb-2">
+      {% if legacy_commission.eur is not none %}
+      {{ _('Vista previa:', 'Preview:') }} <span class="num">{{ legacy_commission.usd|usd(2) }} ≈ {{ legacy_commission.eur|eur(2) }}</span>
+      ({{ _('EUR/USD', 'EUR/USD') }} <span class="num">{{ legacy_commission.fx|num(4) }}</span> {{ _('del', 'on') }} {{ legacy_commission.fx_date }}).
+      {% else %}
+      {{ _('Sin tipo de cambio descargado: escribe el importe en euros que quieras usar.', 'No exchange rate downloaded: type the euro amount you want to use.') }}
+      {% endif %}
+    </p>
+    <div class="d-flex flex-wrap align-items-end gap-2">
+      <div class="input-group input-group-sm" style="max-width: 180px;">
+        <input type="text" inputmode="decimal" name="amount_eur" class="form-control num text-end" required
+               value="{{ '%.2f'|format(legacy_commission.eur) if legacy_commission.eur is not none else '' }}"
+               aria-label="{{ _('Comisión por defecto en euros', 'Default commission in euros') }}" />
+        <span class="input-group-text">€</span>
+      </div>
+      <button type="submit" class="btn btn-sm btn-warning">{{ _('Confirmar en euros', 'Confirm in euros') }}</button>
+    </div>
+  </div>
+</form>
+{% endif %}
 <form method="post" action="/settings/user" class="card mb-4">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <h3 class="card-title m-0">{{ _('Preferencias', 'Preferences') }}</h3>

@@ -481,7 +481,7 @@ def _compute_twr_series(
     if not all_trades:
         return {
             "twr_usd": None, "twr_eur": None, "spy_twr_usd": None, "spy_twr_eur": None,
-            "start_date": None, "series": [],
+            "start_date": None, "series": [], "excluded_dividends": [],
         }
 
     start_date = min(t["trade_date"] for t in all_trades)
@@ -549,11 +549,20 @@ def _compute_twr_series(
     spy_start_usd = _price_on_or_before(spy_map, spy_dates, start_date)
     spy_start_eur = (spy_start_usd / fx_first) if (spy_start_usd and fx_first) else None
     series: List[Dict[str, Any]] = []
+    excluded: List[Dict[str, Any]] = []
 
     for d in dates:
         fx_d = _fx(d)
         marks = {pid: _close(pid, d) for pid in holdings}
-        day_divs = divs_on.get(d, [])
+        # A dividend paid when its position holds no shares (collected after the sale) has no invested
+        # capital behind it: it stays out of the TWR and is reported apart in the reconciliation.
+        all_day_divs = divs_on.get(d, [])
+        day_divs = [dv for dv in all_day_divs if holdings.get(int(dv["position_id"]), 0.0) > 1e-9]
+        for dv in all_day_divs:
+            if dv not in day_divs:
+                rate = float(dv["fx_eurusd"] or fx_d or 0) or None
+                excluded.append({"ticker": dv["ticker"], "pay_date": d, "net_usd": round(float(dv["net_usd"]), 2),
+                                 "net_eur": round(float(dv["net_usd"]) / rate, 2) if rate else None})
         div_usd = sum(float(dv["net_usd"]) for dv in day_divs)
         div_eur = sum(float(dv["net_usd"]) / float(dv["fx_eurusd"] or fx_d or 0) for dv in day_divs
                       if (dv["fx_eurusd"] or fx_d))
@@ -624,12 +633,45 @@ def _compute_twr_series(
 
     last = series[-1] if series else {}
     return {
+        "excluded_dividends": excluded,
         "twr_usd": last.get("portfolio_twr_usd"),
         "twr_eur": last.get("portfolio_twr_eur"),
         "spy_twr_usd": last.get("spy_twr_usd"),
         "spy_twr_eur": last.get("spy_twr_eur"),
         "start_date": start_date,
         "series": series,
+    }
+
+
+def _wealth_bridge(flow: Dict[str, float], value_usd: float, value_eur: float, dividends_eur: float,
+                   total_pl_eur: float, fx_now: Optional[float],
+                   excluded_dividends: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """From the money put in to today's value, item by item, each computed on its own:
+    shares at market = contributions − withdrawals + price + currency (gross amounts at each trade's rate);
+    total result = price + currency + dividends − commissions. The residual against the ledger's result
+    is shown, not hidden (rounding, or a trade recorded without its own rate)."""
+    if not fx_now:
+        return None
+    price = (value_usd - flow["buy_u"] + flow["sell_u"]) / fx_now
+    currency = (flow["buy_u"] - flow["sell_u"]) / fx_now - (flow["buy_e"] - flow["sell_e"])
+    rows = {
+        "contributions_eur": round(flow["buy_e"], 2),
+        "withdrawals_eur": round(-flow["sell_e"], 2),
+        "price_effect_eur": round(price, 2),
+        "fx_effect_eur": round(currency, 2),
+        "dividends_eur": round(dividends_eur, 2),
+        "fees_eur": round(-flow["fees_e"], 2),
+    }
+    explained = rows["price_effect_eur"] + rows["fx_effect_eur"] + rows["dividends_eur"] + rows["fees_eur"]
+    end_value = rows["contributions_eur"] + rows["withdrawals_eur"] + rows["price_effect_eur"] + rows["fx_effect_eur"]
+    return {
+        **rows,
+        "market_value_eur": round(value_eur, 2),
+        "value_residual_eur": round(value_eur - end_value, 2),
+        "total_result_eur": round(total_pl_eur, 2),
+        "result_residual_eur": round(total_pl_eur - explained, 2),
+        "post_sale_dividends": excluded_dividends,
+        "post_sale_dividends_eur": round(sum(d["net_eur"] or 0.0 for d in excluded_dividends), 2),
     }
 
 
@@ -941,6 +983,8 @@ def evaluate_portfolio(
 
     xirr_flows_usd: List[Tuple[str, float]] = []
     xirr_flows_eur: List[Tuple[str, float]] = []
+    # Wealth bridge ledger: gross trade amounts (USD and EUR at each trade's rate) and commissions apart
+    flow = {"buy_u": 0.0, "buy_e": 0.0, "sell_u": 0.0, "sell_e": 0.0, "fees_e": 0.0}
 
     for pos in positions:
         pid = int(pos["id"])
@@ -967,6 +1011,10 @@ def evaluate_portfolio(
             comm = float(tr["commission_usd"] or 0.0)
             tfx = float(tr["fx_eurusd"] or fx_now)
             last_trade_price_adj = float(tr["price_usd"]) / fac
+            side = "buy" if tr["trade_type"] == "BUY" else "sell"
+            flow[f"{side}_u"] += gross
+            flow[f"{side}_e"] += gross / tfx
+            flow["fees_e"] += comm / tfx
             if tr["trade_type"] == "BUY":
                 cost_u = gross + comm
                 cost_e = cost_u / tfx
@@ -1338,6 +1386,9 @@ def evaluate_portfolio(
     stock_effect_eur = (total_unreal_usd + total_realized_usd) / fx_now if fx_now else 0.0
     fx_effect_eur = total_pl_eur - stock_effect_eur - total_div_net_eur
 
+    bridge = _wealth_bridge(flow, total_value_usd, total_value_eur, total_div_net_eur, total_pl_eur, fx_now,
+                            twr.get("excluded_dividends") or [])
+
     weighted_exp_ret = round(deep_ret_num / deep_w_sum, 6) if deep_w_sum > 1e-6 else None
     weighted_rate = deep_rate_num / deep_w_sum if deep_w_sum > 1e-6 else None
     weighted_beta = round(beta_num / beta_w_sum, 2) if beta_w_sum > 1e-6 else None
@@ -1404,6 +1455,8 @@ def evaluate_portfolio(
         "open_positions": open_positions,
         "closed_positions": closed_positions,
         "trades": list(reversed(all_trades)),
+        "voided_trades": [dict(r) for r in conn.execute(
+            "SELECT * FROM portfolio_trade WHERE voided_at IS NOT NULL ORDER BY voided_at DESC, id DESC").fetchall()],
         "proposed_dividends": proposed_dividends,
         "confirmed_dividends": confirmed_dividends,
         "by_strategy": strategy_rows,
@@ -1411,6 +1464,7 @@ def evaluate_portfolio(
         "by_sector_ff48": sector_ff48_rows,
         "correlation": corr,
         "twr_series": twr["series"],
+        "bridge": bridge,
         "alerts": alerts,
     }
 

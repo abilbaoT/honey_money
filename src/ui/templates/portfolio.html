@@ -70,6 +70,10 @@
                 <span class="input-group-text">%</span>
               </div>
               <span class="num small fw-semibold text-success" style="min-width: 78px; text-align: right;">{{ d.net_usd|usd(2) }}</span>
+              <label class="form-check form-check-inline small mb-0" title="{{ _('Sin marcar, el cobro no cambia tu liquidez declarada.', 'Unticked, the payment leaves your declared cash unchanged.') }}">
+                <input class="form-check-input" type="checkbox" name="add_to_cash" value="1" />
+                <span class="form-check-label">{{ _('Sumar', 'Add') }} {{ (d.net_usd / d.fx_eurusd)|eur(2) if d.fx_eurusd else '—' }} {{ _('netos a la liquidez', 'net to cash') }}</span>
+              </label>
               <button type="submit" name="action" value="confirm" class="btn btn-sm btn-primary py-0 px-2">{{ _('Confirmar', 'Confirm') }}</button>
               <button type="submit" name="action" value="dismiss" class="btn btn-sm btn-outline-secondary py-0 px-2">{{ _('Descartar', 'Dismiss') }}</button>
             </form>
@@ -139,6 +143,47 @@
     </div>
   </div>
 </div>
+{% set br = pf.bridge %}
+{% if br %}
+<details class="card mb-3" id="wealth-bridge">
+  <summary class="card-header small">{{ _('Puente de patrimonio y conciliación', 'Wealth bridge and reconciliation') }}</summary>
+  <div class="card-body small">
+    <div class="row g-3">
+      <div class="col-md-6">
+        <table class="table table-sm mb-0 num">
+          <tbody>
+            <tr><td>{{ _('Aportaciones (compras a su tipo)', 'Contributions (buys at their rate)') }}</td><td class="text-end">{{ br.contributions_eur|eur(2, true) }}</td></tr>
+            <tr><td>{{ _('Retiradas (ventas a su tipo)', 'Withdrawals (sales at their rate)') }}</td><td class="text-end">{{ br.withdrawals_eur|eur(2, true) }}</td></tr>
+            <tr><td>{{ _('Cotización (al tipo de hoy)', 'Price (at today’s rate)') }}</td><td class="text-end">{{ br.price_effect_eur|eur(2, true) }}</td></tr>
+            <tr><td>{{ _('Divisa', 'Currency') }}</td><td class="text-end">{{ br.fx_effect_eur|eur(2, true) }}</td></tr>
+            <tr class="fw-semibold"><td>{{ _('Acciones a mercado hoy', 'Shares at market today') }}</td><td class="text-end">{{ br.market_value_eur|eur(2) }}</td></tr>
+            <tr class="text-secondary"><td>{{ _('Residual', 'Residual') }}</td><td class="text-end">{{ br.value_residual_eur|eur(2, true) }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="col-md-6">
+        <table class="table table-sm mb-0 num">
+          <tbody>
+            <tr><td>{{ _('Cotización', 'Price') }}</td><td class="text-end">{{ br.price_effect_eur|eur(2, true) }}</td></tr>
+            <tr><td>{{ _('Divisa', 'Currency') }}</td><td class="text-end">{{ br.fx_effect_eur|eur(2, true) }}</td></tr>
+            <tr><td>{{ _('Dividendos netos', 'Net dividends') }}</td><td class="text-end">{{ br.dividends_eur|eur(2, true) }}</td></tr>
+            <tr><td>{{ _('Comisiones', 'Commissions') }}</td><td class="text-end">{{ br.fees_eur|eur(2, true) }}</td></tr>
+            <tr class="fw-semibold"><td>{{ _('Resultado total', 'Total result') }}</td><td class="text-end">{{ br.total_result_eur|eur(2, true) }}</td></tr>
+            <tr class="text-secondary"><td>{{ _('Residual', 'Residual') }}</td><td class="text-end">{{ br.result_residual_eur|eur(2, true) }}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% if br.post_sale_dividends %}
+    <p class="text-secondary mt-2 mb-0">
+      {{ _('Dividendos cobrados después de vender', 'Dividends collected after selling') }} ({{ br.post_sale_dividends_eur|eur(2) }}:
+      {% for d in br.post_sale_dividends %}{{ d.ticker }} {{ d.pay_date }}{% if not loop.last %}, {% endif %}{% endfor %}).
+      {{ _('Suman al resultado, pero no al TWR: no había capital invertido en esa empresa al cobrarlos.', 'They add to the result but not to the TWR: there was no capital invested in that company when they were paid.') }}
+    </p>
+    {% endif %}
+  </div>
+</details>
+{% endif %}
 {% endif %}
 
 {% if cur_tab == 'dinero-nuevo' %}
@@ -643,6 +688,20 @@
     </div>
     {% else %}
       <div class="text-secondary small">{{ _('Todavía no hay operaciones registradas.', 'No trades recorded yet.') }}</div>
+    {% endif %}
+    {% if pf.voided_trades %}
+    <details class="mt-2 small" id="voided-trades">
+      <summary class="text-secondary">{{ _('Operaciones anuladas', 'Voided trades') }} ({{ pf.voided_trades|length }})</summary>
+      <table class="table table-sm mb-0 num text-secondary">
+        <tbody>
+        {% for tr in pf.voided_trades %}
+          <tr><td>{{ tr.trade_date }}</td><td>{{ _('Compra', 'Buy') if tr.trade_type == 'BUY' else _('Venta', 'Sell') }}</td><td>{{ tr.ticker }}</td>
+              <td class="text-end">{{ tr.shares|num(4) }}</td><td class="text-end">{{ tr.price_usd|usd(2) }}</td>
+              <td>{{ _('anulada el', 'voided on') }} {{ (tr.voided_at or '')[:10] }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </details>
     {% endif %}
   </div>
 </div>
