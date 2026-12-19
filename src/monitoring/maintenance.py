@@ -324,9 +324,11 @@ def fast_refresh_recommendation(
     as_of: Optional[str] = None,
     cfg: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Proposes re-running FAST on the Dashboard when Macro alert level changed since the last FAST cut,
-    after a US earnings season closes, or when a strategy's latest FAST run is older than `max_fast_age_days`."""
+    """The single FAST proposal of Home, one entry per strategy with every cause together: an earnings season
+    closed after its last cutoff, the cutoff is older than `max_fast_age_days`, a new strategy version, or a
+    complete Macro reading that changed level and raised this strategy's indicative weight."""
     from src import strategy_registry as SR
+    from src import state as _state
 
     empty = {"recommended": False, "reasons": [], "strategies": [], "macro_level": None, "last_season_close": None}
     if conn is None:
@@ -339,85 +341,63 @@ def fast_refresh_recommendation(
     use_season = bool(fr.get("propose_after_earnings_season", True))
     max_age = int(fr.get("max_fast_age_days", 45))
     close_dates = list(fr.get("earnings_season_close_dates") or ["03-15", "05-31", "08-31", "11-30"])
-
     last_season_d, last_season_lbl = _latest_completed_season(today, close_dates)
 
-    # Latest Macro snapshot
-    latest_macro = None
     try:
         latest_macro = conn.execute(
-            "SELECT cutoff, alert_level, alert_label FROM macro_snapshot WHERE cutoff <= ? AND complete = 1 ORDER BY cutoff DESC LIMIT 1",
-            (today.isoformat(),),
+            "SELECT cutoff, alert_level, alert_label FROM macro_snapshot WHERE cutoff <= ? AND complete = 1 "
+            "ORDER BY cutoff DESC LIMIT 1", (today.isoformat(),),
         ).fetchone()
     except sqlite3.OperationalError:
         latest_macro = None
+    raised, transition = (_state._macro_fast_suggestions(conn, latest_macro) if (use_macro and latest_macro)
+                          else (set(), None))
+    versions = _state.active_versions()["fast"]
 
     active_strats = SR.all_strategies(include_inactive=False)
-    if not active_strats:
-        return empty
-
     pending: List[Dict[str, Any]] = []
     headline_reasons: List[str] = []
-
     for spec in active_strats:
         try:
             row = conn.execute(
-                "SELECT data_cutoff FROM fast_run WHERE strategy_id = ? AND is_control = 0 "
-                "ORDER BY data_cutoff DESC, id DESC LIMIT 1",
-                (spec.strategy_id,),
+                "SELECT data_cutoff, strategy_version, imported_at FROM fast_run WHERE strategy_id = ? "
+                "AND is_control = 0 ORDER BY data_cutoff DESC, id DESC LIMIT 1", (spec.strategy_id,),
             ).fetchone()
         except sqlite3.OperationalError:
             continue
         if row is None or not row["data_cutoff"]:
-            continue  # First-steps card already guides users who haven't run FAST yet
+            continue  # the first-steps task guides users who have not run FAST yet
         last_cut_s = str(row["data_cutoff"])[:10]
         try:
             last_cut_d = date.fromisoformat(last_cut_s)
         except ValueError:
             continue
-
         s_reasons: List[str] = []
-
-        # Signal 1: Macro alert level changed since the last FAST cutoff
-        if use_macro and latest_macro is not None and str(latest_macro["cutoff"])[:10] > last_cut_s:
-            prev_macro = conn.execute(
-                "SELECT alert_level, alert_label FROM macro_snapshot WHERE cutoff <= ? AND complete = 1 ORDER BY cutoff DESC LIMIT 1",
-                (last_cut_s,),
-            ).fetchone()
-            cur_lvl = int(latest_macro["alert_level"] or 0)
-            prev_lvl = int(prev_macro["alert_level"] or 0) if prev_macro is not None else None
-            if prev_lvl is not None and cur_lvl != prev_lvl:
-                cur_lbl = latest_macro["alert_label"] or i18n.choose(f"nivel {cur_lvl}", f"level {cur_lvl}")
-                msg = i18n.choose(
-                    f"Cambió el nivel Macro a «{cur_lbl}» desde el corte FAST del {last_cut_s}",
-                    f"Macro level changed to «{cur_lbl}» since FAST cutoff {last_cut_s}",
-                )
-                s_reasons.append(msg)
-                if msg not in headline_reasons:
-                    headline_reasons.append(msg)
-
-        # Signal 2: A US earnings season closed after the last FAST cutoff
+        if (spec.strategy_id in raised and transition is not None
+                and (last_cut_s < str(transition["cutoff"])
+                     or (last_cut_s == str(transition["cutoff"]) and str(row["imported_at"] or "") < str(transition["created_at"])))):
+            s_reasons.append(i18n.choose(
+                f"el Macro cambió de nivel el {transition['cutoff']} y subió su peso orientativo",
+                f"Macro changed level on {transition['cutoff']} and raised its indicative weight",
+            ))
         if use_season and last_season_d is not None and last_cut_d < last_season_d:
-            msg = i18n.choose(
-                f"Cerró la {last_season_lbl} ({last_season_d.isoformat()}) con nuevos resultados SEC",
-                f"The {last_season_lbl} closed ({last_season_d.isoformat()}) with new SEC filings",
-            )
-            s_reasons.append(msg)
-            if msg not in headline_reasons:
-                headline_reasons.append(msg)
-
-        # Signal 3: Age fallback (> max_fast_age_days)
+            s_reasons.append(i18n.choose(
+                f"cerró la {last_season_lbl} ({last_season_d.isoformat()}) con nuevos resultados SEC",
+                f"the {last_season_lbl} closed ({last_season_d.isoformat()}) with new SEC filings",
+            ))
         age_days = (today - last_cut_d).days
-        if not s_reasons and age_days > max_age:
-            msg = i18n.choose(
-                f"Han pasado {age_days} días desde el último corte FAST ({last_cut_s})",
-                f"{age_days} days have elapsed since the last FAST cutoff ({last_cut_s})",
-            )
-            s_reasons.append(msg)
-            if msg not in headline_reasons:
-                headline_reasons.append(msg)
-
+        if age_days > max_age:
+            s_reasons.append(i18n.choose(
+                f"el último corte ({last_cut_s}) tiene {age_days} días (máx. {max_age})",
+                f"the latest cutoff ({last_cut_s}) is {age_days} days old (max {max_age})",
+            ))
+        if _state.version_outdated(row["strategy_version"], versions.get(spec.strategy_id)):
+            s_reasons.append(i18n.choose(
+                f"hay una versión nueva de la estrategia (v{versions.get(spec.strategy_id)})",
+                f"there is a new strategy version (v{versions.get(spec.strategy_id)})",
+            ))
         if s_reasons:
+            headline_reasons.append(f"{spec.short}: " + "; ".join(s_reasons))
             pending.append({
                 "strategy_id": spec.strategy_id,
                 "cli_key": spec.cli_key,

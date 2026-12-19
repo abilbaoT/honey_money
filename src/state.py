@@ -922,59 +922,25 @@ def recommended_tasks(conn: sqlite3.Connection, as_of: Optional[str] = None) -> 
             "cta": i18n.choose("Ir a Macro", "Go to Macro"),
         })
 
-    # 2. Actualizar FAST de <Estrategia> if stale (> 45d), version outdated, or suggested by Macro
-    macro_suggested_strats, transition = _macro_fast_suggestions(conn, macro_row)
+    # 2. First FAST of each strategy. Refreshing an existing one (season, age, version, Macro weight) is the
+    #    single per-strategy proposal of Home (`monitoring.maintenance.fast_refresh_recommendation`).
     for sid in valid_strategy_ids():
-        fr = _latest_fast_run_for_strategy(conn, sid)
-        lbl = strategy_label(sid, conn=conn)
-        if fr is None:
-            tasks.append({
-                "kind": "run_fast",
-                "priority": 2,
-                "severity": "blue",
-                "strategy_id": sid,
-                "title": i18n.choose(f"Lanzar FAST de {lbl}", f"Run FAST for {lbl}"),
-                "detail": i18n.choose(
-                    f"Aún no existe ningún corte FAST guardado para {lbl}.",
-                    f"No saved FAST run for {lbl} yet.",
-                ),
-                "url": "/fast",
-                "cta": i18n.choose("Ir a FAST", "Go to FAST"),
-            })
+        if _latest_fast_run_for_strategy(conn, sid) is not None:
             continue
-        age = _days_between(fr["data_cutoff"], today)
-        ver_old = version_outdated(fr["strategy_version"], vers["fast"].get(sid))
-        reasons = []
-        if age is not None and age > fcfg["fast_max_days"]:
-            reasons.append(i18n.choose(
-                f"el último corte tiene {age} días (máx. {fcfg['fast_max_days']})",
-                f"the latest cutoff is {age} days old (max {fcfg['fast_max_days']})",
-            ))
-        if ver_old:
-            reasons.append(i18n.choose(
-                f"hay una nueva versión de la estrategia (v{vers['fast'].get(sid)})",
-                f"there is a new strategy version (v{vers['fast'].get(sid)})",
-            ))
-        if sid in macro_suggested_strats and (
-            fr["data_cutoff"] < transition["cutoff"]
-            or (fr["data_cutoff"] == transition["cutoff"] and fr["imported_at"] < transition["created_at"])
-        ):
-            reasons.append(i18n.choose(
-                "cambió el nivel de alerta Macro y subió el peso orientativo de esta estrategia",
-                "the Macro alert level changed and this strategy's indicative weight increased",
-            ))
-        if reasons:
-            conj = i18n.choose(" y ", " and ")
-            tasks.append({
-                "kind": "run_fast",
-                "priority": 2,
-                "severity": "amber" if (ver_old or (age or 0) > fcfg["fast_max_days"]) else "blue",
-                "strategy_id": sid,
-                "title": i18n.choose(f"Actualizar FAST de {lbl}", f"Refresh FAST for {lbl}"),
-                "detail": i18n.choose("Conviene rehacer el filtro porque ", "Worth re-running the screen because ") + conj.join(reasons) + ".",
-                "url": "/fast",
-                "cta": i18n.choose("Ir a FAST", "Go to FAST"),
-            })
+        lbl = strategy_label(sid, conn=conn)
+        tasks.append({
+            "kind": "run_fast",
+            "priority": 2,
+            "severity": "blue",
+            "strategy_id": sid,
+            "title": i18n.choose(f"Lanzar FAST de {lbl}", f"Run FAST for {lbl}"),
+            "detail": i18n.choose(
+                f"Aún no existe ningún corte FAST guardado para {lbl}.",
+                f"No saved FAST run for {lbl} yet.",
+            ),
+            "url": "/fast",
+            "cta": i18n.choose("Ir a FAST", "Go to FAST"),
+        })
 
     # 3 & 4 & 5. Per-company tasks from company_strategy_state (targeted queries: avoid hydrating 1,300+ rows)
     from src.portfolio.config import load as load_portfolio_cfg

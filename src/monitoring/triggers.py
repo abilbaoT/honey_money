@@ -207,6 +207,43 @@ def record_event(conn: sqlite3.Connection, ev: Dict[str, Any]) -> bool:
     return False
 
 
+def localize_event(ev: Dict[str, Any]) -> Dict[str, Any]:
+    """Title and detail of a stored event in the active language, rebuilt from its structured payload for the
+    SEC filing types that carry one; free prose (older events, assistant text) is kept as written."""
+    from src import i18n
+
+    d = dict(ev)
+    try:
+        pl = json.loads(d.get("payload_json") or "{}") or {}
+    except (TypeError, ValueError):
+        return d
+    form, tk, fdate, acc = pl.get("form"), d.get("ticker") or "", d.get("event_date") or "", pl.get("accession") or ""
+    if not form:
+        return d
+    labels = i18n.pick_map(load_cfg()["triggers"]["sec_events"], "item_labels")
+    c = i18n.choose
+    kind = d.get("event_type")
+    if kind == "sec_context_filing":
+        d["title"] = c(f"{tk}: {form} presentado (contexto)", f"{tk}: {form} filed (context)")
+        d["detail"] = c(f"Presentado el {fdate} ante la SEC ({acc}). Solo contexto: no dispara revisión.",
+                        f"Filed with the SEC on {fdate} ({acc}). Context only: it does not trigger a review.")
+    elif kind == "sec_13d":
+        d["title"] = c(f"{tk}: presentación de {form} (inversor activista > 5 %)", f"{tk}: {form} filed (activist investor > 5%)")
+    elif kind == "sec_8k_critical" and pl.get("critical_items"):
+        crit = pl["critical_items"]
+        d["title"] = c(f"{tk}: {form} crítico — ítem {', '.join(crit)}", f"{tk}: critical {form} — item {', '.join(crit)}")
+        d["detail"] = c("Presentado el ", "Filed on ") + f"{fdate}: " + ", ".join(f"{it} ({labels.get(it, it)})" for it in crit) + "."
+    elif kind == "sec_8k_context" and pl.get("unread_body"):
+        d["title"] = c(f"{tk}: {form} 5.02 pendiente de lectura (cambio en dirección o consejo)",
+                       f"{tk}: {form} 5.02 awaiting reading (executive or board change)")
+        d["detail"] = c(
+            f"Presentado el {fdate} (ítems {', '.join(pl.get('items') or [])}). No se pudo leer el texto; se intentará "
+            "de nuevo en la próxima actualización.",
+            f"Filed on {fdate} (items {', '.join(pl.get('items') or [])}). The text could not be read; it will be read "
+            "again on the next update.")
+    return d
+
+
 def _sec_filing_url(cik: str, accession: str, primary: str = "") -> str:
     acc_nodash = accession.replace("-", "")
     if primary:
@@ -1939,6 +1976,7 @@ def evaluate_triggers(
     from src import i18n
     item_labels = i18n.pick_map(sec_cfg, "item_labels")
     d13_forms = {f.upper() for f in sec_cfg["activist_13d_forms"]}
+    context_forms = {f.upper() for f in sec_cfg.get("context_forms") or []}
     init_lookback = (date.fromisoformat(cutoff) - timedelta(days=int(sec_cfg["initial_lookback_days"]))).isoformat()
 
     for cik, cik_targets in by_cik.items():
@@ -2016,6 +2054,19 @@ def evaluate_triggers(
                 new_events += int(record_event(conn, _scope_company_event(ev, deep_cut_by_sid, fdate)))
                 continue
 
+            if form in context_forms:
+                # Amended reports and passive >5 % holders: context for the company, never an automatic review
+                ev = {
+                    "cik": cik, "strategy_id": "", "ticker": ticker, "event_type": "sec_context_filing",
+                    "severity": "context", "source": "sec", "event_date": fdate,
+                    "dedup_key": f"sec_ctx_form:{cik}:{acc}",
+                    "title": f"{ticker}: {form} presentado (contexto)",
+                    "detail": f"Presentado el {fdate} ante la SEC ({acc}). Solo contexto: no dispara revisión.",
+                    "payload": {"form": form, "accession": acc},
+                    "url": url, "recommends_deep": False,
+                }
+                new_events += int(record_event(conn, ev))
+                continue
             if form not in ("8-K", "8-K/A"):
                 continue
             items = _parse_items(r.get("items"))

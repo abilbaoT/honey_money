@@ -207,13 +207,14 @@ def test_synthetic_portfolio_logic(tmp_path, monkeypatch):
         insert_macro(conn, dates[0], 0, stable)
         insert_macro(conn, dates[1], 2, tense)
         assert "Aviso Macro «Tensión»" in client.get("/macro").text
-        assert "cambió el nivel de alerta Macro" in client.get("/").text
+        assert "subió su peso orientativo" in client.get("/").text
         assert "34 / 33 / 33" in client.get("/allocate?amount=1000").text
         insert_macro(conn, dates[2], 2, stable)
 
         def suggested():
-            return {t["strategy_id"] for t in state.recommended_tasks(conn)
-                    if "cambió el nivel" in t.get("detail", "")}
+            from src.monitoring.maintenance import fast_refresh_recommendation
+            return {s["strategy_id"] for s in fast_refresh_recommendation(conn, as_of=dates[-1])["strategies"]
+                    if any("subió su peso" in r for r in s["reasons"])}
 
         assert suggested() == {VALUE}
         conn.execute("UPDATE fast_run SET data_cutoff=?, imported_at=? WHERE strategy_id=?",

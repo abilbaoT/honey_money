@@ -1,5 +1,5 @@
 {
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Deterministic monitoring triggers for «Revisar DEEP», incremental SEC/Insiders detection, Finnhub context news and unified calendar settings.",
   "triggers": {
     "results": {
@@ -59,6 +59,7 @@
         "SCHEDULE 13D",
         "SCHEDULE 13D/A"
       ],
+      "context_forms": ["10-K/A", "10-Q/A", "SC 13G", "SC 13G/A", "SCHEDULE 13G", "SCHEDULE 13G/A"],
       "initial_lookback_days": 90
     },
     "insiders": {

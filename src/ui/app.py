@@ -1422,6 +1422,14 @@ def create_app(
         conn = connect()
         try:
             ev = update_event_status(conn, event_id, status)
+            import json as _json
+            scope = (_json.loads(ev.get("payload_json") or "{}") or {}).get("strategies") or []
+            scope_note = ""
+            if ev["status"] == "dismissed" and scope:
+                scope_note = choose(
+                    f" Queda cerrado en: {', '.join(D.strategy_label(s) for s in scope)}. Puedes reabrirlo desde el historial de la ficha.",
+                    f" Closed in: {', '.join(D.strategy_label(s) for s in scope)}. You can reopen it from the company page history.",
+                )
             lbl = {
                 "read": choose("marcado como leído", "marked as read"),
                 "dismissed": choose("descartado", "dismissed"),
@@ -1430,7 +1438,7 @@ def create_app(
             }.get(ev["status"], ev["status"])
             return _redirect_msg(
                 dest,
-                msg=choose(f"Aviso de {ev['ticker']} {lbl}.", f"Alert for {ev['ticker']} {lbl}."),
+                msg=choose(f"Aviso de {ev['ticker']} {lbl}.", f"Alert for {ev['ticker']} {lbl}.") + scope_note,
             )
         except Exception as exc:
             return _redirect_msg(dest, err=str(exc))

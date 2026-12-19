@@ -2144,8 +2144,9 @@ def load_company_360_view(
                     tech_panel["plan_cutoff"] = previous["cutoff"]
 
         # Monitoring events, Finnhub context news & upcoming calendar for this company
+        from src.monitoring.triggers import localize_event
         mon_rows = [
-            dict(r) for r in conn.execute(
+            localize_event(dict(r)) for r in conn.execute(
                 "SELECT * FROM monitoring_event WHERE cik=? ORDER BY recommends_deep DESC, event_date DESC, id DESC LIMIT 60",
                 (cik,),
             ).fetchall()
@@ -2780,9 +2781,10 @@ def _load_weekly_summary(conn: sqlite3.Connection, today_iso: str) -> Dict[str, 
     else:
         label = choose(f"Últimos {default_days} días (desde {since_iso})", f"Last {default_days} days (since {since_iso})")
 
-    rows = conn.execute(
+    from src.monitoring.triggers import localize_event
+    rows = [localize_event(dict(r)) for r in conn.execute(
         "SELECT * FROM monitoring_event ORDER BY recommends_deep DESC, event_date DESC, id DESC"
-    ).fetchall()
+    ).fetchall()]
     ev_list = []
     resolved = []
     for r in rows:
@@ -2884,7 +2886,8 @@ def load_news_calendar_view(
         ev_rows = conn.execute(
             "SELECT * FROM monitoring_event ORDER BY recommends_deep DESC, event_date DESC, id DESC LIMIT 200"
         ).fetchall()
-        all_evs = [dict(r) for r in ev_rows]
+        from src.monitoring.triggers import localize_event
+        all_evs = [localize_event(dict(r)) for r in ev_rows]
         triggers = [
             e for e in all_evs
             if (e["recommends_deep"] or e.get("severity") == "trigger") and e["status"] in ("unread", "read")
@@ -3532,10 +3535,15 @@ def load_dashboard_summary() -> Dict[str, Any]:
                 from src.monitoring.news import grouped_recent_news
                 from src.monitoring.triggers import tracked_targets
 
-                mon_rows = conn.execute(
+                from src.monitoring.triggers import localize_event
+
+                # Home shows only companies followed now (open position or active Watchlist); the others keep
+                # their alerts in the company page and reappear here when followed again.
+                followed = {t["cik"] for t in tracked_targets(conn)}
+                mon_rows = [localize_event(dict(r)) for r in conn.execute(
                     "SELECT * FROM monitoring_event WHERE status IN ('unread', 'read') "
-                    "ORDER BY recommends_deep DESC, event_date DESC, id DESC LIMIT 60"
-                ).fetchall()
+                    "ORDER BY recommends_deep DESC, event_date DESC, id DESC LIMIT 200"
+                ).fetchall() if r["cik"] in followed][:60]
                 numeric_ev = set(resolvable_without_llm_types())
                 llm_on_dash = deep_llm.is_llm_enabled(conn)
                 from src.monitoring.triggers import pending_strategies

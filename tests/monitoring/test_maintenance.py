@@ -1,6 +1,8 @@
 """Tests for automatic disk cache pruning (7.2) and smart FAST refresh proposals (7.3)."""
 from __future__ import annotations
 
+import json
+
 import os
 from pathlib import Path
 import time
@@ -108,30 +110,47 @@ def test_cache_pressure_cannot_evict_active_tickers_even_when_over_limit(tmp_pat
 def test_fast_refresh_recommendation_on_macro_change_and_earnings_season(tmp_path: Path):
     conn = connect(tmp_path / "fr.db")
     # Seed latest FAST runs on 2026-05-10 for all 3 active strategies
+    from src.state import active_versions
+
+    current = active_versions()["fast"]
     for sid in ("VALUE_INVESTING", "MID_LARGE_COMPOUNDER", "SMALL_CAP_ASYMMETRY"):
         conn.execute(
             "INSERT INTO fast_run (run_dir, strategy_id, strategy_version, data_cutoff) VALUES (?,?,?,?)",
-            (f"r_{sid}", sid, "1.0.0", "2026-05-10"),
+            (f"r_{sid}", sid, current[sid], "2026-05-10"),
         )
-    conn.execute("INSERT INTO macro_snapshot (cutoff, alert_level, alert_label, payload_json, created_at) VALUES ('2026-05-10', 0, 'Normal', '{}', '2026-05-10')")
-    conn.commit()
+    def macro(cutoff, level, weights, complete=1):
+        payload = json.dumps({"allocation": {"suggested_weights": weights}})
+        conn.execute("INSERT INTO macro_snapshot (cutoff, alert_level, alert_label, payload_json, created_at, complete) "
+                     "VALUES (?,?,?,?,?,?)", (cutoff, level, "", payload, cutoff, complete))
+        conn.commit()
+
+    macro("2026-05-10", 0, {"VALUE_INVESTING": 0.4, "MID_LARGE_COMPOUNDER": 0.4, "SMALL_CAP_ASYMMETRY": 0.2})
 
     # 1. Fresh (2026-05-20): before Q1 season close (05-31) and Macro unchanged -> NOT recommended
     r_ok = fast_refresh_recommendation(conn, as_of="2026-05-20")
     assert r_ok["recommended"] is False
 
-    # 2. Macro changes to alert_level=2 («Tensión») on 2026-05-22 -> RECOMMENDED immediately!
-    conn.execute("INSERT INTO macro_snapshot (cutoff, alert_level, alert_label, payload_json, created_at) VALUES ('2026-05-22', 2, 'Tensión', '{}', '2026-05-22')")
-    conn.commit()
-    r_mac = fast_refresh_recommendation(conn, as_of="2026-05-22")
-    assert r_mac["recommended"] is True
-    assert any("Macro" in x and "Tensión" in x for x in r_mac["reasons"])
-    assert len(r_mac["strategies"]) == 3
+    # 2. An incomplete reading that changes level changes nothing
+    macro("2026-05-21", 3, {"VALUE_INVESTING": 0.6, "MID_LARGE_COMPOUNDER": 0.3, "SMALL_CAP_ASYMMETRY": 0.1}, complete=0)
+    assert fast_refresh_recommendation(conn, as_of="2026-05-21")["recommended"] is False
 
-    # 3. After Q1 earnings season closes (2026-06-05 > 2026-05-31) -> ALSO flags earnings season!
+    # 3. A complete reading changes level: only the strategy whose weight rises is proposed
+    macro("2026-05-22", 2, {"VALUE_INVESTING": 0.5, "MID_LARGE_COMPOUNDER": 0.35, "SMALL_CAP_ASYMMETRY": 0.15})
+    r_mac = fast_refresh_recommendation(conn, as_of="2026-05-22")
+    assert [s["strategy_id"] for s in r_mac["strategies"]] == ["VALUE_INVESTING"]
+    assert "subió su peso orientativo" in r_mac["strategies"][0]["reasons"][0]
+
+    # 4. After Q1 earnings season closes (2026-06-05 > 2026-05-31): one entry per strategy, causes grouped
     r_sea = fast_refresh_recommendation(conn, as_of="2026-06-05")
-    assert r_sea["recommended"] is True
-    assert any("temporada trimestral Q1" in x for x in r_sea["reasons"])
+    assert len(r_sea["strategies"]) == 3
+    value = next(s for s in r_sea["strategies"] if s["strategy_id"] == "VALUE_INVESTING")
+    assert len(value["reasons"]) == 2 and any("temporada trimestral Q1" in x for x in value["reasons"])
+    assert fast_refresh_recommendation(conn, as_of="2026-06-05") == r_sea          # a second look adds nothing
+    # A new strategy version joins the same entry instead of a second card
+    conn.execute("UPDATE fast_run SET strategy_version='1.0.0' WHERE strategy_id='SMALL_CAP_ASYMMETRY'")
+    small = next(s for s in fast_refresh_recommendation(conn, as_of="2026-06-05")["strategies"]
+                 if s["strategy_id"] == "SMALL_CAP_ASYMMETRY")
+    assert len(small["reasons"]) == 2 and "versión nueva" in small["reasons"][1]
     conn.close()
 
 

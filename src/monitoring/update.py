@@ -9,9 +9,11 @@ Combines:
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import date
 import logging
 import sqlite3
+import threading
 from typing import Any, Dict, Optional
 
 from src.db import connect
@@ -24,6 +26,43 @@ from src.portfolio.market import tracked_quotes
 from src.portfolio.update import _tracked_tickers, run_fast_update
 
 logger = logging.getLogger(__name__)
+
+UPDATE_WAIT_SECONDS = 3600          # a second update waits for the running one instead of interleaving
+_NESTED = threading.local()
+
+
+@contextmanager
+def serialized_update():
+    """One update at a time across processes (two CLIs, the app and a CLI): the second one says so and
+    waits, so events, marks and watermarks are never written twice or lost. Reentrant in one thread.
+    SQLite releases the lock even if the process dies."""
+    from src.screening.config.settings import settings
+
+    if getattr(_NESTED, "depth", 0):
+        _NESTED.depth += 1
+        try:
+            yield
+        finally:
+            _NESTED.depth -= 1
+        return
+    path = settings.DATA_DIR / ".update.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = sqlite3.connect(path, timeout=0)
+    try:
+        try:
+            lock.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError:
+            logger.warning("Otra actualización está en curso: esta espera a que termine para no duplicar avisos.")
+            lock.close()
+            lock = sqlite3.connect(path, timeout=UPDATE_WAIT_SECONDS)
+            lock.execute("BEGIN EXCLUSIVE")
+        _NESTED.depth = 1
+        try:
+            yield
+        finally:
+            _NESTED.depth = 0
+    finally:
+        lock.close()
 
 
 def run_full_update(
@@ -39,6 +78,14 @@ def run_full_update(
 
     cut = (cutoff or date.today().isoformat())[:10]
     date.fromisoformat(cut)
+    with serialized_update():
+        return _run_full_update(cut, online, force_refresh, refresh_macro, conn, review_kind)
+
+
+def _run_full_update(cut: str, online: bool, force_refresh: bool, refresh_macro: bool,
+                     conn: Optional[sqlite3.Connection], review_kind: str) -> Dict[str, Any]:
+    from src import state as _state
+
     own_conn = conn is None
     db = conn or connect()
     try:

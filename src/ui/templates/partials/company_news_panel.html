@@ -26,7 +26,7 @@
             <form method="post" action="/monitoring/events/{{ ev.id }}/status" class="d-inline">
               <input type="hidden" name="status" value="dismissed" />
               <input type="hidden" name="return_to" value="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=novedades" />
-              <button type="submit" class="btn btn-sm btn-outline-secondary">{{ _('Descartar', 'Dismiss') }}</button>
+              <button type="submit" class="btn btn-sm btn-outline-secondary" title="{{ _('Descartar cierra este aviso de empresa en todas las estrategias que lo tenían pendiente; se puede reabrir desde el historial de la ficha.', 'Dismissing closes this company alert in every strategy where it was pending; it can be reopened from the company page history.') }}">{{ _('Descartar', 'Dismiss') }}</button>
             </form>
           </div>
         </div>
@@ -153,6 +153,13 @@
         <div class="mt-1">{{ ev.title }}</div>
         {% if ev.resolved_by_analysis_id %}
           <a href="/deep/{{ ev.resolved_by_analysis_id }}/diff">{{ _('Ver revisión DEEP', 'View DEEP review') }} #{{ ev.resolved_by_analysis_id }} →</a>
+        {% endif %}
+        {% if ev.status in ('dismissed', 'resolved') %}
+        <form method="post" action="/monitoring/events/{{ ev.id }}/status" class="d-inline ms-2">
+          <input type="hidden" name="status" value="unread" />
+          <input type="hidden" name="return_to" value="/company/{{ view.ticker }}?tab=novedades" />
+          <button type="submit" class="btn btn-link btn-sm p-0" title="{{ _('Vuelve a quedar pendiente en todas las estrategias a las que afecta.', 'It becomes pending again in every strategy it affects.') }}">{{ _('Reabrir', 'Reopen') }}</button>
+        </form>
         {% endif %}
       </div>
       {% endfor %}
