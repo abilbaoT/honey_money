@@ -92,6 +92,7 @@ def ff48_of(sic: Optional[str]) -> str:
 
 
 _INDUSTRY_ROWS: Dict[tuple, Dict[str, Dict[str, Any]]] = {}
+_REREAD_GRANTS: Dict[tuple, int] = {}
 
 
 def _industry_rows(run_dir: Path, cutoff: str) -> Dict[str, Dict[str, Any]]:
@@ -557,13 +558,15 @@ def analyse(
     industry_rows,
     cutoff_override: Optional[str] = None,
     force_new: bool = False,
+    reread: bool = False,
 ) -> str:
     """Runs (or continues) one analysis. A calculation error is logged with its traceback and recorded as
     the analysis failure, so the next companies still run and the app stops showing it as in progress."""
     active = {}
     token = llm.analysis_scope.set("")
     try:
-        return _analyse(conn, fast, run_id, comp, online, industry_rows, cutoff_override, force_new, active=active)
+        return _analyse(conn, fast, run_id, comp, online, industry_rows, cutoff_override, force_new, active=active,
+                        reread=reread)
     except llm.Unavailable:
         raise
     except Exception as exc:
@@ -588,6 +591,7 @@ def _analyse(
     cutoff_override: Optional[str] = None,
     force_new: bool = False,
     *, active: dict,
+    reread: bool = False,
 ) -> str:
     from src.financials import store
 
@@ -663,15 +667,25 @@ def _analyse(
             return "reading"
         # Control before the thesis: a set without support, or a material section without anything verified,
         # gets a targeted re-read of its empty chunks (within the configured retries) before going on.
-        reading_state = read.status(conn, doc_ids, profile)
+        # `reread` (asked explicitly) grants the sections whose retries were spent one more attempt, once.
+        # The grant is decided once per process, so the rounds of the assistant loop collect it without granting more.
+        extra = 0
+        if reread:
+            if (comp.cik, fast.strategy_id) not in _REREAD_GRANTS:
+                spent = conn.execute("SELECT MAX(attempt) FROM reading WHERE document_id IN (SELECT value FROM json_each(?)) "
+                                     "AND questionnaire_version=?", (json.dumps(doc_ids), read.reading_version(profile))).fetchone()[0]
+                _REREAD_GRANTS[(comp.cik, fast.strategy_id)] = max(0, int(spent or 0) + 1 - int(load()["llm"]["max_validation_retries"]))
+            extra = _REREAD_GRANTS[(comp.cik, fast.strategy_id)]
+        reading_state = read.status(conn, doc_ids, profile, extra_attempts=extra)
         if reading_state["unsupported"]:
             why = ("ningún fragmento del conjunto tiene hechos verificados" if not reading_state["confirmed"]
                    else "apartado material sin hechos verificados")
-            waiting = sum(read.reread(conn, d, comp.name, profile=profile, why=why)[1] for d in reading_state["unsupported"])
+            waiting = sum(read.reread(conn, d, comp.name, profile=profile, why=why, extra_attempts=extra)[1]
+                          for d in reading_state["unsupported"])
             if waiting:
                 logger.info(f"  {comp.ticker}: {waiting} relecturas dirigidas esperan al LLM")
                 return "reading"
-            reading_state = read.status(conn, doc_ids, profile)
+            reading_state = read.status(conn, doc_ids, profile, extra_attempts=extra)
 
     # What the company says, checked against the numbers (only in LLM mode; mechanical mode never reads LLM datum/fact)
     if no_llm:
@@ -1668,6 +1682,7 @@ def review(
     online: bool = True,
     force: bool = False,
     run_reconcile_llm: bool = True,
+    reread: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
     """Blind «Revisar DEEP» + differential reconciliation for one or more companies.
 
@@ -1755,7 +1770,7 @@ def review(
             try:
                 stage_res = analyse(
                     conn, fast, run_id, comp, online, industry_cache[rdir_key],
-                    cutoff_override=cut, force_new=force,
+                    cutoff_override=cut, force_new=force, reread=reread,
                 )
             except llm.Unavailable as e:
                 logger.warning("  %s: sin LLM (%s).", ticker, str(e)[:200])

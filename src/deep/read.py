@@ -172,14 +172,15 @@ def material_section(doc_id: str) -> bool:
     return doc_id.endswith(tuple(load()["reading"]["material_sections"]))
 
 
-def status(conn: sqlite3.Connection, doc_ids: List[str], profile: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def status(conn: sqlite3.Connection, doc_ids: List[str], profile: Optional[Dict[str, Any]] = None,
+           extra_attempts: int = 0) -> Dict[str, Any]:
     """What the reading of a set of documents received and confirmed, by filing, section and chunk.
 
     `unsupported` lists the material sections with nothing verified that a targeted re-read may still fix;
     `exhausted` those for which the configured re-reads were spent; `confirmed_empty` the sections whose
     re-read confirmed, with a reason, that they hold nothing relevant."""
     version = reading_version(profile)
-    limit = int(load()["llm"]["max_validation_retries"])
+    limit = int(load()["llm"]["max_validation_retries"]) + int(extra_attempts)
     docs: Dict[str, Any] = {}
     for d in doc_ids:
         rows = conn.execute("SELECT chunk, status, attempt, outcome, received, confirmed, empty_reason FROM reading "
@@ -211,14 +212,14 @@ def status(conn: sqlite3.Connection, doc_ids: List[str], profile: Optional[Dict[
 
 
 def reread(conn: sqlite3.Connection, doc_id: str, company: str, profile: Optional[Dict[str, Any]] = None,
-           why: str = "") -> Tuple[int, int]:
+           why: str = "", extra_attempts: int = 0) -> Tuple[int, int]:
     """Targeted re-read of the chunks of one document that came back without anything verified.
 
     The request carries extraction instructions and the table headers of the chunk, and a key of its own
     (content, reading version with language and profile, attempt). Chunks with verified facts are never
     asked again; earlier answers and their citations are kept, so a failed retry cannot undo them."""
     version = reading_version(profile)
-    limit = int(load()["llm"]["max_validation_retries"])
+    limit = int(load()["llm"]["max_validation_retries"]) + int(extra_attempts)
     doc = conn.execute("SELECT * FROM document WHERE id=?", (doc_id,)).fetchone()
     chunks, system, users = _prompts(conn, doc, company, profile)
     done = waiting = 0

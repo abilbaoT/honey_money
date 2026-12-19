@@ -101,6 +101,8 @@ def main(argv=None) -> int:
     p_deep.add_argument("--offline", action="store_true", help="Only documents already downloaded.")
     p_deep.add_argument("--cutoff", help="check / review / base-rates: facts filed up to this date (default: today).")
     p_deep.add_argument("--force", action="store_true", help="review: force a fresh blind analysis even on the same cutoff.")
+    p_deep.add_argument("--reread", action="store_true",
+                        help="review: one more targeted re-read of the sections whose retries were spent (selective resume).")
     p_deep.add_argument("--analysis-id", type=int, help="reconcile: ID of the new DEEP analysis to reconcile.")
     p_deep.add_argument("--prev-id", type=int, help="reconcile: optional ID of the previous DEEP analysis.")
 
@@ -444,6 +446,7 @@ def _deep(args, parser) -> None:
             cutoff=args.cutoff,
             online=not args.offline,
             force=bool(args.force),
+            reread=bool(getattr(args, "reread", False)),
         )
         for tk, info in res.items():
             rec_s = f" | conciliación: {info['reconciliation_status']}" if info.get("reconciliation_status") else ""

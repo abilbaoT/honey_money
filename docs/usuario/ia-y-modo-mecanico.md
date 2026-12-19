@@ -26,6 +26,18 @@ Python comprueba que la cita aparece en el fragmento leído y contrasta las cifr
 
 **«Lectura incompleta»** señala documentos o secciones sin respaldo suficiente. **«Sin evidencia documental verificada»** significa que la ficha no contiene hechos ni datos documentales verificados. Las señales numéricas siguen disponibles. Quedan por contrastar cuestiones como la concentración de clientes y los litigios. En fichas antiguas la aplicación avisa si la tesis y la antítesis carecen de referencias documentales. Estos avisos no modifican el historial.
 
+Antes de la tesis, la aplicación cuenta por presentación, apartado y fragmento lo que el asistente devolvió y lo que superó la comprobación. Si un apartado necesario (negocio, riesgos, MD&A, cuerpo de un 8-K o nota de resultados) o el conjunto entero se queda sin hechos verificados, pide una **relectura dirigida** de esos fragmentos, con el encabezado de sus tablas y un número de intentos fijado en la configuración. Los fragmentos ya válidos no se vuelven a pedir. Si la relectura confirma, con un motivo, que el fragmento no trata nada pertinente, se declara como laguna sin inventar un riesgo.
+
+### Permiso de nueva entrada y ampliación
+
+Cada ficha tiene una clase: primer análisis, ficha cualitativa con cobertura suficiente, ficha mecánica elegida, error de estado, falta de evidencia documental material, citas sin respaldo válido, nuevo intento incompleto o **no valorable por este método**. Las cuatro últimas, salvo un reintento fallido sobre las mismas cuentas, **bloquean el permiso de nueva entrada y de ampliación** en la ficha, Técnico, Watchlist, alertas y Dinero nuevo. La ficha muestra la causa y cómo reintentar. Puedes seguir consultando las cifras y registrar en Cartera una operación ya ejecutada. Las fichas anteriores a este control no se bloquean solo porque les falte el inventario de evidencia.
+
+Una empresa con actividad financiera documentada (préstamos a clientes, fondos de clientes, ingresos financieros) mezcla en su caja operativa movimientos de esa actividad. Si no se puede aislar la caja del negocio operativo, la ficha conserva el análisis y unos rangos diagnósticos, pero sin techo, sin precio sin crecimiento y sin permiso. Debajo verás la conciliación del propio emisor, partida a partida.
+
+### Procedencia de cada cifra
+
+En la pestaña DEEP de la Vista 360°, «Procedencia de cada cifra por pregunta» separa las señales calculadas por Python (valor, fecha, unidad y fórmula), las citas de documentos (presentación, apartado, fecha, encabezado, contexto y enlace) y las preguntas pendientes. En Escenarios verás qué supuesto mueve más el techo, qué dato lo contrastaría, el efecto de partidas faltantes o prorrateadas, la revisión de plausibilidad (cifra propuesta, cifra vigente y motivo) y, en un desplegable, «Lo que descuenta el precio». Un extraordinario solo ajusta el margen de partida si la cita acredita su pago en caja en el periodo; si no, se muestra como sensibilidad con ajuste cero.
+
 Al continuar una tarea se reutilizan las respuestas válidas a peticiones idénticas. Si cambias de idioma, las instrucciones cambian y el asistente puede necesitar otra lectura. Una revisión forzada conserva la ficha terminada mientras se prepara la nueva. Si falta el ejecutable, la solicitud queda pendiente.
 
 ---

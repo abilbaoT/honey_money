@@ -5,6 +5,7 @@ import sqlite3
 import pytest
 
 from src.db import connect
+from src.deep import config as deep_config
 from src import state
 
 
@@ -196,8 +197,8 @@ def test_unfinished_deep_never_advances_stage_and_version_bump_rule(tmp_path):
         # Start DEEP -> stage becomes deep_in_progress, NOT deep_done
         cur = conn.execute(
             "INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, deep_config_version, inputs_key) "
-            "VALUES ('0000333333', ?, 'VALUE_INVESTING', '2026-12-01', '2026-09-30', 'reading', 'llm', '3.6.0', 'k1')",
-            (run_id,),
+            "VALUES ('0000333333', ?, 'VALUE_INVESTING', '2026-12-01', '2026-09-30', 'reading', 'llm', ?, 'k1')",
+            (run_id, deep_config.load()["version"]),
         )
         aid = cur.lastrowid
         st1 = state.sync_pair_state(conn, "0000333333", "VALUE_INVESTING", as_of="2026-12-06", commit=True)
