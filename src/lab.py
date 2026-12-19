@@ -705,7 +705,9 @@ def load_draft(slug: str) -> Optional[Dict[str, Any]]:
         d["last_backtest"] = None
     for key in ("last_eval", "last_backtest"):
         result = d.get(key)
-        if result and result.get("fingerprint") and result["fingerprint"] != _evaluation_fingerprint(d):
+        # A result without the fingerprint of the current draft and engine (also one saved before results
+        # carried it) is kept on disk but never shown as current: evaluate or simulate again.
+        if result and result.get("fingerprint") != _evaluation_fingerprint(d):
             d[key] = None
             d[f"{key}_stale"] = True
     return d
@@ -1880,9 +1882,7 @@ def auto_calibrate_curves(slug: str, metric_id: Optional[str] = None) -> Dict[st
     if draft is None:
         raise ValueError(f"Borrador «{slug}» no encontrado.")
     ev = draft.get("last_eval")
-    if not ev or not ev.get("distributions") or (
-        ev.get("fingerprint") and ev["fingerprint"] != _evaluation_fingerprint(draft)
-    ):
+    if not ev or not ev.get("distributions") or ev.get("fingerprint") != _evaluation_fingerprint(draft):
         ev = evaluate_draft_today(slug)
     dists = ev.get("distributions") or {}
 

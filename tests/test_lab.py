@@ -124,8 +124,13 @@ def test_draft_lifecycle_edits_validation_autocalibration_and_activation(tmp_pat
     assert v["valid"] is True, v
     assert any("companyfacts.zip" in w for w in v["warnings"])
 
-    # 3. Seed synthetic last_eval distributions and verify 1-click auto-calibration
+    # 3. A result saved before results carried the draft's fingerprint is kept but shown as outdated
+    LAB._eval_path(slug).write_text(json.dumps({"cutoff": "2026-12-08", "distributions": {"x": {}}}), encoding="utf-8")
+    old = LAB.load_draft(slug)
+    assert old["last_eval"] is None and old["last_eval_stale"] is True and LAB._eval_path(slug).is_file()
+    # Seed synthetic last_eval distributions (as the evaluation writes them) and verify 1-click auto-calibration
     LAB._eval_path(slug).write_text(json.dumps({
+        "fingerprint": LAB._evaluation_fingerprint(LAB.load_draft(slug)),
         "cutoff": "2026-12-08",
         "distributions": {
             "cfo_to_assets": {"n": 200, "coverage_pct": 95.0, "quantiles": {"p10": 0.01, "p25": 0.05, "p50": 0.10, "p75": 0.16, "p90": 0.24, "p98": 0.38}},
