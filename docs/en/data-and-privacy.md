@@ -47,10 +47,18 @@ The application runs on your computer, without accounts. It only accepts changes
 |---|---:|
 | **Macro** | **7 days** |
 | **Technical plan** | **14 days** |
-| **FAST screen** | **45 days** (plus smart refresh prompt if Macro regime changes or earnings season closes) |
+| **FAST screen** | **45 days** (one refresh proposal per strategy on Home: earnings season closed, 45 days, new strategy version, or a complete Macro reading that raised its weight) |
 | **DEEP** (unfollowed candidate) | **90 days** |
 | **DEEP** (Portfolio holding) | **180 days** |
 | **DEEP** (Watchlist company) | **365 days** |
+
+### Macro and price freshness
+
+Each Macro series keeps its observation date, estimated publication and download time, and is checked against its own calendar: US equity sessions in New York time for daily series (with each source's publication lag), Fridays for the weekly financial conditions index and quarters for GDP. A holiday or weekend is not a lagging source, and quarterly data is never judged by a daily norm. An intraday download expires at the real session close even within twelve hours.
+
+When the series that decide the alert level (VIX, VIX3M, SPY, QQQ, IWM, HY and CCC spreads) cannot be proven current, the new reading is marked **incomplete**: it is shown, but tranches, alerts, New Money and the FAST proposal keep the last complete reading, shown as historical. Missing data never counts as level zero and an old VIX is never presented as current panic. The «Freshness of each series» table on the Macro page details every source.
+
+FAST and Portfolio warn when a price is more than **5 sessions** old, and Portfolio when the EUR/USD rate is more than **7 days** old or taken from your last trade. New Money still requires a recent close.
 
 Between periodic refreshes, **General Update** automatically checks six deterministic (zero-LLM) triggers:
 
@@ -61,6 +69,8 @@ Between periodic refreshes, **General Update** automatically checks six determin
 5. **Sharp relative drawdown vs. S&P 500:** relative drop `≥ 20%` since last DEEP or `≥ 15%` over 30 days.
 6. **FAST mandate deterioration** for open Portfolio positions.
 
-Finishing a DEEP review closes that strategy's alerts up to the new analysis date, also when you rerun DEEP from a newer FAST cut or resume an interrupted review. Without AI, or with documents still unread, only the numeric alerts close; 8-K, 13D and insider alerts stay open. Each alert appears once, however often you run the update. When you follow a company under two strategies, a company fact (8-K, 13D or Form 4) is shown once and stays pending for each strategy until you review its DEEP; a strategy whose DEEP is later than the fact is not asked. Insider sales only add up when they fall within 30 days of each other. If the text of a leadership 8-K cannot be read, it shows as «pending reading» and is read again on the next update.
+Finishing a DEEP review closes that strategy's alerts up to the new analysis date, also when you rerun DEEP from a newer FAST cut or resume an interrupted review. Without AI, or with documents still unread, only the numeric alerts close; 8-K, 13D and insider alerts stay open. Amended reports (`10-K/A`, `10-Q/A`) and passive stakes above 5% (`13G`) are shown as context and never ask for a review. An unreadable 8-K stays pending even after another one is read. Home shows only alerts of companies you follow now (open position or active Watchlist); the others stay on the company page and come back to Home when you follow them again. Dismissing a company alert closes it in every strategy where it was pending; reopen it from the company page history. Two updates never interleave: the second one waits for the first.
+
+Each alert appears once, however often you run the update. When you follow a company under two strategies, a company fact (8-K, 13D or Form 4) is shown once and stays pending for each strategy until you review its DEEP; a strategy whose DEEP is later than the fact is not asked. Insider sales only add up when they fall within 30 days of each other. If the text of a leadership 8-K cannot be read, it shows as «pending reading» and is read again on the next update.
 
 > **Note:** Finnhub news headlines **never** trigger a DEEP review on their own; they serve purely as context.

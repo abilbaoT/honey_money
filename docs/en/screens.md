@@ -6,8 +6,8 @@ Honey Money organizes the entire workflow into four clean sidebar groups, with a
 
 ## Overview
 
-- **Home (`/`):** prioritized dashboard showing **Needs Your Attention** (actionable triggers vs. info-only context), smart FAST refresh prompt (when Macro regime changes or earnings season ends), 15-day event preview, portfolio snapshot, and **Since Your Last Review** diff.
-- **Portfolio (`/portfolio`):** open and closed holdings, real TWR vs. S&P 500 and IRR, capital allocation charts, concentration/sector warnings, 1-click dividend confirmation, separate unstudied external positions section, and **1-click CSV export** (Excel or Portfolio Performance format).
+- **Home (`/`):** prioritized dashboard showing **Needs Your Attention** (actionable triggers vs. info-only context), one FAST proposal per strategy grouping its causes (earnings season closed, 45 days, new strategy version, or a complete Macro reading that raised its weight), 15-day event preview, portfolio snapshot, and **Since Your Last Review** diff.
+- **Portfolio (`/portfolio`):** open and closed holdings, real TWR vs. S&P 500 and IRR, capital allocation charts, concentration/sector warnings, 1-click dividend confirmation, separate unstudied external positions section, and **1-click CSV export** (Excel or Portfolio Performance format). The **wealth bridge** reconciles contributions, withdrawals, price, currency, dividends and commissions with a visible residual; a dividend collected after selling adds to the result but not to the TWR.
 - **Watchlist (`/watchlist`):** FAST+DEEP studied candidates ranked by distance to DEEP ceiling and live expected annual return, with quick technical plan launch and multi-strategy awareness.
 - **New Money Assistant (`/portfolio?tab=dinero-nuevo`):** enter an EUR or USD amount to see every candidate currently meeting all thesis, valuation, and portfolio-limit rules, plus an explicit *"Why others are excluded today"* panel.
 
@@ -32,6 +32,6 @@ Every company opens a unified **6-tab dossier** (with a strategy switcher at the
 ## Follow-Up & System
 
 - **Calendar (`/journal?tab=calendario`):** upcoming earnings (*Confirmed* vs. *Estimated*), dividends, technical tranche expiries, and DEEP milestones.
-- **Journal (`/journal`):** global filterable investment journal across all companies.
+- **Journal (`/journal`):** global filterable investment journal across all companies, with every sale (partial or final) followed 6 and 12 months from its own date against the S&P 500, dividends and splits included, averages weighted by the euros sold.
 - **Engine Track Record (`/track-record`):** interactive 2012–2026 historical study (`v1.3.0`), explicit in-sample overfitting warning, weekly forward-only live cohorts, and DEEP projection calibration tracking.
 - **Settings (`/settings`):** ES/EN language preference, LLM vs. Mechanical mode, subscription assistant selection (**Codex**, **Antigravity**, **Claude Code**), tranche defaults, cache size limit, and SQLite and portable ZIP backups.

@@ -61,6 +61,14 @@ Cada pieza tiene un plazo de vigencia orientativo (configurable en los ajustes d
 | **DEEP** (empresa en Cartera) | **180 días** (6 meses) |
 | **DEEP** (empresa en Watchlist) | **365 días** (1 año) |
 
+### Vigencia de Macro y de los precios
+
+Cada serie Macro guarda la fecha del dato, la publicación estimada y la descarga, y se compara con su propio calendario: sesiones bursátiles de EE. UU. en hora de Nueva York para las diarias (con el retraso de publicación de cada fuente), viernes para el índice semanal de condiciones financieras y trimestres para el PIB. Un festivo o un fin de semana no es una fuente atrasada, y un dato trimestral no se juzga con una norma diaria. La descarga intradía caduca al cierre real de la sesión aunque no hayan pasado doce horas.
+
+Si no se puede probar que estén al día las series que deciden el nivel de aviso (VIX, VIX3M, SPY, QQQ, IWM y diferenciales HY y CCC), la nueva lectura se marca **incompleta**: se muestra, pero tramos, avisos, Dinero nuevo y la propuesta de FAST siguen el último cálculo completo, que aparece como histórico. Un dato ausente nunca cuenta como nivel cero y un VIX antiguo no se presenta como pánico actual. La tabla «Vigencia de cada serie» de la página Macro detalla cada fuente.
+
+FAST y Cartera avisan cuando el precio tiene más de **5 sesiones**, y Cartera cuando el tipo EUR/USD tiene más de **7 días** o es el de tu última operación. Dinero nuevo sigue exigiendo un cierre reciente.
+
 Además, un cambio relevante de versión de una estrategia FAST (por ejemplo, de `4.3` a `4.4`) marca el corte FAST anterior como desactualizado, y un cambio relevante en la configuración o el perfil de DEEP marca los análisis DEEP anteriores como revisables, siempre de forma independiente entre capas. Los pequeños ajustes de mantenimiento (`X.Y.Z`) no invalidan tu trabajo.
 
 ---
@@ -75,6 +83,8 @@ No hace falta esperar 6 o 12 meses para revisar una empresa. Durante la **Actual
 4. **Ventas relevantes de directivos fuera de plan automático (Form 4):** en una ventana de 30 días, ventas discrecionales de CEO/CFO por `≥ 10 %` de su paquete y `≥ 250.000 $` (o `≥ 5 M$`), de otros ejecutivos por `≥ 25 %` y `≥ 1 M$`, o de 2 o más ejecutivos sumando `≥ 1 M$`. Las ventas de consejeros no ejecutivos y las compras en mercado abierto (`≥ 100.000 $`) aparecen como contexto.
 5. **Caída relativa fuerte frente al S&P 500:** caída relativa de `≥ 20 %` desde el último DEEP o `≥ 15 %` en los últimos 30 días.
 6. **Deterioro en FAST** (para empresas en Cartera): pérdida de los criterios de permanencia de su estrategia.
+
+Los informes enmendados (`10-K/A`, `10-Q/A`) y las participaciones pasivas de más del 5 % (`13G`) se muestran como contexto, sin pedir revisión. Un 8-K ilegible sigue pendiente aunque se haya leído otro. Inicio muestra solo los avisos de empresas que sigues ahora (Cartera abierta o Watchlist activa); los demás se conservan en la ficha y vuelven a Inicio si reactivas el seguimiento. Descartar un aviso de empresa lo cierra en todas las estrategias que lo tenían pendiente, y puedes reabrirlo desde el historial de la ficha. Dos actualizaciones a la vez no se mezclan: la segunda espera a que termine la primera.
 
 Cada aviso aparece una sola vez aunque repitas la actualización. Si sigues una empresa en dos estrategias, un hecho de la empresa (8-K, 13D o Form 4) se muestra una vez y queda pendiente en cada estrategia hasta que revisas su DEEP; no se pide a una estrategia cuyo DEEP ya es posterior al hecho. Las ventas de directivos solo se suman si caen dentro de 30 días entre sí. Si no se puede leer el texto de un 8-K de cambio en la dirección, aparece como «pendiente de lectura» y se vuelve a leer en la siguiente actualización.
 
