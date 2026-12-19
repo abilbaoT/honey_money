@@ -101,6 +101,15 @@ def _fmt_signal(v: Any, name: str) -> str:
     return signal_value(name, float(v))
 
 
+def _fmt_usd_compact(v: Any) -> str:
+    """Large amounts in millions with grouping (13.896 M$ / $13,896M), as in DEEP reports."""
+    from src.deep.fmt import usd
+
+    if v is None or isinstance(v, Undefined) or v == "":
+        return "—"
+    return usd(float(v))
+
+
 def _fmt_scenario(k: Any) -> str:
     from src.i18n import choose
 
@@ -390,6 +399,7 @@ def create_app(
     templates.env.filters["eur"] = _fmt_eur
     templates.env.filters["num"] = _fmt_num
     templates.env.filters["signal"] = _fmt_signal
+    templates.env.filters["usd_m"] = _fmt_usd_compact
     templates.env.filters["scenario"] = _fmt_scenario
     from src.labels import stage_color, stage_label
     templates.env.filters["stage_label"] = stage_label

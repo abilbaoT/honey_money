@@ -1142,7 +1142,7 @@ def _invalid(d) -> List[str]:
     perm = d.get("permission") or {}
     if perm.get("blocks_entry"):
         from src.deep import permission as P
-        causes = " ".join(perm.get("causes") or [])
+        causes = " · ".join(perm.get("causes") or [])
         out.append(i18n.choose(f"> ⛔ Sin permiso de nueva entrada ni ampliación ({P.label(perm['status'])}). {causes} {perm.get('retry') or ''}".rstrip(),
                                f"> ⛔ No permission for new entries or add-ons ({P.label(perm['status'])}). {causes} {perm.get('retry') or ''}".rstrip()))
     if d.get("unconfirmed"):

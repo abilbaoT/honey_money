@@ -6,7 +6,7 @@
 {% if perm.blocks_entry %}
 <div class="alert alert-danger mb-3" role="status">
   <div class="fw-bold">{{ _('Sin permiso de nueva entrada ni ampliación', 'No permission for new entries or add-ons') }}</div>
-  <div class="small">{{ perm.causes|join(' ') }}</div>
+  <div class="small">{{ perm.causes|join(' · ') }}</div>
   {% if perm.retry %}<div class="small mt-1"><strong>{{ _('Cómo reintentar:', 'How to retry:') }}</strong> {{ perm.retry }}</div>{% endif %}
   <div class="small mt-1 text-secondary">{{ _('Puedes seguir consultando las cifras y registrar en Cartera una operación ya ejecutada.', 'You can still read the figures and record an already executed trade in Portfolio.') }}</div>
 </div>
@@ -26,11 +26,11 @@
     {% if cq.reconciliation %}
     <div class="table-responsive">
       <table class="table table-sm table-vcenter">
-        <caption class="small">{{ _('Conciliación del emisor, 12 meses (último ejercicio + acumulado − mismo periodo anterior), millones de USD', 'Issuer reconciliation, 12 months (last fiscal year + year to date − same period a year before), USD millions') }}</caption>
+        <caption class="small">{{ _('Conciliación del emisor, 12 meses (último ejercicio + acumulado − mismo periodo anterior), USD', 'Issuer reconciliation, 12 months (last fiscal year + year to date − same period a year before), USD') }}</caption>
         <thead><tr><th scope="col">{{ _('Partida', 'Line item') }}</th><th scope="col" class="text-end">{{ _('12 meses', '12 months') }}</th></tr></thead>
         <tbody>
         {% for r in cq.reconciliation.rows %}
-          <tr><td class="small">{{ r.label }}</td><td class="text-end num">{{ r.value|num(0) }}</td></tr>
+          <tr><td class="small">{{ r.label }}</td><td class="text-end num">{{ r.usd|usd_m }}</td></tr>
         {% endfor %}
         </tbody>
       </table>
