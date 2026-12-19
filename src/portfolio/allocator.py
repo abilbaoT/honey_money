@@ -457,6 +457,12 @@ def evaluate_new_money(
             _reject(i18n.choose(f"Veto de entrada FAST: {veto}.", f"FAST entry veto: {veto}."))
             return
 
+        if rec.get("entry_blocked"):
+            # Same permission as the sheet, Technical and Watchlist: name its cause instead of a generic one.
+            _reject(i18n.choose(f"Sin permiso de nueva entrada ni ampliación: {rec.get('entry_block_cause') or 'ficha DEEP bloqueada'}",
+                                f"No permission for new entries or add-ons: {rec.get('entry_block_cause') or 'DEEP sheet blocked'}"))
+            return
+
         if not has_deep and rec.get("basic"):
             _reject(i18n.choose(
                 "Solo tiene la ficha básica de DEEP sin LLM: sin escenarios no hay techo de precio ni rentabilidad esperada.",
