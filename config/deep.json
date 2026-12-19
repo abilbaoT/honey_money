@@ -994,6 +994,10 @@
       ":7",
       ":MDA"
     ],
-    "financial_row_pattern": "loans? receivable|customer funds|funds payable to customers|related to our fintech|credit card receivables|consumer loans|originations? of loans"
+    "financial_row_pattern": "loans? receivable|customer funds|funds payable to customers|related to our fintech|credit card receivables|consumer loans|originations? of loans",
+    "capex_like_excluded_tags": [
+      "PaymentsToDevelopSoftware",
+      "CapitalizedComputerSoftwareAdditions"
+    ]
   }
 }

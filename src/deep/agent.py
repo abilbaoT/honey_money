@@ -133,6 +133,17 @@ def _answer_request(name: str, exe: str, model: str, req: Path, skill: str, env:
     return None
 
 
+def assistant_env(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """Environment of an assistant process: without paid API keys, and on Windows without a POSIX `HOME`
+    (Git Bash sets /c/Users/...), which keeps Codex from finding its own trusted projects and login."""
+    cfg = cfg or load()
+    strip = {k for a in cfg["agents"].values() for k in a["strip_env"]}
+    env = {k: v for k, v in os.environ.items() if k not in strip}
+    if os.name == "nt" and env.get("HOME", "").startswith("/"):
+        env.pop("HOME")
+    return env
+
+
 def answer_queue(echo: Callable[[str], None] = print, *, requests: Optional[set[Path]] = None) -> int:
     """Runs the chosen assistant on the unanswered requests (cheap model for light stages, better
     model for the rest). Returns how many new answers it wrote."""
@@ -159,8 +170,7 @@ def answer_queue(echo: Callable[[str], None] = print, *, requests: Optional[set[
             echo(f"Petición ilegible: {p.name}")
             continue
         groups[tier(stage)].append(p)
-    strip = {k for a in cfg["agents"].values() for k in a["strip_env"]}
-    env = {k: v for k, v in os.environ.items() if k not in strip}
+    env = assistant_env(cfg)
     log_dir = llm.queue_dir().parent / "agent_logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     for level, files in groups.items():

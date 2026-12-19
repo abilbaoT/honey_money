@@ -357,3 +357,48 @@ def test_stock_pay_absent_is_not_a_declared_zero_and_ratios_use_one_period():
     assert sigs["sbc_to_fcf_ttm"] == 0.0                         # declared zero
     _, extra = N.base(cf, 10.0, 1e8, 0.0, {"items": [], "after_tax": 0, "tax_rate": .25}, 0.0, .25)
     assert "sbc_missing_margin_effect" not in {s.name for s in extra}
+
+
+# ---------------------------------------------------------------------------
+# Per-share figures across splits; mechanical scenarios
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("ratio", [2.0, 0.1])          # a 2:1 split and a 1:10 reverse split
+def test_eps_and_its_guidance_share_one_basis_after_a_split(tmp_path, ratio):
+    from src.deep import signals as S, stated
+
+    cf = _cf()
+    cf.split_events = [{"effective_date": "2026-03-01", "ratio": ratio, "event_type": "split"}]
+    cf.annual["eps_diluted"] = {"2025-12-31": Fact(4.0, "2025-12-31", filed="2026-02-10"),        # before the split
+                                "2024-12-31": Fact(3.0 / ratio, "2024-12-31", filed="2026-06-01")}  # restated after it
+    eps = dict(S.series(cf)["eps_diluted_fy"])
+    assert eps["2025-12-31"] == pytest.approx(4.0 / ratio) and eps["2024-12-31"] == pytest.approx(3.0 / ratio)
+    conn = db.connect(tmp_path / "g.db")
+    conn.execute("INSERT INTO document (id, cik, form, section, filed_at, url) VALUES ('g','1','8-K','EX99','2025-01-20','u')")
+    conn.execute("INSERT INTO datum (document_id, questionnaire_version, kind, fields, quote, verified) VALUES ('g',?,'guidance',?,'q',1)",
+                 (read.reading_version(), json.dumps({"metric": "eps_gaap", "fiscal_year": 2025, "fiscal_quarter": 0, "low": 3.8, "high": 4.2})))
+    import src.deep.stated as st
+    orig = st.fiscal_years
+    st.fiscal_years = lambda cik, cutoff: {2025: "2025-12-31"}
+    try:
+        g = stated.guidance_check(conn, ["g"], cf, "1", "2026-12-18")[0]
+    finally:
+        st.fiscal_years = orig
+    assert g["reported_low"] == 3.8 and g["split_factor"] == ratio
+    assert g["low"] == pytest.approx(3.8 / ratio) and g["high"] == pytest.approx(4.2 / ratio)
+    assert g["result"] == "dentro"                         # both ends and the actual on the same basis
+
+
+def test_mechanical_uses_the_llm_terminal_anchors_and_no_scenarios_with_a_negative_margin():
+    from src.deep import numbers as N, valuation as V
+
+    b = V.Base(revenue=1e9, margin=.12, net_debt=0, shares=1e8, price=20, as_of="2026-09-30")
+    pol = V.Policy(.10, .025, 5, 5)
+    cal = {"cagr_5y_p25": .02, "cagr_5y_p50": .05, "cagr_5y_p75": .09, "terminal_hint": .035,
+           "terminal_bear": .035, "terminal_bull": .035}
+    anchors = {"bear": .005, "base": .025, "bull": .032}
+    sc = N.mechanical_scenarios(None, b, pol, calibrated=cal, anchors=anchors, terminal_bounds=[-.03, .03])
+    assert [sc[k]["terminal_growth"] for k in ("bear", "base", "bull")] == [.005, .025, .03]
+    fixed = N.mechanical_scenarios(None, b, pol, calibrated=cal, anchors=anchors, profile_terminal=.02)
+    assert all("terminal_growth" not in fixed[k] for k in ("bear", "base", "bull"))   # the profile's own value
+    assert N.mechanical_scenarios(None, V.Base(1e9, -.05, 0, 1e8, 20), pol, calibrated=cal) is None

@@ -124,6 +124,9 @@
               {% if w.low_reliability %}
                 <span class="fed-pill fed-pill-amber ms-1" style="font-size:0.66rem;">{{ _('Mecánico', 'Mechanical') }}</span>
               {% endif %}
+              {% if w.entry_blocked %}
+                <span class="fed-pill fed-pill-red ms-1" style="font-size:0.66rem;" title="{{ w.entry_block_cause or '' }}">{{ _('Sin permiso de entrada', 'No entry permission') }}</span>
+              {% endif %}
             {% else %}
               <span class="text-secondary">—</span>
             {% endif %}

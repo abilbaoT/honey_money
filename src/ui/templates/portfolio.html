@@ -185,6 +185,9 @@
                     {{ _('Techo', 'Ceiling') }} {{ p.max_acceptable_price|usd(2) }} ({{ p.distance_to_max_pct|pct(1, true) }})
                   </div>
                 {% endif %}
+                {% if p.entry_blocked %}
+                <span class="fed-pill fed-pill-red ms-1" style="font-size:0.66rem;" title="{{ p.entry_block_cause or '' }}">{{ _('Sin permiso de entrada', 'No entry permission') }}</span>
+              {% endif %}
               </td>
               <td>
                 {% if is_ext %}

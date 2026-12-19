@@ -86,7 +86,8 @@ _LABEL = {"year1_growth": ("crecimiento del año 1", "year-1 growth"), "fcf_marg
           "terminal_growth": ("crecimiento terminal", "terminal growth"), "discount_rate": ("tasa de descuento", "discount rate")}
 
 
-def ceiling_drivers(num: Dict[str, Any], net_debt: Optional[float], sig: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def ceiling_drivers(num: Dict[str, Any], net_debt: Optional[float], sig: Dict[str, Any],
+                    cash_quality: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """Effect on the effective ceiling of each driver moved by its sensitivity step, and of the starting-margin
     items without data (stock pay not published, one-offs without proven payment, prorated capex)."""
     b, sc = _base(num, net_debt), _scenarios(num)
@@ -115,6 +116,14 @@ def ceiling_drivers(num: Dict[str, Any], net_debt: Optional[float], sig: Dict[st
             b2 = replace(b, margin=b.margin + float(s["value"]))
             missing.append({"kind": kind, "points": float(s["value"]), "ceiling": ceiling_of(sc, b2, pol, probs),
                             "detail": s["detail"]})
+    for x in ((cash_quality or {}).get("excluded_capex") or []):
+        b2 = replace(b, margin=b.margin + float(x["margin_points"]))
+        missing.append({"kind": "capex_excluded", "points": float(x["margin_points"]), "ceiling": ceiling_of(sc, b2, pol, probs),
+                        "detail": i18n.choose(
+                            f"{x['tag']} ({x['value'] / 1e6:,.1f} M$ en el ejercicio a {x['fiscal_year_end']}) no está en el capex de la extracción: "
+                            f"restaría {abs(x['margin_points']) * 100:.2f} puntos al margen de partida (sensibilidad)",
+                            f"{x['tag']} (${x['value'] / 1e6:,.1f}M in the fiscal year to {x['fiscal_year_end']}) is not in the extracted capex: "
+                            f"it would take {abs(x['margin_points']) * 100:.2f} points off the starting margin (sensitivity)")})
     prorated = sig.get("fcf_after_sbc_margin_ttm")
     if prorated is not None and "prorrateado" in (prorated["detail"] or ""):
         missing.append({"kind": "capex_prorated", "points": None, "ceiling": None, "detail": prorated["detail"]})
@@ -209,7 +218,7 @@ def explanation(conn, d: Dict[str, Any]) -> Dict[str, Any]:
         "cash_quality": d["res"].get("cash_quality"),
         "diagnostic_only": diagnostic,
         "provenance": provenance(d, tr),
-        "ceiling": None if diagnostic else ceiling_drivers(num, net_debt, d["sig"]),
+        "ceiling": None if diagnostic else ceiling_drivers(num, net_debt, d["sig"], d["res"].get("cash_quality")),
         "plausibility": plausibility(num),
         "price_discounts": price_discounts(num),
         "mechanical": None if diagnostic else mechanical_contrast(conn, d, net_debt),

@@ -208,3 +208,17 @@ def test_antigravity_passes_prompt_as_arg_with_hydrogen_and_neon_models_and_stri
         "gemini-4-neon-medium gemini=- google=-",
     ]
     assert agent.unanswered() == []
+
+
+def test_assistant_env_drops_a_posix_home_on_windows(monkeypatch):
+    """Launched from Git Bash, HOME=/c/Users/x hid Codex's trusted projects («Not inside a trusted directory»)."""
+    import os
+    from src.deep import agent
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setenv("HOME", "/c/Users/someone")
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    env = agent.assistant_env()
+    assert "HOME" not in env and "OPENAI_API_KEY" not in env
+    monkeypatch.setenv("HOME", r"C:\Users\someone")
+    assert agent.assistant_env()["HOME"] == r"C:\Users\someone"

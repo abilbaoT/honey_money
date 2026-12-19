@@ -101,6 +101,14 @@ def ttm_series(points: List[Tuple[str, float]], n: int = 16) -> List[Tuple[str, 
     return [t for t in (ttm(points, i) for i in range(n)) if t]
 
 
+def eps_on_latest_basis(cf: CompanyFacts, value: float, filed: Optional[str]) -> float:
+    """A per-share figure presented on `filed` brought once to the share basis after every split or reverse
+    split known to the extraction. A figure restated after a split was filed after it and is not adjusted again."""
+    from src.financials.facts import split_factor_after
+
+    return value / split_factor_after(getattr(cf, "split_events", None) or [], filed or "", "9999-12-31")
+
+
 def forward_book(cf: CompanyFacts) -> Tuple[List[Tuple[str, float]], str]:
     """Remaining performance obligations if reported; otherwise deferred revenue (current + noncurrent)."""
     rpo = instants(cf, "remaining_performance_obligation")
@@ -132,7 +140,8 @@ def series(cf: CompanyFacts) -> Dict[str, List[Tuple[str, float]]]:
     fcf_sbc = N._fcf_sbc(cf)
     rev_ttm_pts = ttm_series(rev)
     rev_ttm, fcf_ttm = dict(rev_ttm_pts), ttm_series(fcf_sbc)
-    eps_fy = sorted(((e, f.val) for e, f in cf.annual.get("eps_diluted", {}).items() if f.val is not None), reverse=True)
+    eps_fy = sorted(((e, eps_on_latest_basis(cf, f.val, f.filed)) for e, f in cf.annual.get("eps_diluted", {}).items()
+                     if f.val is not None), reverse=True)
     return {
         "revenue": rev,
         "revenue_ttm": rev_ttm_pts,

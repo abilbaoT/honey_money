@@ -184,12 +184,25 @@ def assess(conn: Optional[sqlite3.Connection], cik: str, cutoff: str, doc_ids: L
                                "share_of_revenue": (sum(abs(r["value"]) for r in fin_rows) * scale / revenue_ttm) if revenue_ttm else None,
                                "material": bool(revenue_ttm) and sum(abs(r["value"]) for r in fin_rows) * scale / revenue_ttm >= min_share,
                                "rows": [r["label"] for r in fin_rows]})
+    # Investment the capex series of the extraction does not include (capitalised software): declared with its
+    # effect in margin points, never added to the common catalog or to the DCF without a reviewed proposal.
+    from src.deep.capital import annual as annual_flow
+
+    excluded = []
+    if revenue_ttm:
+        for tag in cfg.get("capex_like_excluded_tags") or []:
+            pts = annual_flow(raw, tag, cutoff)
+            if pts and pts[0][1]:
+                excluded.append({"tag": tag, "fiscal_year_end": pts[0][0], "value": float(pts[0][1]),
+                                 "margin_points": -float(pts[0][1]) / revenue_ttm})
+                break
     conventional = (ocf_ttm - capex_ttm) if ocf_ttm is not None and capex_ttm is not None else None
     financial = any(x["material"] for x in indicators)
     out = {"financial_activity": financial, "indicators": indicators, "reconciliation": recon,
            "conventional_fcf": conventional,
            "conventional_margin": conventional / revenue_ttm if conventional is not None and revenue_ttm else None,
            "issuer_adjusted_margin": (recon["issuer_adjusted"] / revenue_ttm) if recon and revenue_ttm else None,
+           "excluded_capex": excluded,
            "valuable": True, "reason_es": None, "reason_en": None, "config_version": load()["version"]}
     if financial:
         kinds = ", ".join(sorted({x["kind"] for x in indicators if x["material"]}))

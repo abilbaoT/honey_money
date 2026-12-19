@@ -701,6 +701,10 @@ def evaluate_deterministic(
     inv_triggered_metrics: List[str] = []
     for r in conn.execute("SELECT * FROM rule WHERE analysis_id=? ORDER BY id", (a["id"],)):
         rd = dict(r)
+        if r["metric"] == "eps_diluted_fy" and cf and rd.get("threshold") is not None:
+            # Per-share thresholds were set on the share basis of the analysis; the series is on today's.
+            from src.financials.facts import split_factor_after
+            rd["threshold"] = float(rd["threshold"]) / split_factor_after(cf.split_events or [], a["cutoff"], cutoff)
         if r["kind"] == "confirm":
             status, last = evaluate_milestone(rd, ser, cutoff, a["cutoff"])
             met += status == "MET"

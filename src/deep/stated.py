@@ -64,16 +64,22 @@ def period_end(cal: Dict[int, str], fy: int, q: int) -> Optional[str]:
 
 
 def actual(cf: CompanyFacts, metric: str, end: str, q: int) -> Optional[float]:
+    """Reported value of a guided period; EPS on the share basis after every known split (see guidance_check)."""
+    from src.deep.signals import eps_on_latest_basis
+
     concept = "revenue" if metric == "revenue" else "eps_diluted"
     if q == 0:
         for e, f in cf.annual.get(concept, {}).items():
             if abs((_d(e) - _d(end)).days) <= 20:
-                return f.val
+                return f.val if concept == "revenue" else eps_on_latest_basis(cf, f.val, f.filed)
         if concept == "revenue":
             t = ttm(quarters(cf, "revenue"))
             return t[1] if t and abs((_d(t[0]) - _d(end)).days) <= 20 else None
         return None
-    return next((v for e, v in quarters(cf, concept) if abs((_d(e) - _d(end)).days) <= 20), None)
+    q_pt = next((f for f in cf.quarters.get(concept, []) if f.val is not None and abs((_d(f.end) - _d(end)).days) <= 20), None)
+    if q_pt is None:
+        return None
+    return q_pt.val if concept == "revenue" else eps_on_latest_basis(cf, q_pt.val, q_pt.filed)
 
 
 def guidance_check(conn, doc_ids: List[str], cf: CompanyFacts, cik: str, cutoff: str,
@@ -93,6 +99,13 @@ def guidance_check(conn, doc_ids: List[str], cf: CompanyFacts, cik: str, cutoff:
             continue
         if key[0] not in ("revenue", "eps_gaap"):
             continue
+        reported = (low, high)
+        factor = 1.0
+        if key[0] == "eps_gaap":
+            # EPS guidance keeps its figure and basis; it is normalised once to the basis after later splits.
+            from src.financials.facts import split_factor_after
+            factor = split_factor_after(getattr(cf, "split_events", None) or [], d["filed_at"], "9999-12-31")
+            low, high = low / factor, high / factor
         end = period_end(cal, key[1], key[2])
         if not end or d["filed_at"] > end:
             continue                                          # guidance given after the period closed
@@ -101,7 +114,8 @@ def guidance_check(conn, doc_ids: List[str], cf: CompanyFacts, cik: str, cutoff:
             continue                                          # mislabelled period (a quarter read as the year)
         if key not in latest or d["filed_at"] >= latest[key]["issued"]:
             latest[key] = {"metric": key[0], "fiscal_year": key[1], "fiscal_quarter": key[2], "end": end,
-                           "low": min(low, high), "high": max(low, high), "issued": d["filed_at"], "url": d["url"], "quote": d["quote"]}
+                           "low": min(low, high), "high": max(low, high), "issued": d["filed_at"], "url": d["url"], "quote": d["quote"],
+                           "reported_low": min(reported), "reported_high": max(reported), "split_factor": factor}
     out = []
     for g in sorted(latest.values(), key=lambda g: (g["end"], g["metric"])):
         a = actual(cf, g["metric"], g["end"], g["fiscal_quarter"])

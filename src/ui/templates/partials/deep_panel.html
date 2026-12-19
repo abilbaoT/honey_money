@@ -44,8 +44,9 @@
             <span class="fed-pill {% if deep.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-green{% endif %}" style="font-size:0.7rem;">{{ _('Mecánico', 'Mechanical') if deep.mode == 'mechanical' else _('Con LLM', 'With LLM') }}</span>
           {% endif %}
           <span>{{ deep.strategy_id|strategy }} v{{ deep.strategy_version }}</span>
+          {% if deep.fast_cutoff %}<span>·</span><span>{{ _('Corte FAST', 'FAST cutoff') }} <span class="num">{{ deep.fast_cutoff }}</span></span>{% endif %}
           <span>·</span>
-          <span>{{ _('Corte', 'Cutoff') }} <strong class="text-body num">{{ deep.cutoff }}</strong></span>
+          <span>{{ _('Corte DEEP', 'DEEP cutoff') }} <strong class="text-body num">{{ deep.cutoff }}</strong> · DEEP {{ deep.config_version }}</span>
           {% if deep.facts_as_of %}<span>·</span><span>{{ _('Datos al', 'Data as of') }} <span class="num">{{ deep.facts_as_of }}</span></span>{% endif %}
           {% if deep.fast_rank %}<span>·</span><span>{% if current_lang() == 'en' %}Rank #{{ deep.fast_rank }} in FAST{% else %}Puesto {{ deep.fast_rank }} en FAST{% endif %}</span>{% endif %}
           <span>·</span>

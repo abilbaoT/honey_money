@@ -871,6 +871,7 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
             "config_version": a["deep_config_version"],
             "strategy_id": fast.strategy_id,
             "strategy_version": fast.strategy_version,
+            "fast_cutoff": fast.data_cutoff,
             "fast_rank": d["sel"]["rank"] if d["sel"] else None,
             "rank": d["rank"],
             "warnings": [w.lstrip("> ") for w in R._invalid(d)],

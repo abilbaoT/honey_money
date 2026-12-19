@@ -91,15 +91,29 @@ def ff48_of(sic: Optional[str]) -> str:
     return next((k for k, rs in _ff48()["industries"].items() if any(lo <= code <= hi for lo, hi in rs)), _ff48()["other"])
 
 
-def _industry_rows(run_dir: Path, cutoff: str) -> Dict[str, Dict[str, Any]]:
-    """{cik: industry_row with its SIC, FF48 and FF12 industries} for the universe of the strategy of the run."""
-    from src.financials import store
+_INDUSTRY_ROWS: Dict[tuple, Dict[str, Dict[str, Any]]] = {}
 
-    uni = json.loads((run_dir / "universe.json").read_text(encoding="utf-8"))["companies"]
+
+def _industry_rows(run_dir: Path, cutoff: str) -> Dict[str, Dict[str, Any]]:
+    """{cik: industry_row with its SIC, FF48 and FF12 industries} for the universe of the strategy of the run.
+
+    Kept for the process while the universe file, the cutoff and the extraction catalog do not change, so the
+    rounds of an assistant loop never measure the whole universe again."""
+    from src.financials import store
+    from src.financials.config import load_config
+
+    uni_path = run_dir / "universe.json"
+    key = (str(uni_path.resolve()), uni_path.stat().st_mtime_ns, cutoff, load_config().version)
+    if key in _INDUSTRY_ROWS:
+        return _INDUSTRY_ROWS[key]
+    uni = json.loads(uni_path.read_text(encoding="utf-8"))["companies"]
     entries = [{"cik": u["cik"], "symbol": u["ticker"]} for u in uni]
     meta = {u["cik"]: {"sic4": str(u.get("sic") or ""), "ff48": ff48_of(u.get("sic")),
                        "ff12": (u.get("classification") or {}).get("industry")} for u in uni}
-    return {t["cik"]: dict(row, **meta[t["cik"]]) for t, row in store.map_companies(S.industry_row, entries, cutoff)}
+    rows = {t["cik"]: dict(row, **meta[t["cik"]]) for t, row in store.map_companies(S.industry_row, entries, cutoff)}
+    _INDUSTRY_ROWS.clear()
+    _INDUSTRY_ROWS[key] = rows
+    return rows
 
 
 def peers(cik: str, rows: Dict[str, Dict[str, Any]]) -> Tuple[str, List[Dict[str, Any]]]:
