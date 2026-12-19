@@ -137,7 +137,14 @@ def assess(conn: Optional[sqlite3.Connection], cik: str, cutoff: str, doc_ids: L
     from src.deep.collect import text_of
 
     cfg = load()["cash_quality"]
-    raw = raw if raw is not None else capital.raw_facts(cik)
+    raw_missing = False
+    if raw is None:
+        try:
+            raw = capital.raw_facts(cik)
+        except OSError:
+            # Without the SEC companyfacts file the standard balances cannot be read: only the issuer's own
+            # reconciliation can show a financial activity, and the gap is declared.
+            raw, raw_missing = {}, True
     indicators: List[Dict[str, Any]] = []
     min_share = float(cfg["min_share_of_revenue"])
     if revenue_ttm and revenue_ttm > 0:
@@ -202,7 +209,7 @@ def assess(conn: Optional[sqlite3.Connection], cik: str, cutoff: str, doc_ids: L
            "conventional_fcf": conventional,
            "conventional_margin": conventional / revenue_ttm if conventional is not None and revenue_ttm else None,
            "issuer_adjusted_margin": (recon["issuer_adjusted"] / revenue_ttm) if recon and revenue_ttm else None,
-           "excluded_capex": excluded,
+           "excluded_capex": excluded, "xbrl_balances_unavailable": raw_missing,
            "valuable": True, "reason_es": None, "reason_en": None, "config_version": load()["version"]}
     if financial:
         kinds = ", ".join(sorted({x["kind"] for x in indicators if x["material"]}))

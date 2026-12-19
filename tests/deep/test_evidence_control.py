@@ -434,3 +434,15 @@ def test_a_diagnostic_sheet_never_yields_a_ceiling_in_any_path(tmp_path):
     conn.execute("INSERT INTO result (analysis_id, name, content) VALUES (1,'cash_quality','{\"valuable\": false}')")
     with pytest.raises(ValueError):
         bridge.load_deep_context(conn, 1, "2026-12-19")
+
+
+def test_cash_quality_without_the_companyfacts_file_declares_the_gap(monkeypatch):
+    """A clean installation without companyfacts.zip stopped every DEEP analysis with FileNotFoundError."""
+    from src.deep import capital, cash_quality as CQ
+
+    def missing(cik):
+        raise FileNotFoundError("companyfacts.zip")
+
+    monkeypatch.setattr(capital, "raw_facts", missing)
+    r = CQ.assess(None, CIK, "2026-12-18", [], revenue_ttm=1e9, ocf_ttm=2e8, capex_ttm=2e7)
+    assert r["xbrl_balances_unavailable"] and r["valuable"] and not r["financial_activity"]

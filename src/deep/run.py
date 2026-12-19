@@ -49,6 +49,9 @@ _VALUE_SIGNALS = {
 }
 
 
+_NO_GROWTH_SIGNALS = frozenset({"no_growth_value_per_share", "no_growth_value_to_price", "margin_of_safety_no_growth"})
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -727,8 +730,9 @@ def _analyse(
                            ocf_ttm=ocf_t[1] if ocf_t else None, capex_ttm=cap_t[1] if cap_t else None)
         _result(conn, aid, "cash_quality", cash_q)
         if not cash_q["valuable"]:
+            # Nothing derived from the no-growth value or from a ceiling may reach the thesis, the text or a screen.
             not_valuable = True
-            sigs = [x for x in sigs if x.name != "no_growth_value_per_share"]
+            sigs = [x for x in sigs if x.name not in _NO_GROWTH_SIGNALS]
             ngv_ps = None
         sigs += [S.Signal("price", b.price, cutoff, "precio en la fecha de corte (instantánea de mercado de FAST)"),
                  S.Signal("market_cap", b.market_cap, cutoff, "capitalización"),
@@ -1125,7 +1129,12 @@ def _analyse(
 
     d = report._load(conn, aid, profile=profile)
     vals = write.values(conn, d, report.fast_record(d, fast), profile=profile)
-    text, errors = write.write(conn, aid, d, vals, report.answers(d, fast, profile=profile), the, anti, ev["facts"],
+    facts_txt = ev["facts"]
+    if not_valuable:
+        facts_txt += ("\nFICHA NO VALORABLE POR ESTE MÉTODO: " + (cash_q.get("reason_es") or "") +
+                      ". Los escenarios son solo rangos diagnósticos. No presentes techo, precio sin crecimiento, margen de "
+                      "seguridad ni rentabilidad implícita como conclusión; explica por qué no se puede aislar la caja.")
+    text, errors = write.write(conn, aid, d, vals, report.answers(d, fast, profile=profile), the, anti, facts_txt,
                                set(ev["pack"].facts), profile=profile)
     if text is None:
         return stage("write")
