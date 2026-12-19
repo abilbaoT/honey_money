@@ -161,6 +161,63 @@ def _alignment(price: float, val: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def _gate_summary(plan_status: str, tranches: List[Dict[str, Any]], *, price: float, price_date: str, max_p: float,
+                  thesis_state: str, alert_level: int, review_date: Optional[str], pending_review: bool,
+                  restriction: Optional[str], events: list, ext_status: str, valid_supports: list,
+                  macro_stressed: bool, macro_contract: Dict[str, Any], weekly_close: Optional[float],
+                  smas: Dict[str, Optional[float]]) -> Dict[str, Any]:
+    """What decides the plan today, with its figure and date, why it pauses, what would unlock it and how far the
+    latest close is from the plan's weekly averages. Descriptive only: it never changes the plan."""
+    from src import i18n
+    from src.labels import thesis_state_word
+
+    ch = i18n.choose
+    gap = (price / max_p - 1.0) if max_p else None
+    if plan_status == "BLOCKED" or pending_review:
+        dominant = ch(f"Tesis «{thesis_state_word(thesis_state)}», alerta {alert_level}",
+                      f"Thesis «{thesis_state_word(thesis_state)}», alert {alert_level}")
+        value, when = alert_level, review_date
+        pause = ch("Revisión DEEP pendiente", "DEEP review pending") if pending_review else ch("Alerta fundamental", "Fundamental alert")
+        unlock = ch("Completar «Revisar DEEP» con tesis intacta y alerta 0", "Complete «Review DEEP» with an intact thesis and alert 0")
+    elif restriction:
+        dominant, value, when = restriction, None, price_date
+        pause, unlock = restriction, ch("Resolver la restricción indicada", "Resolve the stated restriction")
+    elif plan_status in ("WAIT_FOR_PULLBACK", "NO_VALID_ENTRY") and gap is not None and gap > 0:
+        dominant = ch(f"Precio {F.price(price)} sobre el techo {F.price(max_p)}", f"Price {F.price(price)} above the {F.price(max_p)} ceiling")
+        value, when = round(gap, 4), price_date
+        pause = ch("Precio por encima del techo de valoración", "Price above the valuation ceiling")
+        unlock = (ch(f"Cierre en el soporte {valid_supports[0]['lower_bound']:.2f}–{valid_supports[0]['upper_bound']:.2f} $",
+                     f"Close at the ${valid_supports[0]['lower_bound']:.2f}–${valid_supports[0]['upper_bound']:.2f} support")
+                  if valid_supports else ch(f"Cierre igual o inferior a {F.price(max_p)}", f"Close at or below {F.price(max_p)}"))
+    elif plan_status == "PAUSE_FOR_EVENT" and events:
+        dominant = ch(f"Evento del {events[0]['date']}", f"Event on {events[0]['date']}")
+        value, when = None, events[0]["date"]
+        pause = ch("Resultados o evento en las próximas sesiones", "Results or event within the next sessions")
+        unlock = ch(f"Sesión siguiente al {events[0]['date']}", f"Session after {events[0]['date']}")
+    elif plan_status == "WAIT_FOR_PULLBACK":
+        dominant = ch(f"Extensión {ext_status}", f"Extension {ext_status}")
+        value, when = ext_status, price_date
+        pause = ch("Precio muy extendido", "Price highly extended")
+        unlock = (ch(f"Retroceso al soporte {valid_supports[0]['upper_bound']:.2f} $", f"Pullback to the ${valid_supports[0]['upper_bound']:.2f} support")
+                  if valid_supports else ch("Enfriamiento o vencimiento del plazo", "Cooling or deadline"))
+    else:
+        dominant = ch(f"Precio {F.price(price)} dentro del techo {F.price(max_p)}", f"Price {F.price(price)} within the {F.price(max_p)} ceiling")
+        value, when, pause = round(gap, 4) if gap is not None else None, price_date, None
+        pending = [t for t in tranches if t.get("status") == "PENDING"]
+        unlock = (ch(f"{pending[0]['id']}: plazo {pending[0]['expiry_date']} o zona de soporte",
+                     f"{pending[0]['id']}: deadline {pending[0]['expiry_date']} or support zone")
+                  if pending and pending[0].get("expiry_date") else None)
+    if macro_stressed:
+        pause = ((pause + " · ") if pause else "") + ch(
+            f"Tramos prudentes por aviso Macro «{macro_contract.get('alert_label')}»",
+            f"Prudent tranches on Macro alert «{macro_contract.get('alert_label')}»")
+    return {
+        "dominant": dominant, "value": value, "date": when, "pause_cause": pause, "next_unlock": unlock,
+        "close_vs_sma": {k: (round(weekly_close / v - 1.0, 4) if (weekly_close and v) else None) for k, v in smas.items()},
+        "weekly_close": weekly_close,
+    }
+
+
 def imminent_events(events: list, sessions: int) -> list:
     """Count trading sessions after the evaluation date through the event date."""
     from src.technical.indicators import is_session
@@ -767,6 +824,15 @@ def build_position_plan(
             f"No weekly confirmation for the {strat_sma_w}-week SMA. Support is context only. ",
         ) + exit_plan["guidance"]
 
+    gate_summary = _gate_summary(
+        plan_status, tranches, price=price, price_date=profile["current_price"].get("as_of") or profile["analysis_date"],
+        max_p=max_p, thesis_state=thesis_state, alert_level=alert_level, review_date=rev.get("reviewed_at") or rev.get("cutoff"),
+        pending_review=pending_review, restriction=restriction, events=events, ext_status=ext_status,
+        valid_supports=valid_supports, macro_stressed=macro_stressed, macro_contract=macro_contract,
+        weekly_close=wk_c, smas={f"{exit_step1_sma_weeks(c, strat_id_cur)}w": te_raw.get("step1_sma_level"),
+                                f"{strat_sma_w}w": strat_sma_lvl},
+    )
+
     # Overall plan reliability
     tech_rel = profile.get("technical_reliability", "MEDIUM")
     if fundamental_blocked or tech_rel == "LOW":
@@ -802,6 +868,7 @@ def build_position_plan(
         "allow_average_down": allow_average_down,
         "allow_pyramiding": allow_pyramiding,
         "price_valuation_alignment": align,
+        "gate": gate_summary,
         "fundamental_context": {
             "strategy_id": deep_ctx["strategy_id"],
             "analysis_mode": analysis_mode,

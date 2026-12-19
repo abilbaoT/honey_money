@@ -764,6 +764,7 @@ def evaluate_new_money(
             "has_technical": live_tech["available"],
             "tech_status": t_status,
             "tech_status_es": t_status_es,
+            "tech_gate": (t_plan or {}).get("gate"),
             "readiness": readiness,
             "readiness_label": readiness_label,
             "readiness_color": readiness_color,

@@ -115,6 +115,11 @@
                   <span>{{ _('Peso / objetivo', 'Weight / target') }} ({{ c.target_position_weight|pct(0) }}):</span>
                   <span class="text-end">{{ c.current_portfolio_weight|pct(1) }} → <strong class="text-body">{{ c.projected_portfolio_weight|pct(1) }}</strong> ({{ c.projected_fill_pct|pct(0) }})</span>
                 </div>
+                {% if c.tech_gate %}
+                <div class="text-secondary mt-1" style="font-size: 0.75rem;">
+                  {{ _('Decide hoy:', 'Deciding today:') }} {{ c.tech_gate.dominant }}{% if c.tech_gate.date %} ({{ c.tech_gate.date }}){% endif %}{% if c.tech_gate.pause_cause %} · {{ _('Pausa:', 'Pause:') }} {{ c.tech_gate.pause_cause }}{% endif %}{% if c.tech_gate.next_unlock %} · {{ _('Desbloqueo:', 'Unlock:') }} {{ c.tech_gate.next_unlock }}{% endif %}
+                </div>
+                {% endif %}
                 {% if c.supports %}
                 <div class="text-secondary mt-1 num" style="font-size: 0.75rem;">
                   {{ _('Soportes bajo techo:', 'Supports below ceiling:') }}

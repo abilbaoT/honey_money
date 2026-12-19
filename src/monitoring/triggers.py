@@ -636,6 +636,19 @@ def _latest_fast_status_by_strategy(conn: sqlite3.Connection, cutoff: str) -> Di
         return {}
 
 
+def _gate_text(plan: Dict[str, Any]) -> str:
+    """The plan's deciding condition, pause and next unlock, appended to a technical alert."""
+    g = plan.get("gate") or {}
+    if not g.get("dominant"):
+        return ""
+    bits = [f"Decide hoy: {g['dominant']}" + (f" ({g['date']})" if g.get("date") else "")]
+    if g.get("pause_cause"):
+        bits.append(f"pausa: {g['pause_cause']}")
+    if g.get("next_unlock"):
+        bits.append(f"siguiente desbloqueo: {g['next_unlock']}")
+    return " " + "; ".join(bits) + "."
+
+
 def _check_technical_entry_levels(
     conn: sqlite3.Connection,
     cik: str,
@@ -800,12 +813,14 @@ def _check_technical_entry_levels(
             "detail": (
                 f"Ajuste automático de precio sin cambios fundamentales: ha alcanzado {', '.join(hits[:2])} "
                 f"(bajo el techo DEEP de {F.price(max_p)}). Referencia del plan inicial del {tp['cutoff']}."
+                + _gate_text(plan)
             ),
             "payload": {
                 "price_usd": round(cur_price, 2),
                 "max_acceptable_price": max_p,
                 "technical_plan_id": int(tp["id"]),
                 "hits": hits,
+                "gate": plan.get("gate"),
             },
             "url": f"/company/{ticker}?strategy={strategy_id}&tab=tecnico",
             "recommends_deep": False,
@@ -830,6 +845,7 @@ def _check_technical_entry_levels(
                 f"alcanzó su fecha de caducidad ({exp_d.isoformat()}). "
                 f"La tesis sigue vigente y el precio actual ({F.price(cur_price)}) permanece por debajo del máximo "
                 f"aceptable DEEP{ceil_txt}. Comprueba en Técnico el peso disponible antes de ampliar."
+                + _gate_text(plan)
             ),
             "payload": {
                 "price_usd": round(cur_price, 2),
@@ -840,6 +856,7 @@ def _check_technical_entry_levels(
                 "expiry_date": exp_d.isoformat(),
                 "expiry_weeks": tr.get("expiry_weeks"),
                 "allocation_pct_of_target": tr_pct_val,
+                "gate": plan.get("gate"),
             },
             "url": f"/company/{ticker}?strategy={strategy_id}&tab=tecnico",
             "recommends_deep": False,

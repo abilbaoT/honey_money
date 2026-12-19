@@ -31,6 +31,17 @@
       </div>
     </div>
 
+    {% set g = pl.get('gate') %}
+    {% if g %}
+      <div class="small mb-2" id="plan-gate">
+        <strong>{{ _('Decide hoy:', 'Deciding today:') }}</strong> {{ g.dominant }}{% if g.date %} <span class="text-secondary">({{ g.date }})</span>{% endif %}
+        {% if g.pause_cause %} · <strong>{{ _('Pausa:', 'Pause:') }}</strong> {{ g.pause_cause }}{% endif %}
+        {% if g.next_unlock %} · <strong>{{ _('Siguiente desbloqueo:', 'Next unlock:') }}</strong> {{ g.next_unlock }}{% endif %}
+        {% set dists = [] %}{% for k, v in (g.close_vs_sma or {}).items() %}{% if v is not none %}{% set _ = dists.append(k ~ ' ' ~ (v|pct(1, true))) %}{% endif %}{% endfor %}
+        {% if dists %}<div class="text-secondary">{{ _('Cierre semanal', 'Weekly close') }} {{ g.weekly_close|usd(2) }} {{ _('frente a las medias del plan:', 'vs the plan averages:') }} {{ dists|join(' · ') }}</div>
+        {% elif g.close_vs_sma %}<div class="text-secondary">{{ _('Sin confirmación semanal de las medias del plan.', 'No weekly confirmation for the plan averages.') }}</div>{% endif %}
+      </div>
+    {% endif %}
     {% for req in pl.required_reviews %}
       <div class="alert alert-danger py-2 px-3 small mb-2"><strong>{{ _('Revisión obligatoria:', 'Required review:') }}</strong> {{ req }}</div>
     {% endfor %}
