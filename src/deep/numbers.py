@@ -279,11 +279,20 @@ def mechanical_scenarios(
     pol: V.Policy,
     run_rate_growth: Optional[float] = None,
     calibrated: Optional[Dict[str, Any]] = None,
+    anchors: Optional[Dict[str, float]] = None,
+    profile_terminal: Optional[float] = None,
+    terminal_bounds: Optional[List[float]] = None,
 ) -> Optional[Dict[str, Dict[str, Any]]]:
     """Mechanical bear/base/bull scenarios using the empirically calibrated general growth &
     (FCF − SBC) margin model (`config/growth_model.json`, P25/P50/P75 + growth-linked steady-state
-    terminal margin) when available, falling back to empirical universe base rates (`lim`)."""
-    if b is None:
+    terminal margin) when available, falling back to empirical universe base rates (`lim`).
+
+    Terminal growth per scenario uses the same data anchors as the LLM mode (`growth.assemble`
+    `terminal_anchors`, within the profile's `terminal_growth_bounds`); a profile that fixes its own
+    terminal growth keeps it. With a starting margin at or below zero there is no documented recovery
+    path in this mode, so there are no scenarios (more growth would destroy more value and the
+    favourable case would be worth less than the adverse one)."""
+    if b is None or b.margin <= 0:
         return None
     v = load()["valuation"]
     g_lo, g_hi = v["assumption_bounds"]["revenue_growth"]
@@ -336,7 +345,14 @@ def mechanical_scenarios(
             "base": {"revenue_growth": g_base, "fcf_margin": m_base, "narrative": f"Mediana calibrada (P50) · {note}", "evidence": ["growth_model:p50"]},
             "bull": {"revenue_growth": g_bull, "fcf_margin": m_bull, "narrative": f"Percentil 75 calibrado · {note}", "evidence": ["growth_model:p75"]},
         }
-        if t_mid is not None:
+        if profile_terminal is None and anchors:
+            lo, hi = (terminal_bounds or [None, None])[:2]
+            for k in ("bear", "base", "bull"):
+                t = float(anchors[k])
+                t = max(float(lo), t) if lo is not None else t
+                t = min(float(hi), t) if hi is not None else t
+                sc[k]["terminal_growth"] = round(t, 4)
+        elif profile_terminal is None and t_mid is not None:
             sc["bear"]["terminal_growth"] = round(float(t_bear), 4)
             sc["base"]["terminal_growth"] = round(float(t_mid), 4)
             sc["bull"]["terminal_growth"] = round(float(t_bull), 4)

@@ -228,7 +228,7 @@ def _signals(conn, cik: str, ticker: str, cf, doc_ids: List[str], industry_rows,
     sigs = S.company_signals(cf, business_model)
     own = industry_rows.get(cik) or S.industry_row({}, cf)
     label, ps = peers(cik, industry_rows)
-    sigs += S.industry_signals(own, ps, label)
+    sigs += S.industry_signals(own, ps, label, sample_as_of=cutoff)
     docs = [conn.execute("SELECT * FROM document WHERE id=?", (d,)).fetchone() for d in doc_ids]
     events = [{"items": d["items"].split(","), "filed_at": d["filed_at"], "text": text_of(conn, d["id"])}
               for d in docs if d["form"] in ("8-K", "8-K/A") and d["section"] == "BODY"]
@@ -794,7 +794,13 @@ def _analyse(
                 logger.warning("  %s: fallo en modelo de crecimiento calibrado (se usa base_rates): %s", comp.ticker, exc)
                 cal_m = None
         mech_res: Optional[Dict[str, Any]] = None
-        mech_sc = N.mechanical_scenarios(lim_m, b, pol, run_rate_growth=eff_rr_growth, calibrated=cal_m)
+        tri_anchors = None
+        if cal_m is not None:
+            row_tri = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='growth_triangulation'", (aid,)).fetchone()
+            tri_anchors = (json.loads(row_tri["content"]) if row_tri else {}).get("terminal_anchors")
+        mech_sc = N.mechanical_scenarios(lim_m, b, pol, run_rate_growth=eff_rr_growth, calibrated=cal_m,
+                                         anchors=tri_anchors, profile_terminal=sc_cfg.get("terminal_growth"),
+                                         terminal_bounds=sc_cfg.get("terminal_growth_bounds"))
         if b is not None and mech_sc is not None:
             probs_m, prob_basis_m = N.scenario_probabilities(sigs, profile)
             mech_res = N.compute(

@@ -92,6 +92,22 @@ def _fmt_eur(v: Any, dec: int = 2, signed: bool = False) -> str:
     return i18n.fmt_money_eur(f, decimals=dec, sign=signed) or "—"
 
 
+def _fmt_signal(v: Any, name: str) -> str:
+    """A DEEP signal in its own unit (config/deep.json variables)."""
+    from src.deep.fmt import signal_value
+
+    if v is None or isinstance(v, Undefined):
+        return "—"
+    return signal_value(name, float(v))
+
+
+def _fmt_scenario(k: Any) -> str:
+    from src.i18n import choose
+
+    return {"bear": choose("Bajista", "Bear"), "base": choose("Normal", "Base"), "bull": choose("Alcista", "Bull"),
+            "price": choose("Lo que descuenta el precio", "What the price discounts")}.get(str(k), str(k))
+
+
 def _fmt_num(v: Any, dec: int = 2, signed: bool = False) -> str:
     if v is None or isinstance(v, Undefined) or v == "":
         return "—"
@@ -373,6 +389,8 @@ def create_app(
     templates.env.filters["usd"] = _fmt_usd
     templates.env.filters["eur"] = _fmt_eur
     templates.env.filters["num"] = _fmt_num
+    templates.env.filters["signal"] = _fmt_signal
+    templates.env.filters["scenario"] = _fmt_scenario
     from src.labels import stage_color, stage_label
     templates.env.filters["stage_label"] = stage_label
     templates.env.filters["stage_color"] = stage_color

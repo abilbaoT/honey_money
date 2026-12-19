@@ -6,6 +6,7 @@ helpers without duplicating any financial or strategy calculation.
 from datetime import date, timedelta
 import html
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -699,6 +700,17 @@ def list_deep_analyses(strategy_filter: Optional[str] = None, latest_only: bool 
         conn.close()
 
 
+def _deep_explanation(conn, d: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Provenance, ceiling drivers, plausibility revisions and permission of one sheet (never breaks the page)."""
+    from src.deep import explain as EX
+
+    try:
+        return EX.explanation(conn, d)
+    except Exception:
+        logging.getLogger(__name__).exception("DEEP explanation failed for analysis %s", d["a"]["id"])
+        return None
+
+
 def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
     conn = _connect_if_exists()
     if not conn:
@@ -754,15 +766,23 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
         # Extra details: one-offs & evidence
         offs = d["res"].get("one_offs") or {}
         one_offs_html = ""
-        if offs.get("items"):
+        if offs.get("items") or offs.get("sensitivity"):
             off_lines = [
                 choose(
-                    f"- {it['concept']}: {F.usd(it['amount'], 0, True)} al margen ({it['months']} meses a {it['end']}, "
+                    f"- {it['concept']}: {F.usd(it.get('cash', it['amount']), 0, True)} pagados en caja, al margen ({it['months']} meses a {it['end']}, "
                     f"[{it['form']}]({it['url']})) — «{it['quote']}»",
-                    f"- {it['concept']}: {F.usd(it['amount'], 0, True)} to margin ({it['months']} months ended {it['end']}, "
+                    f"- {it['concept']}: {F.usd(it.get('cash', it['amount']), 0, True)} paid in cash, to margin ({it['months']} months ended {it['end']}, "
                     f"[{it['form']}]({it['url']})) — “{it['quote']}”",
                 )
-                for it in offs["items"]
+                for it in offs.get("items") or []
+            ] + [
+                choose(
+                    f"- {it['concept']}: {F.usd(it['amount'], 0, True)} sin pago en caja comprobado ({it['cash_basis']}): ajuste cero, solo sensibilidad "
+                    f"([{it['form']}]({it['url']})) — «{it['quote']}»",
+                    f"- {it['concept']}: {F.usd(it['amount'], 0, True)} without proven cash payment: zero adjustment, sensitivity only "
+                    f"([{it['form']}]({it['url']})) — “{it['quote']}”",
+                )
+                for it in offs.get("sensitivity") or []
             ]
             one_offs_html = HR._lines_to_html(off_lines)
         evidence_html = HR._evidence_items_html(conn, d)
@@ -854,6 +874,7 @@ def load_deep_company_view(analysis_id: int) -> Optional[Dict[str, Any]]:
             "fast_rank": d["sel"]["rank"] if d["sel"] else None,
             "rank": d["rank"],
             "warnings": [w.lstrip("> ") for w in R._invalid(d)],
+            "explain": _deep_explanation(conn, d),
             "headline_html": HR._inline(R._headline_of(d, text)),
             "weighted_return": w_ret,
             "weighted_return_color": w_col,

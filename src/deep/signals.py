@@ -498,7 +498,8 @@ def industry_row(t: Dict[str, Any], cf: CompanyFacts) -> Dict[str, Any]:
     rev = quarters(cf, "revenue")
     rt = ttm_series(rev, 6)
     out: Dict[str, Any] = {"revenue_ttm_yoy": None, "revenue_ttm": None, "revenue_ttm_prior": None,
-                           "book": None, "book_prior": None, "inventory": None, "inventory_prior": None}
+                           "book": None, "book_prior": None, "inventory": None, "inventory_prior": None,
+                           "as_of": rt[0][0] if rt else None}
     if len(rt) >= 5:
         prior = _year_before(rt, rt[0][0])
         if prior and prior > 0:
@@ -515,21 +516,29 @@ def industry_row(t: Dict[str, Any], cf: CompanyFacts) -> Dict[str, Any]:
     return out
 
 
-def industry_signals(own: Dict[str, Any], peers: List[Dict[str, Any]], industry: str) -> List[Signal]:
+def industry_signals(own: Dict[str, Any], peers: List[Dict[str, Any]], industry: str,
+                     sample_as_of: Optional[str] = None) -> List[Signal]:
+    """The company against the median of its industry. The date of the signal is that of the company's own
+    figure; the detail gives the date of the peer sample (the FAST cutoff it was drawn from) and the range
+    of the peers' own figures, which are compared as each was last reported at that cutoff."""
     cfg = load()["signals"]
     out: List[Signal] = []
+    own_as_of = own.get("as_of")
+    ends = sorted(p["as_of"] for p in peers if p.get("as_of"))
+    sample = (f" · dato propio a {own_as_of or 'sin fecha'}; muestra de pares al corte {sample_as_of or 'del análisis'}"
+              + (f" (cifras de {ends[0]} a {ends[-1]})" if ends else ""))
     growth = [p["revenue_ttm_yoy"] for p in peers if p["revenue_ttm_yoy"] is not None]
     if len(growth) >= cfg["industry_min_companies"] and own.get("revenue_ttm_yoy") is not None:
         med = statistics.median(growth)
-        out.append(Signal("revenue_growth_vs_industry", own["revenue_ttm_yoy"] - med, None,
-                          f"frente a la mediana de {industry} ({med:.1%}, {len(growth)} empresas)"))
+        out.append(Signal("revenue_growth_vs_industry", own["revenue_ttm_yoy"] - med, own_as_of,
+                          f"frente a la mediana de {industry} ({med:.1%}, {len(growth)} empresas){sample}"))
     for key, label in (("gross_margin", "margen bruto"), ("operating_margin", "margen operativo"),
                        ("fcf_margin", "margen FCF − remuneración en acciones")):
         xs = [p[key] for p in peers if p.get(key) is not None]
         if len(xs) >= cfg["industry_min_companies"] and own.get(key) is not None:
             med = statistics.median(xs)
-            out.append(Signal(f"{key}_vs_industry", own[key] - med, None,
-                              f"{label} de 12 meses {own[key]:.1%} frente a la mediana de {industry} ({med:.1%}, {len(xs)} empresas)"))
+            out.append(Signal(f"{key}_vs_industry", own[key] - med, own_as_of,
+                              f"{label} de 12 meses {own[key]:.1%} frente a la mediana de {industry} ({med:.1%}, {len(xs)} empresas){sample}"))
     for key, label in (("book", "cartera (RPO o ingresos diferidos)"), ("inventory", "inventario")):
         both = [p for p in peers if p[key] and p[key + "_prior"] and p["revenue_ttm"] and p["revenue_ttm_prior"]]
         if len(both) >= cfg["industry_min_companies"]:

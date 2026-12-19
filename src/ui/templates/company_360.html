@@ -702,6 +702,7 @@
     {% endif %}
     {% set deep = view.deep_view %}
     {% set embedded_in_360 = True %}
+    {% with explain_part = 'deep' %}{% include "partials/deep_explain.html" %}{% endwith %}
     {% if view.deep_view.is_mechanical and view.deep_view.basic %}
       {% set b = view.deep_view.basic %}
       {% include "partials/deep_basic.html" %}
@@ -741,6 +742,7 @@
     {% set deep = view.deep_view %}
     {% set show_scenarios_kpi_strip = True %}
     {% set live_price_usd = view.price_usd %}
+    {% with explain_part = 'escenarios' %}{% include "partials/deep_explain.html" %}{% endwith %}
     {% include "partials/deep_scenarios_panel.html" %}
   {% elif dl.basic %}
     {% set deep = {'is_mechanical': True, 'basic': dl.basic} %}

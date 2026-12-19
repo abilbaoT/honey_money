@@ -128,8 +128,7 @@ def _signal_trace(sig: sqlite3.Row, cutoff: str) -> Dict[str, Any]:
         out["problem"] = "dato posterior al corte"
     if sig["name"].endswith("_vs_industry") and not sig["as_of"]:
         out["problem"] = "sin fecha propia del dato de la empresa"
-    if sig["name"].endswith("_vs_industry") and "muestra de pares" not in (sig["detail"] or "") \
-            and "peer sample" not in (sig["detail"] or ""):
+    if sig["name"].endswith("_vs_industry") and "muestra de pares al corte" not in (sig["detail"] or ""):
         out.setdefault("problem", "sin fecha de la muestra de pares")
     return out
 

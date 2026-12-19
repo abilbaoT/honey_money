@@ -54,7 +54,9 @@
   {% set b = view.basic %}
   {% include "partials/deep_basic.html" %}
 {% else %}
+  {% with explain_part = 'deep' %}{% include "partials/deep_explain.html" %}{% endwith %}
   {% include "partials/deep_panel.html" %}
+  {% with explain_part = 'escenarios' %}{% include "partials/deep_explain.html" %}{% endwith %}
 {% endif %}
 {% endblock %}
 
