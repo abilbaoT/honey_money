@@ -402,3 +402,35 @@ def test_mechanical_uses_the_llm_terminal_anchors_and_no_scenarios_with_a_negati
     fixed = N.mechanical_scenarios(None, b, pol, calibrated=cal, anchors=anchors, profile_terminal=.02)
     assert all("terminal_growth" not in fixed[k] for k in ("bear", "base", "bull"))   # the profile's own value
     assert N.mechanical_scenarios(None, V.Base(1e9, -.05, 0, 1e8, 20), pol, calibrated=cal) is None
+
+
+def test_a_sheet_not_valuable_renders_its_ranges_as_a_diagnostic_without_scenario_rows():
+    """Real MELI run of 19/12: the written report assumed scenario rows and stopped the analysis with KeyError."""
+    from src.deep import html_report as H, report as R
+
+    rng = {"low": 1, "mid": 2, "high": 3}
+    num = {"valuation_status": "diagnostic", "policy": {"discount_rate": .09, "terminal_growth": .025}, "reverse_by_rate": {},
+           "scenarios": {k: {"range": rng, "probability": .25, "revenue_growth": .1, "fcf_margin": .1} for k in ("bear", "base", "bull")}}
+    d = {"res": {"numbers": num}, "proj": {}, "scen": {}, "a": {"price": 10.0}}
+    table = R._scenario_table(d)
+    assert "diagnóstico" in table[0].lower() or "diagnostic" in table[0].lower()
+    assert any("**2**" in row for row in table)
+    assert H._scenario_table_html(d)
+
+
+def test_a_diagnostic_sheet_never_yields_a_ceiling_in_any_path(tmp_path):
+    """Real MELI run of 19/12: Watchlist read the weighted value of the diagnostic ranges as a ceiling."""
+    from src.deep import numbers as N
+    from src.deep.valuation import maximum_acceptable_price
+    from src.technical import bridge
+
+    res = {"comparison": {"weighted_value": 2246.24}, "margin_of_safety": {"weighted": .3}, "weighted_return": .2, "scenarios": {}}
+    N.as_diagnostic(res, {"valuable": False})
+    assert "comparison" not in res and res["diagnostic"]["comparison"]["weighted_value"] == 2246.24
+    assert maximum_acceptable_price(None, (res.get("comparison") or {}).get("weighted_value")) is None
+    conn = db.connect(tmp_path / "d.db")
+    _analysis(conn, 1, evidence={"facts": [1], "data": [], "documents": [], "missing": []})
+    conn.execute("INSERT INTO result (analysis_id, name, content) VALUES (1,'numbers',?)", (json.dumps(res),))
+    conn.execute("INSERT INTO result (analysis_id, name, content) VALUES (1,'cash_quality','{\"valuable\": false}')")
+    with pytest.raises(ValueError):
+        bridge.load_deep_context(conn, 1, "2026-12-19")

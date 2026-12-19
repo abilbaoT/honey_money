@@ -660,6 +660,15 @@ def guidance_contrast(res: Dict[str, Any], checks: List[Dict[str, Any]], b: V.Ba
             "eps": {k: res["scenarios"][k]["rows"][0].get("eps") for k in ("bear", "base", "bull")}}
 
 
+def as_diagnostic(res: Dict[str, Any], cash_quality: Dict[str, Any]) -> Dict[str, Any]:
+    """Numbers of a sheet not valuable by this method: the ranges stay as a diagnostic, and the figures any screen
+    could turn into a ceiling, a margin of safety or an expected return are moved under `diagnostic`."""
+    res["valuation_status"] = "diagnostic"
+    res["cash_quality"] = cash_quality
+    res["diagnostic"] = {k: res.pop(k) for k in ("comparison", "margin_of_safety", "weighted_return") if k in res}
+    return res
+
+
 def store(conn: sqlite3.Connection, aid: int, sc: Dict[str, Dict[str, Any]], res: Dict[str, Any], pol: V.Policy,
           diagnostic: bool = False) -> None:
     """Scenario rows, assumptions and the projection. A sheet not valuable by this method (`diagnostic`)

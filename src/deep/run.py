@@ -848,10 +848,9 @@ def _analyse(
                 "net_margin_gap": b.net_margin_gap, "share_change": b.share_change, "shares": b.shares,
                 "price": b.price, "no_growth_value": ngv_ps, "run_rate_revenue": run_rate_rev,
             }
-            if not_valuable:
-                mech_res["valuation_status"] = "diagnostic"
-                mech_res["cash_quality"] = cash_q
             N.store(conn, aid, mech_sc, mech_res, pol, diagnostic=not_valuable)
+            if not_valuable:
+                N.as_diagnostic(mech_res, cash_q)
             for k in ("bear", "base", "bull", "price"):
                 if k in mech_res["scenarios"]:
                     mech_res["scenarios"][k].pop("rows", None)
@@ -1082,9 +1081,6 @@ def _analyse(
                 "evidence": smell.get("evidence") or [],
                 "before": before_summary,
             }
-        if not_valuable:
-            res["valuation_status"] = "diagnostic"
-            res["cash_quality"] = cash_q
         N.store(conn, aid, sc, res, pol, diagnostic=not_valuable)
         discarded_ms: List[str] = []
         auto_ms = [] if not_valuable else tracking.auto_milestones(b, res, checks, run_rate_rev=run_rate_rev,
@@ -1120,6 +1116,8 @@ def _analyse(
         for k in ("bear", "base", "bull", "price"):
             if k in res["scenarios"]:
                 res["scenarios"][k].pop("rows", None)
+        if not_valuable:
+            N.as_diagnostic(res, cash_q)
         _result(conn, aid, "numbers", res)
     _result(conn, aid, "industry", industry_reference(comp.cik, industry_rows))
     _rules(conn, aid, comp.cik, the, anti, cf, cutoff, auto_ms=auto_ms)

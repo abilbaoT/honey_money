@@ -431,7 +431,10 @@ def _scenario_table(d) -> List[str]:
         return []
     rows0 = proj.get("base") or []
     span = f"{_month(rows0[0]['period_end'])} a {_month(rows0[4]['period_end'])}" if len(rows0) >= 5 else "años 1-5"
-    L = [f"| Escenario | Prob. | Crecimiento anual compuesto ({span}) | Ingresos del año 5 | Margen FCF−SBC año 5 | "
+    L = ([i18n.choose("*Rangos diagnósticos: no valorable por este método. Sin techo, sin precio sin crecimiento y sin permiso.*",
+                      "*Diagnostic ranges: not valuable by this method. No ceiling, no no-growth price and no permission.*"), ""]
+         if num.get("valuation_status") == "diagnostic" else [])
+    L += [f"| Escenario | Prob. | Crecimiento anual compuesto ({span}) | Ingresos del año 5 | Margen FCF−SBC año 5 | "
          f"Valor por acción (tasa ±1) | Frente al precio | BPA año 1 | PER hoy / que justifica el valor | Rentabilidad anual implícita |",
          "|---|---|---|---|---|---|---|---|---|---|"]
     by = num.get("reverse_by_rate") or {}
@@ -443,7 +446,9 @@ def _scenario_table(d) -> List[str]:
     for k in ("bear", "base", "bull"):
         if k not in sc:
             continue
-        x, s = sc[k], d["scen"][k]
+        x = sc[k]
+        # A sheet not valuable by this method keeps its ranges only as a diagnostic (no scenario rows, no ceiling).
+        s = d["scen"].get(k) or {"value_low": x["range"]["low"], "value_mid": x["range"]["mid"], "value_high": x["range"]["high"]}
         r = proj.get(k) or []
         rev5 = F.usd(r[4]["revenue"]) if len(r) >= 5 else "?"
         eps1 = F.price(r[0]["eps"], 2) if r and r[0]["eps"] is not None else "sin dato"

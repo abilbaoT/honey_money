@@ -740,6 +740,8 @@ def evaluate_watchlist(
                 zone, zone_color, zone_label = "above_ceiling", "red", i18n.choose("Sobre precio máximo", "Above max price")
         elif deep.get("has_deep"):
             zone, zone_color, zone_label = "no_price", "none", i18n.choose("Sin precio reciente", "No recent price")
+        elif (deep.get("permission") or {}).get("status") == "not_valuable":
+            zone, zone_color, zone_label = "not_valuable", "red", i18n.choose("No valorable por este método", "Not valuable by this method")
         elif deep.get("basic"):
             zone, zone_color, zone_label = "basic_only", "none", i18n.choose("Ficha básica sin LLM: sin techo", "Basic no-LLM sheet: no ceiling")
 

@@ -339,7 +339,9 @@ def _scenario_table_html(
     for k in ("bear", "base", "bull"):
         if k not in sc:
             continue
-        x, s = sc[k], d["scen"][k]
+        x = sc[k]
+        # A sheet not valuable by this method keeps its ranges only as a diagnostic (no scenario rows, no ceiling).
+        s = d["scen"].get(k) or {"value_low": x["range"]["low"], "value_mid": x["range"]["mid"], "value_high": x["range"]["high"]}
         sn = scen_names.get(k, R.SCEN[k])
         r = proj.get(k) or []
         rev5 = F.usd(r[4]["revenue"]) if len(r) >= 5 else "?"

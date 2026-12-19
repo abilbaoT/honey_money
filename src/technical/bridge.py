@@ -209,6 +209,10 @@ def load_deep_context(conn: sqlite3.Connection, analysis_id: int, cutoff: str,
         numbers = json.loads(res_row["content"]) if res_row and res_row["content"] else {}
     if a["cutoff"] > cutoff:
         raise ValueError(f"DEEP {analysis_id} posterior al corte {cutoff}")
+    if numbers.get("valuation_status") == "diagnostic":
+        from src import i18n
+        raise ValueError(i18n.choose(f"DEEP {analysis_id}: no valorable por este método (rangos solo diagnósticos)",
+                                     f"DEEP {analysis_id}: not valuable by this method (diagnostic ranges only)"))
     comp = numbers.get("comparison") or {}
     weighted_val = comp.get("weighted_value")
     weighted_ret = numbers.get("weighted_return")
