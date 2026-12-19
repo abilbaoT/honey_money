@@ -43,11 +43,12 @@ from src.deep import growth_model as GM
 from src.deep import signals as S
 from src.deep import valuation as V
 from src.financials import facts as F
-from src.macro.fetch import nominal_gdp_by_year, nominal_gdp_context
+from src.macro.fetch import nominal_gdp_context
 from src.screening.config.settings import settings
 from src.study import compare as CMP
 from src.study import panel as P
-from src.study import prices as PX
+from src.study import growth_study as growth
+from src.monitoring.holding import HoldingState, transition
 from src.study import weekly as W
 
 logger = logging.getLogger(__name__)
@@ -100,7 +101,7 @@ STRATEGY_SPECS: Dict[str, Dict[str, Any]] = {
 
 _WORKER_ZIP: Optional[zipfile.ZipFile] = None
 _WORKER_PEERS_BY_FY: Dict[int, List[GM.PeerPoint]] = {}
-_WORKER_GDP_MAP: Dict[int, float] = {}
+_WORKER_GDP = []
 _WORKER_GM_CFG: Dict[str, Any] = {}
 
 
@@ -128,26 +129,12 @@ def _out_dir() -> Path:
 # 1. Reuse cached weekly FAST scores, snapshots, prices & DEEP no-llm cache
 # ---------------------------------------------------------------------------
 
-def _pick_cached_tag(cache_dir: Path) -> str:
-    """Pick the most complete cached `weekly_scores_<tag>.pkl` matching the published study."""
-    # Prefer the exact tag used in `data/studies/strategy_comparison/results.json` if cached
-    res_p = settings.DATA_DIR / "studies" / "strategy_comparison" / "results.json"
-    if res_p.is_file():
-        try:
-            tag = (json.loads(res_p.read_text(encoding="utf-8")).get("meta") or {}).get("cache_tag")
-            if tag and (cache_dir / f"weekly_scores_{tag}.pkl").is_file() and (cache_dir / f"weekly_snaps_{tag}.pkl").is_file():
-                return str(tag)
-        except Exception:
-            pass
-    cands = sorted(cache_dir.glob("weekly_scores_*.pkl"), key=lambda p: p.stat().st_mtime, reverse=True)
-    for p in cands:
-        tag = p.stem.replace("weekly_scores_", "")
-        if (cache_dir / f"weekly_snaps_{tag}.pkl").is_file():
-            return tag
-    raise FileNotFoundError(
-        f"No cached weekly_scores_*.pkl + weekly_snaps_*.pkl found in {cache_dir}. "
-        "Run `honey_money study compare` first."
-    )
+def _gdp_source() -> Path:
+    from src.macro.config import load
+    from src.macro.fetch import cache_dir
+
+    series = load()["fred"]["series"]["us_nominal_gdp"]["id"]
+    return cache_dir() / f"fred_{series}.csv"
 
 
 def _load_peer_pools_by_fy() -> Dict[int, List[GM.PeerPoint]]:
@@ -189,93 +176,15 @@ def _load_peer_pools_by_fy() -> Dict[int, List[GM.PeerPoint]]:
     return by_fy
 
 
-def _load_base_dataset(cache_tag: Optional[str] = None) -> Dict[str, Any]:
-    """Load cached weekly FAST scores, snapshots, Yahoo weekly prices, and deep_no_llm lookup."""
-    cache_dir = settings.CACHE_DIR / "study"
-    tag = cache_tag or _pick_cached_tag(cache_dir)
-    cfg = P.load_config("strategy_comparison")
-    per = cfg["period"]
-    sma_list = sorted({int(x) for x in (cfg["exit"].get("sma_weeks_available") or [cfg["exit"]["sma_weeks"]])})
-    warmup_w = max(sma_list)
-    all_fridays, study_fridays = W.build_fridays(per["start"], per["end"], warmup_weeks=warmup_w)
-
-    with (cache_dir / f"weekly_scores_{tag}.pkl").open("rb") as fh:
-        scored = pickle.load(fh)
-    with (cache_dir / f"weekly_snaps_{tag}.pkl").open("rb") as fh:
-        listed_snaps = pickle.load(fh)
-
-    bench_syms = W._all_benchmarks(cfg)
-    px = PX.load(
-        name=cfg["prices"]["cache_name"],
-        symbols=scored["tickers"],
-        start=per["price_history_start"],
-        until=per["end"],
-        extra_benchmarks=bench_syms,
-        reuse_caches=cfg["prices"].get("reuse_caches") or [],
-        offline=True,
-    )
-    last_px_date = px.last_date()
-    if last_px_date and last_px_date < study_fridays[-1]:
-        study_fridays = [d for d in study_fridays if d <= last_px_date]
-        all_fridays = all_fridays[: warmup_w + len(study_fridays)]
-
-    # Align study_fridays to exact matrix width
-    n_w = scored["strategies"]["value-investing"]["quality"].shape[1]
-    study_fridays = study_fridays[:n_w]
-    all_fridays = all_fridays[: warmup_w + n_w]
-
-    max_gap = int(cfg["prices"]["max_gap_days"])
-    px_weekly: Dict[str, Dict[str, np.ndarray]] = {}
-    for tk in scored["tickers"]:
-        arr = PX.weekly_arrays(px, tk, all_fridays, max_gap_days=max_gap)
-        if arr is not None:
-            arr["smas"] = {sw: PX.rolling_sma(arr["close"], sw) for sw in sma_list}
-            arr["sma"] = arr["smas"][int(cfg["exit"]["sma_weeks"])]
-            px_weekly[tk] = arr
-
-    bench_adj: Dict[str, np.ndarray] = {}
-    for b in bench_syms:
-        arr = PX.weekly_arrays(px, b, study_fridays, max_gap_days=max_gap)
-        if arr is not None:
-            bench_adj[b] = arr["adj"]
-
-    # Index cached `deep_no_llm` entries by `(strategy_id, cik, cutoff)` for instant O(1) lookup
-    deep_raw: Dict[str, Dict[str, Any]] = {}
-    for p_dl in sorted(cache_dir.glob("deep_no_llm_*.json"), key=lambda x: x.stat().st_mtime):
-        try:
-            d = json.loads(p_dl.read_text(encoding="utf-8"))
-            deep_raw.update(d)
-        except Exception:
-            pass
-    deep_by_key: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
-    for k, v in deep_raw.items():
-        parts = k.split("|")
-        if len(parts) >= 4:
-            sid, _ver, cik, cutoff = parts[0], parts[1], parts[2], parts[3]
-            deep_by_key[(sid, cik, cutoff)] = v
-
-    return {
-        "tag": tag,
-        "cfg": cfg,
-        "scored": scored,
-        "listed_snaps": listed_snaps,
-        "study_fridays": study_fridays,
-        "sma_offset": warmup_w,
-        "px_weekly": px_weekly,
-        "bench_adj": bench_adj,
-        "deep_by_key": deep_by_key,
-    }
-
-
 # ---------------------------------------------------------------------------
 # 2. Point-in-time fundamental + calibrated growth/margin extraction for candidates
 # ---------------------------------------------------------------------------
 
-def _init_worker(zip_path: str, peers_by_fy: Dict[int, List[GM.PeerPoint]], gdp_map: Dict[int, float]) -> None:
-    global _WORKER_ZIP, _WORKER_PEERS_BY_FY, _WORKER_GDP_MAP, _WORKER_GM_CFG
+def _init_worker(zip_path: str, peers_by_fy: Dict[int, List[GM.PeerPoint]]) -> None:
+    global _WORKER_ZIP, _WORKER_PEERS_BY_FY, _WORKER_GM_CFG, _WORKER_GDP
     _WORKER_ZIP = zipfile.ZipFile(zip_path)
     _WORKER_PEERS_BY_FY = peers_by_fy
-    _WORKER_GDP_MAP = gdp_map
+    _WORKER_GDP = growth._read_gdp_vintages(_gdp_source())
     _WORKER_GM_CFG = GM.load_config()
 
 
@@ -342,12 +251,15 @@ def _extract_company_timeline(task: Tuple[int, str, str, str, List[Dict[str, Any
     assert _WORKER_ZIP is not None
     try:
         raw = json.loads(_WORKER_ZIP.read(f"CIK{cik}.json"))
-    except (KeyError, ValueError):
-        return comp_i, []
+    except (KeyError, ValueError) as exc:
+        raise ValueError(f"Invalid study input for CIK {cik}") from exc
 
+    from src.fetch.sec_xbrl import company_path, merge
+    supplement = company_path(cik)
+    if supplement.is_file():
+        raw = merge(raw, json.loads(supplement.read_text(encoding="utf-8")))
+    raw = W.available_facts(raw)
     avail_peer_fys = sorted(_WORKER_PEERS_BY_FY.keys())
-    max_peer_fy = avail_peer_fys[-1] if avail_peer_fys else 0
-    min_peer_fy = avail_peer_fys[0] if avail_peer_fys else 0
 
     # Keep only actual SEC filings (deduplicated by date, sorted ascending)
     filing_snaps = [s for s in snaps if s.get("filing")]
@@ -357,10 +269,7 @@ def _extract_company_timeline(task: Tuple[int, str, str, str, List[Dict[str, Any
     out: List[Dict[str, Any]] = []
     for snap in filing_snaps:
         cutoff = str(snap["d"])
-        try:
-            cf = F.extract(raw, cutoff, cik=cik)
-        except Exception:
-            continue
+        cf = F.extract(raw, cutoff, cik=cik)
 
         rev_t = _ttm_pair(cf, "revenue", 0)
         if not rev_t or rev_t[1] <= 0:
@@ -478,9 +387,9 @@ def _extract_company_timeline(task: Tuple[int, str, str, str, List[Dict[str, Any
         if hist_ann:
             fy = max(hist_ann)
             # Point-in-time peer pool: use latest fiscal year <= fy available in panel (never future!)
-            peer_fy = max(min_peer_fy, min(fy, max_peer_fy)) if avail_peer_fys else 0
+            peer_fy = max((y for y in avail_peer_fys if y <= fy and growth._cutoff(y) <= cutoff), default=0)
             peers = _WORKER_PEERS_BY_FY.get(peer_fy, [])
-            gdp_ctx = nominal_gdp_context(fy, cutoff, gdp_by_year=_WORKER_GDP_MAP, online=False)
+            gdp_ctx = nominal_gdp_context(fy, cutoff, gdp_by_year=growth._gdp_as_of(_WORKER_GDP, cutoff))
             ev_gm = GM.evaluate_company_growth(
                 cik, sic4, hist_ann, fy, peers, gdp_ctx=gdp_ctx, quarterly=qmom, cfg=_WORKER_GM_CFG
             )
@@ -587,8 +496,10 @@ def load_or_build_timelines(
     `thresholds` maps each strategy key of the dataset to the entry threshold whose candidates need a
     timeline (default: the study's own strategies). The Laboratory passes its draft key and threshold."""
     ths = thresholds if thresholds is not None else {k: float(v["threshold"]) for k, v in STRATEGY_SPECS.items()}
-    suffix = "" if thresholds is None else "_" + "_".join(f"{k}{int(v)}" for k, v in sorted(ths.items()))
-    cache_p = settings.CACHE_DIR / "study" / f"exit_study_timelines_{ds['tag']}{suffix}_v2.pkl"
+    key = P.cache_key({"weekly": ds["tag"], "thresholds": ths}, Path(__file__), Path(growth.__file__),
+                      growth._cache_panel_path(), _gdp_source(), settings.CONFIG_DIR / "macro.json")
+    cache_p = settings.CACHE_DIR / "study" / f"exit_study_timelines_{key[:16]}.pkl"
+    ds["timeline_key"] = key
     ciks = list(ds["scored"]["ciks"])
     if cache_p.is_file() and not rebuild:
         with cache_p.open("rb") as fh:
@@ -612,7 +523,6 @@ def load_or_build_timelines(
 
     logger.info("Extracting point-in-time fundamental & calibrated timelines for %d candidate companies...", len(cand_indices))
     peers_by_fy = _load_peer_pools_by_fy()
-    gdp_map = nominal_gdp_by_year("2026-12-31", online=False)
     snaps_list = ds.get("listed_snaps")
     if snaps_list is None:
         snaps_p = settings.CACHE_DIR / "study" / f"weekly_snaps_{ds['tag']}.pkl"
@@ -628,7 +538,7 @@ def load_or_build_timelines(
     with ProcessPoolExecutor(
         max_workers=workers,
         initializer=_init_worker,
-        initargs=(str(settings.FACTS_ZIP_PATH), peers_by_fy, gdp_map),
+        initargs=(str(settings.FACTS_ZIP_PATH), peers_by_fy),
     ) as ex:
         for done_i, (ci, recs) in enumerate(ex.map(_extract_company_timeline, tasks, chunksize=4), 1):
             recs.sort(key=lambda r: r["d"])
@@ -668,9 +578,9 @@ def compute_filing_state(
 ) -> Dict[str, Any]:
     """Compute all entry-relative & point-in-time deterioration features for a held position."""
     st: Dict[str, Any] = {
-        "s2_broken": (not cur_passed) or (cur_q is None) or (not math.isfinite(cur_q)) or (cur_q < min_q),
-        "combined_below_75": (not cur_passed) or (cur_comb is None) or (not math.isfinite(cur_comb)) or (cur_comb < 75.0),
-        "combined_below_70": (not cur_passed) or (cur_comb is None) or (not math.isfinite(cur_comb)) or (cur_comb < 70.0),
+        "s2_broken": (not cur_passed) or (cur_q is not None and cur_q < min_q),
+        "combined_below_75": (not cur_passed) or (cur_comb is not None and cur_comb < 75.0),
+        "combined_below_70": (not cur_passed) or (cur_comb is not None and cur_comb < 70.0),
         "delta_q_entry": (cur_q - entry_q) if (cur_q is not None and entry_q is not None and math.isfinite(cur_q) and math.isfinite(entry_q)) else None,
         "cur_q": cur_q if (cur_q is not None and math.isfinite(cur_q)) else None,
         "cur_comb": cur_comb if (cur_comb is not None and math.isfinite(cur_comb)) else None,
@@ -801,25 +711,10 @@ SIGNAL_PROBES: List[Tuple[str, str, str, Callable[[Dict[str, Any]], bool]]] = [
 ]
 
 
-def _deep_reds_for(ds: Dict[str, Any], sid: str, cik: str, fri: str) -> Optional[int]:
-    dr = ds["deep_by_key"].get((sid, cik, fri))
-    if dr is not None:
-        return int(dr.get("critical_reds", 0))
-    return None
-
-
-def _passes_entry_veto(ds: Dict[str, Any], spec: Dict[str, Any], cik: str, fri: str) -> bool:
-    dr = ds["deep_by_key"].get((spec["strategy_id"], cik, fri))
-    if dr is None:
-        return True
-    if int(dr.get("critical_reds", 0)) > 1:
-        return False
-    veto = spec.get("entry_veto_any_red")
-    if veto:
-        red_names = set(dr.get("critical_red_names") or [])
-        if any(v in red_names for v in veto):
-            return False
-    return True
+def _passes_entry_veto(ds, skey, ci, w):
+    dr = ds["evaluate"](skey, ci, w)
+    return "no_facts" not in dr.get("missing_tests", ()) and S.passes_no_llm(
+        dr, ds["cfg"]["entry"]["deep_no_llm_rules"], veto_any_red=STRATEGY_SPECS[skey].get("entry_veto_any_red"))
 
 
 def evaluate_signals_for_strategy(
@@ -856,7 +751,7 @@ def evaluate_signals_for_strategy(
                 continue
             if ci in last_entry_w and w < last_entry_w[ci] + 156:
                 continue
-            if not _passes_entry_veto(ds, spec, ciks[ci], fridays[w]):
+            if not _passes_entry_veto(ds, skey, ci, w):
                 continue
             arr = px_weekly.get(tickers[ci])
             if arr is None or not (math.isfinite(arr["adj"][sma_off + w]) and arr["adj"][sma_off + w] > 0):
@@ -888,7 +783,7 @@ def evaluate_signals_for_strategy(
             st = compute_filing_state(
                 rec0, rec_t, q0, _sf(q_mat[ci, w]), bool(fl & 2), _sf(c_mat[ci, w]), min_q, iv_key
             )
-            st["deep_reds"] = _deep_reds_for(ds, spec["strategy_id"], cik, fridays[w])
+            st["deep_reds"] = ds["evaluate"](skey, ci, w)["critical_reds"]
 
             # Forward excess returns from date `w`
             def _fwd_ex(horizon_w: int, bench: np.ndarray) -> Optional[float]:
@@ -1050,8 +945,6 @@ def _eval_rule_on_filing(rule_id: str, st: Dict[str, Any], streaks: Dict[str, in
         return "deterioro_deep_1r3q" if _bump("deep1r", (st.get("deep_reds") or 0) >= 1) >= 3 else None
 
     # --- Smoothed FAST S2 ---
-    if rule_id == "S2_2Q":
-        return "s2_2q" if _bump("s2", st["s2_broken"]) >= 2 else None
     if rule_id == "S2_PEER_OR_MARGIN_GUARD":
         # S2 exits only if not merely a clean sector dip (must lag peers OR erode GM/maint margin)
         confirm = (
@@ -1261,11 +1154,6 @@ def _eval_rule_on_filing(rule_id: str, st: Dict[str, Any], streaks: Dict[str, in
         if _bump("s2", st["s2_broken"]) >= 2:
             return "s2_2q"
         return "qdrop_12" if (dq is not None and dq <= -12.0) else None
-    if rule_id == "QDROP_18_OR_S2_2Q":
-        dq = st.get("delta_q_entry")
-        if _bump("s2", st["s2_broken"]) >= 2:
-            return "s2_2q"
-        return "qdrop_18" if (dq is not None and dq <= -18.0) else None
     if rule_id == "CMP_S2_2Q_OR_QDROP15_CASH":
         dq = st.get("delta_q_entry")
         if _bump("s2", st["s2_broken"]) >= 2:
@@ -1447,7 +1335,6 @@ def simulate_exit_rule(
     eff_sma = int(spec["sma_weeks"])
     cost = float(spec["cost_bps"]) / 10000.0
     iv_key = {0.09: "iv_9", 0.10: "iv_10", 0.11: "iv_11"}[spec["discount_rate"]]
-    sid = spec["strategy_id"]
 
     pos_size = float(cfg["portfolio"]["position_size"])
     max_pos = int(cfg["portfolio"]["max_positions"])
@@ -1508,27 +1395,35 @@ def simulate_exit_rule(
             reason: Optional[str] = None
 
             # 1. Fundamental deterioration rule
-            if rule_id in weekly_check_rules:
+            unavailable = bool(fl & 32) or (not (fl & 3) and qs is None)
+            if rule_id in ("S2_2Q", "QDROP_18_OR_S2_2Q"):
+                policy = ds["strategies"][skey]["exit_monitoring"]
+                row = dict(sdata["filings"].get((ci, w), {}), data_cutoff=fri, quality=qs,
+                           passed_filter=passed, failure_type="DATA_QUALITY" if unavailable else "")
+                drop = policy.get("quality_drop_from_entry") if rule_id == "QDROP_18_OR_S2_2Q" else None
+                state = transition(pos.get("holding", HoldingState()), row, mode="quality_or_mandate",
+                                   minimum=min_q, required=2, entry_date=pos["entry_date"],
+                                   entry_quality=pos["entry_quality"], drop=drop)
+                pos["holding"] = state
+                if state.sharp_drop:
+                    reason = f"qdrop_{drop:g}"
+                elif state.streak >= 2:
+                    reason = "s2_2q"
+            elif rule_id in weekly_check_rules and not unavailable:
                 st = {
-                    "s2_broken": (not passed) or (qs is None) or (qs < min_q),
-                    "combined_below_75": (not passed) or (cs is None) or (cs < 75.0),
+                    "s2_broken": (not passed) or (qs is not None and qs < min_q),
+                    "combined_below_75": (not passed) or (cs is not None and cs < 75.0),
                 }
                 reason = _eval_rule_on_filing(rule_id, st, pos["streaks"])
             elif rule_id in weekly_comb_hybrids and not new_filing:
                 # Price-sensitive combined portion still evaluated weekly just like baseline
                 lim_c = weekly_comb_hybrids[rule_id]
-                if (not passed) or (cs is None) or (cs < lim_c):
+                if not unavailable and (not passed or (cs is not None and cs < lim_c)):
                     reason = "deterioro_fast" if lim_c == 75.0 else f"combined_{int(lim_c)}"
-            elif new_filing:
+            elif new_filing and not unavailable:
                 cur_rec = _lookup_rec(timelines, ci, fri)
                 st = compute_filing_state(pos["entry_rec"], cur_rec, pos["entry_quality"], qs, passed, cs, min_q, iv_key)
-                st["deep_reds"] = _deep_reds_for(ds, sid, ciks[ci], fri)
-                reason = _eval_rule_on_filing(rule_id, st, pos["streaks"])
-
-            # For hybrid Value rules on a filing week, evaluate full state
-            if reason is None and new_filing and rule_id in weekly_comb_hybrids:
-                cur_rec = _lookup_rec(timelines, ci, fri)
-                st = compute_filing_state(pos["entry_rec"], cur_rec, pos["entry_quality"], qs, passed, cs, min_q, iv_key)
+                st["deep_reds"] = ds["evaluate"](skey, ci, w)["critical_reds"]
                 reason = _eval_rule_on_filing(rule_id, st, pos["streaks"])
 
             # 2. Constant overextension rule ("two keys", untouched across all variants!)
@@ -1583,7 +1478,7 @@ def simulate_exit_rule(
                     adj_w = float(arr["adj"][sma_off + w])
                     if not (math.isfinite(adj_w) and adj_w > 0):
                         continue
-                    if not _passes_entry_veto(ds, spec, ciks[ci], fri):
+                    if not _passes_entry_veto(ds, skey, ci, w):
                         continue
                     alloc = min(nav_now * pos_size, cash_val)
                     invested = alloc * (1.0 - cost)
@@ -1816,9 +1711,19 @@ def _eval_rule_row(
     return row, r1["trades"]
 
 
-def run(rebuild: bool = False, workers: int = 6, cache_tag: Optional[str] = None) -> Tuple[Path, Path]:
+def run(rebuild: bool = False, workers: int = 6) -> Tuple[Path, Path]:
     """Execute the full empirical deterioration-exit study (Pass 1 + Pass 2) and write reports."""
-    ds = _load_base_dataset(cache_tag=cache_tag)
+    growth.build_panel(rebuild=rebuild, workers=workers, online=False)
+    ds = W.prepare_dataset(P.load_config("strategy_comparison"), rebuild=rebuild, workers=workers,
+                           offline=True, skip_delisted=True)
+    try:
+        ds["evaluate"] = W.deep_for_week(ds)
+        return _run_matrix(ds, rebuild, workers)
+    finally:
+        ds["deep_eval"].close()
+
+
+def _run_matrix(ds, rebuild, workers):
     timelines = load_or_build_timelines(ds, rebuild=rebuild, workers=workers)
     fridays = ds["study_fridays"]
     bench_adj = ds["bench_adj"]
@@ -1829,7 +1734,7 @@ def run(rebuild: bool = False, workers: int = 6, cache_tag: Optional[str] = None
 
     focus_cand = {
         "value-investing": "VAL_COMB75_OR_SEVERE",
-        "mid-large": "QDROP_15_OR_S2_2Q",
+        "mid-large": "QDROP_18_OR_S2_2Q",
         "small": "SC_S2_OR_AGILE_XCONF",
     }
 
@@ -1868,7 +1773,9 @@ def run(rebuild: bool = False, workers: int = 6, cache_tag: Optional[str] = None
     results = {
         "meta": {
             "study_id": "exit_deterioration",
-            "version": "1.1.0",
+            "version": "1.2.0",
+            "timeline_key": ds["timeline_key"],
+            "gdp": "Publication dates when available; otherwise latest vintage with configured release lag.",
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "cache_tag": ds["tag"],
             "start_date": fridays[0],

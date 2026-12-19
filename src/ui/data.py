@@ -225,6 +225,7 @@ _FAST_REASONS_ES = [
     (r"rank (\d+) of (\d+) eligible", r"Puesto \1 de \2 elegibles"),
     (r"quality coverage incomplete \(a pillar without enough data\)", "calidad incompleta (un pilar sin datos suficientes)"),
     (r"quality ([\d.]+|None) < ([\d.]+)", r"calidad \1 < \2"),
+    (r"valuation not computable: enterprise value <= 0", "valoración no calculable: valor de empresa ≤ 0"),
     (r"no valuation score", "sin puntuación de valoración"),
     (r"10-K contrast: (.+) \(to review\)", r"contraste 10-K: \1 (a revisar)"),
     (r"(\w+) differs from the 10-K", lambda m: f"{_TEN_K_FIGURES_ES.get(m.group(1), m.group(1))} no coincide con el 10-K"),

@@ -36,6 +36,7 @@ def select(records: List[Dict[str, Any]], strat: Dict[str, Any],
     """FAST -> DEEP gate of the scored survivors (in place); held: {ticker: reason} blocked by 10-K contrast."""
     chosen = selection.select(
         [{"ticker": x["ticker"], "quality": x["quality"]["score"], "valuation": x["valuation"]["score"],
+          "valuation_reason": x["valuation"].get("unavailable_reason"),
           "covered": x["quality"]["covered"]} for x in records], strat["selection"], held)
     for x in records:
         x["selection"] = chosen[x["ticker"]]

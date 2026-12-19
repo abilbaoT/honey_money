@@ -195,7 +195,8 @@ def weekly_arrays(px: Prices, ticker: str, dates: List[str], max_gap_days: int =
     valid = idx >= 0
     safe_idx = np.where(valid, idx, 0)
     gap = (t - s.dates[safe_idx]).astype(int)
-    valid &= gap <= max_gap_days
+    # A previous Friday is not a close for a week without any trades.
+    valid &= (gap <= max_gap_days) & (gap < 7)
     close = np.where(valid, s.close[safe_idx], np.nan)
     adj = np.where(valid, s.adj[safe_idx], np.nan)
     traded = np.where(valid, s.close[safe_idx] * s.splits_after[safe_idx], np.nan)

@@ -18,6 +18,7 @@ import math
 import pickle
 import zipfile
 from datetime import date, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -25,6 +26,7 @@ import numpy as np
 import pandas as pd
 
 from src.screening.config.settings import settings
+from src.monitoring.holding import publication
 from src.study import panel as P
 from src.study import prices as PX
 
@@ -72,44 +74,78 @@ def _add_days(d: str, days: int) -> str:
     return (date.fromisoformat(d[:10]) + timedelta(days=days)).isoformat()
 
 
-def _scoring_fingerprint(strat: Dict[str, Any]) -> Dict[str, Any]:
-    """Subset of a strategy config that affects weekly FAST scores (excludes selection thresholds,
-    version labels and descriptive metadata so threshold-only bumps reuse cached weekly snaps)."""
-    out = {
-        k: v for k, v in strat.items()
-        if k not in ("strategy_version", "description", "notes", "selection", "metadata", "exit_monitoring")
-    }
-    sel = strat.get("selection")
-    if isinstance(sel, dict):
-        # Keep only selection fields that could affect score computation (none of auto/manual thresholds or caps)
-        kept_sel = {
-            k: v for k, v in sel.items()
-            if k not in ("auto_threshold", "manual_threshold", "max_auto_companies", "top_n", "min_combined")
-        }
-        if kept_sel:
-            out["selection"] = kept_sel
-    return out
+def _available_date(stamp: str) -> str:
+    accepted = pd.Timestamp(stamp).tz_convert("America/New_York")
+    return (accepted.date() + timedelta(days=int(accepted.hour >= 16))).isoformat()
 
 
-def _cache_tag(cfg: Dict[str, Any], strategies: Dict[str, Dict[str, Any]], start: str, end: str, annual_only: bool = False) -> str:
-    from src.financials.config import load_config as fin_config
+@lru_cache(maxsize=1)
+def _acceptance_dates(sources: tuple) -> dict:
+    by_accession = {}
+    for path, _ in sources:
+        snapshot = json.loads(path.read_text(encoding="utf-8"))
+        for entity in snapshot["entities"].values():
+            for filing in entity.get("periodic_filings_inspected", ()):
+                accn = filing.get("accession")
+                stamp = filing.get("acceptance_datetime")
+                if accn and stamp and accn not in by_accession:
+                    by_accession[accn] = _available_date(stamp)
+    return by_accession
 
-    zp = settings.FACTS_ZIP_PATH
-    zsize = zp.stat().st_size if zp.is_file() else 0
-    payload = {
-        "zip_size": zsize,
-        "fin_ver": fin_config().version,
-        "start": start,
-        "end": end,
-        "ref": cfg["period"]["reference_date"],
-        "max_filing_age": cfg["period"]["max_filing_age_days"],
-        "strats": {k: _scoring_fingerprint(s) for k, s in sorted(strategies.items())},
-        "schema": 2,
-    }
-    if annual_only:
-        payload["annual_only"] = True
-    raw = json.dumps(payload, sort_keys=True).encode("utf-8")
-    return hashlib.sha1(raw).hexdigest()[:12]
+
+def _document_sources() -> tuple:
+    return tuple((p, p.stat().st_mtime_ns) for p in sorted(settings.SEC_DIR.glob("sec_documentary_evidence_snapshot_*.json")))
+
+
+def available_facts(data: dict) -> dict:
+    """Keep late filings out of closing-price decisions without altering the SEC source."""
+    facts = data.get("facts", {})
+    dates = _acceptance_dates(_document_sources())
+    adjusted = {}
+    for taxonomy, concepts in facts.items():
+        for concept, node in concepts.items():
+            for unit, items in node.get("units", {}).items():
+                for i, item in enumerate(items):
+                    stamp = item.get("acceptance_datetime") or item.get("acceptanceDateTime")
+                    day = _available_date(stamp) if stamp else dates.get(item.get("accn"))
+                    if not day or not item.get("filed") or day <= item["filed"]:
+                        continue
+                    group = adjusted.setdefault(taxonomy, {})
+                    if (concept, unit) not in group:
+                        group[concept, unit] = list(items)
+                    group[concept, unit][i] = dict(item, filed=day)
+    if not adjusted:
+        return data
+    output = dict(facts)
+    for taxonomy, changes in adjusted.items():
+        output[taxonomy] = dict(facts[taxonomy])
+        for (concept, unit), values in changes.items():
+            node = output[taxonomy][concept]
+            output[taxonomy][concept] = dict(node, units={**node["units"], unit: values})
+    return dict(data, facts=output)
+
+
+def _cache_tag(cfg, strategies, start, end, annual_only=False, *, profiles=None, universe=None,
+               skip_deep=False, skip_delisted=False) -> str:
+    from src.financials.config import load_config
+
+    payload = dict(config=cfg, strategies=strategies, start=start, end=end, annual_only=annual_only,
+                   profiles=profiles, universe=universe, skip_deep=skip_deep, skip_delisted=skip_delisted,
+                   financial_version=load_config().version)
+    root = Path(__file__).resolve().parents[1]
+    sources = [root / "monitoring" / "holding.py"]
+    payload["acceptance"] = _acceptance_dates(_document_sources())
+    for folder in ("financials", "screening", "scoring", "deep"):
+        sources.extend(sorted((root / folder).glob("*.py")))
+    sources.extend([Path(__file__), Path(P.__file__), Path(PX.__file__), settings.FACTS_ZIP_PATH])
+    sources.extend(settings.CONFIG_DIR / f"{k}.json" for k in
+                   ("financial_data", "deep", "growth_model", "sectors", "industries", "industries_ff48"))
+    study = settings.CACHE_DIR / "study"
+    inputs = [study / "spy_close.csv", settings.CACHE_DIR / "splits_yahoo.parquet"]
+    if cfg.get("prices"):
+        inputs.append(study / f"prices_{cfg['prices']['cache_name']}.parquet")
+    inputs.extend(sorted((settings.CACHE_DIR / "sec_xbrl" / "companies").glob("*.json")))
+    return P.cache_key(payload, *sources, *inputs)[:16]
 
 
 def _all_benchmarks(cfg: Dict[str, Any]) -> List[str]:
@@ -246,7 +282,7 @@ def _filing_events(data: Dict[str, Any], cik: str, start: str, end: str,
                     fd = str(u.get("filed") or "")[:10]
                     if len(fd) != 10:
                         continue
-                    if last_filed is None or fd > last_filed:
+                    if fd <= end and (last_filed is None or fd > last_filed):
                         last_filed = fd
                     if fd <= start:
                         has_prior = True
@@ -356,6 +392,8 @@ def _snapshot_at(
                 price_nums[ik] = (ev_probe / float(val) if (val is not None and float(val) != 0 and ev_probe is not None) else None, st)
         strats_out[skey] = {
             "passed": bool(d["passed"]),
+            "failure_type": d.get("failure_type"),
+            "reasons": d.get("reasons", []),
             "soft": d.get("soft") or [],
             "classification": d["classification"],
             "static": static_in,
@@ -370,6 +408,7 @@ def _snapshot_at(
     return {
         "d": event_date,
         "filing": is_filing,
+        "publication": publication(facts),
         "end": facts.latest_period_end,
         "sh": shares,
         "sh_exp": shares_exp,
@@ -440,6 +479,7 @@ def _extract_listed_chunk(args) -> List[Dict[str, Any]]:
             data = P._load(t["cik"])
             if data is None:
                 continue
+            data = available_facts(data)
             events, last_filed = _filing_events(data, t["cik"], start, end, forms)
             if not events:
                 continue
@@ -484,6 +524,7 @@ def _extract_delisted_chunk(args) -> List[Dict[str, Any]]:
             data = P._load(t["cik"])
             if data is None:
                 continue
+            data = available_facts(data)
             floats = t["floats"]  # [(end, filed, val)]
             # Distinct 10-K float filing dates in [start, end] (plus latest <= start if fresh)
             by_filed: Dict[str, Tuple[str, float]] = {}
@@ -551,6 +592,7 @@ def _yield_tables_for_week(
 ) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, List[float]]]:
     """Compute valuation yields identical to `src.scoring.valuation._yields` with vectorized `implied_return`."""
     from src.scoring.quality import percentile
+    from src.scoring.valuation import weighted_percentiles
 
     floor = val_cfg.get("ev_floor_to_market_cap")
     n = len(rows)
@@ -583,7 +625,7 @@ def _yield_tables_for_week(
                 if r["inputs"][f"yield:{yid}:growth"][0] is not None else np.nan
                 for r in rows
             ], dtype=float)
-            eff_ev = np.maximum(ev_arr, float(floor) * mc_arr)
+            eff_ev = np.where(ev_arr > 0, np.maximum(ev_arr, float(floor) * mc_arr), np.nan)
             v_arr = implied_return_vector(
                 x_arr, eff_ev, g_arr,
                 float(imp["terminal_growth"]), int(imp["fade_years"]), float(imp["max_growth"]),
@@ -604,14 +646,12 @@ def _yield_tables_for_week(
     out: Dict[str, Dict[str, Any]] = {}
     weights = [(yid, float(y["weight"])) for yid, y in val_cfg["yields"].items()]
     for i, r in enumerate(rows):
-        acc, w = 0.0, 0.0
+        components = []
         for yid, wt in weights:
             x = col_vals[yid][i]
             if math.isfinite(x):
-                pct = percentile(float(x), tables[yid])
-                acc += wt * pct
-                w += wt
-        out[r["ticker"]] = {"score": round(acc / w, 2) if w else None}
+                components.append((wt, percentile(float(x), tables[yid])))
+        out[r["ticker"]] = {"score": weighted_percentiles(components)}
     return out, tables
 
 
@@ -630,13 +670,12 @@ def _score_one_against_tables(
     covered = bool(q_res["covered"])
     val_cfg = strat["valuation"]
     floor = val_cfg.get("ev_floor_to_market_cap")
-    acc, w = 0.0, 0.0
+    components = []
     for yid, y in val_cfg["yields"].items():
         x = V._yield(row, yid, y, floor)
         if x is not None and yield_tables.get(yid):
-            acc += float(y["weight"]) * quality.percentile(float(x), yield_tables[yid])
-            w += float(y["weight"])
-    v_score = round(acc / w, 2) if w else None
+            components.append((float(y["weight"]), quality.percentile(float(x), yield_tables[yid])))
+    v_score = V.weighted_percentiles(components)
     comb = selection.combined(q_score, v_score, float(strat["selection"]["quality_exponent"]))
     return q_score, v_score, comb, covered
 
@@ -692,7 +731,7 @@ def score_week_fast(
 class DeepNoLlmEvaluator:
     """Lazy, cached evaluator of deterministic DEEP Layer 1 (`src/deep/signals.py:evaluate_no_llm`)."""
 
-    def __init__(self, zip_path: Path, pit_base_rates: Dict[str, Any], cache_path: Path):
+    def __init__(self, zip_path: Path, pit_base_rates: Dict[str, Any], cache_path: Path, *, rebuild=False):
         self.zip_path = zip_path
         self.pit_base_rates = pit_base_rates
         self.cache_path = cache_path
@@ -700,26 +739,8 @@ class DeepNoLlmEvaluator:
         self._raw_cache: Dict[str, Optional[Dict[str, Any]]] = {}
         self._cache: Dict[str, Dict[str, Any]] = {}
         self._dirty = False
-        if cache_path.is_file():
-            try:
-                self._cache = json.loads(cache_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                self._cache = {}
-        elif cache_path.parent.is_dir():
-            # Keys include strategy_id|deep_version|cik|cutoff|price, so sibling caches are safe to reuse.
-            siblings = sorted(
-                cache_path.parent.glob("deep_no_llm_*.json"),
-                key=lambda p: p.stat().st_mtime,
-            )
-            for sib in siblings:
-                try:
-                    data = json.loads(sib.read_text(encoding="utf-8"))
-                    if isinstance(data, dict):
-                        self._cache.update(data)
-                except (OSError, ValueError):
-                    continue
-            if self._cache:
-                logger.info(f"Seeded DEEP --no-llm cache with {len(self._cache)} entries from sibling caches.")
+        if cache_path.is_file() and not rebuild:
+            self._cache = json.loads(cache_path.read_text(encoding="utf-8"))
 
     def _open_raw(self, cik: str) -> Optional[Dict[str, Any]]:
         if cik in self._raw_cache:
@@ -736,6 +757,7 @@ class DeepNoLlmEvaluator:
             supp = company_path(cik)
             if supp.is_file():
                 data = merge(data, json.loads(supp.read_text(encoding="utf-8")))
+            data = available_facts(data)
         # Bound in-memory raw JSON cache to ~128 companies to keep RAM low.
         if len(self._raw_cache) >= 128:
             self._raw_cache.pop(next(iter(self._raw_cache)))
@@ -761,7 +783,7 @@ class DeepNoLlmEvaluator:
         industry_rows: Dict[str, Dict[str, Any]],
         industry_own: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        p_key = f"{price:.4f}" if (price is not None and math.isfinite(price)) else "none"
+        p_key = json.dumps([price, shares, net_debt, business_model])
         key = f"{strategy_id}|{profile.get('version')}|{cik}|{cutoff}|{p_key}"
         hit = self._cache.get(key)
         if hit is not None:
@@ -831,10 +853,12 @@ def load_pit_base_rates(study_fridays: List[str], rebuild: bool = False, workers
     from src.deep import base_rates as BR
 
     zp = settings.FACTS_ZIP_PATH
-    zsize = zp.stat().st_size
+    with zipfile.ZipFile(zp) as archive:
+        source = [(i.filename, i.CRC) for i in archive.infolist()]
     years = sorted({d[:4] for d in study_fridays})
     cutoffs = [f"{y}-01-01" for y in years] + [f"{y}-07-01" for y in years if f"{y}-07-01" <= study_fridays[-1]]
-    path = settings.CACHE_DIR / "study" / f"base_rates_pit_{zsize}_{years[0]}_{years[-1]}.json"
+    key = hashlib.sha256(json.dumps([source, cutoffs]).encode() + Path(BR.__file__).read_bytes()).hexdigest()[:16]
+    path = settings.CACHE_DIR / "study" / f"base_rates_pit_{key}.json"
     if path.is_file() and not rebuild:
         return json.loads(path.read_text(encoding="utf-8"))
     logger.info(f"Building point-in-time DEEP growth base rates ({len(cutoffs)} cutoffs, single pass)...")
@@ -851,7 +875,9 @@ class MissingPricesError(RuntimeError):
 def _require_prices(cfg: Dict[str, Any], bench_adj: Dict[str, np.ndarray], n_listed: int, offline: bool) -> None:
     from src import i18n
 
-    needed = ["SPY", cfg["benchmarks"]["cash_etf"]]
+    needed = list(dict.fromkeys(["SPY", cfg["benchmarks"]["cash_etf"],
+                                 *(s["primary_benchmark"] for s in cfg.get("strategies", [])
+                                   if s.get("primary_benchmark"))]))
     missing = [b for b in needed if b not in bench_adj]
     if not missing and n_listed > 0:
         return
@@ -913,12 +939,11 @@ def prepare_dataset(
         else {s["key"]: load_strategy(s["key"]) for s in cfg["strategies"]}
     )
     strat_meta = {s["key"]: s for s in cfg["strategies"]}
-    tag = _cache_tag(cfg, strategies, s_date, e_date, annual_only=annual_only)
     cache_dir = settings.CACHE_DIR / "study"
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     # 1. Scan companyfacts.zip (reuses existing cached scan parquet!)
-    scan_df = P.scan(cfg)
+    scan_df = P.scan(cfg, rebuild=rebuild)
     tick_map = P.universe_tickers()
     sic_map = load_sic_codes()
 
@@ -931,7 +956,7 @@ def prepare_dataset(
     min_cand_floor = min(float(s["candidate_min_market_cap_usd"]) for s in cfg["strategies"])
     min_rev = float(cfg["prices"].get("min_annual_revenue_candidate_usd", 3e6))
 
-    spy_s = P.spy_close(max(e_date, ref_date))
+    spy_s = P.spy_close(max(e_date, ref_date), offline=offline)
     scale_fn = P._scale_fn(spy_s, ref_date)
     study_scales = [float(scale_fn(d)) for d in study_fridays]
     min_scale = min(study_scales)
@@ -998,6 +1023,12 @@ def prepare_dataset(
         else:
             logger.warning(f"Benchmark {b} has no cached price history!")
     _require_prices(cfg, bench_adj, len(with_px_tasks), offline)
+    profiles = {
+        k: ((profiles_override or {}).get(k) or strategy_profile(strategies[k]["strategy_id"]))
+        for k in strategies
+    }
+    tag = _cache_tag(cfg, strategies, s_date, e_date, annual_only, profiles=profiles,
+                     universe=[with_px_tasks, delisted_cands], skip_deep=skip_deep, skip_delisted=skip_delisted)
 
     logger.info(
         f"Universe prepared: {len(with_px_tasks)} listed with Yahoo prices, "
@@ -1079,7 +1110,7 @@ def prepare_dataset(
     else:
         pit_br = load_pit_base_rates(study_fridays, rebuild=rebuild, workers=workers)
         deep_eval = DeepNoLlmEvaluator(
-            settings.FACTS_ZIP_PATH, pit_br, cache_dir / f"deep_no_llm_{tag}.json"
+            settings.FACTS_ZIP_PATH, pit_br, cache_dir / f"deep_no_llm_{tag}.json", rebuild=rebuild
         )
 
     # 6. Build or load compact weekly score matrices + delisted candidate registry
@@ -1110,11 +1141,12 @@ def prepare_dataset(
         )
         for comp in listed_snaps
     }
-    profiles = {
-        k: ((profiles_override or {}).get(k) or strategy_profile(strategies[k]["strategy_id"]))
+
+    model_timelines = {
+        k: [[(s["d"], s["st"][k]["classification"].get("business_model"))
+             for s in comp["snaps"] if k in s["st"]] for comp in listed_snaps]
         for k in strategies
     }
-
     return {
         "tag": tag,
         "cfg": cfg,
@@ -1130,6 +1162,7 @@ def prepare_dataset(
         "bench_adj": bench_adj,
         "scored": scored,
         "ind_timelines": ind_timelines,
+        "model_timelines": model_timelines,
         "deep_eval": deep_eval,
         "counts": {
             "listed_with_prices": len(with_px_tasks),
@@ -1217,13 +1250,13 @@ def _build_weekly_scores(
         candidates_by_week: List[List[Tuple[float, int]]] = [[] for _ in range(n_w)]
         macro_therm: List[Dict[str, Any]] = []
         last_seen_fd = [""] * n_t
+        filings = {}
         ptrs = [-1] * n_t
         ever_candidate: set = set()
         # Keep delisted qualifying observations (primary float-based + quality-only)
         delist_obs: List[Dict[str, Any]] = []
         delist_quality_obs: List[Dict[str, Any]] = []
         uni_ciks_by_week: List[List[int]] = [[] for _ in range(n_w)]
-        bm_by_comp_last: List[Optional[str]] = [None] * n_t
 
         for w, fri in enumerate(study_fridays):
             sc = study_scales[w]
@@ -1252,10 +1285,14 @@ def _build_weekly_scores(
                 if snap["sh_exp"] and fri > snap["sh_exp"]:
                     continue
                 fd = snap_filing_date[i][p]
-                is_new_filing = bool(last_seen_fd[i] and fd != last_seen_fd[i])
+                is_new_filing = fd != last_seen_fd[i]
                 last_seen_fd[i] = fd
                 if is_new_filing:
                     flags[i, w] |= 8
+                if snap.get("publication") and is_new_filing:
+                    filings[i, w] = snap["publication"]
+                if snap["st"][skey].get("failure_type") == "DATA_QUALITY":
+                    flags[i, w] |= 32
                 if is_profitable(snap["st"][skey]["static"]):
                     flags[i, w] |= 16
                 sh_mat[i, w] = snap["sh"]
@@ -1264,7 +1301,6 @@ def _build_weekly_scores(
                 mc, inputs = materialize_inputs(snap, skey, price, pk)
                 in_size = (lo is None or mc >= lo) and (hi is None or mc <= hi)
                 ss = snap["st"][skey]
-                bm_by_comp_last[i] = ss["classification"].get("business_model")
                 row = {
                     "ticker": tickers[i],
                     "cik": ciks[i],
@@ -1432,6 +1468,7 @@ def _build_weekly_scores(
             "valuation_profitable": v_prof_mat,
             "combined": c_mat,
             "flags": flags,
+            "filings": filings,
             "shares": sh_mat,
             "net_debt": nd_mat,
             "candidates": candidates_by_week,
@@ -1439,7 +1476,6 @@ def _build_weekly_scores(
             "delisted_primary": delist_obs,
             "delisted_quality_only": delist_quality_obs,
             "uni_indices": uni_ciks_by_week,
-            "business_model": bm_by_comp_last,
         }
 
     return {
@@ -1465,3 +1501,33 @@ def industry_rows_for_week(dataset: Dict[str, Any], skey: str, week_idx: int) ->
         if p >= 0:
             out[cik] = inds[p]
     return out
+
+
+def deep_for_week(dataset):
+    """Bind both the issuer and its peers to the week being evaluated, not the final snapshot."""
+    scored = dataset["scored"]
+
+    @lru_cache(maxsize=16)
+    def peers(key, week):
+        return industry_rows_for_week(dataset, key, week)
+
+    @lru_cache(maxsize=None)
+    def evaluate(key, i, week):
+        data = scored["strategies"][key]
+        ticker = scored["tickers"][i]
+        cutoff = dataset["study_fridays"][week]
+        timeline = dataset["model_timelines"][key][i]
+        index = bisect.bisect_right(timeline, cutoff, key=lambda point: point[0]) - 1
+        price = dataset["px_weekly"][ticker]["traded"][week + dataset["sma_offset"]]
+
+        def number(value):
+            return float(value) if math.isfinite(value) else None
+
+        return dataset["deep_eval"].evaluate(
+            strategy_id=dataset["strategies"][key]["strategy_id"], profile=dataset["profiles"][key],
+            cik=scored["ciks"][i], ticker=ticker, cutoff=cutoff, price=number(price),
+            shares=number(data["shares"][i, week]), net_debt=number(data["net_debt"][i, week]),
+            business_model=timeline[index][1] if index >= 0 else None, industry_rows=peers(key, week),
+        )
+
+    return evaluate

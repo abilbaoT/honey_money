@@ -75,13 +75,6 @@ def test_small_cap_fatal_survival_and_agile_exit_trigger_immediately():
     st_b = ES.compute_filing_state(entry, cur_burn, 75.0, 65.0, True, 76.0, 55.0, "iv_11")
     assert ES._eval_rule_on_filing("SC_XCONF_AGILE_1Q", st_b, {}) == "sc_fatal_survival"
 
-    # Persistence rule S2_2Q requires 2 consecutive filings
-    streaks: dict = {}
-    st_s2 = {"s2_broken": True, "combined_below_75": True}
-    assert ES._eval_rule_on_filing("S2_2Q", st_s2, streaks) is None
-    assert ES._eval_rule_on_filing("S2_2Q", st_s2, streaks) == "s2_2q"
-
-
 def test_cached_agile_timelines_are_never_read_against_other_snapshots(tmp_path, monkeypatch):
     """Timelines are keyed by position: when the snapshots are rebuilt (other prices, --rebuild) the cache
     must not hand company A's fundamentals to company B. Reproduced with the study of 16/12: 2.400 -> 2.360
@@ -96,7 +89,8 @@ def test_cached_agile_timelines_are_never_read_against_other_snapshots(tmp_path,
     monkeypatch.setattr(settings, "CACHE_DIR", tmp_path)
     (tmp_path / "study").mkdir()
     ds = {"tag": "t", "scored": {"ciks": ["0000000001", "0000000002"], "strategies": {}}}
-    cache = tmp_path / "study" / "exit_study_timelines_t_v2.pkl"
+    monkeypatch.setattr(ES.P, "cache_key", lambda *args: "snapshot")
+    cache = tmp_path / "study" / "exit_study_timelines_snapshot.pkl"
     timelines = {1: (["2020-01-03"], [{"d": "2020-01-03"}])}
     cache.write_bytes(pickle.dumps({"ciks": {1: "0000000002"}, "timelines": timelines}))
     assert ES.load_or_build_timelines(ds) == timelines

@@ -154,7 +154,7 @@ def test_draft_lifecycle_edits_validation_autocalibration_and_activation(tmp_pat
     assert pub_s["exit_monitoring"]["entry_tranche_expiry_weeks"] == 4
 
 
-def test_lab_web_routes_render_all_6_tabs_and_forms(tmp_path: Path, monkeypatch):
+def test_lab_web_routes_render_all_tabs_and_forms(tmp_path: Path, monkeypatch):
     _isolate_lab(tmp_path, monkeypatch)
     client = TestClient(create_app())
 
@@ -290,6 +290,7 @@ def test_backtest_simulates_the_drafts_own_rules_cost_and_reference(tmp_path: Pa
     n = len(fridays)
     nav = np.linspace(1.0, 2.0, n)
     ds = {"study_fridays": fridays, "bench_adj": {"SPY": nav.copy(), "BIL": np.ones(n), "IWM": nav.copy()},
+          "scored": {"strategies": {slug: {"delisted_primary": [], "delisted_quality_only": []}}},
           "counts": {}, "tag": "t"}
     calls = []
     monkeypatch.setattr(W, "prepare_dataset", lambda cfg, **kw: calls.append(("prepare", cfg, kw)) or ds)
@@ -314,21 +315,145 @@ def test_backtest_simulates_the_drafts_own_rules_cost_and_reference(tmp_path: Pa
 
     cfg = calls[0][1]
     assert cfg["strategies"][0]["cost_bps"] == 40.0 and out["cost_bps"] == 40.0
-    assert calls[0][2]["offline"] is False and calls[0][2]["skip_delisted"] is True
+    assert not calls[0][2]["skip_delisted"]
+    assert out["study_threshold"] == 80 and out["threshold"] == 85
     sims = [c[1] for c in calls if c[0] == "sim"]
-    assert len(sims) == 4                                         # FAST only and FAST + DEEP, A1 and A2
+    assert {kw["threshold"] for kw in sims} == {80, 85}
+    assert {kw["delisted_stress_return"] for kw in sims if "delisted_stress_return" in kw} == {0, -0.5, -1}
     for kw in sims:
         assert kw["cost_bps"] == 40.0
         assert kw["step1_sma_weeks"] == 20 and kw["sma_weeks"] == 40
         assert kw["overextension_exit_split"] == (0.6, 0.4)
         assert kw["extra_deterioration_fn"] is agile_marker
         assert kw["val_expensive_below"] == 50.0
-    assert [kw["entry_veto_any_red"] for kw in sims if kw["deep_entry"]] == [
-        ["bought_growth", "gross_margin_falling", "structural_slowdown"]
-    ] * 2
+    assert all(kw["entry_veto_any_red"] == ["bought_growth", "gross_margin_falling", "structural_slowdown"]
+               for kw in sims if kw["deep_entry"])
     assert all(kw["entry_veto_any_red"] is None for kw in sims if not kw["deep_entry"])
     assert out["rules"]["agile_deterioration"] is True
     assert out["references"][0]["label"] == "Small & Micro Caps" and out["references"][0]["cagr"] == 0.19
+    client = TestClient(create_app())
+    for lang, label in (("es", "Estrés de desaparecidas"), ("en", "Delisted or unpriced stress")):
+        page = client.get(f"/lab?slug={slug}&tab=historico&lang={lang}")
+        assert label in page.text and "20/40" in page.text
+
+    for mode, periods, sim_mode in [
+        ("quality_only", 4, "fast_quality_only"), ("mandate_only", 3, "fast_mandate_only"),
+        ("quality_or_mandate", 2, "fast_quality"), ("combined_below", 1, "fast_combined"),
+    ]:
+        draft = LAB.load_draft(slug)
+        draft["strategy"]["exit_monitoring"] = {
+            "deterioration_mode": mode, "deterioration_persist_runs": periods,
+            "quality_drop_from_entry": 18, "combined_below": 75,
+        }
+        if mode != "mandate_only":
+            draft["strategy"]["exit_monitoring"]["overextension_vprof_below"] = 30
+        LAB.save_draft(slug, draft)
+        calls.clear()
+        quick = LAB.run_backtest(slug, offline=True)
+        assert calls[0][2]["offline"] and calls[0][2]["skip_delisted"] and calls[0][2]["annual_only"]
+        assert all(not call[1]["deep_entry"] and call[1]["sma_weeks"] == 0 for call in calls[1:])
+        rules = quick["rules"]
+        assert rules["exit_mode"] == sim_mode
+        assert rules["persist_filings"] == (None if mode == "combined_below" else periods)
+        assert rules["quality_drop_from_entry"] == (18 if mode.startswith("quality") else None)
+        assert rules["overextension_vprof_below"] == (None if mode == "mandate_only" else 30)
+        for lang, label in (("es", "salida directa"), ("en", "direct exit")):
+            page = client.get(f"/lab?slug={slug}&tab=historico&lang={lang}")
+            assert (label in page.text) == (mode != "mandate_only")
+            assert "with SMA " not in page.text and "con SMA " not in page.text
+
+
+def test_ff12_changes_the_calibration_population_and_first_difference(tmp_path, monkeypatch):
+    from src.screening.filter import _hygiene
+    from src.study.weekly import _spec_no_mcap
+    from types import SimpleNamespace
+
+    _isolate_lab(tmp_path, monkeypatch)
+    draft = LAB.create_draft("mid-large", "FF12")
+    st = draft["strategy"]
+    st["hygiene"] = {"exclude_industries": ["Enrgy"]}
+    c = SimpleNamespace(facts=SimpleNamespace(cik="1"))
+    for hyg in [st["hygiene"], _spec_no_mcap(st)["hygiene"]]:
+        assert _hygiene(c, "DEFAULT", hyg, "1311")[0] == "HYGIENE"
+        assert _hygiene(c, "DEFAULT", hyg, "7372") is None
+    rows = [{"universe": False, "available": ["roa"]}, {"universe": True, "available": []}]
+    sample = LAB._catalog_sample(rows, "2026-12-18")
+    assert sample["companies"] == 1 and sample["counts"]["roa"] == 0
+    before = {"1": {"ticker": "A", "in_universe": True}, "2": {"ticker": "B", "passed": True}}
+    after = {"2": {"ticker": "B", "passed": False}, "1": {"ticker": "A", "in_universe": False,
+                                                          "reasons": ["industry Enrgy excluded"]}}
+    diff = LAB._first_difference(before, after, "2026-12-18")
+    assert diff["ticker"] == "A" and diff["rule"] == "in_universe" and "Enrgy" in diff["detail"]
+
+
+def test_first_difference_ignores_display_format_but_not_a_different_rule():
+    old = {"ticker": "ACU", "in_universe": False, "failure_type": "HYGIENE",
+           "reasons": ["market cap 258 M$ outside 3600000000-None"], "branches": ["size"]}
+    new = dict(old, reasons=["market cap 258 M$ outside 3600000000.0-None"])
+    assert LAB._first_difference({"1": old}, {"1": new}, "2026-12-18") is None
+    new["branches"] = ["sector"]
+    assert LAB._first_difference({"1": old}, {"1": new}, "2026-12-18")["rule"] == "branches"
+
+
+def test_ff12_edit_invalidates_inspection_and_calibration_sample(tmp_path, monkeypatch):
+    _isolate_lab(tmp_path, monkeypatch)
+    d = LAB.create_draft("value-investing", "Sector")
+    slug = d["slug"]
+    LAB._eval_path(slug).write_text(json.dumps({"fingerprint": LAB._evaluation_fingerprint(d),
+                                                "distributions": {"roa": {"n": 10}}}), encoding="utf-8")
+    LAB._inspect_path(slug).write_text(json.dumps({"A": {"ticker": "A"}}), encoding="utf-8")
+    assert LAB.inspect_company(slug, "A")
+    d["strategy"]["hygiene"]["exclude_industries"] = ["Enrgy"]
+    LAB.save_draft(slug, d)
+    assert LAB.load_draft(slug)["last_eval"] is None
+    assert LAB.inspect_company(slug, "A") is None
+
+
+def test_known_10k_block_releases_an_auto_slot_without_changing_draft_gate(tmp_path, monkeypatch):
+    import sqlite3
+    from src import db
+
+    path = tmp_path / "sample.db"
+    monkeypatch.setattr(db, "db_path", lambda: path)
+    monkeypatch.setattr(db, "connect", lambda: sqlite3.connect(path))
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE fast_run(id, strategy_id, data_cutoff, is_control);
+        CREATE TABLE fast_company_result(fast_run_id, cik, ten_k_check);
+        INSERT INTO fast_run VALUES(1, 'SRC', '2026-12-18', 0), (2, 'SRC', '2026-12-18', 1);
+        INSERT INTO fast_company_result VALUES(1, '01', 'BLOCKED'), (2, '01', 'MATCH');
+    """)
+    conn.close()
+    companies = {"A": dict(ticker="A", cik="01", gate="auto", quality=95, combined=95),
+                 "B": dict(ticker="B", cik="02", gate="manual", quality=93, combined=93)}
+    sel = dict(S.load("value-investing")["selection"], max_auto_companies=1)
+    assert LAB._contrast_effect("SRC", "2026-12-17", companies, sel) is None
+    effect = LAB._contrast_effect("SRC", "2026-12-18", companies, sel)
+    assert [(r["ticker"], r["after"]) for r in effect["changes"]] == [("A", "blocked"), ("B", "auto")]
+    assert companies["A"]["gate"] == "auto"
+
+
+def test_publication_failure_restores_both_files_and_draft(tmp_path, monkeypatch):
+    s_dir, d_dir = _isolate_lab(tmp_path, monkeypatch)
+    slug = LAB.create_draft("mid-large", "Rollback")["slug"]
+    before = LAB._draft_path(slug).read_bytes()
+    def fail():
+        raise RuntimeError("SQLite")
+    monkeypatch.setattr(LAB, "_sync_registry", fail)
+    with pytest.raises(RuntimeError, match="SQLite"):
+        LAB.activate_draft(slug)
+    assert not (s_dir / f"{slug}.json").exists()
+    assert not (d_dir / f"{slug}.json").exists()
+    assert LAB._draft_path(slug).read_bytes() == before
+
+
+def test_missing_profile_is_not_silently_replaced(tmp_path, monkeypatch):
+    _isolate_lab(tmp_path, monkeypatch)
+    def missing(_sid):
+        raise KeyError("missing profile")
+    monkeypatch.setattr(DC, "strategy_profile", missing)
+    with pytest.raises(ValueError, match="DEEP"):
+        LAB.create_draft("small", "Missing")
 
 
 def test_saving_untouched_lab_tabs_leaves_every_builtin_strategy_unchanged(tmp_path: Path, monkeypatch):

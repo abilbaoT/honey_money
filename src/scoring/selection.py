@@ -72,7 +72,8 @@ def select(companies: List[Dict[str, Any]], sel: Dict[str, Any],
         if c["quality"] is None or c["quality"] < qmin:
             why.append(f"quality {c['quality']} < {qmin:g}")
         if c["valuation"] is None:
-            why.append("no valuation score")
+            why.append("valuation not computable: enterprise value <= 0"
+                       if c.get("valuation_reason") == "nonpositive_enterprise_value" else "no valuation score")
         if held and c["ticker"] in held:
             why.append(held[c["ticker"]])
         out[c["ticker"]] = {

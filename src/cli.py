@@ -202,6 +202,7 @@ def main(argv=None) -> int:
     p_lb.add_argument("--start", default=None)
     p_lb.add_argument("--end", default=None)
     p_lb.add_argument("--rebuild", action="store_true")
+    p_lb.add_argument("--offline", action="store_true", help="Use frozen local prices only.")
     p_lb.add_argument("--workers", type=int, default=6)
 
     args = parser.parse_args(argv)
@@ -354,10 +355,11 @@ def _study(args) -> None:
     if args.backtest:
         from src.study import backtest
 
-        path = backtest.main(args.study, args.backtest, args.top or cfg["backtest"]["top_n"])
+        path = backtest.main(args.study, args.backtest, args.top or cfg["backtest"]["top_n"],
+                             offline=args.offline, rebuild=args.rebuild)
         print(f"Backtest of {', '.join(args.backtest)}: {path}")
         return
-    df = panel.build(cfg, rebuild=args.rebuild)
+    df = panel.build(cfg, rebuild=args.rebuild, offline=args.offline)
     out = panel.out_dir(cfg)
     analysis.run(cfg, df, out)
     print(f"Study {cfg['study_id']}: {len(df)} universe observations; report: {out / 'report.md'}")
@@ -381,7 +383,7 @@ def _lab(args) -> None:
     if args.lab_cmd == "backtest":
         res = LAB.run_backtest(
             args.slug, mode=args.mode, start=args.start, end=args.end,
-            rebuild=args.rebuild, workers=args.workers,
+            rebuild=args.rebuild, workers=args.workers, offline=args.offline,
         )
         a1 = res["escalones"]["e1_fast"]["a1"]
         print(

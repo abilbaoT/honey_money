@@ -2044,6 +2044,7 @@ def create_app(
                 inspect_query=inspect.strip(),
                 inspected=inspected,
                 latest_cutoff=LAB.latest_local_cutoff(),
+                previous_cutoffs=LAB.previous_cutoffs(LAB.latest_local_cutoff() or "") if active_tab == "probar" else [],
             ),
         )
 
@@ -2359,13 +2360,13 @@ def create_app(
         try:
             draft["strategy"] = json.loads(strategy_json)
             draft["deep_profile"] = json.loads(deep_json)
-            LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
             if not v["valid"]:
                 return _redirect_msg(
                     f"/lab?slug={quote(slug)}&tab=deep",
-                    err=choose("JSON guardado con errores: ", "JSON saved with errors: ") + " | ".join(v["errors"]),
+                    err=choose("JSON no guardado: ", "JSON not saved: ") + " | ".join(v["errors"]),
                 )
+            LAB.save_draft(slug, draft)
         except Exception as exc:
             return _redirect_msg(
                 f"/lab?slug={quote(slug)}&tab=deep",
@@ -2380,7 +2381,8 @@ def create_app(
         )
 
     @app.post("/lab/{slug}/evaluate")
-    def lab_evaluate(request: Request, slug: str, sync: int = Form(0), force: int = Form(0), return_tab: str = Form("probar")):
+    def lab_evaluate(request: Request, slug: str, sync: int = Form(0), force: int = Form(0),
+                     return_tab: str = Form("probar"), compare_from: str = Form("")):
         from src import lab as LAB
 
         def _eval_redirect(url: str, *, msg: str = "", err: str = ""):
@@ -2409,10 +2411,13 @@ def create_app(
                 ),
             )
 
-        cache_file = LAB.lab_cache_dir() / f"screen_{cut}_{LAB._eval_cache_key(draft['strategy'], cut, 0)}.pkl"
-        if sync or (cache_file.is_file() and not force):
+        cache_file = LAB.lab_cache_dir() / f"screen_{cut}_{LAB._eval_cache_key(draft['strategy'], cut, 0, draft['deep_profile'])}.pkl"
+        if compare_from and compare_from not in LAB.previous_cutoffs(cut):
+            return _eval_redirect("/lab", err=choose("Corte local no disponible.", "Local cutoff unavailable."))
+        if compare_from or sync or (cache_file.is_file() and not force):
             try:
-                res = LAB.evaluate_draft_today(slug, cutoff=cut, force=bool(force))
+                res = LAB.evaluate_draft_today(slug, cutoff=cut, force=bool(force),
+                                               historical_cutoffs=[compare_from] if compare_from else [])
                 fn = res["funnel"]
                 return _eval_redirect(
                     f"/lab?slug={quote(slug)}&tab={quote(return_tab)}",

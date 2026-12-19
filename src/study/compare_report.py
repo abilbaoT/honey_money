@@ -66,6 +66,38 @@ def _reasons_str(reasons: Dict[str, int]) -> str:
 # Markdown report
 # ---------------------------------------------------------------------------
 
+def guide_table(res: Dict[str, Any], lang: str) -> str:
+    """Publish only aggregate policy results, never issuer histories or portfolio data."""
+    meta = res["meta"]
+    es = lang == "es"
+    lines = [
+        f"`{meta['study_id']} {meta['study_version']}` · {meta['start_date']} – {meta['end_date']} "
+        f"· {meta['weeks']} {'viernes' if es else 'Fridays'}",
+        "",
+        ("Universo reconstruido con sesgo de supervivencia residual. Sin contraste documental 10-K."
+         if es else "Reconstructed universe with residual survivorship bias. No documentary 10-K check."),
+        "",
+        ("| Estrategia | Puerta | CAGR A1 | CAGR A2 | Exposición A1 | Posiciones medias | Semanas solo efectivo |"
+         if es else "| Strategy | Gate | A1 CAGR | A2 CAGR | A1 exposure | Mean positions | Cash-only weeks |"),
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for strategy in res["strategies"].values():
+        for row in strategy["policy_by_threshold"].values():
+            th = row["threshold"]
+            if th == strategy["exit_policy"]["threshold"]:
+                label = "Estudio" if es else "Study"
+            elif th == row["automatic_threshold"]:
+                label = "Automática" if es else "Automatic"
+            else:
+                continue
+            figures = (f"{row['a1']['cagr']:.2%} | {row['a2']['cagr']:.2%} | {row['mean_exposure']:.1%} | "
+                       f"{row['mean_positions']:.2f} | {row['cash_only_weeks']}")
+            if es:
+                figures = figures.replace(".", ",").replace("%", " %")
+            lines.append(f"| {strategy['meta']['label']} | {label} ≥ {th} | {figures} |")
+    return "\n".join(lines) + "\n"
+
+
 def write_markdown(res: Dict[str, Any], path: Path) -> None:
     meta = res["meta"]
     p = meta["parameters"]
@@ -107,8 +139,8 @@ def write_markdown(res: Dict[str, Any], path: Path) -> None:
         f"tamaño `{_pct(p['position_size'], 0)}` (máx. `{p['max_positions']}` posiciones), "
         f"enfriamiento `{p['cooldown_weeks']}` semanas, "
         f"salida FAST `< {p['fast_combined_below']:g}`, DEEP `≥ {p['deep_critical_reds_from']}` rojas críticas, "
-        f"dos llaves `valuation < {p['valuation_expensive_below']:g}` (sensibilidad `< {p['valuation_expensive_sensitivity']:g}`) "
-        f"+ cierre bajo media de `{p['sma_weeks']}` semanas, efectivo A1 en `{cash_sym}` (sensibilidad `{p.get('cash_etf_alt') or '—'}`).\n"
+        f"efectivo A1 en `{cash_sym}` (sensibilidad `{p.get('cash_etf_alt') or '—'}`). "
+        "La sobreextensión solo se aplica en las variantes que la tienen activa.\n"
         f"- **Separación historia vs futuro:** {meta['calibration_note']}\n"
     )
 

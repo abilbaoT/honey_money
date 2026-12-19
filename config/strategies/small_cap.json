@@ -1,6 +1,6 @@
 {
   "strategy_id": "SMALL_CAP_ASYMMETRY",
-  "strategy_version": "4.4.3",
+  "strategy_version": "4.4.4",
   "schema_version": "3",
   "metadata": {
     "display_name": "Small Caps",

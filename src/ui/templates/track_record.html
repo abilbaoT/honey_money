@@ -171,6 +171,36 @@
       </div>
     </div>
 
+    <details class="q-detail mb-3">
+      <summary>{{ _('Estudio 85/80/80 frente a puertas automáticas 90/85/85', 'Study 85/80/80 vs automatic thresholds 90/85/85') }}</summary>
+      <div class="detail-body small">
+        <p>{{ _('Value, Compounders y Small Caps, en ese orden. Misma política en ambas series. Datos históricos reconstruidos, sin contraste 10-K; el historial de cotizadas tiene sesgo de supervivencia. No son selecciones en vivo.', 'Value, Compounders and Small Caps, in that order. Same policy in both series. Reconstructed history without the 10-K cross-check; listed-company returns have survivorship bias. These are not live selections.') }}</p>
+        <div class="table-responsive"><table class="table table-sm">
+          <thead><tr><th>{{ _('Estrategia', 'Strategy') }}</th><th>FAST</th><th>CAGR · BIL</th><th>CAGR · SPY</th>
+            <th>{{ _('Exposición media', 'Mean exposure') }} · BIL</th><th>{{ _('Posiciones medias', 'Mean holdings') }}</th>
+            <th>{{ _('Semanas solo efectivo', 'Cash-only weeks') }}</th><th>{{ _('Bajo puerta automática', 'Below auto gate') }}</th></tr></thead>
+          <tbody>
+          {% for key, strategy_data in study.strategies.items() %}
+            {% set study_gate = (strategy_data.exit_policy or {}).get('threshold') %}
+            {% for row in (strategy_data.policy_by_threshold or {}).values() if row.threshold in (study_gate, row.automatic_threshold) %}
+            <tr>
+              <td>{{ strategy_data.meta.get('label', key) }}</td>
+              <td>{{ _('Estudio', 'Study') if row.threshold == study_gate else _('Automática', 'Automatic') }} ≥ {{ row.threshold }}</td>
+              <td>{{ row.a1.cagr|pct(1) }}</td><td>{{ row.a2.cagr|pct(1) }}</td><td>{{ row.mean_exposure|pct(1) }}</td>
+              <td>{{ row.mean_positions|num(1) }}</td><td>{{ row.cash_only_weeks }}</td>
+              <td>{% if row.manual_entries %}<details><summary>{{ row.manual_entries|length }}</summary>
+                {% for item in row.manual_entries %}<div>{{ item.entry_date }} · {{ item.ticker }} · CIK {{ item.cik }} · {{ item.entry_combined|num(2) }}</div>{% endfor %}
+              </details>{% else %}0{% endif %}</td>
+            </tr>
+            {% else %}
+            <tr><td>{{ strategy_data.meta.get('label', key) }}</td><td colspan="7">{{ _('Resultado anterior: repite la comparativa para obtener ambas series.', 'Older result: rerun the comparison for both series.') }}</td></tr>
+            {% endfor %}
+          {% endfor %}
+          </tbody>
+        </table></div>
+      </div>
+    </details>
+
     <!-- Interactive controls bar -->
     <div class="card mb-3">
       <div class="card-body py-2 px-3">
@@ -1630,18 +1660,18 @@
     var STRAT_NARRATIVES = {
       "value-investing": {
         esc: L(
-          "En Value Investing (umbral ≥ 85), el filtro FAST selecciona negocios rentables a múltiplos contenidos con poca liquidez ociosa (6,6 %); añadir el veto DEEP mantiene la consistencia a 5 años (83 %), aunque su margen sobre SPY es moderado (+1,7 pp/año) y aporta sobre todo descorrelación.",
-          "In Value Investing (threshold ≥ 85), the FAST filter selects profitable businesses at reasonable multiples with low idle cash (6.6%); adding the DEEP gate preserves 5-year consistency (83%), though its edge over SPY is moderate (+1.7 pp/yr) and its main value is diversification."
+          "Compara la exposición y el resultado frente a SPY con y sin veto DEEP, manteniendo el mismo umbral.",
+          "Compare exposure and performance against SPY with and without the DEEP veto at the same threshold."
         ),
         exit: L(
-          "La regla aprobada (combined < 75) funciona mejor en Value que esperar deterioro profundo: al ser empresas descontadas, rotar cuando el precio recupera su valor o cae la puntuación captura mejor el ciclo.",
-          "The approved rule (combined < 75) works better in Value than waiting for deep deterioration: for discounted stocks, rotating when price re-rates or score fades captures the cycle better."
+          "La regla operativa de Value usa combinada y mandato. La matriz permite contrastarla con las variantes históricas.",
+          "Value's operating rule uses the combined score and mandate. The matrix compares it to historical variants."
         )
       },
       "mid-large": {
         esc: L(
-          "En Compounders (umbral ≥ 80), ampliar el corte de 85 a 80 reduce la liquidez ociosa y eleva el compuesto anual manteniendo una consistencia del 100 % a 5 años frente a SPY y PME positivo incluso excluyendo el Top 3 (1,11).",
-          "In Compounders (threshold ≥ 80), lowering the cutoff from 85 to 80 reduces idle cash and raises annual compounding while keeping 100% 5-year beat rate vs SPY and positive PME even excluding the Top 3 (1.11)."
+          "Contrasta el umbral del estudio con la puerta automática, incluida la exposición y las entradas que requieren revisión manual.",
+          "Compare the study threshold to the automatic gate, including exposure and entries requiring manual review."
         ),
         exit: L(
           "La política calibrada combina deterioro persistente 2T o caída brusca de calidad ≥ 18 pts desde entrada con la salida técnica en 2 escalones semanales cuando vProf < 35 (50 % bajo SMA 30s y 50 % bajo SMA 50s). Ver matriz inferior frente a los baselines de 1 escalón.",
@@ -1650,8 +1680,8 @@
       },
       "small": {
         esc: L(
-          "En Small & Micro Caps (umbral ≥ 80), el veto estricto de entrada (0 rojas en las 3 alertas letales) filtra balances frágiles antes de entrar y bate con holgura a IWM (+9,0 pp/año en A1), aunque en 2019–2026 sufrió un 33,6 % de liquidez media en BIL y fuerte sensibilidad al estrés de desaparecidas.",
-          "In Small & Micro Caps (threshold ≥ 80), the strict entry gate (0 reds across the 3 lethal alerts) filters fragile balance sheets upfront and beats IWM comfortably (+9.0 pp/yr in A1), though 2019–2026 carried 33.6% average cash in BIL and strong sensitivity to delisting stress."
+          "En Small Caps contrasta el veto de entrada y la sensibilidad a las pérdidas hipotéticas de desaparecidas.",
+          "For Small Caps, compare the entry veto and sensitivity to hypothetical delisting losses."
         ),
         exit: L(
           "La política calibrada suma a S2 una salida ágil en 1T (doble confirmación de demanda + margen/caja o guarda de solvencia/dilución) y 2 escalones técnicos semanales cuando vProf < 50 (60 % bajo SMA 20s y 40 % bajo SMA 40s).",

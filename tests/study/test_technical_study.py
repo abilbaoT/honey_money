@@ -77,3 +77,40 @@ def test_causal_indicators_have_zero_lookahead():
         if pd.notna(v_trunc):
             assert np.isclose(v_trunc, v_full, rtol=1e-9, atol=1e-9), f"Lookahead detected in {col}"
             assert np.isclose(v_shock, v_full, rtol=1e-9, atol=1e-9), f"Future shock leaked into {col}"
+
+    # A missing ordinary Friday is not replaced with Thursday or skipped inside the SMA.
+    gap = pd.Timestamp("2022-11-11")
+    missing = TS._build_ticker_frame(df[df.date != gap], spy, vix_s, tcfg)
+    assert pd.isna(missing.loc["2022-11-14", "wk_close"])
+    assert pd.isna(missing.loc["2022-11-18", "sma_20w"])
+
+
+def test_weekly_fixed_and_atr_use_the_same_cross_after_missing_session_and_trim_only_once():
+    dates = pd.bdate_range("2025-01-02", "2026-05-29")
+    fridays = pd.date_range("2026-01-09", "2026-05-29", freq="W-FRI").strftime("%Y-%m-%d").tolist()
+    n = len(fridays)
+    sd = {"combined": np.full((1, n), 90.), "quality": np.full((1, n), 80.),
+          "valuation_profitable": np.full((1, n), 20.), "flags": np.full((1, n), 3), "filings": {}}
+    ws = {"tickers": ["TEST"], "ciks": ["0000000001"], "strategies": {"mid-large": sd}}
+    dates = dates.drop(pd.Timestamp(fridays[1]))
+    frame = pd.DataFrame(index=dates)
+    for column in ("adj", "close", "low", "wk_close", "sma_30w", "sma_50w"):
+        frame[column] = 100.
+    frame.loc[fridays[0]:, "sma_30w"] = 101.
+    frame.loc[fridays[3], "sma_30w"] = 99.
+    frame.loc[fridays[-1], "sma_50w"] = 101.
+    frame["atr14_pct"] = .045
+    frame["causal_sup1"] = 75.
+    frame["adj"] = 100.
+    frame.loc[fridays[-1], "adj"] = 110.
+    frames = {"TEST": frame}
+    benchmark = pd.Series(1., index=dates)
+    packed = TS._pack_arrays(frames, benchmark, benchmark)
+    for variant, share in [("SMA_FIXED", .50), ("SMA_ATR", .60)]:
+        sim = TS._simulate_tech_portfolio("mid-large", ws, fridays, lambda *_: True, None, frames,
+                                          packed, np.ones(n), np.ones(n), entry_mode="P0_LUMP100",
+                                          exit_2step=variant, use_spy_idle=False)
+        assert sim["s1_trims"] == 1 and sim["sells"] == 1
+        assert sim["trims"][0]["fraction"] == share
+        assert sim["trims"][0]["date"] == fridays[2]
+        assert np.isclose(sim["nav"][-1], .9 + .1 * (1 - .0015) ** 2 * (share + 1.1 * (1 - share)))

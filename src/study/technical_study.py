@@ -1,8 +1,7 @@
 """Empirical point-in-time study of the technical engine (Task 3C — Option B).
 
-Reuses the cached weekly FAST scores (`weekly_scores_*.pkl`), `deep_no_llm_*.json` and
-Yahoo Finance daily OHLCV (zero Twelve Data calls) across all ~376 historical candidates
-(`2012-2026`, ~2,682 episodes split ~50/50 between `2012-2018` discovery and `2019-2026` OOS):
+Uses the weekly FAST and DEEP pipeline and daily Yahoo Finance OHLCV (zero Twelve Data calls).
+The historical split is `2012-2018` discovery and `2019-2026` temporal validation:
 
 1. **Block 1 — Bottom / base-building detection** (especially Small Caps & downtrends):
    tests weekly SMAs (`20w / 30w / 40w [=200d] / 50w / 200w`), flat/rising slope, and
@@ -15,7 +14,7 @@ Yahoo Finance daily OHLCV (zero Twelve Data calls) across all ~376 historical ca
    - falling-knife risk (`max drawdown <= -20 %` in 6m),
    - 12-month SPY-relative return & risk-adjusted asymmetry.
 3. **Block 3 — Entry plan simulation (episode-level + 10-slot portfolio with BIL A1 / SPY A2):**
-   `100 %` immediate vs current `planner.py` (`40/30/30`, `25/37.5/37.5` stressed, pause when
+   `100 %` immediate vs historical planner (`40/30/30`, `25/37.5/37.5` stressed, pause when
    extended, causal pivot supports) vs tranches with time expiry (`4w/8w/12w`), pure short DCA,
    bottom-filter entries, and OOS adaptive plans.
 4. **Block 4 — 2-step technical overextension exit (`trend_exit`):**
@@ -30,18 +29,18 @@ import json
 import logging
 import math
 from pathlib import Path
-import pickle
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 
-from src.deep import signals as S
 from src.screening.config.settings import settings
-from src.study import exit_study as ES
-from src.technical.config import load as load_tech_cfg
-from src.technical.indicators import add_all_indicators
+from src.screening.parallel import worker_count
+from src.study import exit_study as ES, growth_study, panel, weekly
+from src.technical.config import exit_policy, exit_split_base, load as load_tech_cfg
+from src.technical.indicators import add_all_indicators, resample_weekly, week_end_session
+from src.technical.planner import adjusted_step1_share
 
 logger = logging.getLogger(__name__)
 
@@ -94,12 +93,7 @@ def _sf(x: Any) -> Optional[float]:
 # 1. OHLCV cache via Yahoo Finance (zero Twelve Data calls)
 # ---------------------------------------------------------------------------
 
-def _collect_candidate_universe(cache_dir: Path, tag: str) -> Tuple[List[str], Dict[str, Any], List[str], Dict[str, Any]]:
-    ws = pickle.loads((cache_dir / f"weekly_scores_{tag}.pkl").read_bytes())
-    raw_res = json.loads((settings.DATA_DIR / "studies" / "strategy_comparison" / "results.json").read_text(encoding="utf-8"))
-    fridays = list(raw_res["fridays"])
-    dn_path = cache_dir / f"deep_no_llm_{tag}.json"
-    deep_cache = json.loads(dn_path.read_text(encoding="utf-8")) if dn_path.is_file() else {}
+def _collect_candidate_universe(ws: Dict[str, Any]) -> List[str]:
     tickers = ws["tickers"]
     want: set = {"SPY", "BIL", "^VIX"}
     for sk, spec in ES.STRATEGY_SPECS.items():
@@ -110,7 +104,7 @@ def _collect_candidate_universe(cache_dir: Path, tag: str) -> Tuple[List[str], D
         for i in range(mask.shape[0]):
             if mask[i, :].any() and tickers[i]:
                 want.add(str(tickers[i]).upper())
-    return sorted(want), ws, fridays, deep_cache
+    return sorted(want)
 
 
 def load_or_fetch_ohlcv(
@@ -123,6 +117,13 @@ def load_or_fetch_ohlcv(
     """Download/cache split-adjusted daily OHLCV + Adj Close for candidate tickers via yfinance."""
     cache_path = settings.CACHE_DIR / "study" / f"ohlcv_technical_{tag}.parquet"
     cache_path.parent.mkdir(parents=True, exist_ok=True)
+    if offline and not cache_path.is_file():
+        # The OHLCV is a raw input, independent of the weekly scoring code and profile.
+        sources = list(cache_path.parent.glob("ohlcv_technical_*.parquet"))
+        if len(sources) != 1:
+            raise FileNotFoundError(f"No unique offline OHLCV source for {cache_path.name}")
+        cache_path = sources[0]
+        logger.info("Using archived raw OHLCV: %s", cache_path.name)
     have = pd.read_parquet(cache_path) if cache_path.is_file() else pd.DataFrame(
         columns=["date", "ticker", "open", "high", "low", "close", "adj", "volume"]
     )
@@ -184,6 +185,8 @@ def load_or_fetch_ohlcv(
             have = have.drop_duplicates(subset=["ticker", "date"], keep="last").sort_values(["ticker", "date"]).reset_index(drop=True)
             have.to_parquet(cache_path, index=False)
             logger.info("Cached OHLCV for %d tickers (%d rows) at %s", have["ticker"].nunique(), len(have), cache_path)
+    have = have.loc[have.ticker.isin(symbols) & (have.date >= pd.Timestamp(start))].copy()
+    have.attrs["source"] = cache_path.name
     return have
 
 
@@ -232,10 +235,9 @@ def _build_ticker_frame(
     feat["spy_above_200"] = (spy_raw > spy_sma200).astype(float)
     feat["vix"] = vix_s.reindex(feat.index).ffill()
 
-    # Completed weekly bars mapped causally (using Friday close; shifted 1 bar so mid-week bars never peek!)
-    wk = feat[["open", "high", "low", "close"]].resample("W-FRI").agg(
-        {"open": "first", "high": "max", "low": "min", "close": "last"}
-    ).dropna(subset=["close"])
+    # Preserve missing weeks as gaps, including a trailing week with no Friday print.
+    labels = pd.date_range(feat.index[0], feat.index[-1] + pd.offsets.Week(weekday=4), freq="W-FRI")
+    wk = resample_weekly(d, labels[-1].date().isoformat()).set_index("datetime").reindex(labels)
     wc = wk["close"]
     for w in (10, 20, 30, 40, 50, 200):
         wk[f"sma_{w}w"] = wc.rolling(w, min_periods=w).mean()
@@ -265,6 +267,8 @@ def _build_ticker_frame(
         *[f"above_{w}w_streak" for w in (20, 30, 40, 50, 200)],
     ]
     wk_renamed = wk[wk_cols].rename(columns={"close": "wk_close"})
+    # A Friday holiday closes the week on its preceding exchange session.
+    wk_renamed.index = pd.to_datetime([week_end_session(d.date()) for d in wk.index])
     mapped = wk_renamed.reindex(feat.index, method="ffill")
     for col in mapped.columns:
         feat[col] = mapped[col]
@@ -565,43 +569,25 @@ def _permutation_importance_auc(
 # 4. Episode builder (strictly point-in-time across all 3 strategies)
 # ---------------------------------------------------------------------------
 
-def _passes_deep_cache(
-    deep_cache: Dict[str, Any],
-    strategy_id: str,
-    cik: str,
-    fri: str,
-    veto_any_red: Optional[Sequence[str]],
-) -> bool:
-    """Check cached no-LLM DEEP entry verdict if present (prefix match on strategy|ver|cik|fri)."""
-    # Fast index built externally; kept as helper for clarity
-    return True
+def _entry_verdict(dataset):
+    """Evaluate only actual candidates, never silently pass an absent or stale DEEP verdict."""
+    dataset["evaluate"] = weekly.deep_for_week(dataset)
 
+    def passes(sk, i, w):
+        return ES._passes_entry_veto(dataset, sk, i, w)
 
-def _build_deep_lookup(deep_cache: Dict[str, Any]) -> Dict[Tuple[str, str, str], Dict[str, Any]]:
-    idx: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
-    for k, val in deep_cache.items():
-        parts = k.split("|")
-        if len(parts) >= 4:
-            idx[(parts[0], parts[2], parts[3])] = val
-    return idx
+    return passes
 
 
 def build_episodes(
     ws: Dict[str, Any],
     fridays: List[str],
-    deep_cache: Dict[str, Any],
+    passes_entry,
     frames: Dict[str, pd.DataFrame],
     spy_df: pd.DataFrame,
     bil_df: pd.DataFrame,
 ) -> pd.DataFrame:
     """Build signal-level episode panel with day-0 features + forward outcomes (2012-2026)."""
-    from src.paths import config_dir
-
-    deep_idx = _build_deep_lookup(deep_cache)
-    deep_rules = json.loads(
-        (config_dir() / "studies" / "strategy_comparison.json").read_text(encoding="utf-8")
-    )["entry"]["deep_no_llm_rules"]
-
     tickers = ws["tickers"]
     ciks = ws["ciks"]
     spy_adj = spy_df["adj"]
@@ -613,8 +599,6 @@ def build_episodes(
         comb = sd["combined"]
         qual = sd["quality"]
         vprof = sd.get("valuation_profitable")
-        sid = spec["strategy_id"]
-        veto = spec.get("entry_veto_any_red")
         mask = np.isfinite(comb) & (comb >= spec["threshold"]) & np.isfinite(qual) & (qual >= spec["min_quality"])
 
         for i in range(mask.shape[0]):
@@ -631,17 +615,17 @@ def build_episodes(
                 if w - last_w < 13:
                     continue
                 fri = fridays[w]
-                # Apply DEEP no-LLM entry veto when cached for this (strategy, cik, fri)
-                dr = deep_idx.get((sid, ciks[i], fri))
-                if dr is not None and not S.passes_no_llm(dr, deep_rules, veto_any_red=veto):
-                    continue
                 # Find first trading day strictly on or after signal Friday (signal known at Friday close -> execute next trading day!)
                 pos = int(idx_dates.searchsorted(pd.Timestamp(fri), side="right"))
-                if pos <= 0 or pos >= len(df_t) - 60:
+                if pos <= 0 or pos >= len(df_t):
                     continue
                 sig_pos = pos - 1  # Friday (or last bar <= Friday) — zero lookahead!
+                if idx_dates[sig_pos].date() != week_end_session(pd.Timestamp(fri).date()):
+                    continue
                 row_sig = df_t.iloc[sig_pos]
                 if pd.isna(row_sig.get("sma50")) or pd.isna(row_sig.get("atr14")):
+                    continue
+                if not passes_entry(sk, i, int(w)):
                     continue
 
                 entry_dt = idx_dates[pos]
@@ -657,7 +641,7 @@ def build_episodes(
 
                 # Useful pullback: drops >= 5% or >= 8% BEFORE rallying +10%
                 pb5 = pb8 = 0
-                if not fwd_60.empty:
+                if len(fwd_60) == 60:
                     lows_r = fwd_60["low"].values / entry_c - 1.0
                     highs_r = fwd_60["high"].values / entry_c - 1.0
                     ran_away = False
@@ -670,19 +654,21 @@ def build_episodes(
                             ran_away = True
                             break
 
-                dd_6m = float(fwd_126["low"].min() / entry_c - 1.0) if not fwd_126.empty else np.nan
+                else:
+                    pb5 = pb8 = np.nan
+                dd_6m = float(fwd_126["low"].min() / entry_c - 1.0) if len(fwd_126) == 126 else np.nan
                 knife_6m = int(dd_6m <= -0.20) if np.isfinite(dd_6m) else np.nan
 
                 # 6m & 12m total return vs SPY
                 spy_e = spy_adj.asof(entry_dt)
                 ret_6m = ex_6m = ret_12m = ex_12m = dd_12m = np.nan
-                if len(fwd_126) >= 100 and pd.notna(spy_e) and spy_e > 0:
+                if len(fwd_126) == 126 and pd.notna(spy_e) and spy_e > 0:
                     end6_dt = fwd_126.index[-1]
                     spy_6 = spy_adj.asof(end6_dt)
                     ret_6m = float(fwd_126["adj"].iloc[-1] / entry_adj - 1.0)
                     if pd.notna(spy_6):
                         ex_6m = ret_6m - float(spy_6 / spy_e - 1.0)
-                if len(fwd_252) >= 200 and pd.notna(spy_e) and spy_e > 0:
+                if len(fwd_252) == 252 and pd.notna(spy_e) and spy_e > 0:
                     end12_dt = fwd_252.index[-1]
                     spy_12 = spy_adj.asof(end12_dt)
                     ret_12m = float(fwd_252["adj"].iloc[-1] / entry_adj - 1.0)
@@ -700,6 +686,9 @@ def build_episodes(
                     "entry_pos": pos,
                     "week_idx": int(w),
                     "split": "train" if fri <= TRAIN_END else "oos",
+                    "observed_60": fwd_60.index[-1] if len(fwd_60) == 60 else pd.NaT,
+                    "observed_126": fwd_126.index[-1] if len(fwd_126) == 126 else pd.NaT,
+                    "observed_252": fwd_252.index[-1] if len(fwd_252) == 252 else pd.NaT,
                     "combined": float(comb[i, w]),
                     "quality": float(qual[i, w]),
                     "vprof": float(vprof[i, w]) if (vprof is not None and np.isfinite(vprof[i, w])) else np.nan,
@@ -933,7 +922,8 @@ def run_block2_discovery(ep_df: pd.DataFrame) -> Dict[str, Any]:
         sc_res: Dict[str, Any] = {}
         for tcol, tlabel in targets:
             sub = sdf[sdf[tcol].notna()].copy()
-            tr = sub[sub["split"] == "train"]
+            horizon = {"knife_6m": 126, "beat_spy_12m": 252}.get(tcol, 60)
+            tr = sub[(sub["split"] == "train") & (sub[f"observed_{horizon}"] <= TRAIN_END)]
             te = sub[sub["split"] == "oos"]
             if len(tr) < 60 or len(te) < 40:
                 continue
@@ -1248,11 +1238,11 @@ def run_block4_exits(
         ("S2_60_40_STATIC_SUP", 0.60, False, "struct_sup"),
         ("S2_35_65_STATIC_SUP", 0.35, False, "struct_sup"),
         ("S3_50_50_SMA20W", 0.50, False, "sma20w"),
-        ("S3_50_50_SMA20W_ATR", None, True, "sma20w"),
+        ("S3_BASE_SMA20W_ATR", None, True, "sma20w"),
         ("S3_60_40_SMA20W", 0.60, False, "sma20w"),
         ("S3_50_50_SMA30W", 0.50, False, "sma30w"),
         ("S3_50_50_DISTRIB", 0.50, False, "distrib"),
-        ("S3_50_50_DISTRIB_ATR", None, True, "distrib"),
+        ("S3_BASE_DISTRIB_ATR", None, True, "distrib"),
         ("S3_50_50_SUP_OR_DIST", 0.50, False, "sup_or_dist"),
         ("S4_IMMEDIATE_OVEREXT", 1.0, False, "immediate"),
     ]
@@ -1271,7 +1261,7 @@ def run_block4_exits(
         v_exp = float(spec["val_expensive_below"])
         sma_w = int(spec["sma_weeks"])
         cost = float(spec["cost_bps"]) / 10000.0
-        base_s1 = 0.60 if sk == "small" else 0.50
+        base_s1 = exit_split_base(load_tech_cfg(), spec["strategy_id"])[0]
         sma_col = f"sma_{sma_w}w"
 
         events: List[Dict[str, Any]] = []
@@ -1295,7 +1285,7 @@ def run_block4_exits(
                 if in_watch and np.isfinite(vp_v) and vp_v < v_exp and (w - last_ev_w >= 26):
                     fri = fridays[w]
                     p0 = int(idx_dates.searchsorted(pd.Timestamp(fri), side="right"))
-                    if p0 <= 5 or p0 >= len(df_t) - 60:
+                    if p0 <= 5 or p0 >= len(df_t) or idx_dates[p0 - 1].date() != week_end_session(pd.Timestamp(fri).date()):
                         continue
                     s_v = arr[sma_col][p0 - 1]
                     if not np.isfinite(s_v) or arr["close"][p0 - 1] < s_v:
@@ -1332,20 +1322,13 @@ def run_block4_exits(
 
                 p0 = int(ev["arm_pos"])
                 p_end = min(len(adj) - 1, p0 + 252)
-                if p_end - p0 < 120 or not (np.isfinite(bil[p0]) and np.isfinite(bil[p_end])):
+                if p_end - p0 < 252 or not (np.isfinite(bil[p0]) and np.isfinite(bil[p_end])):
                     continue
                 adj0 = adj[p0]
                 bil0, bil_e = bil[p0], bil[p_end]
                 spy0, spy_e = spy[p0], spy[p_end]
 
-                atr0 = arr["atr14_pct"][p0 - 1] if np.isfinite(arr["atr14_pct"][p0 - 1]) else 0.025
                 s1_share = base_s1 if fixed_s1 is None else float(fixed_s1)
-                if use_atr_shift:
-                    if atr0 >= 0.045:
-                        s1_share += 0.10
-                    elif 0.0 < atr0 <= 0.020:
-                        s1_share -= 0.10
-                    s1_share = max(0.35, min(0.75, s1_share))
 
                 rem = 1.0
                 s1_done = (s1_share <= 0.0)
@@ -1412,6 +1395,8 @@ def run_block4_exits(
                         elif s1_trig == "sup_or_dist":
                             fire_s1 = sup_broken or dist_broken
                         if fire_s1:
+                            if use_atr_shift:
+                                s1_share = adjusted_step1_share(s1_share, arr["atr14_pct"][pm])
                             sell_w = min(rem, s1_share)
                             proceeds = sell_w * (adj_p / adj0) * (1.0 - cost)
                             a1_cash += proceeds / bil_p
@@ -1620,8 +1605,8 @@ def _simulate_tech_portfolio(
     sk: str,
     ws: Dict[str, Any],
     fridays: List[str],
-    deep_idx: Dict[Tuple[str, str, str], Dict[str, Any]],
-    deep_rules: Dict[str, Any],
+    passes_entry,
+    agile_check,
     frames: Dict[str, pd.DataFrame],
     packed: Dict[str, Dict[str, np.ndarray]],
     spy_w: np.ndarray,
@@ -1632,6 +1617,8 @@ def _simulate_tech_portfolio(
     use_spy_idle: bool,
 ) -> Dict[str, Any]:
     """Weekly 10-slot portfolio with real entry tranches/expiry, calibrated deterioration exits & 2-step tech exits."""
+    from src.monitoring.holding import HoldingState, transition
+
     spec = ES.STRATEGY_SPECS[sk]
     sd = ws["strategies"][sk]
     comb = sd["combined"]
@@ -1641,17 +1628,20 @@ def _simulate_tech_portfolio(
     ciks = ws["ciks"]
     th = float(spec["threshold"])
     qmin = float(spec["min_quality"])
-    v_exp = float(spec["val_expensive_below"])
-    sma_w = int(spec["sma_weeks"])
-    sma_col = f"sma_{sma_w}w"
     cost = float(spec["cost_bps"]) / 10000.0
     sid = spec["strategy_id"]
-    veto = spec.get("entry_veto_any_red")
-    base_s1 = 0.60 if sk == "small" else 0.50
+    policy = exit_policy(sid)
+    v_exp = policy.get("overextension_vprof_below")
+    sma_w = policy.get("overextension_sma_weeks")
+    sma_col = f"sma_{sma_w}w"
+    base_s1 = exit_split_base(load_tech_cfg(), sid)[0]
+    first_window = policy.get("overextension_step1_sma_weeks")
+    required = int(policy.get("deterioration_persist_runs", 1))
+    trims = []
 
-    # Pre-map each (ticker_idx, friday_idx) -> daily index in `packed[tk]` (last bar <= friday)
+    # Require that week's actual last exchange session, not a stale mark.
     n_t, n_w = comb.shape
-    fri_ts = [pd.Timestamp(d) for d in fridays]
+    sessions = pd.to_datetime([week_end_session(pd.Timestamp(d).date()) for d in fridays])
     tk_map: Dict[int, str] = {}
     pos_map: Dict[int, np.ndarray] = {}
     for i in range(n_t):
@@ -1663,8 +1653,7 @@ def _simulate_tech_portfolio(
             continue
         tk_map[i] = tk
         idx_d = frames[tk].index
-        ps = idx_d.searchsorted(fri_ts, side="right") - 1
-        pos_map[i] = ps.astype(np.int32)
+        pos_map[i] = idx_d.get_indexer(sessions)
 
     idle_nav = spy_w if use_spy_idle else bil_w
     nav_arr = np.ones(n_w, dtype=float)
@@ -1708,20 +1697,23 @@ def _simulate_tech_portfolio(
                 continue
 
             # Fundamental deterioration exit (aligned with approved 3B.2 rules)
-            det_hit = False
-            if sk == "value-investing":
-                det_hit = np.isfinite(c_v) and c_v < 75.0
+            flags = int(sd["flags"][ci, w])
+            missing = bool(flags & 32) or (not (flags & 3) and not np.isfinite(q_v))
+            if policy["deterioration_mode"] == "combined_below":
+                det_hit = not missing and (not (flags & 2) or (np.isfinite(c_v) and c_v < policy["combined_below"]))
             else:
-                s2_bad = np.isfinite(q_v) and q_v < qmin
-                if sk == "mid-large":
-                    pos["bad_streak"] = (pos["bad_streak"] + 1) if s2_bad else 0
-                    sharp_drop = np.isfinite(q_v) and (pos["entry_q"] - float(q_v)) >= 18.0
-                    det_hit = (pos["bad_streak"] >= 2) or sharp_drop
-                else:
-                    det_hit = s2_bad
+                obs = dict(sd["filings"].get((ci, w), {}), data_cutoff=fri, passed_filter=bool(flags & 2),
+                           failure_type="DATA_QUALITY" if missing else "", quality=q_v)
+                state = transition(pos["holding"], obs, mode=policy["deterioration_mode"], minimum=qmin,
+                                   required=required, entry_date=pos["entry_date"], entry_quality=pos["entry_quality"],
+                                   drop=policy.get("quality_drop_from_entry"))
+                pos["holding"] = state
+                det_hit = state.sharp_drop or (state.streak >= required and not missing)
+                if not det_hit and flags & 8 and agile_check:
+                    det_hit = bool(agile_check(ci, w, pos))
 
             # Overextension arming + 1-step or 2-step technical exit
-            overext_armed = np.isfinite(vp_v) and vp_v < v_exp
+            overext_armed = bool(v_exp is not None and np.isfinite(vp_v) and vp_v < v_exp)
             if overext_armed and not pos["ov_armed"]:
                 pos["ov_armed"] = True
                 init_s = arr["causal_sup1"][p]
@@ -1734,23 +1726,26 @@ def _simulate_tech_portfolio(
                     pos["active_sup"] = float(cs)
 
             wk_c = arr["wk_close"][p]
-            wk_sma = arr[sma_col][p]
+            wk_sma = arr[sma_col][p] if sma_w else np.nan
             s2_tech = bool(overext_armed and np.isfinite(wk_c) and np.isfinite(wk_sma) and wk_c < wk_sma)
 
             if det_hit or s2_tech:
                 proceeds = pos["units"] * adj_now * (1.0 - cost)
                 cash_units += proceeds / cp
-                turnover_vol += proceeds
+                turnover_vol += pos["units"] * adj_now
                 n_sells += 1
                 del positions[ci]
                 cooldown[ci] = w + 13
                 continue
 
             # Step-1 technical reduction when overextended (if enabled & not yet trimmed)
-            if overext_armed and exit_2step != "S0_SMA_100" and not pos["s1_done"] and pos["units"] > 0:
+            if overext_armed and first_window and exit_2step != "S0_SMA_100" and not pos["s1_done"] and pos["units"] > 0:
                 fire_s1 = False
                 av = arr["atr14"][p] if np.isfinite(arr["atr14"][p]) else 0.0
-                if exit_2step in ("S1_SUP_ATR", "S2_SUP_STATIC"):
+                if exit_2step in ("SMA_FIXED", "SMA_ATR"):
+                    sma1 = arr[f"sma_{first_window}w"][p]
+                    fire_s1 = np.isfinite(wk_c) and np.isfinite(sma1) and wk_c < sma1
+                elif exit_2step in ("S1_SUP_ATR", "S2_SUP_STATIC"):
                     fire_s1 = np.isfinite(pos["active_sup"]) and arr["close"][p] < (pos["active_sup"] - 0.5 * av)
                 elif exit_2step == "S3_SMA20W":
                     s20v = arr["sma_20w"][p]
@@ -1765,22 +1760,19 @@ def _simulate_tech_portfolio(
                         and arr["close"][p] < s50v and sl50v < -0.02 and udvv < 0.85
                     )
                 if fire_s1:
-                    s1_sh = base_s1
-                    if exit_2step == "S1_SUP_ATR":
-                        ap = arr["atr14_pct"][p] if np.isfinite(arr["atr14_pct"][p]) else 0.025
-                        if ap >= 0.045:
-                            s1_sh += 0.10
-                        elif 0.0 < ap <= 0.020:
-                            s1_sh -= 0.10
-                        s1_sh = max(0.35, min(0.75, s1_sh))
+                    ap = arr["atr14_pct"][p]
+                    s1_sh = adjusted_step1_share(base_s1, ap) if exit_2step in ("S1_SUP_ATR", "SMA_ATR") else base_s1
                     sell_u = pos["units"] * s1_sh
                     proceeds = sell_u * adj_now * (1.0 - cost)
                     pos["units"] -= sell_u
                     pos["pending_tranches"] = []  # never add tranches once trimming for overextension!
                     pos["s1_done"] = True
                     cash_units += proceeds / cp
-                    turnover_vol += proceeds
+                    turnover_vol += sell_u * adj_now
                     n_s1_trims += 1
+                    trims.append({"cik": ciks[ci], "ticker": tk, "date": fri, "entry_date": pos["entry_date"],
+                                  "price_date": str(frames[tk].index[p].date()), "atr_pct": _sf(ap),
+                                  "fraction": s1_sh, "gross": sell_u * adj_now, "cost": sell_u * adj_now * cost})
 
         # 3. Process pending entry tranches on held positions (checking weekly low & expiry!)
         for ci, pos in list(positions.items()):
@@ -1789,7 +1781,7 @@ def _simulate_tech_portfolio(
             arr = packed[pos["tk"]]
             p = int(pos_map[ci][w])
             p_prev = int(pos_map[ci][w - 1]) if w > 0 else p - 1
-            if p < 1:
+            if p < 1 or p_prev < 0:
                 continue
             # Cancel pending tranches if quality degraded below qmin
             q_v = qual[ci, w]
@@ -1858,8 +1850,7 @@ def _simulate_tech_portfolio(
             for _, ci, tk, p, q_v in cands:
                 if entered >= min(3, free_slots):
                     break
-                dr = deep_idx.get((sid, ciks[ci], fri))
-                if dr is not None and not S.passes_no_llm(dr, deep_rules, veto_any_red=veto):
+                if not passes_entry(sk, ci, w):
                     continue
                 arr = packed[tk]
                 adj_now = float(arr["adj"][p])
@@ -1940,13 +1931,16 @@ def _simulate_tech_portfolio(
                     "tk": tk,
                     "units": units,
                     "last_adj": adj_now,
-                    "entry_q": q_v,
-                    "bad_streak": 0,
+                    "entry_quality": q_v,
+                    "entry_date": fri,
+                    "holding": HoldingState(),
                     "ov_armed": False,
                     "active_sup": np.nan,
                     "s1_done": False,
                     "pending_tranches": pend_tr,
                 }
+
+        nav_arr[w] = cash_units * cp + sum(pos["units"] * pos["last_adj"] for pos in positions.values())
 
     m = _portfolio_metrics(nav_arr, fridays, spy_w, bil_w)
     yrs = max(1.0, len(fridays) / 52.1775)
@@ -1955,6 +1949,9 @@ def _simulate_tech_portfolio(
         "buys": n_buys,
         "sells": n_sells,
         "s1_trims": n_s1_trims,
+        "trims": trims,
+        "cost_per_initial_unit": turnover_vol * cost,
+        "nav": nav_arr.tolist(),
         "annual_turnover": float((turnover_vol / max(1e-6, float(np.mean(nav_arr)))) / (2.0 * yrs)),
     })
     return m
@@ -1963,23 +1960,20 @@ def _simulate_tech_portfolio(
 def run_block6_portfolio(
     ws: Dict[str, Any],
     fridays: List[str],
-    deep_cache: Dict[str, Any],
+    passes_entry,
+    agile_check,
     frames: Dict[str, pd.DataFrame],
     packed: Dict[str, Dict[str, np.ndarray]],
     spy_df: pd.DataFrame,
     bil_df: pd.DataFrame,
 ) -> Dict[str, Any]:
-    from src.paths import config_dir
-
-    deep_idx = _build_deep_lookup(deep_cache)
-    deep_rules = json.loads(
-        (config_dir() / "studies" / "strategy_comparison.json").read_text(encoding="utf-8")
-    )["entry"]["deep_no_llm_rules"]
     fri_idx = pd.to_datetime(fridays)
     spy_w = spy_df["adj"].reindex(fri_idx, method="ffill").to_numpy(dtype=float)
     bil_w = bil_df["adj"].reindex(fri_idx, method="ffill").to_numpy(dtype=float)
 
     configs = [
+        ("P4_WEEKLY_FIXED", "P0_LUMP100", "SMA_FIXED"),
+        ("P4_WEEKLY_ATR", "P0_LUMP100", "SMA_ATR"),
         ("P0_LUMP100_SMA100", "P0_LUMP100", "S0_SMA_100"),
         ("P1_CURRENT_PLANNER", "P1_CURRENT_PLANNER", "S0_SMA_100"),
         ("P2_50_50_EXP4W", "P2_50_50_EXP4W", "S0_SMA_100"),
@@ -2005,8 +1999,9 @@ def run_block6_portfolio(
             # Value Investing uses combined < 75 (no overextension exit), skip pure exit-only duplicates for value
             if sk == "value-investing" and (label.startswith("P4_") or label.startswith("P5_")):
                 continue
-            a1 = _simulate_tech_portfolio(sk, ws, fridays, deep_idx, deep_rules, frames, packed, spy_w, bil_w, entry_mode=em, exit_2step=xm, use_spy_idle=False)
-            a2 = _simulate_tech_portfolio(sk, ws, fridays, deep_idx, deep_rules, frames, packed, spy_w, bil_w, entry_mode=em, exit_2step=xm, use_spy_idle=True)
+            args = (sk, ws, fridays, passes_entry, agile_check if sk == "small" else None, frames, packed, spy_w, bil_w)
+            a1 = _simulate_tech_portfolio(*args, entry_mode=em, exit_2step=xm, use_spy_idle=False)
+            a2 = _simulate_tech_portfolio(*args, entry_mode=em, exit_2step=xm, use_spy_idle=True)
             rows_out.append({
                 "plan": label,
                 "a1_cagr": a1["cagr"],
@@ -2021,6 +2016,9 @@ def run_block6_portfolio(
                 "buys": a1["buys"],
                 "s1_trims": a1["s1_trims"],
                 "turnover": a1["annual_turnover"],
+                "cost_bps": ES.STRATEGY_SPECS[sk]["cost_bps"],
+                "cost_per_initial_unit": a1["cost_per_initial_unit"],
+                **({"a1": a1, "a2": a2} if xm in ("SMA_FIXED", "SMA_ATR") else {}),
             })
         out[sk] = {"rows": rows_out}
     return out
@@ -2137,17 +2135,22 @@ def _render_report(res: Dict[str, Any]) -> str:
             )
         L.append("")
 
-    L += ["---", "", "## Bloque 6 · Simulación de cartera real (10 huecos, costes 15/40 bps, salidas 3B.2 aprobadas)", ""]
+    L += ["---", "", "## Bloque 6 · Simulación semanal (10 huecos, costes 15/40 pb)", "",
+          "P4_WEEKLY_FIXED: reparto histórico fijo. P4_WEEKLY_ATR: ajuste operativo por ATR al cruce. "
+          "Mismas entradas, costes y memoria de un primer escalón por posición. Sin optimización retrospectiva.",
+          f"Fuente OHLCV: {res['ohlcv_source']}. Sin velas utilizables: {', '.join(res['missing_symbols']) or '—'}. "
+          "Solo emisores con cotización; no se simulan aquí las bajas sin OHLCV. Validación temporal, no prospectiva.", ""]
     for sk, blk in (res.get("block6_portfolio") or {}).items():
         L.append(f"### {ES.STRATEGY_SPECS[sk]['label']} (cartera semanal 2012–2026)")
         L.append("")
-        L.append("| Plan cartera | A1 CAGR | α A1 | α 12–18 | α 19–26 | A2 CAGR | Sharpe | Caída máx. | Liq. med. | Compras | Esc.1 |")
-        L.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        L.append("| Plan cartera | A1 CAGR | α A1 | α 12–18 | α 19–26 | A2 CAGR | Sharpe | Caída máx. | Liq. med. | Compras | Esc.1 | Rotación anual | Coste / capital inicial |")
+        L.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         for r in blk["rows"]:
             L.append(
                 f"| `{r['plan']}` | {_fp(r['a1_cagr'], 1)} | {_fp(r['a1_alpha'], 1, True)} "
                 f"| {_fp(r['a1_12_18'], 1, True)} | {_fp(r['a1_19_26'], 1, True)} | {_fp(r['a2_cagr'], 1)} "
-                f"| {r['sharpe']:.2f} | {_fp(r['max_dd'], 1)} | {_fp(r['avg_cash_pct'], 0)} | {r['buys']} | {r['s1_trims']} |"
+                f"| {r['sharpe']:.2f} | {_fp(r['max_dd'], 1)} | {_fp(r['avg_cash_pct'], 0)} | {r['buys']} | {r['s1_trims']} "
+                f"| {_fp(r['turnover'], 2)} | {_fp(r['cost_per_initial_unit'], 2)} |"
             )
         L.append("")
 
@@ -2155,37 +2158,50 @@ def _render_report(res: Dict[str, Any]) -> str:
 
 
 def run(offline: bool = False, rebuild: bool = False) -> Dict[str, Any]:
-    cache_dir = settings.CACHE_DIR / "study"
-    tag = ES._pick_cached_tag(cache_dir)
+    cfg = panel.load_config("strategy_comparison")
+    # The technical study compares against SPY and parks idle cash in BIL or SPY, not sector ETFs.
+    cfg["benchmarks"] = {"common": ["SPY"], "cash_etf": "BIL"}
+    for strategy in cfg["strategies"]:
+        strategy.pop("primary_benchmark", None)
+        strategy.pop("extra_benchmarks", None)
+    growth_study.build_panel(rebuild=rebuild, workers=worker_count(), online=not offline)
+    dataset = weekly.prepare_dataset(cfg, rebuild=rebuild, offline=offline, skip_delisted=True,
+                                     workers=worker_count())
+    try:
+        return _run_study(dataset, offline, rebuild)
+    finally:
+        dataset["deep_eval"].close()
+
+
+def _run_study(dataset, offline, rebuild):
+    from src.study.compare import _git_commit, _make_agile_deterioration_fn
+
+    tag = dataset["tag"]
     tcfg = load_tech_cfg()
-    symbols, ws, fridays, deep_cache = _collect_candidate_universe(cache_dir, tag)
+    ws, fridays = dataset["scored"], dataset["study_fridays"]
+    passes_entry = _entry_verdict(dataset)
+    symbols = _collect_candidate_universe(ws)
     ohlcv = load_or_fetch_ohlcv(symbols, tag, start="2008-01-01", offline=offline)
 
     grouped = {tk: g for tk, g in ohlcv.groupby("ticker")}
+    if not {"SPY", "BIL", "^VIX"}.issubset(grouped):
+        raise ValueError("Missing SPY, BIL or VIX in technical OHLCV")
     spy_raw = grouped["SPY"].sort_values("date").drop_duplicates("date").set_index("date")
     spy_raw["sma200"] = spy_raw["close"].rolling(200, min_periods=200).mean()
     bil_raw = grouped["BIL"].sort_values("date").drop_duplicates("date").set_index("date")
-    vix_s = grouped["^VIX"].sort_values("date").drop_duplicates("date").set_index("date")["close"] if "^VIX" in grouped else pd.Series(dtype=float)
+    vix_s = grouped["^VIX"].sort_values("date").drop_duplicates("date").set_index("date")["close"]
 
-    pack_cache = cache_dir / f"tech_study_packed_{tag}_v2.pkl"
-    if pack_cache.is_file() and not rebuild:
-        logger.info("Loading cached causal indicator pack from %s...", pack_cache)
-        cached_obj = pickle.loads(pack_cache.read_bytes())
-        frames, ep_df, packed = cached_obj["frames"], cached_obj["ep_df"], cached_obj["packed"]
-    else:
-        logger.info("Computing causal daily/weekly indicators for %d candidate tickers...", len(grouped) - 3)
-        frames = {}
-        for tk, g in grouped.items():
-            if tk in ("SPY", "BIL", "^VIX") or len(g) < 120:
-                continue
-            frames[tk] = _build_ticker_frame(g, spy_raw, vix_s, tcfg)
-
-        logger.info("Building strictly point-in-time episodes...")
-        ep_df = build_episodes(ws, fridays, deep_cache, frames, spy_raw, bil_raw)
-        logger.info("Packing numpy arrays for fast daily simulations...")
-        packed = _pack_arrays(frames, spy_raw["adj"], bil_raw["adj"])
-        pack_cache.write_bytes(pickle.dumps({"frames": frames, "ep_df": ep_df, "packed": packed}, protocol=pickle.HIGHEST_PROTOCOL))
-        logger.info("Cached indicator pack at %s", pack_cache)
+    timelines = ES.load_or_build_timelines(dataset, rebuild=rebuild, workers=worker_count(),
+                                           thresholds={"small": ES.STRATEGY_SPECS["small"]["threshold"]})
+    agile = _make_agile_deterioration_fn(dataset, timelines, "small")
+    logger.info("Computing causal daily/weekly indicators for %d candidate tickers...", len(grouped) - 3)
+    frames = {tk: _build_ticker_frame(g, spy_raw, vix_s, tcfg) for tk, g in grouped.items()
+              if tk not in ("SPY", "BIL", "^VIX") and len(g) >= 50}
+    logger.info("Building strictly point-in-time episodes...")
+    ep_df = build_episodes(ws, fridays, passes_entry, frames, spy_raw, bil_raw)
+    packed = _pack_arrays(frames, spy_raw["adj"], bil_raw["adj"])
+    if ep_df.empty:
+        raise ValueError("No eligible technical episodes with available OHLCV")
 
     logger.info("Episodes ready: %d (train=%d, oos=%d)", len(ep_df), int((ep_df["split"] == "train").sum()), int((ep_df["split"] == "oos").sum()))
     logger.info("Running Block 1 (bottoms/consolidation)...")
@@ -2199,11 +2215,20 @@ def run(offline: bool = False, rebuild: bool = False) -> Dict[str, Any]:
     logger.info("Running Block 5 (extreme falling knives deep dive)...")
     b5 = run_block5_extreme_knives(ep_df, packed)
     logger.info("Running Block 6 (realistic 10-slot portfolio simulation)...")
-    b6 = run_block6_portfolio(ws, fridays, deep_cache, frames, packed, spy_raw, bil_raw)
+    b6 = run_block6_portfolio(ws, fridays, passes_entry, agile, frames, packed, spy_raw, bil_raw)
 
     res = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "code_commit": _git_commit(),
         "cache_tag": tag,
+        "timeline_key": dataset.get("timeline_key"),
+        "strategy_versions": {k: v["strategy_version"] for k, v in dataset["strategies"].items()},
+        "technical_version": tcfg["version"],
+        "study_version": dataset["cfg"]["version"],
+        "ohlcv_source": ohlcv.attrs["source"],
+        "missing_symbols": sorted(set(symbols) - set(frames) - {"SPY", "BIL", "^VIX"}),
+        "fridays": fridays,
+        "complete_12m": int(ep_df["ret_12m"].count()),
         "n_tickers": len(frames),
         "n_episodes": len(ep_df),
         "n_train": int((ep_df["split"] == "train").sum()),
@@ -2216,6 +2241,20 @@ def run(offline: bool = False, rebuild: bool = False) -> Dict[str, Any]:
         "block6_portfolio": b6,
     }
     out_d = _out_dir()
+    panel.save_parquet(ep_df, out_d / "episodes.parquet")
+    comparisons, trims = [], []
+    for sk, portfolio in b6.items():
+        for row in portfolio["rows"]:
+            for idle in ("a1", "a2"):
+                if idle not in row:
+                    continue
+                metrics = row[idle]
+                key = {"strategy": sk, "idle": idle, "plan": row["plan"]}
+                comparisons.append({**key, "cost_bps": row["cost_bps"],
+                                    **{k: v for k, v in metrics.items() if k not in ("nav", "trims")}})
+                trims.extend({**key, **trade} for trade in metrics["trims"])
+    pd.DataFrame(comparisons).to_csv(out_d / "weekly_split_comparison.csv", index=False)
+    pd.DataFrame(trims).to_csv(out_d / "weekly_trims.csv", index=False)
     (out_d / "results.json").write_text(json.dumps(res, indent=2, ensure_ascii=False), encoding="utf-8")
     (out_d / "report.md").write_text(_render_report(res), encoding="utf-8")
     logger.info("Technical study Pass 2 saved to %s", out_d)

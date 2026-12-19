@@ -63,6 +63,9 @@
       {% endif %}
     </div>
 
+    {% if draft and (draft.last_eval_stale or draft.last_backtest_stale) %}
+    <p class="text-warning small mt-2 mb-0">{{ _('Hay resultados de otra configuración. Vuelve a evaluar o simular el borrador.', 'Some results use older settings. Evaluate or simulate the draft again.') }}</p>
+    {% endif %}
     {% if validation and validation.errors %}
     <div class="alert alert-danger py-2 px-3 small mt-3 mb-0">
       <strong>{{ _('Errores de validación:', 'Validation errors:') }}</strong>
@@ -315,11 +318,11 @@
             </div>
             <div class="col-6 col-md-4">
               <label for="f-mmin" class="form-label small fw-semibold">{{ _('Cap. mínima (M$)', 'Min mkt cap ($M)') }}</label>
-              <input id="f-mmin" type="number" step="50" min="0" name="mcap_min_m" value="{{ (mcap[0] / 1e6)|round(0)|int if mcap[0] else '' }}" placeholder="{{ _('Sin mínimo', 'No minimum') }}" class="form-control form-control-sm num" />
+              <input id="f-mmin" type="number" step="any" min="0" name="mcap_min_m" value="{{ mcap[0] / 1e6 if mcap[0] else '' }}" placeholder="{{ _('Sin mínimo', 'No minimum') }}" class="form-control form-control-sm num" />
             </div>
             <div class="col-6 col-md-4">
               <label for="f-mmax" class="form-label small fw-semibold">{{ _('Cap. máxima (M$)', 'Max mkt cap ($M)') }}</label>
-              <input id="f-mmax" type="number" step="500" min="0" name="mcap_max_m" value="{{ (mcap[1] / 1e6)|round(0)|int if mcap[1] else '' }}" placeholder="{{ _('Sin máximo', 'No maximum') }}" class="form-control form-control-sm num" />
+              <input id="f-mmax" type="number" step="any" min="0" name="mcap_max_m" value="{{ mcap[1] / 1e6 if mcap[1] else '' }}" placeholder="{{ _('Sin máximo', 'No maximum') }}" class="form-control form-control-sm num" />
             </div>
           </div>
 
@@ -663,8 +666,8 @@
             </div>
             <div class="col-sm-6 det-fld-persist">
               <label for="det-persist" class="form-label mb-1">
-                {{ _('Cortes consecutivos para confirmar', 'Consecutive cutoffs to confirm') }}
-                {{ info_tip('tip-det-pers', _('Número de cortes FAST seguidos incumpliendo calidad o mandato antes de activar el aviso (evita ruido de un trimestre puntual).', 'Number of consecutive FAST cutoffs failing quality or mandate before triggering (filters out one-quarter noise).')) }}
+                {{ _('Periodos financieros consecutivos para confirmar', 'Consecutive financial periods to confirm') }}
+                {{ info_tip('tip-det-pers', _('Cuentan periodos distintos publicados desde la entrada. Repetir FAST o enmendar el mismo periodo no añade otra confirmación.', 'Count distinct periods published since entry. Repeating FAST or amending the same period does not add a confirmation.')) }}
               </label>
               <input id="det-persist" type="number" step="1" min="1" max="4" name="deterioration_persist_runs" value="{{ em.get('deterioration_persist_runs', 2) }}" class="form-control form-control-sm num" />
             </div>
@@ -820,11 +823,62 @@
 </div>
 
 {% if ev %}
+<div class="card mb-3"><div class="card-body small">
+  <strong>{{ _('Comparación con la estrategia de origen', 'Comparison with the source strategy') }}</strong>
+  {% if ev.comparison and ev.comparison.available %}
+    {% set diff = ev.comparison.first %}
+    {% if diff %}
+      · {{ _('Primera diferencia', 'First difference') }}: {{ diff.cutoff }} · {{ diff.ticker }} (CIK {{ diff.cik }}) ·
+      {{ diff.rule }}: {{ diff.before }} → {{ diff.after }}{% if diff.detail %} · {{ diff.detail }}{% endif %}
+    {% else %}
+      · {{ _('Sin diferencias FAST por CIK en los cortes comparados.', 'No FAST differences by CIK on the compared dates.') }}
+    {% endif %}
+  {% else %} · {{ _('Comparación no disponible.', 'Comparison unavailable.') }}{% endif %}
+  {% if previous_cutoffs %}
+  <form method="post" action="/lab/{{ draft.slug }}/evaluate" class="d-flex gap-2 my-2">
+    <select name="compare_from" class="form-select form-select-sm w-auto" aria-label="{{ _('Corte histórico', 'Historical cutoff') }}">
+      {% for day in previous_cutoffs %}<option value="{{ day }}">{{ day }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Comparar este corte y el último', 'Compare this cutoff and the latest') }}</button>
+  </form>
+  {% endif %}
+  <p class="text-secondary mb-1">{{ _('No se simula el contraste 10-K: una discrepancia documental puede bloquear una candidata o cambiar el cupo automático.', 'The 10-K cross-check is not simulated: a mismatch may block a candidate or change automatic slots.') }}</p>
+  {% if ev.known_contrast %}
+    <div>{{ _('Efecto de aplicar solo los bloqueos conocidos del FAST de origen', 'Effect of applying only known blocks from the source FAST run') }} ·
+      {{ ev.known_contrast.checked }} {{ _('contrastadas', 'checked') }} · {{ ev.known_contrast.changes|length }} {{ _('cambios', 'changes') }}
+      {% for item in ev.known_contrast.changes %} · {{ item.ticker }} ({{ item.cik }}): {{ item.before }} → {{ item.after }}{% endfor %}
+    </div>
+  {% endif %}
+  {% if not ev.documentary_snapshot %}<div class="text-warning">{{ _('Sin datos documentales: no se aplicaron dificultad ni penalizaciones contables.', 'No documentary snapshot: distress and accounting penalties were not applied.') }}</div>{% endif %}
+  {% if ev.without_data %}<div class="text-warning">{{ _('Reglas sin datos en este universo', 'Rules without data in this universe') }}: {{ ev.without_data|join(', ') }}</div>{% endif %}
+  {% if ev.manual_candidates %}
+  <details><summary>{{ _('Requieren revisión manual', 'Manual review required') }} ({{ ev.manual_candidates|length }})</summary>
+    {% for co in ev.manual_candidates %}<div>{{ co.ticker }} · CIK {{ co.cik }} · {{ co.combined|num(2) }}</div>{% endfor %}
+  </details>
+  {% endif %}
+  {% if ev.catalog_sample %}
+  <details><summary>{{ _('Cobertura del catálogo tras higiene y FF12', 'Catalog coverage after hygiene and FF12') }} ({{ catalog.total_count }})</summary>
+    {% set samples = (ev.historical_samples or []) + [ev.catalog_sample] %}
+    <div class="table-responsive"><table class="table table-sm"><thead><tr>
+      <th>{{ _('Métrica', 'Metric') }}</th><th>{{ _('Familia', 'Family') }}</th><th>{{ _('Unidad', 'Unit') }}</th>
+      {% for sample in samples %}<th>{{ sample.cutoff }} · n={{ sample.companies }}</th>{% endfor %}
+    </tr></thead><tbody>
+    {% for fam in catalog.families %}{% for metric in catalog.by_family[fam.key] %}
+      <tr><td title="{{ metric.name }}">{{ metric.label }} {{ '↑' if metric.higher_is_better else '↓' }}</td><td>{{ fam.label }}</td><td>{{ metric.unit }}</td>
+      {% for sample in samples %}
+        {% set n = sample.counts.get(metric.name) %}
+        <td class="num">{% if n is not none and sample.companies %}{{ n }} · {{ (n / sample.companies)|pct(1) }}{% else %}—{% endif %}</td>
+      {% endfor %}</tr>
+    {% endfor %}{% endfor %}
+    </tbody></table></div>
+  </details>
+  {% endif %}
+</div></div>
 <!-- Overlap & Funnel summary row (compact balanced strip) -->
 <div class="row row-cards mb-3">
   <div class="col-lg-4">
     <div class="card h-100">
-      <div class="card-header py-2"><h3 class="card-title m-0">{{ _('Embudo actual', 'Current funnel') }}</h3></div>
+      <div class="card-header py-2"><h3 class="card-title m-0">{{ _('Embudo del corte evaluado', 'Evaluated cutoff funnel') }}</h3></div>
       <div class="card-body py-2 px-3 small d-flex align-items-center">
         <div class="row g-2 text-center w-100">
           <div class="col-4"><div class="text-secondary" style="font-size:0.74rem;">{{ _('Higiene', 'Hygiene') }}</div><div class="h3 num mb-0">{{ ev.funnel.passed_hygiene }}</div></div>
@@ -943,13 +997,13 @@
       {% if current_lang() == 'en' %}
         <strong>Historical weekly simulation (2012–2026)</strong> using local prices (cached Yahoo) and SEC filings.
         <div class="text-secondary">
-          <strong>Quick mode:</strong> listed universe + FAST-only (ideal for iterating).
+          <strong>Quick mode:</strong> exploratory only: annual 10-K snapshots and listed companies, without quarterly updates or DEEP entry.
           <strong>Full mode:</strong> adds quarterly filings and a mechanical DEEP entry check. Both modes are subject to survivorship bias.
         </div>
       {% else %}
         <strong>Simulación semanal histórica (2012–2026)</strong> sobre precios locales (Yahoo cacheados) y datos SEC.
         <div class="text-secondary">
-          <strong>Modo rápido:</strong> universo cotizado + Solo FAST (ideal para iterar).
+          <strong>Modo rápido:</strong> exploratorio, solo cotizadas e informes anuales 10-K, sin actualizaciones trimestrales ni entrada DEEP.
           <strong>Modo completo:</strong> añade informes trimestrales y una prueba de entrada con DEEP mecánico. Ambos modos están expuestos a sesgo de supervivencia.
         </div>
       {% endif %}
@@ -968,8 +1022,50 @@
 </div>
 
 {% if bt %}
+<p class="small text-secondary">Value · Compounders · Small Caps: {{ _('estudio', 'study') }} 85/80/80 · {{ _('automática', 'automatic') }} 90/85/85.</p>
 {% set a1 = bt.escalones.e1_fast.a1 %}
 {% set a2 = bt.escalones.e1_fast.a2 %}
+{% if bt.policy_by_threshold %}
+<div class="card mb-3"><div class="card-body small">
+  <strong>{{ _('Mismos datos y reglas, distinto umbral', 'Same data and rules, different threshold') }}</strong>
+  · {{ _('Automático', 'Automatic') }} ≥ {{ bt.threshold|num(1) }}
+  {% if bt.study_threshold is not none %} · {{ _('Estudio', 'Study') }} ≥ {{ bt.study_threshold|num(1) }}{% endif %}
+  <div class="text-secondary">{{ _('Sin contraste 10-K. Las entradas bajo la puerta automática requieren revisión humana; no son decisiones reales.', 'No 10-K cross-check. Entries below the automatic threshold require human review; they are not actual decisions.') }}</div>
+  <div class="table-responsive"><table class="table table-sm">
+    <thead><tr><th>FAST</th><th>{{ _('Entrada', 'Entry') }}</th><th>CAGR · BIL</th><th>CAGR · SPY</th>
+      <th>{{ _('Exposición media', 'Mean exposure') }} · BIL</th><th>{{ _('Posiciones medias', 'Mean holdings') }}</th>
+      <th>{{ _('Semanas solo efectivo', 'Cash-only weeks') }}</th><th>{{ _('Entradas bajo automático', 'Below auto') }}</th></tr></thead>
+    <tbody>
+    {% for threshold, tiers in bt.policy_by_threshold.items() %}{% for key, tier in tiers.items() %}
+      <tr><td>≥ {{ threshold }}</td><td>{{ 'FAST' if key == 'e1_fast' else 'FAST + DEEP' }}</td>
+        <td>{{ tier.a1.cagr|pct(1) }}</td><td>{{ tier.a2.cagr|pct(1) }}</td><td>{{ tier.a1.mean_exposure|pct(1) }}</td>
+        <td>{{ tier.a1.avg_positions|num(1) }}</td><td>{{ tier.a1.cash_only_weeks }}</td>
+        <td>{% if tier.a1.manual_entries %}<details><summary>{{ tier.a1.manual_entries|length }}</summary>
+          {% for entry in tier.a1.manual_entries %}<div>{{ entry.entry_date }} · {{ entry.ticker }} · CIK {{ entry.cik }} · {{ entry.entry_combined|num(2) }}</div>{% endfor %}
+        </details>{% else %}0{% endif %}</td></tr>
+    {% endfor %}{% endfor %}
+    </tbody>
+  </table></div>
+  {% if bt.mode == 'full' %}
+  <details><summary>{{ _('Estrés de desaparecidas o sin precios · hipótesis, no retornos observados', 'Delisted or unpriced stress · assumptions, not observed returns') }}</summary>
+    <p>{{ _('Sin instantáneas utilizables', 'Without usable snapshots') }}: {{ bt.counts.get('delisted_scanned', 0) - bt.counts.get('delisted_with_snaps', 0) }} / {{ bt.counts.get('delisted_scanned', 0) }}.
+      {{ _('El estrés usa capital flotante como aproximación; no elimina el sesgo de supervivencia.', 'Stress uses public float as a proxy; survivorship bias remains.') }}</p>
+    <div class="table-responsive"><table class="table table-sm"><thead><tr>
+      <th>FAST</th><th>{{ _('Entrada', 'Entry') }}</th><th>{{ _('Candidatas', 'Candidates') }}</th><th>{{ _('Solo calidad, no incluidas', 'Quality only, excluded') }}</th>
+      <th>{{ _('Hipótesis', 'Assumption') }}</th><th>{{ _('Incorporadas', 'Included') }} A1/A2</th><th>CAGR · BIL</th><th>CAGR · SPY</th>
+    </tr></thead><tbody>
+    {% for threshold, tiers in bt.policy_by_threshold.items() %}{% for key, tier in tiers.items() %}{% for case in tier.stress %}
+      <tr><td>≥ {{ threshold }}</td><td>{{ 'FAST' if key == 'e1_fast' else 'FAST + DEEP' }}</td>
+        <td>{{ tier.unpriced_candidates }}</td><td>{{ tier.quality_only }}</td><td>{{ case.assumed_return|pct(0) }}</td>
+        <td>{{ case.a1.entered }}/{{ case.a2.entered }}</td><td>{{ case.a1.cagr|pct(1) }}</td><td>{{ case.a2.cagr|pct(1) }}</td></tr>
+    {% endfor %}{% endfor %}{% endfor %}
+    </tbody></table></div>
+  </details>
+  {% endif %}
+</div></div>
+{% else %}
+<p class="text-warning">{{ _('Resultado anterior. Repite el estudio para comparar umbrales y estrés.', 'Older result. Rerun to compare thresholds and stress.') }}</p>
+{% endif %}
 <div class="row row-deck row-cards mb-3">
   <div class="col-6 col-lg-3">
     <div class="card"><div class="card-body p-3">
@@ -1041,12 +1137,20 @@
     {% set r = bt.rules %}
     {% if current_lang() == 'en' %}
       Simulated with this draft's rules: entry at combined ≥ {{ bt.threshold|num(0) }} ({{ 'FAST only' if bt.mode == 'quick' else 'FAST, and FAST + mechanical DEEP' }}), {{ r.filings }} filings,
-      {% if r.exit_mode == 'fast_combined' %}exit when combined &lt; {{ r.combined_below|num(0) }}{% else %}exit on quality/mandate loss ({{ r.persist_filings }} filing{{ 's' if r.persist_filings != 1 else '' }}){% if r.quality_drop_from_entry %} or a {{ r.quality_drop_from_entry|num(0) }}-pt quality drop{% endif %}{% if r.agile_deterioration %} or the agile 1Q rule{% endif %}{% endif %}{% if r.overextension_vprof_below %}, overextension vProf &lt; {{ r.overextension_vprof_below|num(0) }} with SMA {{ r.overextension_sma_weeks|join('/') }} wk{% endif %}{% if r.entry_veto %}, entry veto on {{ r.entry_veto|join(', ') }}{% endif %}.
+      {% if r.exit_mode == 'fast_combined' %}exit when combined &lt; {{ r.combined_below }} or mandate loss{% else %}
+      exit on {{ {'fast_quality_only': 'low quality', 'fast_mandate_only': 'mandate loss', 'fast_quality': 'low quality or mandate loss'}.get(r.exit_mode, '—') }}
+      ({{ r.persist_filings or '—' }} financial period{{ 's' if r.persist_filings != 1 else '' }})
+      {% if r.quality_drop_from_entry %} or a quality drop ≥ {{ r.quality_drop_from_entry }} pts{% endif %}{% if r.agile_deterioration %} or the agile 1Q rule{% endif %}{% endif %}
+      {% if r.overextension_vprof_below %}, vProf &lt; {{ r.overextension_vprof_below }}{% if r.overextension_sma_weeks %} with SMA {{ r.overextension_sma_weeks|join('/') }} wk{% else %} (direct exit){% endif %}{% endif %}{% if r.entry_veto %}, DEEP entry veto on {{ r.entry_veto|join(', ') }}{% endif %}.
       One-way cost {{ bt.cost_bps|num(0) }} bp{% if bt.cost_source == 'max' %} (highest in the study){% endif %}. Only companies with a price history today (survivorship bias).
       The reference rows are the saved study's approved policy, with its own thresholds and DEEP entry: differences against them mix rules, threshold and mode.
     {% else %}
       Simulado con las reglas de este borrador: entrada con combinada ≥ {{ bt.threshold|num(0) }} ({{ 'solo FAST' if bt.mode == 'quick' else 'solo FAST, y FAST + DEEP mecánico' }}), informes {{ r.filings }},
-      {% if r.exit_mode == 'fast_combined' %}salida con combinada &lt; {{ r.combined_below|num(0) }}{% else %}salida por pérdida de calidad o mandato ({{ r.persist_filings }} informe{{ 's' if r.persist_filings != 1 else '' }}){% if r.quality_drop_from_entry %} o caída de calidad de {{ r.quality_drop_from_entry|num(0) }} puntos{% endif %}{% if r.agile_deterioration %} o regla ágil de 1 trimestre{% endif %}{% endif %}{% if r.overextension_vprof_below %}, sobreextensión vProf &lt; {{ r.overextension_vprof_below|num(0) }} con SMA {{ r.overextension_sma_weeks|join('/') }} sem.{% endif %}{% if r.entry_veto %}, veto de entrada por {{ r.entry_veto|join(', ') }}{% endif %}.
+      {% if r.exit_mode == 'fast_combined' %}salida con combinada &lt; {{ r.combined_below }} o pérdida de mandato{% else %}
+      salida por {{ {'fast_quality_only': 'calidad insuficiente', 'fast_mandate_only': 'pérdida de mandato', 'fast_quality': 'calidad insuficiente o pérdida de mandato'}.get(r.exit_mode, '—') }}
+      ({{ r.persist_filings or '—' }} periodo{{ 's' if r.persist_filings != 1 else '' }} financiero{{ 's' if r.persist_filings != 1 else '' }})
+      {% if r.quality_drop_from_entry %} o caída de calidad ≥ {{ r.quality_drop_from_entry }} puntos{% endif %}{% if r.agile_deterioration %} o regla ágil de 1 trimestre{% endif %}{% endif %}
+      {% if r.overextension_vprof_below %}, vProf &lt; {{ r.overextension_vprof_below }}{% if r.overextension_sma_weeks %} con SMA {{ r.overextension_sma_weeks|join('/') }} sem.{% else %} (salida directa){% endif %}{% endif %}{% if r.entry_veto %}, veto de entrada DEEP por {{ r.entry_veto|join(', ') }}{% endif %}.
       Coste por operación {{ bt.cost_bps|num(0) }} pb{% if bt.cost_source == 'max' %} (el mayor del estudio){% endif %}. Solo empresas con historial de precios hoy (sesgo de supervivencia).
       Las filas de referencia son la política aprobada del estudio guardado, con su propio umbral y entrada con DEEP: la diferencia con ellas mezcla reglas, umbral y modo.
     {% endif %}
@@ -1078,7 +1182,8 @@
         </tr>
         {% for ref in bt.references %}
         <tr>
-          <td>{{ ref.label }} <span class="text-secondary">· {{ _('política aprobada', 'approved policy') }}{% if ref.threshold %} ≥ {{ ref.threshold }}{% endif %}{% if ref.strategy_version %} · v{{ ref.strategy_version }}{% endif %}</span></td>
+          <td>{{ ref.label }} <span class="text-secondary">· {{ _('estudio', 'study') }}{% if ref.threshold %} ≥ {{ ref.threshold }}{% endif %}{% if ref.strategy_version %} · v{{ ref.strategy_version }}{% endif %}</span>
+            {% if ref.automatic_threshold %}<br>{{ _('Automática', 'Automatic') }} ≥ {{ ref.automatic_threshold }} · CAGR {{ ref.automatic_cagr|pct(1) }}{% endif %}</td>
           <td class="text-end num">{{ ref.cagr|pct(1) }}</td>
           <td class="text-end num">{{ ref.alpha_spy|pct(1, true) }}</td>
           <td class="text-end num">{{ ref.max_drawdown|pct(1) }}</td>

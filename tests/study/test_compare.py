@@ -305,7 +305,7 @@ def test_pme_and_top_k_groups_by_cik_and_combine_sleeves():
 def test_strategy_comparison_config_is_valid():
     cfg = P.load_config("strategy_comparison")
     assert cfg["study_id"] == "strategy_comparison"
-    assert cfg["version"] == "1.3.0"
+    assert cfg["version"] == "1.4.0"
     assert "sobreajuste" in cfg["period"]["calibration_note"].lower()
     from src.deep.signals import passes_no_llm
     rules = cfg["entry"]["deep_no_llm_rules"]
@@ -414,6 +414,19 @@ def test_snapshot_materialization_matches_live_decide_and_score():
                 assert mv is None
             elif isinstance(ref_v, (int, float)):
                 assert mv == pytest.approx(ref_v, rel=1e-9, abs=1e-12), f"{skey}.{ik}: {mv} != {ref_v}"
+
+
+def test_public_table_only_reports_the_two_reference_thresholds():
+    template = dict(a1={"cagr": 0.01}, a2={"cagr": 0.02}, automatic_threshold=85, mean_exposure=0.5,
+                    mean_positions=5, cash_only_weeks=1, trades=[{"ticker": "PRIVATE"}])
+    strategy = dict(meta={"label": "Sample"}, exit_policy={"threshold": 80},
+                    policy_by_threshold={str(t): dict(template, threshold=t) for t in (80, 85, 90)})
+    results = dict(meta=dict(study_id="sample", study_version="1", start_date="2020-01-03",
+                             end_date="2020-01-10", weeks=2), strategies={"sample": strategy})
+    for lang, label in [("es", "Automática"), ("en", "Automatic")]:
+        table = CR.guide_table(results, lang)
+        assert f"{label} ≥ 85" in table and "≥ 80" in table
+        assert "≥ 90" not in table and "PRIVATE" not in table
 
 
 def test_report_writers_generate_md_and_html(tmp_path: Path):
@@ -530,7 +543,27 @@ def test_two_step_overextension_exit_accounting():
     assert tr["net_return"] == pytest.approx(0.0, abs=1e-9)
 
 
-def test_weekly_cache_tag_ignores_threshold_and_version_only_bumps():
+@pytest.mark.parametrize("entry,quality,exit_week", [(80, 62, 1), (80, 61.99, 1), (80, 62.01, 2), (70, 59, 15)])
+def test_financial_periods_and_immediate_drop_without_filing(entry, quality, exit_week):
+    n = 18
+    px = {"A": np.full(n, 100.)}
+    q = np.full((1, n), 59.)
+    q[0, :2] = [entry, quality]
+    flags = np.full((1, n), 7, dtype=np.uint8)
+    flags[0, [2, 3, 15]] |= 8
+    ds = _synthetic_dataset(n, ["A"], px, px, px, q, np.full_like(q, 90), np.full_like(q, 91), flags)
+    ds["strategies"]["value-investing"]["selection"]["min_quality"] = 60
+    q4 = dict(period_end="2019-12-31", filed="2020-01-14", form="10-K", accn="a")
+    ds["scored"]["strategies"]["value-investing"]["filings"] = {
+        (0, 2): q4, (0, 3): dict(q4, filed="2020-01-21", form="10-K/A", accn="b"),
+        (0, 15): dict(period_end="2020-03-31", filed="2020-04-15", form="10-Q", accn="c"),
+    }
+    result = C.simulate_portfolio(ds, "value-investing", 90, False, "fast_quality", np.ones(n),
+                                  0, 0, deterioration_persist_filings=2, quality_drop_from_entry=18)
+    assert result["trades"][0]["exit_week"] == exit_week
+
+
+def test_weekly_cache_tag_distinguishes_threshold_and_version():
     cfg1 = {"version": "1.2.0", "period": {"reference_date": "2026-11-22", "max_filing_age_days": 540}}
     cfg2 = {"version": "1.3.0", "period": {"reference_date": "2026-11-22", "max_filing_age_days": 540}}
     s1 = {"small": {"strategy_version": "4.1.0", "description": "a", "hygiene": {"min_rev": 5e6},
@@ -542,9 +575,86 @@ def test_weekly_cache_tag_ignores_threshold_and_version_only_bumps():
     t1 = W._cache_tag(cfg1, s1, "2012-01-01", "2026-11-22")
     t2 = W._cache_tag(cfg2, s2, "2012-01-01", "2026-11-22")
     t3 = W._cache_tag(cfg2, s3, "2012-01-01", "2026-11-22")
-    assert t1 == t2
+    assert t1 != t2
     assert t1 != t3
 
+
+def test_future_business_model_cannot_change_a_past_deep_verdict():
+    px = {"A": np.full(2, 10.)}
+    values = np.full((1, 2), 90.)
+    ds = _synthetic_dataset(2, ["A"], px, px, px, values, values, values, np.full((1, 2), 7))
+    key = "value-investing"
+    ds["ind_timelines"] = {ds["scored"]["ciks"][0]: (["2019-01-01"], [{}], [None])}
+    ds["model_timelines"] = {key: [[("2019-01-01", "old"), ("2020-01-10", "new")]]}
+    from types import SimpleNamespace
+    ds["deep_eval"] = SimpleNamespace(evaluate=lambda **kwargs: kwargs)
+    evaluate = W.deep_for_week(ds)
+    assert evaluate(key, 0, 0)["business_model"] == "old"
+    assert evaluate(key, 0, 1)["business_model"] == "new"
+
+
+def test_an_empty_week_is_not_the_previous_friday_again():
+    df = pd.DataFrame({"ticker": ["A"], "date": pd.to_datetime(["2020-01-03"]),
+                       "close": [90.], "adj": [90.], "split": [0.]})
+    arrays = PX.weekly_arrays(PX.Prices(df), "A", ["2020-01-03", "2020-01-10"])
+    assert arrays["traded"][0] == 90 and np.isnan(arrays["traded"][1])
+
+
+def test_late_filing_does_not_change_friday_or_previous_snapshot(monkeypatch):
+    from src.financials import splits
+    monkeypatch.setattr(splits, "sec_events", lambda *_: [])
+    early = dict(form="10-Q", filed="2026-12-04", accn="a", acceptance_datetime="2026-12-04T20:59:00Z")
+    late = dict(early, accn="b", acceptance_datetime="2026-12-04T21:01:00Z")
+    data = {"facts": {"us-gaap": {"Assets": {"units": {"USD": [early, late]}}}}}
+    adjusted = W.available_facts(data)
+    assert [v["filed"] for v in adjusted["facts"]["us-gaap"]["Assets"]["units"]["USD"]] == [
+        "2026-12-04", "2026-12-05"]
+    assert late["filed"] == "2026-12-04"
+    events, last = W._filing_events(adjusted, "1", "2026-12-01", "2026-12-04", {"10-Q"})
+    assert events == [("2026-12-04", True)] and last == "2026-12-04"
+
+
+
+def test_a_missing_primary_benchmark_stops_before_expensive_extraction():
+    cfg = {"benchmarks": {"cash_etf": "BIL"}, "strategies": [{"primary_benchmark": "QQQ"}]}
+    with pytest.raises(W.MissingPricesError, match="QQQ"):
+        W._require_prices(cfg, {"SPY": np.ones(2), "BIL": np.ones(2)}, 3, offline=True)
+
+
+def test_yield_rounding_does_not_depend_on_json_key_order():
+    yields = {"no_growth": {"weight": .45}, "operating": {"weight": .35}, "economic": {"weight": .2}}
+    rows = [{"ticker": str(i), "inputs": {
+        "yield:no_growth": ((i + 1) % 24, "OK", ""), "yield:operating": (i, "OK", ""),
+        "yield:economic": ((i + 2) % 24, "OK", ""),
+    }} for i in range(24)]
+    for config in (yields, dict(sorted(yields.items()))):
+        val = {"yields": config}
+        live = V._yields(rows, val)
+        historical, _ = W._yield_tables_for_week(rows, val)
+        assert live["0"]["score"] == historical["0"]["score"] == 5.62
+
+
+@pytest.mark.parametrize("ev", [-24916840, 0, 1])
+def test_ev_floor_cannot_create_a_positive_value_or_distort_peers(ev):
+    from src.strategy import load
+
+    config = load("small")["valuation"]
+    rows = [{"ticker": name, "inputs": {
+        "valuation:enterprise_value": (value, "OK", ""), "valuation:market_cap": (70939160, "OK", ""),
+        "yield:implied_return": (71219000, "OK", ""), "yield:implied_return:growth": (-.09, "OK", ""),
+        "yield:pre_rnd_cash": (None, "NOT_COMPUTABLE", ""),
+    }} for name, value in (("MYPS", ev), ("SECOND", 1e9))]
+    live = V.score(rows, config, {})["companies"]
+    historical, tables = W._yield_tables_for_week(rows, config)
+    assert live["MYPS"]["score"] == historical["MYPS"]["score"]
+    if ev <= 0:
+        assert live["MYPS"]["score"] is None
+        assert live["MYPS"]["unavailable_reason"] == "nonpositive_enterprise_value"
+        assert len(tables["implied_return"]) == 1
+        assert live["SECOND"]["score"] == historical["SECOND"]["score"] == 50
+    else:
+        assert live["MYPS"]["score"] is not None
+        assert len(tables["implied_return"]) == 2
 
 
 def test_a_study_without_its_daily_prices_stops_instead_of_treating_everything_as_delisted():

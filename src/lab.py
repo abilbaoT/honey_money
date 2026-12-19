@@ -2,7 +2,7 @@
 custom fundamental strategies from the web UI (`/lab`) or CLI (`honey_money lab`).
 
 Drafts live in `data/lab/<slug>.json` until the user explicitly activates them, which validates and publishes
-both `config/strategies/<slug>.json` and `config/deep_strategies/<slug>.json` and refreshes SQLite `strategy_registry`.
+both custom strategy files under the data directory and refreshes SQLite `strategy_registry`.
 """
 from __future__ import annotations
 
@@ -631,8 +631,8 @@ def create_draft(
     src_sid = src_strat["strategy_id"]
     try:
         src_deep = copy.deepcopy(DC.strategy_profile(src_sid))
-    except KeyError:
-        src_deep = copy.deepcopy(DC.default_profile())
+    except KeyError as exc:
+        raise ValueError(f"Missing DEEP profile / Falta el perfil DEEP: {src_sid}") from exc
 
     base_slug = slugify(slug or display_name)
     final_slug = base_slug
@@ -703,6 +703,11 @@ def load_draft(slug: str) -> Optional[Dict[str, Any]]:
             d["last_backtest"] = None
     else:
         d["last_backtest"] = None
+    for key in ("last_eval", "last_backtest"):
+        result = d.get(key)
+        if result and result.get("fingerprint") and result["fingerprint"] != _evaluation_fingerprint(d):
+            d[key] = None
+            d[f"{key}_stale"] = True
     return d
 
 
@@ -711,12 +716,13 @@ def save_draft(slug: str, draft: Dict[str, Any]) -> Dict[str, Any]:
     to_write = {
         "slug": slug,
         "source_strategy_id": draft.get("source_strategy_id"),
+        "deep_template_applied": draft.get("deep_template_applied"),
         "created_at": draft.get("created_at") or _now_iso(),
         "updated_at": _now_iso(),
         "strategy": draft["strategy"],
         "deep_profile": draft["deep_profile"],
     }
-    p.write_text(json.dumps(to_write, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json_atomic(p, to_write)
     return to_write
 
 
@@ -789,12 +795,47 @@ def validate_draft(draft: Dict[str, Any]) -> Dict[str, Any]:
         if not isinstance(dr, (int, float)) or not (0.04 <= float(dr) <= 0.25):
             errors.append("La tasa de descuento DEEP debe estar entre 4 % y 25 %.")
 
+    em = strat.get("exit_monitoring") or {}
+    if em.get("deterioration_mode", "quality_or_mandate") not in (
+        "combined_below", "quality_only", "mandate_only", "quality_or_mandate"
+    ):
+        errors.append("Modo de deterioro desconocido / Unknown deterioration mode")
+    if em.get("deterioration_persist_runs", 1) not in (1, 2, 3, 4):
+        errors.append("Persistencia: 1–4 periodos / Persistence: 1–4 periods")
+    if em.get("overextension_sma_weeks") and not em.get("overextension_vprof_below"):
+        errors.append("SMA sin umbral vProf / SMA without vProf threshold")
+    if em.get("overextension_step1_sma_weeks") and not (
+        em.get("overextension_sma_weeks") and em.get("overextension_exit_split")
+    ):
+        errors.append("Falta la segunda media o el reparto / Missing second SMA or exit split")
     return {"valid": not errors, "errors": errors, "warnings": warnings}
 
 
+def _publish(files: Dict[Path, Dict[str, Any]]) -> None:
+    """Roll back the files if publication or the registry transaction fails."""
+    from src import strategy_registry as SR
+    from src.paths import exclusive_access
+
+    with exclusive_access(lab_cache_dir() / "publish.lock"):
+        old = {p: p.read_bytes() if p.exists() else None for p in files}
+        try:
+            for path, data in files.items():
+                _write_json_atomic(path, data)
+            _sync_registry()
+        except Exception:
+            for path, raw in old.items():
+                if raw is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    tmp = path.with_suffix(".restore")
+                    tmp.write_bytes(raw)
+                    tmp.replace(path)
+            SR.clear_cache()
+            raise
+
+
 def activate_draft(slug: str) -> Dict[str, Any]:
-    """Validates and publishes a draft to `config/strategies/<slug>.json` + `config/deep_strategies/<slug>.json`
-    and syncs SQLite `strategy_registry` so the strategy is immediately live across the entire app."""
+    """Publish both custom profiles and refresh SQLite together."""
     draft = load_draft(slug)
     if draft is None:
         raise ValueError(f"Borrador «{slug}» no encontrado.")
@@ -822,14 +863,9 @@ def activate_draft(slug: str) -> Dict[str, Any]:
     deep_prof["version"] = _next_version(d_path, deep_prof, "version")
     s_path.parent.mkdir(parents=True, exist_ok=True)
     d_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_json_atomic(s_path, strat)
-    _write_json_atomic(d_path, deep_prof)
-
-    # Sync draft copy too
-    draft["strategy"] = strat
-    draft["deep_profile"] = deep_prof
-    save_draft(slug, draft)
-    _sync_registry()
+    stored = json.loads(_draft_path(slug).read_text(encoding="utf-8"))
+    stored.update(strategy=strat, deep_profile=deep_prof, updated_at=_now_iso())
+    _publish({s_path: strat, d_path: deep_prof, _draft_path(slug): stored})
 
     return {
         "slug": slug,
@@ -886,8 +922,7 @@ def set_strategy_active(slug_or_id: str, active: bool) -> Dict[str, Any]:
     meta = dict(data.get("metadata") or {})
     meta["active"] = bool(active)
     data["metadata"] = meta
-    _write_json_atomic(spec.config_path, data)
-    _sync_registry()
+    _publish({spec.config_path: data})
     return {"strategy_id": spec.strategy_id, "active": bool(active)}
 
 
@@ -1226,8 +1261,8 @@ def apply_deep_and_exit_edits(
                 new_dp["version"] = "1.0.0"
                 draft["deep_profile"] = new_dp
                 draft["deep_template_applied"] = tpl_sid
-        except Exception:
-            pass
+        except KeyError as exc:
+            raise ValueError(f"Missing DEEP profile / Falta el perfil DEEP: {deep_template_key}") from exc
 
     dp = draft["deep_profile"]
     dp["strategy_id"] = sid
@@ -1262,7 +1297,9 @@ def apply_deep_and_exit_edits(
     # The form does not edit the agile 1Q rule of Small Caps: it is kept as cloned (or as set in the JSON tab).
     prev_agile = (strat.get("exit_monitoring") or {}).get("agile_deterioration")
     valid_dmodes = ("combined_below", "quality_or_mandate", "quality_only", "mandate_only")
-    clean_dmode = deterioration_mode if deterioration_mode in valid_dmodes else "quality_or_mandate"
+    if deterioration_mode not in valid_dmodes:
+        raise ValueError("Modo de deterioro desconocido / Unknown deterioration mode")
+    clean_dmode = deterioration_mode
     em: Dict[str, Any] = {
         "deterioration_mode": clean_dmode,
         "entry_tranche_expiry_weeks": max(2, min(16, int(entry_tranche_expiry_weeks))),
@@ -1276,14 +1313,14 @@ def apply_deep_and_exit_edits(
         if clean_dmode != "mandate_only" and quality_drop_from_entry is not None and float(quality_drop_from_entry) > 0:
             em["quality_drop_from_entry"] = round(float(quality_drop_from_entry), 1)
         if clean_dmode == "quality_only":
-            desc_parts.append(f"calidad FAST bajo mínimo ({em['deterioration_persist_runs']} cortes)")
+            desc_parts.append(f"calidad FAST bajo mínimo ({em['deterioration_persist_runs']} periodos financieros)")
         elif clean_dmode == "mandate_only":
-            desc_parts.append(f"pérdida de mandato FAST ({em['deterioration_persist_runs']} cortes)")
+            desc_parts.append(f"pérdida de mandato FAST ({em['deterioration_persist_runs']} periodos financieros)")
         else:
-            desc_parts.append(f"deterioro por pérdida de calidad mínima o mandato ({em['deterioration_persist_runs']} cortes)")
+            desc_parts.append(f"deterioro por pérdida de calidad mínima o mandato ({em['deterioration_persist_runs']} periodos financieros)")
         if "quality_drop_from_entry" in em:
             desc_parts.append(f"caída brusca de calidad ≥ {em['quality_drop_from_entry']:.0f} pts")
-        if isinstance(prev_agile, dict):
+        if clean_dmode == "quality_or_mandate" and isinstance(prev_agile, dict):
             em["agile_deterioration"] = copy.deepcopy(prev_agile)
             if prev_agile.get("enabled"):
                 desc_parts.append("deterioro ágil en 1 trimestre (demanda y margen o caja) o guarda de solvencia")
@@ -1305,6 +1342,9 @@ def apply_deep_and_exit_edits(
             desc_parts.append(f"sobreextensión directa por nota de valoración < {em['overextension_vprof_below']:.0f}")
 
     desc_parts.append(f"tramos pendientes de entrada expiran a las {em['entry_tranche_expiry_weeks']} semanas")
+    previous = strat.get("exit_monitoring") or {}
+    if em == {k: v for k, v in previous.items() if k != "description"}:
+        return draft
     em["description"] = "Avisos en cartera: " + "; ".join(desc_parts) + "."
     strat["exit_monitoring"] = em
     return draft
@@ -1325,25 +1365,41 @@ def latest_local_cutoff() -> Optional[str]:
     return snaps[-1].stem.replace("universe_snapshot_", "")
 
 
-def _eval_cache_key(strat: Dict[str, Any], cutoff: str, limit: int) -> str:
+def previous_cutoffs(cutoff):
+    from src.fetch.sec_universe import universe_dir
+
+    prices = settings.DATA_DIR / "market_data"
+    return sorted((day for snap in universe_dir().glob("universe_snapshot_*.json")
+                   if (day := snap.stem.rsplit("_", 1)[-1]) < cutoff
+                   and (prices / f"preliminary_market_data_snapshot_{day}.parquet").is_file()), reverse=True)
+
+
+def _eval_cache_key(strat: Dict[str, Any], cutoff: str, limit: int, deep_prof=None) -> str:
     """Hash covering extraction inputs (hygiene, mandate, score input specs, recency, business_model).
     Changing pillar weights, curves, thresholds or exits REUSES this extraction cache in < 1 second!"""
     from src.financials.config import load_config as fin_config
     from src.scoring.inputs import specs
 
-    zp = settings.FACTS_ZIP_PATH
-    zsize = zp.stat().st_size if zp.is_file() else 0
+    from src.fetch.sec_universe import universe_dir
+    from src.screening import filter as screening
+    from src.screening.facts_cache import code_signature
+    inputs = [settings.FACTS_ZIP_PATH, universe_dir() / f"universe_snapshot_{cutoff}.json",
+              settings.DATA_DIR / "market_data" / f"preliminary_market_data_snapshot_{cutoff}.parquet",
+              settings.SEC_DIR / "sic_codes.json"]
     payload = {
         "fin_ver": fin_config().version,
         "cutoff": cutoff,
         "limit": int(limit),
-        "zip_size": zsize,
+        "sources": [(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in inputs if p.is_file()],
+        "screen": hashlib.sha256(Path(screening.__file__).read_bytes()).hexdigest(),
+        "extraction": code_signature(),
+        "coverage": True,
         "hygiene": strat["hygiene"],
         "mandate": strat["mandate"],
         "inputs": specs(strat),
         "recency": strat["quality"]["recency"],
         "business_model": strat["quality"]["business_model"],
-        "use_deep_entry_veto": bool(strat.get("use_deep_entry_veto")),
+        "veto": deep_prof if strat.get("use_deep_entry_veto") else None,
     }
     raw = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
     return hashlib.sha1(raw).hexdigest()[:14]
@@ -1357,7 +1413,7 @@ def _extract_screen_rows(
     force: bool = False,
 ) -> Tuple[List[Dict[str, Any]], bool, int]:
     """Extracts `(rows, used_cache, total_sec_universe)` offline from local SEC universe + companyfacts.zip."""
-    key = _eval_cache_key(strat, cutoff, limit)
+    key = _eval_cache_key(strat, cutoff, limit, deep_prof)
     cpath = lab_cache_dir() / f"screen_{cutoff}_{key}.pkl"
     if cpath.is_file() and not force:
         with cpath.open("rb") as fh:
@@ -1406,6 +1462,7 @@ def _extract_screen_rows(
                 u = info[sym]
                 decisions[sym] = dict(
                     d,
+                    available=[name for name, status in _st.items() if status == "OK"] if d["universe"] else [],
                     ticker=sym,
                     cik=str(u.get("cik", "")).zfill(10),
                     name=u["name"],
@@ -1465,6 +1522,68 @@ def _compute_metric_distributions(
                 "hist_counts": hist_counts,
             }
     return out
+
+
+def _catalog_sample(rows, cutoff):
+    from src.financials.catalog import catalog
+
+    population = [r for r in rows if r["universe"]]
+    counts = Counter(name for row in population for name in row["available"])
+    return {"cutoff": cutoff, "companies": len(population), "counts": {k: counts[k] for k in catalog()}}
+
+
+def _first_difference(before, after, cutoff):
+    """Compare economic outputs, not identity, prose, timestamps or incidental sort order."""
+    for cik in sorted(before.keys() | after.keys()):
+        a, b = before.get(cik, {}), after.get(cik, {})
+        for key in ("in_universe", "passed", "failure_type", "missing", "branches", "penalty_factor",
+                    "quality", "valuation", "vprof", "combined", "gate"):
+            if a.get(key) != b.get(key):
+                detail = (b.get("reasons") or a.get("reasons") or [b.get("gate_reason")])[0]
+                if key == "quality":
+                    for pillar, values in b.get("pillars", {}).items():
+                        previous = a.get("pillars", {}).get(pillar, {})
+                        if previous != values:
+                            detail = f"{pillar}: {previous.get('score')} → {values.get('score')}"
+                            break
+                return {"cutoff": cutoff, "cik": cik, "ticker": (b or a)["ticker"], "rule": key,
+                        "before": a.get(key), "after": b.get(key),
+                        "detail": detail}
+    return None
+
+
+def _evaluation_fingerprint(draft):
+    payload = {k: draft[k] for k in ("strategy", "deep_profile")}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
+
+
+def _contrast_effect(source_id, cutoff, inspector, sel):
+    """Replay only known 10-K blocks from the source FAST run, including any displaced slot."""
+    from contextlib import closing
+    from src.db import connect, db_path
+    from src.scoring.selection import gate_for
+
+    if not source_id or not db_path().is_file():
+        return None
+    with closing(connect()) as conn:
+        checks = dict(conn.execute(
+            "SELECT cik, ten_k_check FROM fast_company_result WHERE fast_run_id = "
+            "(SELECT id FROM fast_run WHERE strategy_id=? AND data_cutoff=? AND is_control=0 "
+            "ORDER BY id DESC LIMIT 1) AND ten_k_check NOT IN ('', 'None', 'NOT_CHECKED')",
+            (source_id, cutoff),
+        ))
+    if not checks:
+        return None
+    candidates = sorted((r for r in inspector.values() if r.get("gate") in ("auto", "manual")),
+                        key=lambda r: (-r["combined"], r["ticker"]))
+    changed = []
+    used = 0
+    for r in candidates:
+        held = checks.get(r["cik"]) == "BLOCKED"
+        gate, used = gate_for(r["quality"], r["combined"], True, held, sel, used)
+        if gate != r["gate"]:
+            changed.append({"ticker": r["ticker"], "cik": r["cik"], "before": r["gate"], "after": gate})
+    return {"checked": len(checks), "changes": changed}
 
 
 def _overlap_with_active_strategies(top: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1544,10 +1663,11 @@ def evaluate_draft_today(
     cutoff: Optional[str] = None,
     limit: int = 0,
     force: bool = False,
+    historical_cutoffs: Iterable[str] = (),
 ) -> Dict[str, Any]:
     """Runs the real FAST filter & scorer on the latest local SEC snapshot for a Lab draft."""
-    from src.scoring.engine import score_universe
-    from src import strategy as S
+    from src import strategy as S, strategy_registry as SR
+    from src.deep import config as DC
 
     t0 = time.perf_counter()
     draft = load_draft(slug)
@@ -1561,8 +1681,34 @@ def evaluate_draft_today(
     if not cut:
         raise RuntimeError("No hay ningún corte local de universo SEC en `data/universe/`. Ejecuta `honey_money run` primero.")
 
-    strat = draft["strategy"]
-    rows, used_cache, total_sec = _extract_screen_rows(strat, draft.get("deep_profile"), cut, limit=limit, force=force)
+    strat, profile = draft["strategy"], draft["deep_profile"]
+    ref = SR.get_strategy(draft.get("source_strategy_id"))
+    source = S.load(ref.cli_key) if ref and ref.has_deep_profile else None
+    comparison = {"available": bool(source), "first": None}
+    samples = []
+    for day in sorted({d for d in historical_cutoffs if d < cut} | {cut}):
+        result, inspector = _evaluate_at(strat, profile, day, limit, force)
+        samples.append(result["catalog_sample"])
+        if source and not comparison["first"]:
+            _, original = _evaluate_at(source, DC.strategy_profile(source["strategy_id"]), day, limit, False)
+            comparison["first"] = _first_difference(
+                {r["cik"]: r for r in original.values()}, {r["cik"]: r for r in inspector.values()}, day)
+
+    result.update(slug=slug, elapsed_s=round(time.perf_counter() - t0, 2),
+                  fingerprint=_evaluation_fingerprint(draft), comparison=comparison,
+                  known_contrast=_contrast_effect(draft.get("source_strategy_id"), cut, inspector, strat["selection"]),
+                  historical_samples=samples[:-1])
+    _write_json_atomic(_inspect_path(slug), inspector)
+    _write_json_atomic(_eval_path(slug), result)
+    return result
+
+
+def _evaluate_at(strat, profile, cut, limit, force):
+    from src import strategy as S
+    from src.scoring.engine import score_universe
+    from src.screening.sectors import industry_of
+
+    rows, used_cache, total_sec = _extract_screen_rows(strat, profile, cut, limit=limit, force=force)
 
     uni = [r for r in rows if r.get("universe")]
     survivors = [r for r in rows if r.get("passed")]
@@ -1629,8 +1775,9 @@ def evaluate_draft_today(
             "name": r["name"],
             "sic": r.get("sic", ""),
             "profile": r.get("profile", ""),
-            "sector": (r.get("classification") or {}).get("industry") or "",
+            "sector": (r.get("classification") or {}).get("industry") or industry_of(r.get("sic", "")),
             "in_universe": bool(r.get("universe")),
+            "branches": list(r.get("branches") or []),
             "passed": bool(r.get("passed")),
             "failure_type": r.get("failure_type"),
             "reasons": list(r.get("reasons") or []),
@@ -1660,27 +1807,30 @@ def evaluate_draft_today(
                     "metrics": ms_det,
                 }
             entry.update({
-                "quality": round(float(q_blk["score"]), 1) if q_blk.get("score") is not None else None,
-                "quality_before_penalties": round(float(q_blk["quality_before_penalties"]), 1) if q_blk.get("quality_before_penalties") is not None else None,
-                "valuation": round(float(v_blk["score"]), 1) if v_blk.get("score") is not None else None,
-                "vprof": round(float(v_blk["profitable_score"]), 1) if v_blk.get("profitable_score") is not None else None,
-                "combined": round(float(s_blk["combined"]), 1) if s_blk.get("combined") is not None else None,
+                "quality": q_blk.get("score"),
+                "quality_before_penalties": q_blk.get("quality_before_penalties"),
+                "valuation": v_blk.get("score"),
+                "vprof": v_blk.get("profitable_score"),
+                "combined": s_blk.get("combined"),
                 "gate": s_blk.get("gate"),
-                "penalty_factor": round(float(q_blk.get("penalty_factor", 1.0)), 2),
+                "gate_reason": s_blk.get("reason"),
+                "penalty_factor": q_blk.get("penalty_factor", 1.0),
                 "penalties": list(q_blk.get("penalties") or []),
                 "pillars": pil_det,
             })
         inspector[tk] = entry
 
-    _inspect_path(slug).write_text(json.dumps(inspector, ensure_ascii=False), encoding="utf-8")
-
     instant_set = _instant_metric_names()
     new_metrics = sorted(set(S.metric_names(strat)) - instant_set)
+    sample = _catalog_sample(rows, cut)
     result = {
-        "slug": slug,
         "cutoff": cut,
         "evaluated_at": _now_iso(),
-        "elapsed_s": round(time.perf_counter() - t0, 2),
+        "catalog_sample": sample,
+        "without_data": sorted({m for m in S.metric_names(strat) if not sample["counts"].get(m)}
+                               | {mid for mid, dist in distributions.items() if not dist["n"]}),
+        "manual_candidates": [dict(cik=r["cik"], ticker=r["ticker"], combined=r["combined"])
+                              for r in inspector.values() if r.get("gate") == "manual"],
         "used_cache": used_cache,
         "new_metrics_from_companyfacts": new_metrics,
         "documentary_snapshot": has_docs,
@@ -1700,14 +1850,15 @@ def evaluate_draft_today(
         "distributions": distributions,
         "overlap": overlap,
     }
-    _eval_path(slug).write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
-    return result
+    return result, inspector
 
 
 def inspect_company(slug: str, query: str) -> Optional[Dict[str, Any]]:
     """Instant per-company rule & score X-ray from the draft's latest evaluation."""
     ip = _inspect_path(slug)
     if not ip.is_file():
+        return None
+    if (load_draft(slug) or {}).get("last_eval_stale"):
         return None
     q = str(query or "").strip().upper()
     if not q:
@@ -1729,7 +1880,9 @@ def auto_calibrate_curves(slug: str, metric_id: Optional[str] = None) -> Dict[st
     if draft is None:
         raise ValueError(f"Borrador «{slug}» no encontrado.")
     ev = draft.get("last_eval")
-    if not ev or not ev.get("distributions"):
+    if not ev or not ev.get("distributions") or (
+        ev.get("fingerprint") and ev["fingerprint"] != _evaluation_fingerprint(draft)
+    ):
         ev = evaluate_draft_today(slug)
     dists = ev.get("distributions") or {}
 
@@ -1803,12 +1956,17 @@ def _load_reference_benchmarks() -> List[Dict[str, Any]]:
         if not a1:
             continue
         ops = ap.get("ops") or {}
+        policies = (sdata.get("policy_by_threshold") or {}).values()
+        automatic = next((p for p in policies if p.get("automatic_threshold") is not None
+                          and p["threshold"] == p["automatic_threshold"]), None)
         out.append({
             "key": skey,
             "label": (sdata.get("meta") or {}).get("label") or skey,
             "strategy_version": sdata.get("strategy_version"),
             "study_version": study_ver,
             "threshold": ap.get("threshold"),
+            "automatic_threshold": automatic["threshold"] if automatic else None,
+            "automatic_cagr": automatic["a1"]["cagr"] if automatic else None,
             "cagr": a1.get("cagr"),
             "max_drawdown": a1.get("max_drawdown"),
             "sharpe": a1.get("sharpe"),
@@ -1827,13 +1985,13 @@ def run_backtest(
     end: Optional[str] = None,
     rebuild: bool = False,
     workers: int = 6,
+    offline: bool = False,
 ) -> Dict[str, Any]:
     """Runs weekly point-in-time historical simulation (2012–2026) for a Lab draft.
 
     - `mode="quick"`: annual 10-K snapshots, FAST-only entries.
     - `mode="full"`: 10-K + 10-Q snapshots, FAST-only and FAST + mechanical DEEP (`--no-llm`) entries.
-    Both simulate the draft's own exit rules over companies with a Yahoo price history: delisted
-    companies are not simulated (survivorship bias, measured separately by `study compare`).
+    Both use observed prices for the main curves. Full runs also stress unpriced issuers separately.
     """
     from src.study import compare as C
     from src.study import weekly as W
@@ -1859,11 +2017,14 @@ def run_backtest(
     em = strat.get("exit_monitoring") or {}
 
     mcap_lo = (hyg.get("market_cap_usd") or [None, None])[0]
-    cand_floor = float(mcap_lo) if mcap_lo else 100e6
+    # Use the same pre-screen as the multi-strategy study, then apply each draft's actual size limits.
+    cand_floor = min(float(s["candidate_min_market_cap_usd"]) for s in cfg["strategies"])
+    cand_floor = min(cand_floor, float(mcap_lo or 0))
     bench = str(meta.get("benchmark") or "SPY").upper()
-    if bench not in ("SPY", "IWM", "QQQ"):
-        bench = "SPY"
+    if bench not in cfg["benchmarks"]["labels"]:
+        raise ValueError(f"Índice no disponible / Unsupported benchmark: {bench}")
     cost_bps, cost_source = _study_cost_bps(cfg, draft)
+    source = next((s for s in cfg["strategies"] if s["strategy_id"] == cost_source), None)
 
     # The draft's own exit rules, as the live app applies them (src/monitoring/triggers.py).
     d_mode = em.get("deterioration_mode", "quality_or_mandate")
@@ -1873,36 +2034,36 @@ def run_backtest(
         "quality_only": "fast_quality_only",
         "mandate_only": "fast_mandate_only",
     }
-    sim_exit_mode = _sim_mode_map.get(d_mode, "fast_quality")
+    sim_exit_mode = _sim_mode_map[d_mode]
     val_exp = float(em.get("overextension_vprof_below") or 0.0)
     val_basis = "profitable" if em.get("overextension_vprof_below") else "all"
-    if val_exp > 0 and not em.get("overextension_sma_weeks"):
-        sma_w = 0
-    else:
-        sma_w = int(em.get("overextension_sma_weeks") or cfg["exit"].get("sma_weeks", 40))
+    sma_w = int(em.get("overextension_sma_weeks") or 0) if val_exp else 0
     step1_w = int(em["overextension_step1_sma_weeks"]) if (val_exp and sma_w > 0 and em.get("overextension_step1_sma_weeks")) else None
     split = C._parse_split(em.get("overextension_exit_split")) if step1_w else None
-    persist_f = int(em.get("deterioration_persist_runs") or 1)
-    q_drop = float(em["quality_drop_from_entry"]) if em.get("quality_drop_from_entry") else None
+    persist_f = int(em.get("deterioration_persist_runs") or 1) if d_mode != "combined_below" else 1
+    q_drop = (float(em["quality_drop_from_entry"]) if d_mode in ("quality_only", "quality_or_mandate")
+              and em.get("quality_drop_from_entry") else None)
     agile_on = sim_exit_mode == "fast_quality" and bool((em.get("agile_deterioration") or {}).get("enabled"))
     veto = list(((deep_prof.get("checklist") or {}).get("entry_veto_any_red") or [])) if strat.get("use_deep_entry_veto") else []
     if d_mode == "combined_below" and em.get("combined_below") is not None:
         cfg["exit"]["fast_combined_below"] = float(em["combined_below"])
-    exit_policy = {"sma_weeks": sma_w}
+    exit_policy = {"sma_weeks": sma_w} if sma_w else {}
     if step1_w:
         cfg["exit"]["sma_weeks_available"] = sorted({*cfg["exit"].get("sma_weeks_available", []), step1_w})
 
-    th = float(sel.get("auto_threshold", 85.0))
+    th = float(sel["auto_threshold"])
+    study_th = float(source["exit_policy"]["threshold"]) if source else None
     cfg["strategies"] = [{
         "key": slug,
         "label": meta.get("display_name") or strat["strategy_id"],
-        "benchmark": bench,
+        "primary_benchmark": bench,
+        "strategy_id": strat["strategy_id"],
         "cost_bps": cost_bps,
         "candidate_min_market_cap_usd": cand_floor,
         "primary_threshold": th,
         "exit_policy": exit_policy,
     }]
-    cfg["entry"]["thresholds"] = sorted({th, min(th, 85.0)})
+    cfg["entry"]["thresholds"] = sorted({th, study_th if study_th is not None else th})
 
     is_quick = mode != "full"
     ds = W.prepare_dataset(
@@ -1910,11 +2071,11 @@ def run_backtest(
         start=start,
         end=end,
         rebuild=rebuild,
-        offline=False,  # only the symbols missing from the local price cache are downloaded
+        offline=offline,
         workers=workers,
         strategies_override={slug: strat},
         profiles_override={slug: deep_prof},
-        skip_delisted=True,  # the curves never include them: extracting them would only cost time
+        skip_delisted=is_quick,
         skip_deep=is_quick,
         annual_only=is_quick,
     )
@@ -1922,28 +2083,30 @@ def run_backtest(
     fridays = ds["study_fridays"]
     spy_nav = ds["bench_adj"]["SPY"]
     spy_nav_norm = spy_nav / spy_nav[0] if len(spy_nav) and spy_nav[0] > 0 else np.ones(len(fridays))
-    bench_nav = ds["bench_adj"].get(bench, spy_nav)
+    bench_nav = ds["bench_adj"][bench]
     bil_nav = ds["bench_adj"]["BIL"]
 
     agile_fn = None
     if agile_on:
         from src.study import exit_study as ES
-        timelines = ES.load_or_build_timelines(ds, rebuild=rebuild, workers=workers, thresholds={slug: th})
+        timelines = ES.load_or_build_timelines(ds, rebuild=rebuild, workers=workers,
+                                               thresholds={slug: min(cfg["entry"]["thresholds"])})
         agile_fn = C._make_agile_deterioration_fn(ds, timelines, slug)
 
-    def _simulate(deep_entry: bool, cash: np.ndarray) -> Dict[str, Any]:
+    evaluate = None if is_quick else W.deep_for_week(ds)
+
+    def _simulate(deep_entry: bool, cash: np.ndarray, threshold: float, **stress) -> Dict[str, Any]:
         return C.simulate_portfolio(
-            ds, slug, threshold=th, deep_entry=deep_entry, exit_mode=sim_exit_mode,
+            ds, slug, threshold=threshold, deep_entry=deep_entry, exit_mode=sim_exit_mode,
             cash_adj=cash, val_expensive_below=val_exp, cost_bps=cost_bps,
             sma_weeks=sma_w, val_basis=val_basis,
             entry_veto_any_red=(veto or None) if deep_entry else None,
+            deep_fn=(lambda i, w: evaluate(slug, i, w)) if deep_entry else None,
             deterioration_persist_filings=persist_f, quality_drop_from_entry=q_drop,
             extra_deterioration_fn=agile_fn,
             step1_sma_weeks=step1_w, overextension_exit_split=split,
+            **stress,
         )
-
-    sim_e1_a1 = _simulate(False, bil_nav)
-    sim_e1_a2 = _simulate(False, spy_nav)
 
     def _pack_sim(sim_res: Dict[str, Any]) -> Dict[str, Any]:
         nav = sim_res["nav"]
@@ -1966,6 +2129,10 @@ def run_backtest(
             "avg_positions": ops.get("avg_positions"),
             "annual_turnover": ops.get("annual_turnover"),
             "n_trades": len(sim_res.get("trades") or []),
+            "manual_entries": [{k: t[k] for k in ("ticker", "cik", "entry_date", "entry_combined")}
+                               for t in sim_res.get("trades") or [] if t["entry_combined"] < th],
+            "cash_only_weeks": round(ops.get("pct_weeks_empty", 0) * len(fridays)),
+            "mean_exposure": 1 - ops["avg_cash_pct"],
             "idle_share": ops.get("avg_cash_pct"),
             "series": {
                 "dates": fridays[::4] + ([fridays[-1]] if (len(fridays) - 1) % 4 != 0 else []),
@@ -1981,29 +2148,53 @@ def run_backtest(
         "dd": C._downsample_series(spy_dd["series"][::4], 4) + ([round(float(spy_dd["series"][-1]), 4)] if (len(spy_dd["series"]) - 1) % 4 != 0 else []),
     }
 
-    escalones: Dict[str, Any] = {
-        "e1_fast": {"label": "Solo FAST", "a1": _pack_sim(sim_e1_a1), "a2": _pack_sim(sim_e1_a2)},
-    }
-    if not is_quick:
-        sim_e2_a1 = _simulate(True, bil_nav)
-        sim_e2_a2 = _simulate(True, spy_nav)
-        escalones["e2_deep_entry"] = {"label": "FAST + DEEP entrada", "a1": _pack_sim(sim_e2_a1), "a2": _pack_sim(sim_e2_a2)}
+    sdata = ds["scored"]["strategies"][slug]
+    policies = {}
+    for threshold in cfg["entry"]["thresholds"]:
+        tiers = {}
+        for deep_entry in ([False] if is_quick else [False, True]):
+            tier = {
+                "label": "FAST + DEEP entrada" if deep_entry else "Solo FAST",
+                "a1": _pack_sim(_simulate(deep_entry, bil_nav, threshold)),
+                "a2": _pack_sim(_simulate(deep_entry, spy_nav, threshold)),
+            }
+            if not is_quick:
+                candidates = C._dedupe_delisted(sdata["delisted_primary"], threshold, deep_entry)
+                quality_only = C._dedupe_delisted_quality(sdata["delisted_quality_only"], threshold, deep_entry)
+                tier["unpriced_candidates"] = len(candidates)
+                tier["quality_only"] = len({r["cik"] for r in quality_only} - {r["cik"] for r in candidates})
+                tier["stress"] = []
+                for loss in cfg["survivorship"]["stress_returns"]:
+                    stress = {"assumed_return": loss}
+                    for key, cash in (("a1", bil_nav), ("a2", spy_nav)):
+                        sim = _simulate(deep_entry, cash, threshold, delisted_inject=candidates,
+                                        delisted_stress_return=float(loss))
+                        stress[key] = {"cagr": _pack_sim(sim)["cagr"], "entered": sim["ops"].get("delisted_entered", 0)}
+                    tier["stress"].append(stress)
+            tiers["e2_deep_entry" if deep_entry else "e1_fast"] = tier
+        policies[f"{threshold:g}"] = tiers
+
+    if ds.get("deep_eval") is not None:
+        ds["deep_eval"].close()
 
     instant_set = _instant_metric_names()
     out = {
         "slug": slug,
+        "fingerprint": _evaluation_fingerprint(draft),
         "strategy_id": strat["strategy_id"],
         "display_name": meta.get("display_name") or strat["strategy_id"],
         "mode": "quick" if is_quick else "full",
         "period": {"start": fridays[0], "end": fridays[-1], "weeks": len(fridays)},
         "threshold": th,
+        "study_threshold": study_th,
+        "policy_by_threshold": policies,
         "benchmark": bench,
         "cost_bps": cost_bps,
         "cost_source": cost_source,
         "rules": {
             "exit_mode": sim_exit_mode,
             "combined_below": cfg["exit"]["fast_combined_below"] if sim_exit_mode == "fast_combined" else None,
-            "persist_filings": persist_f if sim_exit_mode == "fast_quality" else None,
+            "persist_filings": persist_f if sim_exit_mode != "fast_combined" else None,
             "quality_drop_from_entry": q_drop,
             "agile_deterioration": agile_on,
             "overextension_vprof_below": val_exp or None,
@@ -2023,8 +2214,8 @@ def run_backtest(
             "calendar_years": spy_metrics["calendar_years"],
             "series": spy_series,
         },
-        "escalones": escalones,
+        "escalones": policies[f"{th:g}"],
         "references": _load_reference_benchmarks(),
     }
-    _backtest_path(slug).write_text(json.dumps(out, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_json_atomic(_backtest_path(slug), out)
     return out
