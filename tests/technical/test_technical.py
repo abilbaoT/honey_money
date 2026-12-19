@@ -755,6 +755,137 @@ def test_daily_labels_across_dst_keep_exchange_day():
     assert clean.datetime.dt.strftime("%Y-%m-%d").tolist() == ["2026-03-06", "2026-03-09"]
 
 
+def test_short_weekly_history_never_substitutes_support_or_daily_signals():
+    from src.monitoring.triggers import _weekly_sma_check, evaluate_overextension_state
+    from src.strategy import load
+
+    bars = _synth_ohlcv(100)
+    bars.loc[bars.index[-5:], ["open", "high", "low", "close"]] *= .4
+    ctx = _deep_ctx()
+    ctx["strategy_id"] = "MID_LARGE_COMPOUNDER"
+    prof = tech_profile.build_technical_profile("TEST", bars, pd.DataFrame(), "2026-11-27", strategy_id=ctx["strategy_id"])
+    te = prof["trend_exit"]
+    assert te["structural_support_level"] and te["status"] == "INSUFFICIENT_DATA"
+    assert not (te["step1_triggered"] or te["step2_triggered"])
+    plan = planner.build_position_plan(ctx, prof, _macro())["exit_monitoring_plan"]
+    assert "sin confirmación semanal" in plan["guidance"].lower()
+    market = bars.rename(columns={"datetime": "date"})
+    assert _weekly_sma_check(market, "2026-12-04", 10) is None
+    assert _weekly_sma_check(market.drop(index=89), "2026-11-27", 10) is None
+    assert _weekly_sma_check(market.rename(columns={"close": "adj_close"}), "2026-11-27", 10) is None
+    state = evaluate_overextension_state("TEST", ctx["strategy_id"], 30, market, "2026-11-27", load("mid-large"))
+    assert "sin confirmación semanal" in state["label"].lower()
+    assert state["suggested_fraction"] is None
+
+
+def test_direct_valuation_exit_is_idempotent_without_technical_data(tmp_path):
+    from src.i18n import language_context
+    from src.monitoring.triggers import _evaluate_fast_and_overextension_exit, record_event
+
+    cfg = {"exit_monitoring": {"deterioration_mode": "none", "overextension_vprof_below": 35}}
+    target = {"in_portfolio": True, "cik": "0000000001", "ticker": "AA", "strategy_id": "CUSTOM"}
+    for score, expected in [(35.01, 0), (35, 0), (34.99, 1), (np.nan, 0)]:
+        snap = {"cutoff": "2026-01-09", "run_name": "r", "filter": {}, "scored": {
+            target["cik"]: {"quality": {"score": 85}, "selection": {"combined": 85},
+                            "valuation": {"profitable_score": score}}}}
+        events = _evaluate_fast_and_overextension_exit(target, "2026-01-10", None, cfg, snap)
+        exits = [e for e in events if e["event_type"] == "overextension_exit"]
+        assert len(exits) == expected
+        if exits:
+            event = exits[0]
+            assert event["source"] == "fast" and event["event_date"] == snap["cutoff"]
+            assert "SMA" not in event["detail"] and not event["payload"]["exit_steps"]
+            with language_context("en"):
+                english = _evaluate_fast_and_overextension_exit(target, "2026-01-10", None, cfg, snap)[-1]
+            assert "direct exit" in english["title"] and "34.99 < 35.00" in english["detail"]
+            with connect(tmp_path / "direct.db") as conn:
+                assert record_event(conn, event)
+                assert not record_event(conn, event)
+            conn.close()
+
+
+def test_available_first_average_does_not_confirm_a_missing_second_average():
+    from src.monitoring.triggers import evaluate_overextension_state
+
+    market = _synth_ohlcv(100).rename(columns={"datetime": "date"})
+    market.loc[market.index[-5:], ["open", "high", "low", "close"]] *= .4
+    cfg = {"exit_monitoring": {"overextension_vprof_below": 40, "overextension_step1_sma_weeks": 10,
+                               "overextension_sma_weeks": 30, "overextension_exit_split": [.55, .45]}}
+    state = evaluate_overextension_state("TEST", "CUSTOM", 30, market, "2026-11-27", cfg)
+    assert state["status"] == "exit_step1" and state["suggested_fraction"] == .65
+    assert state["sma_info"] is None and "sin confirmación semanal" in state["label"].lower()
+    assert not state["exit_steps"][1]["triggered"]
+
+
+def test_partial_week_cannot_change_the_suggested_fraction():
+    from src.monitoring.triggers import evaluate_overextension_state
+    from src.strategy import load
+
+    market = _synth_ohlcv(320, end_date="2026-12-04").rename(columns={"datetime": "date"})
+    market.loc[market.index[-5:-1], "high"] *= 5
+    args = ("AA", "MID_LARGE_COMPOUNDER", 25, market)
+    cfg = load("mid-large")
+    friday = evaluate_overextension_state(*args, "2026-11-27", cfg)
+    thursday = evaluate_overextension_state(*args, "2026-12-03", cfg)
+    assert thursday["atr_pct"] == friday["atr_pct"] > 0
+    assert thursday["sma_info"] == friday["sma_info"]
+    assert thursday["exit_split"] == friday["exit_split"]
+
+
+def test_step_memory_tracks_active_sales_not_alerts_or_rebalancing(tmp_path):
+    from src.monitoring.triggers import _evaluate_fast_and_overextension_exit, evaluate_overextension_state, record_event
+    from src.portfolio.journal import validate_exit_reason
+    from src.portfolio.store import void_trade
+    from src.strategy import load
+
+    sid, cik = "MID_LARGE_COMPOUNDER", "0000000001"
+    cfg = load("mid-large")
+    dates = pd.bdate_range(end="2026-12-11", periods=5 * 61)
+    closes = np.repeat(np.r_[np.arange(50, 104), 88.5, 88, 88, 88, 108, 88, 70], 5)
+    market = pd.DataFrame({"date": dates, "open": closes, "close": closes, "high": closes * 1.01,
+                           "low": closes * .99, "volume": 1000})
+    target = {"in_portfolio": True, "cik": cik, "ticker": "AA", "strategy_id": sid, "since": "2026-01-01"}
+    snap = {"cutoff": "2026-10-01", "run_name": "r", "filter": {}, "scored": {
+        cik: {"quality": {"score": 85}, "selection": {"combined": 85}, "valuation": {"profitable_score": 25}}}}
+    conn = connect(tmp_path / "test.db")
+    conn.execute("INSERT INTO company (cik,ticker,name) VALUES (?, 'AA','AA')", (cik,))
+    conn.execute("INSERT INTO portfolio_position (cik,ticker,name,strategy_id,status,opened_at) "
+                 "VALUES (?, 'AA','AA',?,'open','2026-01-01')", (cik, sid))
+
+    def trade(kind, when, qty, reason=""):
+        return conn.execute(
+            "INSERT INTO portfolio_trade (position_id,cik,ticker,trade_type,trade_date,shares,price_usd,"
+            "fx_eurusd,created_at,exit_reason) VALUES (1,?,'AA',?,?,?,100,1,?,?)",
+            (cik, kind, when, qty, when, reason)).lastrowid
+
+    def signal(when):
+        return evaluate_overextension_state("AA", sid, 25, market, when, cfg, conn=conn, cik=cik)
+
+    trade("BUY", "2026-01-01", 100)
+    early, later, recovery, again, both = [dates[i].date().isoformat() for i in [-31, -16, -11, -6, -1]]
+    for when in (early, later):
+        for event in _evaluate_fast_and_overextension_exit(target, when, market, cfg, snap, conn):
+            record_event(conn, event)
+    assert conn.execute("SELECT count(*) FROM monitoring_event WHERE event_type='overextension_step1'").fetchone()[0] == 1
+    assert signal(later)["executed_fraction"] == 0
+    assert signal(early)["cross_date"] == signal(later)["cross_date"]
+    assert signal(recovery)["status"] == "watch" and signal(again)["cross_date"] == again
+    assert signal(both)["suggested_fraction"] == 1
+    trade("SELL", later, 10, "rebalanceo_peso")
+    assert signal(later)["status"] == "exit_step1" and not signal(later)["executed_fraction"]
+    sell = trade("SELL", later, 45, validate_exit_reason("overextension_step1"))
+    conn.commit()
+    conn.close()
+    conn = connect(tmp_path / "test.db")
+    assert not signal(early)["executed_fraction"]
+    assert signal(later)["executed_fraction"] == pytest.approx(.50)
+    assert signal(again)["suggested_fraction"] is None
+    assert signal(both)["status"] == "exit_step2"
+    void_trade(conn, sell)
+    assert signal(again)["status"] == "exit_step1" and not signal(again)["executed_fraction"]
+    conn.close()
+
+
 def test_fractional_capacity_and_exact_knife_boundary():
     for dd, atr, stressed in [(-.30, .027, True), (-.29999, .027, False), (-.30, .02699, False)]:
         prof = _entry_profile()

@@ -49,7 +49,7 @@ REGIME_ES = {
     "DOWNTREND": "Tendencia bajista",
     "STRONG_DOWNTREND": "Tendencia bajista fuerte",
     "HIGH_VOLATILITY_UNCLEAR": "Alta volatilidad sin dirección clara",
-    "INSUFFICIENT_DATA": "Datos insuficientes",
+    "INSUFFICIENT_DATA": "Sin confirmación semanal",
 }
 
 REGIME_EN = {
@@ -280,7 +280,8 @@ def render_markdown(profile: Dict[str, Any], plan: Dict[str, Any],
             "### Referencias técnicas de salida y fin de tendencia (Opción 2)",
             "",
             f"- **Estado de tendencia:** **{te_st_es}** — {emp.get('guidance', '')}",
-            f"- **Cierre semanal:** {_usd(emp.get('weekly_close'))}",
+            f"- **Cierre semanal:** {_usd(emp.get('weekly_close'))} ({emp.get('price_date') or '—'})",
+            f"- **Soporte (contexto):** {_usd(emp.get('structural_support_level'))}",
         ]
         for step in emp["exit_steps"]:
             L.append(f"- **Escalón {step['step']}** ({_pct(step['share_pct'], 0)}): "

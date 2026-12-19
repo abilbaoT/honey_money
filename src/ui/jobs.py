@@ -56,6 +56,8 @@ def _pid_alive(pid: Optional[int]) -> bool:
     since given to another program (frequent on Windows after a restart) is not a live task."""
     if not pid or pid <= 0:
         return False
+    if pid == os.getpid():
+        return True
     if os.name == "nt":
         try:
             res = subprocess.run(

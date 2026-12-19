@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 import json
 import logging
+import math
 import re
 import sqlite3
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -25,6 +26,7 @@ from src.deep import tracking as TRK
 from src.deep.collect import ARCHIVES, _get, cache_dir, filings as sec_filings
 from src.financials import store as fin_store
 from src.monitoring.config import load as load_cfg
+from src.monitoring.holding import HoldingState, transition
 
 logger = logging.getLogger(__name__)
 
@@ -815,21 +817,20 @@ def _weekly_sma_check(
     sma_weeks: int,
 ) -> Optional[Dict[str, Any]]:
     """Weekly (W-FRI) close vs simple moving average of `sma_weeks` weeks (using split-adjusted Close)."""
-    if stock_df is None or stock_df.empty or sma_weeks <= 0:
+    if stock_df is None or stock_df.empty or sma_weeks <= 0 or not {"date", "close"} <= set(stock_df):
         return None
-    sub = stock_df[stock_df["date"] <= cutoff].copy()
-    if sub.empty:
-        return None
-    col = "close" if "close" in sub.columns else "adj_close"
+    from src.technical.fetch import _session_dates
+    from src.technical.indicators import complete_week_rows, consecutive_weekly_closes
+
     ser = pd.Series(
-        pd.to_numeric(sub[col], errors="coerce").to_numpy(dtype="float64"),
-        index=pd.to_datetime(sub["date"]),
-    ).dropna()
-    if ser.empty:
-        return None
-    from src.technical.indicators import complete_week_rows
-    labels = complete_week_rows(ser.index, cutoff).index
-    wk = ser.resample("W-FRI").last().loc[labels]
+        pd.to_numeric(stock_df["close"], errors="coerce").to_numpy(dtype="float64"),
+        index=_session_dates(stock_df["date"]),
+    )
+    ser = ser[~ser.index.duplicated(keep="last")]
+    actual = complete_week_rows(ser.index, cutoff)
+    wk = consecutive_weekly_closes(pd.DataFrame({
+        "datetime": actual.index, "close": ser.reindex(actual.to_numpy()).to_numpy(),
+    }), cutoff)
     if len(wk) < sma_weeks:
         return None
     sma_val = float(wk.tail(sma_weeks).mean())
@@ -837,11 +838,48 @@ def _weekly_sma_check(
     last_dt = wk.index[-1].strftime("%Y-%m-%d")
     return {
         "date": last_dt,
+        "price_date": actual.iloc[-1].date().isoformat(),
         "close": round(last_close, 4),
         "sma": round(sma_val, 4),
         "sma_weeks": int(sma_weeks),
         "below_sma": bool(last_close < sma_val),
     }
+
+
+def _step1_execution(conn, cik, strategy_id, cutoff):
+    """Replay only active trades of this position. An alert or an unrelated trim is not an execution."""
+    from src.portfolio.store import split_factor_between, splits_for_cik
+
+    result = {"position_id": None, "executed_fraction": 0.0, "execution_trade_ids": []}
+    if conn is None or not cik:
+        return result
+    position = conn.execute(
+        "SELECT id FROM portfolio_position WHERE cik=? AND strategy_id=? AND status='open' AND opened_at<=?",
+        (cik, strategy_id, cutoff),
+    ).fetchone()
+    if not position:
+        return result
+    result["position_id"] = position["id"]
+    trades = conn.execute(
+        "SELECT id, trade_type, shares, trade_date, exit_reason FROM portfolio_trade "
+        "WHERE position_id=? AND voided_at IS NULL AND trade_date<=? ORDER BY trade_date, id",
+        (position["id"], cutoff),
+    ).fetchall()
+    if not any(t["exit_reason"] == "overextension_step1" for t in trades):
+        return result
+    splits = splits_for_cik(conn, cik)
+    shares, remaining = 0.0, 1.0
+    for trade in trades:
+        qty = trade["shares"] * split_factor_between(splits, trade["trade_date"], cutoff)
+        if trade["trade_type"] == "BUY":
+            shares += qty
+            continue
+        if trade["exit_reason"] == "overextension_step1" and shares > 0:
+            remaining *= max(0, 1 - qty / shares)
+            result["execution_trade_ids"].append(trade["id"])
+        shares -= qty
+    result["executed_fraction"] = 1 - remaining
+    return result
 
 
 def evaluate_overextension_state(
@@ -852,22 +890,26 @@ def evaluate_overextension_state(
     cutoff: str,
     strat_cfg: Optional[Dict[str, Any]],
     tech_cfg: Optional[Dict[str, Any]] = None,
+    *,
+    conn: Optional[sqlite3.Connection] = None,
+    cik: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Single shared evaluator for overextension exit monitoring (used by both triggers and UI 360°).
+    """Share the live reading, non-binding suggestion and actual reductions with the 360° view."""
+    from math import isfinite
+    from src.i18n import choose
 
-    Combines FAST valuation percentile (`vProf`) with the 2-step technical end-of-trend signal:
-      - Step 1 (preventive partial reduction): earlier technical signal (faster respected MA / structural support / SMA 50d).
-      - Step 2 (definitive exit): loss of the uptrend's respected moving average / trend-broken confirmation.
-    """
     em = (strat_cfg or {}).get("exit_monitoring") or {}
     vprof_th = em.get("overextension_vprof_below")
     sma_w = em.get("overextension_sma_weeks")
+    execution = _step1_execution(conn, cik, strategy_id, cutoff)
+    common = {**execution, "cross_date": None, "suggested_fraction": None}
     if vprof_th is None:
         return {
+            **common,
             "applicable": False,
             "status": "not_applicable",
             "color": "none",
-            "label": "No aplica",
+            "label": choose("No aplica", "Not applicable"),
             "vprof": vprof,
             "vprof_threshold": None,
             "sma_weeks": None,
@@ -882,13 +924,15 @@ def evaluate_overextension_state(
     vprof_th_f = float(vprof_th)
     sma_w_i = int(sma_w) if sma_w else None
     sma_info = _weekly_sma_check(stock_df, cutoff, sma_w_i) if sma_w_i else None
-    if vprof is None:
+    if vprof is None or not isfinite(vprof):
         return {
+            **common,
             "applicable": True,
             "status": "unavailable",
             "color": "none",
-            "label": "Dato no disponible",
-            "reason": "El corte FAST no aporta una valoración comprobada entre empresas rentables.",
+            "label": choose("Dato no disponible", "Data unavailable"),
+            "reason": choose("El corte FAST no aporta una valoración comprobada entre empresas rentables.",
+                             "This FAST run has no verified profitable-peer valuation."),
             "vprof": None,
             "vprof_threshold": vprof_th_f,
             "sma_weeks": sma_w_i,
@@ -903,11 +947,12 @@ def evaluate_overextension_state(
     vprof_f = float(vprof)
     if vprof_f >= vprof_th_f:
         return {
+            **common,
             "applicable": True,
             "status": "ok",
             "color": "green",
-            "label": "Sin sobreextensión",
-            "reason": f"vProf {F.num(vprof_f, 1)} por encima del umbral exigente (< {vprof_th_f:.0f}).",
+            "label": choose("Sin sobreextensión", "No overextension"),
+            "reason": f"vProf {F.num(vprof_f, 2)} ≥ {F.num(vprof_th_f, 2)}.",
             "vprof": vprof_f,
             "vprof_threshold": vprof_th_f,
             "sma_weeks": sma_w_i,
@@ -920,15 +965,16 @@ def evaluate_overextension_state(
         }
 
     if not sma_w_i:
-        from src import i18n as _i18n
         return {
+            **common,
+            "suggested_fraction": 1.0,
             "applicable": True,
             "status": "exit",
             "color": "red",
-            "label": _i18n.choose("Valoración exigente (salida directa)", "Demanding valuation (direct exit)"),
-            "reason": _i18n.choose(
-                f"Nota de valoración entre rentables ({F.num(vprof_f, 1)}) por debajo del umbral (< {vprof_th_f:.0f}).",
-                f"Profitable-peer valuation score ({F.num(vprof_f, 1)}) below threshold (< {vprof_th_f:.0f}).",
+            "label": choose("Valoración exigente (salida directa)", "Demanding valuation (direct exit)"),
+            "reason": choose(
+                f"Valoración entre rentables: vProf {F.num(vprof_f, 2)} < {F.num(vprof_th_f, 2)}.",
+                f"Profitable-peer valuation: vProf {F.num(vprof_f, 2)} < {F.num(vprof_th_f, 2)}.",
             ),
             "vprof": vprof_f,
             "vprof_threshold": vprof_th_f,
@@ -942,27 +988,45 @@ def evaluate_overextension_state(
         }
 
     # Valuation is demanding (vProf < threshold): evaluate 2-step technical exit signal
-    te_info = _technical_exit_snapshot(ticker, stock_df, cutoff, strategy_id)
+    te_info = _technical_exit_snapshot(ticker, stock_df, cutoff, strategy_id, em, tech_cfg)
     atr_pct = float((te_info or {}).get("atr_pct") or 0.0)
     from src.technical.planner import compute_exit_steps
 
-    exit_plan = compute_exit_steps(te_info or {}, strategy_id, atr_pct=atr_pct, cfg=tech_cfg)
-    if te_info is not None:
-        step2_trig = bool(te_info.get("step2_triggered") or te_info.get("status") == "TREND_BROKEN")
-        step1_trig = bool(te_info.get("step1_triggered") or te_info.get("status") == "EARLY_WARNING")
-    else:
-        # Without OHLCV technical confirmation, stay in watch and prompt running Technical analysis
-        step2_trig = False
-        step1_trig = False
+    te = te_info or {}
+    exit_plan = compute_exit_steps(te, strategy_id, atr_pct=atr_pct, cfg=tech_cfg,
+                                   base_split=em.get("overextension_exit_split"))
+    step2_trig = bool(te.get("step2_triggered") or te.get("status") == "TREND_BROKEN")
+    step1_trig = bool(te.get("step1_triggered"))
+    missing = not te or te.get("status") == "INSUFFICIENT_DATA"
+    unconfirmed = choose("Sin confirmación semanal", "No weekly confirmation")
+    if step1_trig:
+        common["cross_date"] = te.get("step1_cross_date")
 
     if step2_trig:
-        status, color, label = "exit_step2", "red", "Salida definitiva (escalón 2)"
-    elif step1_trig:
-        status, color, label = "exit_step1", "amber", "Reducción parcial (escalón 1)"
+        status, color = "exit_step2", "red"
+        label = choose("Salida definitiva (posición restante)", "Final exit (remaining position)")
+        common.update(cross_date=te.get("step2_cross_date"), suggested_fraction=1.0)
+    elif step1_trig and not execution["execution_trade_ids"]:
+        status, color = "exit_step1", "amber"
+        label = choose("Reducción parcial (escalón 1)", "Partial reduction (step 1)")
+        common["suggested_fraction"] = exit_plan["split"][0]
     else:
-        status, color, label = "watch", "amber", "Precio exigente · fijar salida en Técnico"
+        status, color = "watch", "amber"
+        label = choose("Precio exigente · vigilar señal técnica", "Demanding valuation · watch technical signal")
+        if execution["execution_trade_ids"]:
+            label = choose("Reducción registrada", "Reduction recorded") + f" ({execution['executed_fraction']:.1%})"
+    if missing:
+        label = f"{label} · {unconfirmed} (SMA {sma_w_i})"
+    if execution["execution_trade_ids"]:
+        exit_plan["steps"][0].update(
+            triggered=False,
+            status=choose("Reducción registrada", "Reduction recorded") + f" ({execution['executed_fraction']:.1%})",
+        )
+    elif step2_trig:
+        exit_plan["steps"][0].update(triggered=False, status=choose("Prevalece el segundo escalón", "Step 2 takes priority"))
 
     return {
+        **common,
         "applicable": True,
         "status": status,
         "color": color,
@@ -985,14 +1049,14 @@ def load_fast_history_for_exit(
     cik: str,
     strategy_id: str,
     cutoff: str,
-    limit: int = 8,
+    limit: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Distinct-cutoff FAST history (newest first) for `(cik, strategy_id)` from SQLite."""
     rows = conn.execute(
         "SELECT fr.rank, fr.passed_filter, fr.failure_type, fr.failure_reasons, fr.gate, "
         "fr.quality, fr.valuation, CASE WHEN json_extract(f.summary_json, '$.vprof_verified') "
         "OR fr.vprof <> fr.valuation THEN fr.vprof END AS vprof, fr.combined, fr.ten_k_check, "
-        "f.data_cutoff, f.strategy_version, f.run_name "
+        "f.data_cutoff, f.strategy_version, f.run_name, fr.publication_json "
         "FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
         "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
         "AND f.data_cutoff <= ? ORDER BY f.data_cutoff DESC, f.id DESC",
@@ -1005,8 +1069,11 @@ def load_fast_history_for_exit(
         if dc in seen_cut:
             continue
         seen_cut.add(dc)
-        out.append(dict(r))
-        if len(out) >= limit:
+        row = dict(r)
+        report = json.loads(row.pop("publication_json") or "{}")
+        row.update({k: report.get(k) for k in ("period_end", "form", "filed", "accn")})
+        out.append(row)
+        if limit is not None and len(out) >= limit:
             break
     return out
 
@@ -1018,27 +1085,18 @@ def entry_quality_for_target(
     opened_at: Optional[str] = None,
     cutoff: Optional[str] = None,
 ) -> Optional[float]:
-    """FAST quality score at position entry (closest run <= opened_at, else deep_selection, else earliest run)."""
+    """The last available FAST at entry; a later run cannot supply an entry score."""
     ref = (opened_at or "")[:10]
     if ref:
         r = conn.execute(
             "SELECT fr.quality FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
             "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 "
-            "AND f.data_cutoff <= ? AND fr.quality IS NOT NULL "
+            "AND f.data_cutoff <= ? "
             "ORDER BY f.data_cutoff DESC, f.id DESC LIMIT 1",
-            (cik, strategy_id, ref),
+            (cik, strategy_id, min(ref, cutoff or ref)),
         ).fetchone()
         if r and r["quality"] is not None:
             return float(r["quality"])
-    # Fallback: first non-null quality recorded for this pair (e.g. opened before first FAST cut in DB)
-    r2 = conn.execute(
-        "SELECT fr.quality FROM fast_company_result fr JOIN fast_run f ON f.id = fr.fast_run_id "
-        "WHERE fr.cik = ? AND f.strategy_id = ? AND f.is_control = 0 AND fr.quality IS NOT NULL "
-        "AND f.data_cutoff<=? ORDER BY f.data_cutoff ASC, f.id ASC LIMIT 1",
-        (cik, strategy_id, cutoff or date.today().isoformat()),
-    ).fetchone()
-    if r2 and r2["quality"] is not None:
-        return float(r2["quality"])
     return None
 
 
@@ -1207,13 +1265,14 @@ def evaluate_deterioration_state(
     entry_quality: Optional[float] = None,
     agile_metrics: Optional[Dict[str, Any]] = None,
     watch_margins: Optional[Dict[str, Any]] = None,
+    entry_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Single shared fundamental deterioration evaluator for triggers AND Vista 360° (`3. Seguimiento`).
 
     Strictly driven by `config/strategies/*.json -> exit_monitoring`:
       - `combined_below` (Value): `combined < threshold` or mandate failure.
       - `quality_or_mandate`:
-          * `deterioration_persist_runs` (default 1; 2 for Compounders): consecutive FAST cuts failing S2.
+          * `deterioration_persist_runs` (default 1; 2 for Compounders): consecutive financial periods.
           * `quality_drop_from_entry` (optional; 18 pts for Compounders): immediate exit on sharp quality drop.
           * `agile_deterioration` (optional; Small Caps): immediate survival guard OR 1-quarter cross-confirmation
             (`demand_break` AND `margin_cash_break`).
@@ -1311,19 +1370,18 @@ def evaluate_deterioration_state(
     # Build human-readable rule label strictly from config
     if mode == "quality_only":
         base_lbl = c(
-            f"Calidad < {qmin:.0f}" + (f" ({persist_req} cortes)" if persist_req > 1 else ""),
-            f"Quality < {qmin:.0f}" + (f" ({persist_req} cutoffs)" if persist_req > 1 else ""),
+            f"Calidad < {qmin:g}", f"Quality < {qmin:g}",
         )
     elif mode == "mandate_only":
         base_lbl = c(
-            "Pérdida de mandato" + (f" ({persist_req} cortes)" if persist_req > 1 else ""),
-            "Mandate loss" + (f" ({persist_req} cutoffs)" if persist_req > 1 else ""),
+            "Pérdida de mandato", "Mandate loss",
         )
     else:
         base_lbl = c(
-            f"Calidad < {qmin:.0f} o mandato" + (f" ({persist_req} cortes)" if persist_req > 1 else ""),
-            f"Quality < {qmin:.0f} or mandate" + (f" ({persist_req} cutoffs)" if persist_req > 1 else ""),
+            f"Calidad < {qmin:g} o pérdida de mandato", f"Quality < {qmin:g} or mandate loss",
         )
+    if persist_req > 1:
+        base_lbl += c(f" ({persist_req} periodos)", f" ({persist_req} periods)")
     rule_parts = [base_lbl]
     if qdrop_th is not None:
         rule_parts.append(c(f"caída calidad ≥ {qdrop_th:.0f} pts", f"quality drop ≥ {qdrop_th:.0f} pts"))
@@ -1341,40 +1399,34 @@ def evaluate_deterioration_state(
     passed = bool(latest.get("passed_filter", True))
     ftype = str(latest.get("failure_type") or "")
     qual = float(latest["quality"]) if latest.get("quality") is not None else None
-    if not passed and ftype == "DATA_QUALITY":
+    if qual is not None and not math.isfinite(qual):
+        qual = None
+    state = HoldingState()
+    for row in reversed(fast_history):
+        if row.get("cik") != latest.get("cik"):
+            continue
+        if row.get("strategy_version") != latest.get("strategy_version"):
+            state = HoldingState()
+            continue
+        state = transition(state, row, mode=mode, minimum=qmin, required=persist_req,
+                           entry_date=(entry_date or "")[:10], entry_quality=entry_quality, drop=qdrop_th)
+    s2_streak = state.streak
+    if ftype == "DATA_QUALITY" or (qual is None and check_quality and (passed or not check_mandate)):
         return {
             "applicable": True, "mode": mode, "status": "unavailable", "color": "none",
             "label": c("Dato no disponible", "Data unavailable"), "rule_label": rule_label,
             "current_text": latest.get("failure_reasons") or c("Datos insuficientes en el corte FAST", "Insufficient data in FAST run"),
             "reason": latest.get("failure_reasons") or c("El corte no permite aplicar la regla de permanencia.", "This run does not allow evaluating the holding rule."),
-            "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+            "s2_streak": s2_streak, "delta_quality": None, "fast_cutoff": fast_cut,
         }
-
-    def _is_s2_row(r: Dict[str, Any]) -> bool:
-        p = bool(r.get("passed_filter", True))
-        ft = str(r.get("failure_type") or "")
-        if not p:
-            return check_mandate and (ft != "DATA_QUALITY")
-        if not check_quality:
-            return False
-        q = r.get("quality")
-        return q is not None and float(q) < qmin
-
-    # Count consecutive FAST cuts breaking S2 (newest first)
-    s2_streak = 0
-    for r in fast_history:
-        if _is_s2_row(r):
-            s2_streak += 1
-        else:
-            break
 
     delta_q = (qual - float(entry_quality)) if (qual is not None and entry_quality is not None) else None
     cur_bits = []
-    if not passed:
+    if not passed and check_mandate:
         cur_bits.append(latest.get("failure_reasons") or c("Mandato incumplido", "Mandate failed"))
-    elif qual is not None:
+    elif check_quality and qual is not None:
         cur_bits.append(f"{F.num(qual, 1)} / {qmin:.0f}")
-    if delta_q is not None:
+    if delta_q is not None and qdrop_th is not None:
         dq_s = f"{delta_q:+.1f}" if is_en else f"{delta_q:+.1f}".replace(".", ",")
         cur_bits.append(c(f"Δ entrada {dq_s} pts", f"Δ entry {dq_s} pts"))
     if persist_req > 1 and s2_streak > 0:
@@ -1382,7 +1434,7 @@ def evaluate_deterioration_state(
     current_text = " · ".join(cur_bits) or "—"
 
     # 1. Sharp FAST quality drop from entry (e.g. Compounders ΔQ <= -18 pts)
-    if qdrop_th is not None and delta_q is not None and delta_q <= -qdrop_th:
+    if state.sharp_drop:
         dq_s = f"{delta_q:+.1f}" if is_en else f"{delta_q:+.1f}".replace(".", ",")
         return {
             "applicable": True, "mode": mode, "status": "exit", "color": "red",
@@ -1397,17 +1449,26 @@ def evaluate_deterioration_state(
             "s2_streak": s2_streak, "delta_quality": round(delta_q, 2), "fast_cutoff": fast_cut,
         }
 
-    # 2. FAST S2 confirmed across `persist_req` cuts
+    if persist_req > 1 and not state.observations:
+        return {
+            "applicable": True, "mode": mode, "status": "unavailable", "color": "none",
+            "label": c("Sin periodo confirmado", "No confirmed period"),
+            "rule_label": rule_label, "current_text": current_text,
+            "reason": c("No hay un 10-Q o 10-K documentado tras la entrada para contar periodos.",
+                        "No documented 10-Q or 10-K after entry is available to count periods."),
+            "s2_streak": 0, "delta_quality": delta_q, "fast_cutoff": fast_cut,
+        }
+
+    # 2. FAST S2 confirmed across financial periods
     if s2_streak >= persist_req:
-        if not passed:
+        if not passed and check_mandate:
             rs = latest.get("failure_reasons") or ""
             base_r = c(
                 f"incumple mandato/filtro FAST ({ftype or 'mandato'}" + (f": {rs}" if rs else "") + f", corte {fast_cut})",
                 f"failed FAST mandate/filter ({ftype or 'mandate'}" + (f": {rs}" if rs else "") + f", cutoff {fast_cut})",
             )
             lbl = c(
-                "Mandato incumplido" if persist_req == 1 else f"Mandato incumplido ({s2_streak}/{persist_req} cortes)",
-                "Mandate failed" if persist_req == 1 else f"Mandate failed ({s2_streak}/{persist_req} cutoffs)",
+                "Mandato incumplido", "Mandate failed",
             )
         else:
             base_r = c(
@@ -1415,13 +1476,12 @@ def evaluate_deterioration_state(
                 f"FAST quality {F.num(qual, 1)} below minimum {qmin:.0f} (cutoff {fast_cut})",
             )
             lbl = c(
-                "Calidad bajo mínimo" if persist_req == 1 else f"Calidad bajo mínimo ({s2_streak}/{persist_req} cortes)",
-                "Quality below minimum" if persist_req == 1 else f"Quality below minimum ({s2_streak}/{persist_req} cutoffs)",
+                "Calidad bajo mínimo", "Quality below minimum",
             )
         if persist_req > 1:
             base_r = c(
-                f"{base_r} durante {s2_streak} cortes consecutivos",
-                f"{base_r} across {s2_streak} consecutive cutoffs",
+                f"{base_r} durante {s2_streak} periodos consecutivos",
+                f"{base_r} across {s2_streak} consecutive periods",
             )
         return {
             "applicable": True, "mode": mode, "status": "exit", "color": "red",
@@ -1527,19 +1587,23 @@ def evaluate_deterioration_state(
     if s2_streak > 0:
         return {
             "applicable": True, "mode": mode, "status": "watch", "color": "amber",
-            "label": c(f"Vigilancia ({s2_streak}/{persist_req} cortes S2)", f"Watch ({s2_streak}/{persist_req} S2 cutoffs)"),
+            "label": c(f"Vigilancia ({s2_streak}/{persist_req} periodos)", f"Watch ({s2_streak}/{persist_req} periods)"),
             "rule_label": rule_label, "current_text": current_text,
             "reason": c(
-                f"1.er corte por debajo del criterio FAST ({current_text}); "
-                f"la estrategia espera {persist_req} cortes seguidos salvo caída brusca de calidad.",
-                f"1st cutoff below FAST threshold ({current_text}); "
-                f"strategy waits for {persist_req} consecutive cutoffs unless quality drops sharply.",
+                f"{current_text}; se necesitan {persist_req} periodos financieros consecutivos.",
+                f"{current_text}; {persist_req} consecutive financial periods required.",
             ),
             "s2_streak": s2_streak, "delta_quality": round(delta_q, 2) if delta_q is not None else None,
             "agile_detail": agile_detail, "fast_cutoff": fast_cut,
         }
 
     # 5. Narrow margin or healthy quality
+    if not check_quality and passed:
+        return {
+            "applicable": True, "mode": mode, "status": "ok", "color": "green",
+            "label": c("Cumple el mandato", "Mandate met"), "rule_label": rule_label, "current_text": current_text,
+            "reason": None, "s2_streak": 0, "delta_quality": None, "fast_cutoff": fast_cut,
+        }
     if qual is not None and qual < qmin + qual_margin:
         return {
             "applicable": True, "mode": mode, "status": "watch", "color": "amber",
@@ -1592,9 +1656,10 @@ def _evaluate_fast_and_overextension_exit(
 
     events: List[Dict[str, Any]] = []
     # Build newest-first FAST history from SQLite (or synthesize current snapshot if conn is None)
-    fast_hist = load_fast_history_for_exit(conn, cik, sid, cutoff, limit=6) if conn is not None else []
+    fast_hist = load_fast_history_for_exit(conn, cik, sid, cutoff) if conn is not None else []
     if not fast_hist or str(fast_hist[0].get("data_cutoff") or "") < fast_cut:
         cur_row = {
+            **((filt or {}).get("publication") or {}),
             "data_cutoff": fast_cut,
             "passed_filter": 0 if (filt is not None and filt.get("failure_type")) else 1,
             "failure_type": (filt or {}).get("failure_type"),
@@ -1609,9 +1674,10 @@ def _evaluate_fast_and_overextension_exit(
     if (em.get("agile_deterioration") or {}).get("enabled"):
         agile_m = compute_live_agile_metrics(cik, cutoff, target.get("since"))
 
-    det = evaluate_deterioration_state(strat_cfg, fast_hist, entry_quality=entry_q, agile_metrics=agile_m)
+    det = evaluate_deterioration_state(strat_cfg, fast_hist, entry_quality=entry_q, agile_metrics=agile_m,
+                                       entry_date=target.get("since"))
     if det["status"] == "unavailable":
-        return [{
+        events.append({
             "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "fast_data_unavailable",
             "severity": "context", "source": "fast", "event_date": fast_cut,
             "dedup_key": f"fast_data:{cik}:{sid}:{fast_cut}",
@@ -1620,7 +1686,7 @@ def _evaluate_fast_and_overextension_exit(
             "payload": {"fast_cutoff": fast_cut},
             "url": f"/company/{ticker}?strategy={sid}&tab=seguimiento",
             "recommends_deep": False,
-        }]
+        })
     if det["status"] == "exit" and det["reason"]:
         events.append({
             "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "fast_deterioration",
@@ -1657,9 +1723,11 @@ def _evaluate_fast_and_overextension_exit(
 
     # 2. Overextension recommendation — unified 2-step evaluator (vProf -> Technical exit steps)
     if scored is not None:
+        from src.i18n import choose
+
         val_d = scored.get("valuation") or {}
         vprof = val_d.get("profitable_score")
-        ov = evaluate_overextension_state(ticker, sid, vprof, stock_df, cutoff, strat_cfg)
+        ov = evaluate_overextension_state(ticker, sid, vprof, stock_df, cutoff, strat_cfg, conn=conn, cik=cik)
         if ov["applicable"]:
             sma_info = ov["sma_info"]
             te_info = ov["te_info"]
@@ -1667,9 +1735,21 @@ def _evaluate_fast_and_overextension_exit(
             steps = ov["exit_steps"]
             s1 = steps[0] if len(steps) >= 1 else {}
             s2 = steps[1] if len(steps) >= 2 else {}
-            ev_dt = (sma_info or {}).get("date") or cutoff
+            ev_dt = (te_info or {}).get("week_ending") or (sma_info or {}).get("date") or cutoff
+            position = ov["position_id"] or target.get("since") or ""
+            identity = f"{cik}:{sid}:{position}"
+            cross = ov["cross_date"] or "already_below"
             base_payload = {
                 **(sma_info or {}),
+                "price_date": (te_info or {}).get("price_date") or (sma_info or {}).get("price_date"),
+                "position_id": ov["position_id"],
+                "cross_date": ov["cross_date"],
+                "step1_below": (te_info or {}).get("below_step1_sma"),
+                "step2_below": (te_info or {}).get("below_strategy_sma"),
+                "suggested_fraction": ov["suggested_fraction"],
+                "executed_fraction": ov["executed_fraction"],
+                "execution_trade_ids": ov["execution_trade_ids"],
+                "atr_pct": ov.get("atr_pct"),
                 "vprof": ov["vprof"],
                 "vprof_threshold": ov["vprof_threshold"],
                 "fast_cutoff": fast_cut,
@@ -1686,69 +1766,76 @@ def _evaluate_fast_and_overextension_exit(
                     "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "overextension_unavailable",
                     "severity": "context", "source": "fast", "event_date": fast_cut,
                     "dedup_key": f"overext_data:{cik}:{sid}:{fast_cut}",
-                    "title": f"{ticker}: sobreextensión no evaluable sin vProf",
-                    "detail": "El corte FAST no aporta una valoración comprobada entre empresas rentables.",
+                    "title": f"{ticker}: " + choose("sobreextensión no evaluable sin vProf", "overextension unavailable without vProf"),
+                    "detail": ov["reason"],
                     "payload": {"fast_cutoff": fast_cut}, "url": f"/company/{ticker}?strategy={sid}&tab=seguimiento",
+                    "recommends_deep": False,
+                })
+            elif ov["status"] == "exit":
+                events.append({
+                    "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "overextension_exit",
+                    "severity": "trigger", "source": "fast", "event_date": fast_cut,
+                    "dedup_key": f"overext_direct:{identity}:{fast_cut}",
+                    "title": f"{ticker}: {ov['label']}",
+                    "detail": f"{ov['reason']} FAST: {fast_cut}.",
+                    "payload": base_payload,
+                    "url": f"/company/{ticker}?strategy={sid}&tab=seguimiento",
                     "recommends_deep": False,
                 })
             elif ov["status"] == "exit_step2":
                 s2_lvl = f" ({F.price(s2['trigger_level'])})" if s2.get("trigger_level") is not None else ""
                 s2_ref = s2.get("reference") or f"SMA {ov['sma_weeks']} semanas"
-                s2_pct = f"{s2.get('share_pct', 0.5):.0%}"
                 events.append({
                     "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "overextension_exit",
                     "severity": "trigger", "source": "market", "event_date": ev_dt,
-                    "dedup_key": f"overext_exit:{cik}:{sid}:{ev_dt[:7]}",
-                    "title": f"{ticker}: sobreextensión y fin de tendencia — escalón 2 ({s2_pct} restante)",
+                    "dedup_key": f"overext_exit:{identity}:{cross}",
+                    "title": f"{ticker}: {ov['label']}",
                     "detail": (
-                        f"Valoración entre rentables en percentil {F.num(ov['vprof'], 1)} (< {ov['vprof_threshold']:.0f}, corte FAST {fast_cut}) "
-                        f"y pérdida de la señal técnica definitiva respetada en la tendencia: {s2_ref}{s2_lvl}. "
-                        f"Reparto sugerido ({ov['exit_split_reason']}): salida definitiva del {s2_pct} restante. "
-                        "Aviso no mecánico: revisa la salida en la pestaña Técnico."
+                        f"vProf {F.num(ov['vprof'], 2)} < {F.num(ov['vprof_threshold'], 2)} (FAST {fast_cut}) · {s2_ref}{s2_lvl}. "
+                        + choose("Segundo escalón: revisar toda la posición restante. Reducción previa registrada: ",
+                                 "Step 2: review the entire remaining position. Recorded prior reduction: ")
+                        + f"{ov['executed_fraction']:.1%}."
                     ),
                     "payload": base_payload,
                     "url": f"/company/{ticker}?tab=tecnico&strategy={sid}",
                     "recommends_deep": False,
                 })
             elif ov["status"] == "exit_step1":
+                key = f"overext_step1:{identity}:{cross}"
+                if conn is not None and conn.execute("SELECT 1 FROM monitoring_event WHERE dedup_key=?", (key,)).fetchone():
+                    return events
                 s1_lvl = f" ({F.price(s1['trigger_level'])})" if s1.get("trigger_level") is not None else ""
-                s1_ref = s1.get("reference") or "señal técnica previa"
-                s1_pct = f"{s1.get('share_pct', 0.5):.0%}"
+                s1_ref = s1["reference"]
+                s1_pct = f"{ov['suggested_fraction']:.0%}"
                 s2_lvl = f" ({F.price(s2['trigger_level'])})" if s2.get("trigger_level") is not None else ""
                 s2_ref = s2.get("reference") or f"SMA {ov['sma_weeks']} semanas"
                 events.append({
                     "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "overextension_step1",
                     "severity": "trigger", "source": "market", "event_date": ev_dt,
-                    "dedup_key": f"overext_step1:{cik}:{sid}:{ev_dt[:7]}",
-                    "title": f"{ticker}: sobreextensión — primer escalón de salida ({s1_pct})",
+                    "dedup_key": key,
+                    "title": f"{ticker}: {ov['label']} ({s1_pct})",
                     "detail": (
-                        f"Valoración entre rentables en percentil {F.num(ov['vprof'], 1)} (< {ov['vprof_threshold']:.0f}, corte FAST {fast_cut}) "
-                        f"con señal técnica previa activada: {s1_ref}{s1_lvl}. "
-                        f"Reparto sugerido ({ov['exit_split_reason']}): reducir {s1_pct} y vigilar la salida definitiva en {s2_ref}{s2_lvl}."
+                        f"vProf {F.num(ov['vprof'], 2)} < {F.num(ov['vprof_threshold'], 2)} (FAST {fast_cut}) · {s1_ref}{s1_lvl}. "
+                        + choose(f"Reducción sugerida (no ejecutada): {s1_pct}. Vigilar ",
+                                 f"Suggested reduction (not executed): {s1_pct}. Monitor ")
+                        + f"{s2_ref}{s2_lvl}. {ov['exit_split_reason']}."
                     ),
                     "payload": base_payload,
                     "url": f"/company/{ticker}?tab=tecnico&strategy={sid}",
                     "recommends_deep": False,
                 })
             elif ov["status"] == "watch":
-                s1_txt = (
-                    f" Escalón 1 ({s1.get('share_pct', 0.5):.0%}): {s1.get('reference')} ({F.price(s1['trigger_level'])})."
-                    if s1.get("trigger_level") is not None else ""
-                )
-                s2_txt = (
-                    f" Escalón 2 definitivo ({s2.get('share_pct', 0.5):.0%}): {s2.get('reference')} ({F.price(s2['trigger_level'])})."
-                    if s2.get("trigger_level") is not None else ""
-                )
+                context = " · ".join(f"{s['reference']} {F.price(s['trigger_level'])}" for s in steps
+                                     if s.get("trigger_level") is not None)
+                support = base_payload["structural_support_level"]
+                if support is not None:
+                    context += choose(" · soporte (contexto) ", " · support (context) ") + F.price(support)
                 events.append({
                     "cik": cik, "strategy_id": sid, "ticker": ticker, "event_type": "overextension_watch",
                     "severity": "context", "source": "market", "event_date": ev_dt,
-                    "dedup_key": f"overext_watch:{cik}:{sid}:{fast_cut}",
-                    "title": f"{ticker}: valoración exigente (vProf {ov['vprof']:.1f} < {ov['vprof_threshold']:.0f}) — fijar salida en Técnico",
-                    "detail": (
-                        f"Valoración entre rentables ({ov['vprof']:.1f}) en zona exigente (< {ov['vprof_threshold']:.0f}); "
-                        f"la tendencia alcista sigue vigente.{s1_txt}{s2_txt} "
-                        "Conviene ejecutar el análisis técnico para confirmar los 2 escalones de salida."
-                    ),
+                    "dedup_key": f"overext_watch:{identity}:{fast_cut}",
+                    "title": f"{ticker}: {ov['label']}",
+                    "detail": f"vProf {F.num(ov['vprof'], 2)} < {F.num(ov['vprof_threshold'], 2)} (FAST {fast_cut}). {context}",
                     "payload": base_payload,
                     "url": f"/company/{ticker}?tab=tecnico&strategy={sid}",
                     "recommends_deep": False,
@@ -1761,6 +1848,8 @@ def _technical_exit_snapshot(
     stock_df: Optional[pd.DataFrame],
     cutoff: str,
     strategy_id: str,
+    exit_rules: Optional[Dict[str, Any]] = None,
+    tech_cfg: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Compute structural support and deterministic end-of-trend state when OHLCV columns are present."""
     if stock_df is None or stock_df.empty:
@@ -1768,18 +1857,19 @@ def _technical_exit_snapshot(
     req = {"date", "open", "high", "low", "close", "volume"}
     if not req.issubset(set(stock_df.columns)):
         return None
-    sub = stock_df.loc[stock_df["date"] <= cutoff, sorted(req)].dropna()
+    from src.technical.fetch import _session_dates, validate_ohlcv
+    sub = stock_df.loc[_session_dates(stock_df["date"]) <= pd.Timestamp(cutoff), sorted(req)]
     if sub.empty:
         return None
     try:
         from src.technical.profile import build_technical_profile
 
-        df_d = sub.rename(columns={"date": "datetime"})
-        df_d["datetime"] = pd.to_datetime(df_d["datetime"])
-        prof = build_technical_profile(ticker, df_d, pd.DataFrame(), cutoff, strategy_id=strategy_id)
-        te = dict(prof["trend_exit"])
-        te["atr_pct"] = float((prof.get("volatility") or {}).get("atr14_pct") or 0.0)
-        return te
+        status, _, df_d = validate_ohlcv(sub.rename(columns={"date": "datetime"}))
+        if status == "INVALID":
+            return None
+        prof = build_technical_profile(ticker, df_d, pd.DataFrame(), cutoff, strategy_id=strategy_id,
+                                       exit_rules=exit_rules, cfg=tech_cfg)
+        return dict(prof["trend_exit"])
     except (ValueError, KeyError) as exc:
         logger.warning("Cannot evaluate technical exit for %s: %s", ticker, exc)
         return None

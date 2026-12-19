@@ -97,10 +97,20 @@
     </div>
   </div>
   <div class="card-body p-2">
+    <div id="fast-exclusion" class="small text-secondary" aria-live="polite"></div>
     <div id="fast-table"></div>
   </div>
 </div>
 
+{% if view.inflections %}
+<details class="q-detail">
+  <summary>{{ _('Posibles inflexiones excluidas por picos de ventas', 'Possible inflections excluded by the sales spike filter') }} ({{ view.inflections|length }})</summary>
+  <div class="detail-body">
+    <p>{{ _('Solo observación. No son candidatas. Busca el símbolo para ver la primera exclusión.', 'Observation only, not candidates. Search the symbol to see the first exclusion.') }}</p>
+    {{ view.inflections|join(' · ') }}
+  </div>
+</details>
+{% endif %}
 {% if view.bias_html %}
 <details class="q-detail">
   <summary><span>{{ _('Resumen estadístico del corte', 'Statistical summary of the run') }}</span></summary>
@@ -133,12 +143,23 @@
 <script>
 (function() {
   var DATA = {{ view.companies|tojson_safe|safe }};
+  var exclusions = {{ view.exclusions|default([])|tojson_safe|safe }};
+  var stages = {
+    HYGIENE: {{ _('Higiene', 'Hygiene')|tojson }},
+    DATA_QUALITY: {{ _('Datos insuficientes', 'Insufficient data')|tojson }},
+    ECONOMIC: {{ _('Mandato', 'Mandate')|tojson }},
+    ENTRY_VETO: {{ _('Veto de entrada', 'Entry veto')|tojson }},
+    DISTRESS: {{ _('Dificultad financiera', 'Financial distress')|tojson }}
+  };
   var RUN_NAME = {{ view.selected.name|tojson_safe|safe }};
   var STRAT_ID = {{ view.selected.strategy_id|tojson_safe|safe }};
   var AUTO_T = {{ view.summary.auto_threshold|tojson_safe|safe }};
   var MANUAL_T = {{ view.summary.manual_threshold|tojson_safe|safe }};
   var ACTIVE_SCOPES = {{ active_scopes|tojson_safe|safe }};
   var L = {
+    distances: {{ _('Distancia en puntos', 'Distance in points')|tojson }},
+    changes: {{ _('Cambio de pilares desde el corte anterior', 'Pillar change since previous run')|tojson }},
+    penaltyEffect: {{ _('Efecto de penalizaciones', 'Penalty effect')|tojson }},
     tracking: {{ _('Seguimiento', 'Monitoring')|tojson }},
     blocked: {{ _('Bloqueada', 'Blocked')|tojson }},
     starting: {{ _('Iniciando…', 'Starting…')|tojson }},
@@ -279,8 +300,20 @@
           if (row.ten_k_check === "MATCH") html += '<span class="badge bg-green-lt text-green" title="' + L.tenKTip + '">10-K ✓</span>';
           html += '</div>';
           var sub = (row.name || "") + (row.industry ? " · " + row.industry : "");
-          var tip = row.reason ? (sub + " — " + row.reason) : sub;
-          html += '<div class="text-secondary small text-truncate" title="' + tip.replace(/"/g, "&quot;") + '">' + sub + '</div>';
+          var lines = [sub, row.reason];
+          var points = function(x) { return (x > 0 ? "+" : "") + x.toFixed(2); };
+          var d = row.gate_distances;
+          if (d && d.auto != null) lines.push(L.distances + ": Auto " + points(d.auto) + ", Manual " + points(d.manual));
+          if (d && d.quality != null) lines.push(L.quality + ": " + points(d.quality));
+          if (row.quality_before_penalties != null && row.quality != null)
+            lines.push(L.penaltyEffect + ": " + points(row.quality - row.quality_before_penalties) + " " + row.penalties);
+          var changes = Object.entries(row.pillar_changes || {});
+          if (changes.length) lines.push(L.changes + ": " + changes.map(function(p) { return p[0] + " " + points(p[1]); }).join(", "));
+          var detail = document.createElement("div");
+          detail.className = "text-secondary small text-truncate";
+          detail.title = lines.filter(Boolean).join("\n");
+          detail.textContent = sub;
+          html += detail.outerHTML;
           return html;
         }
       },
@@ -322,6 +355,10 @@
 
   function applyFilters() {
     var q = (document.getElementById("fast-search").value || "").trim().toLowerCase();
+    var excluded = q && exclusions.find(function(r) { return r[0].toLowerCase() === q || r[1] === q; });
+    document.getElementById("fast-exclusion").textContent = excluded
+      ? [excluded[0], {{ _('Primera exclusión', 'First exclusion')|tojson }}, stages[excluded[2]] || excluded[2], excluded[3]].filter(Boolean).join(" · ")
+      : "";
     var ind = document.getElementById("fast-industry").value;
     var gate = document.getElementById("fast-gate").value;
     table.setFilter(function(row) {

@@ -211,7 +211,8 @@ def _screen(strategy: str, data_cutoff: str, output_dir: str, limit: int) -> Lis
 
         apply_entry_veto(rows, veto_profile)
     counts = Counter("PASS" if d["passed"] else d["failure_type"] for d in rows)
-    keep = ("ticker", "cik", "name", "sic", "profile", "passed", "failure_type", "reasons", "branches", "missing", "calculated")
+    keep = ("ticker", "cik", "name", "sic", "profile", "passed", "failure_type", "reasons", "branches", "missing",
+            "calculated", "publication", "inflection")
     Path(output_dir, "filter.json").write_text(json.dumps(
         {"data_cutoff": data_cutoff, "counts": dict(counts), "issuers": len(universe), "with_facts": len(listed),
          "companies": [{k: d[k] for k in keep} for d in rows]},

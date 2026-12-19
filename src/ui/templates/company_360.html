@@ -650,7 +650,12 @@
       <tbody>
         {% for fh in tr.fast_history %}
         <tr>
-          <td class="num">{{ fh.data_cutoff }}</td>
+          <td class="num">{{ fh.data_cutoff }}
+            <div class="small text-secondary" title="{{ fh.accn or '' }}">
+              {% if fh.period_end %}{{ fh.form }} · {{ _('Periodo', 'Period') }} {{ fh.period_end }} · {{ _('Publicado', 'Filed') }} {{ fh.filed }}
+              {% else %}{{ _('Periodo no documentado', 'Undocumented period') }}{% endif %}
+            </div>
+          </td>
           <td class="num">v{{ fh.strategy_version }}</td>
           <td>
             <span class="fed-pill fed-pill-{{ 'green' if fh.gate == 'auto' else ('amber' if fh.gate == 'manual' else 'none') }}">

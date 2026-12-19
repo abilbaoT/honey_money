@@ -1606,6 +1606,17 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
             ),
         )
 
+    # Excluded issuers are searchable but must not create pairs or enter the scored cohorts.
+    exclusions = [
+        [r["ticker"], cik, r.get("failure_type"), next(iter(r.get("reasons") or []), ""), bool(r.get("inflection"))]
+        for cik, r in filter_by_cik.items() if not r.get("passed") and r.get("ticker")
+    ]
+    distressed = set(scores.get("distress_blocked") or [])
+    exclusions.extend([r["ticker"], cik, "DISTRESS", "", False]
+                      for cik, r in filter_by_cik.items() if r.get("ticker") in distressed)
+    conn.execute("UPDATE fast_run SET exclusions_json=? WHERE id=?",
+                 (json.dumps(exclusions, ensure_ascii=False), run_id))
+
     # A rerun of the same cut replaces its results, including resolved vetoes.
     conn.execute("DELETE FROM fast_company_result WHERE fast_run_id=?", (run_id,))
     historical = is_control or conn.execute(
@@ -1642,6 +1653,7 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
                 "penalties": rec["penalties"],
                 "reason": rec["reason"],
                 "pillars_json": rec["pillars_json"],
+                "publication_json": json.dumps(filter_by_cik.get(rec["cik"], {}).get("publication") or {}),
             },
             ["fast_run_id", "cik"],
         )

@@ -497,7 +497,10 @@ def test_bias_report_summarizes_selected_vs_universe():
         {"ticker": "A", "quality": {"score": 88.0}, "valuation": {"score": 95.0, "yields": {"no_growth_value": {"value": 1.0}, "operating_income": {"value": 0.12}, "gross_profit": {"value": 0.40}}}, "selection": {"selected": True}},
         {"ticker": "B", "quality": {"score": 82.0}, "valuation": {"score": 25.0, "yields": {"no_growth_value": {"value": 0.22}, "operating_income": {"value": 0.03}, "gross_profit": {"value": 0.10}}}, "selection": {"selected": False}},
     ]
+    recs[1]["selection"]["gate"] = "manual"
     rep = bias.compute(uni, recs, strat)
+    assert rep["manual"]["count"] == 1
+    assert rep["manual"]["quality_median"] == 82.0
     assert rep["selected"]["count"] == 1 and rep["universe"]["count"] == 2
     assert rep["selected"]["yields_median"]["no_growth_value"] == pytest.approx(1.0)
     assert rep["selected"]["dividend_payers_share"] == 1.0 and rep["universe"]["dividend_payers_share"] == 0.5

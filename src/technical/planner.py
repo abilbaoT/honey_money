@@ -14,7 +14,7 @@ Hard rules (never overridden by any LLM):
 """
 from datetime import date, timedelta
 from decimal import Decimal, ROUND_DOWN
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from src.deep import fmt as F
 from src.technical.config import entry_tranche_expiry_weeks, exit_policy, exit_sma_weeks, exit_split_base, exit_step1_sma_weeks, load
@@ -58,11 +58,22 @@ def evaluate_thesis_entry_gate(
     }
 
 
+def adjusted_step1_share(base: float, atr_pct: float, cfg: Optional[Dict[str, Any]] = None) -> float:
+    rules = (cfg or load())["rules"]["trend_exit"]
+    if atr_pct >= rules["high_vol_atr_pct_exit_shift"]:
+        base += rules["high_vol_step1_add"]
+    elif 0 < atr_pct <= rules["low_vol_atr_pct_exit_shift"]:
+        base += rules["low_vol_step1_add"]
+    lo, hi = rules["exit_split_bounds"]
+    return round(max(lo, min(hi, base)), 2)
+
+
 def compute_exit_steps(
     te_raw: Dict[str, Any],
     strategy_id: str,
     atr_pct: float = 0.0,
     cfg: Optional[Dict[str, Any]] = None,
+    base_split: Optional[Sequence[float]] = None,
 ) -> Dict[str, Any]:
     """Builds the 2-step technical overextension exit plan (Step 1 earlier signal, Step 2 definitive trend signal).
 
@@ -71,46 +82,43 @@ def compute_exit_steps(
     """
     c = cfg or load()
     te_cfg = c["rules"]["trend_exit"]
-    base_s1, base_s2 = exit_split_base(c, strategy_id)
+    atr_pct = te_raw.get("atr_pct", atr_pct) or 0.0
+    base_s1, base_s2 = base_split or exit_split_base(c, strategy_id)
     hi_atr = float(te_cfg["high_vol_atr_pct_exit_shift"])
     lo_atr = float(te_cfg["low_vol_atr_pct_exit_shift"])
-    hi_add = float(te_cfg["high_vol_step1_add"])
-    lo_add = float(te_cfg["low_vol_step1_add"])
-    b_lo, b_hi = te_cfg.get("exit_split_bounds") or [0.35, 0.75]
 
     from src import i18n
     ch = i18n.choose
-    adj = 0.0
     reason = ch(
         f"reparto base de la estrategia ({F.pct(base_s1, 0)} / {F.pct(base_s2, 0)})",
         f"strategy base split ({F.pct(base_s1, 0)} / {F.pct(base_s2, 0)})",
     )
     if atr_pct >= hi_atr:
-        adj = hi_add
         reason = ch(
             f"volatilidad alta (ATR {F.pct(atr_pct)} ≥ {F.pct(hi_atr)}): adelanta peso al 1.er escalón desde el base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}",
             f"high volatility (ATR {F.pct(atr_pct)} >= {F.pct(hi_atr)}): front-loads Step 1 from base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}",
         )
     elif 0.0 < atr_pct <= lo_atr:
-        adj = lo_add
         reason = ch(
             f"volatilidad baja (ATR {F.pct(atr_pct)} ≤ {F.pct(lo_atr)}): deja correr más hasta el 2.º escalón desde el base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}",
             f"low volatility (ATR {F.pct(atr_pct)} <= {F.pct(lo_atr)}): lets more run to Step 2 from base {F.pct(base_s1, 0)}/{F.pct(base_s2, 0)}",
         )
 
-    s1 = round(max(float(b_lo), min(float(b_hi), base_s1 + adj)), 2)
+    s1 = adjusted_step1_share(base_s1, atr_pct, c)
     s2 = round(1.0 - s1, 2)
 
     s1_trig = bool(te_raw.get("step1_triggered"))
     s2_trig = bool(te_raw.get("step2_triggered") or te_raw.get("status") == "TREND_BROKEN")
     sma_w = te_raw.get("strategy_sma_weeks") or exit_sma_weeks(c, strategy_id)
+    first_w = te_raw.get("step1_sma_weeks") or exit_step1_sma_weeks(c, strategy_id)
+    missing = ch("Sin confirmación semanal", "No weekly confirmation")
     steps = [
         {
             "step": 1,
             "label": ch("Escalón 1 · Reducción preventiva", "Step 1 · Preventive reduction"),
             "share_pct": s1,
             "trigger_level": te_raw.get("step1_level"),
-            "reference": te_raw.get("step1_reference") or te_raw.get("structural_support_source") or ch("soporte estructural / señal previa", "structural support / early signal"),
+            "reference": ch(f"SMA {first_w} semanas", f"{first_w}-week SMA"),
             "triggered": s1_trig,
             "status": ch("ACTIVADO", "TRIGGERED") if s1_trig else ch("VIGILAR", "WATCH"),
         },
@@ -119,11 +127,15 @@ def compute_exit_steps(
             "label": ch("Escalón 2 · Salida definitiva (fin de tendencia)", "Step 2 · Final exit (trend broken)"),
             "share_pct": s2,
             "trigger_level": te_raw.get("step2_level") or te_raw.get("strategy_sma_level"),
-            "reference": te_raw.get("step2_reference") or ch(f"SMA {sma_w} semanas", f"{sma_w}-week SMA"),
+            "reference": ch(f"SMA {sma_w} semanas", f"{sma_w}-week SMA"),
             "triggered": s2_trig,
             "status": ch("ACTIVADO", "TRIGGERED") if s2_trig else ch("VIGILAR", "WATCH"),
         },
     ]
+    for step in steps:
+        if step["trigger_level"] is None:
+            step["status"] = missing
+            step["triggered"] = False
     return {"split": [s1, s2], "split_reason": reason, "steps": steps}
 
 
@@ -721,11 +733,12 @@ def build_position_plan(
     te_raw = profile.get("trend_exit") or {}
     strat_id_cur = deep_ctx.get("strategy_id") or ""
     strat_sma_w = exit_sma_weeks(c, strat_id_cur)
-    strat_sma_lvl = te_raw.get("strategy_sma_level") or (te_raw.get("sma_50w") if strat_sma_w == 50 else te_raw.get("sma_40w"))
+    strat_sma_lvl = te_raw.get("strategy_sma_level")
     wk_c = te_raw.get("weekly_close")
     below_strat_sma = te_raw.get("below_strategy_sma", bool(wk_c is not None and strat_sma_lvl is not None and wk_c < strat_sma_lvl))
     exit_2step = compute_exit_steps(te_raw, strat_id_cur, atr_pct=atr_pct, cfg=c)
-    threshold = exit_policy(strat_id_cur).get("overextension_vprof_below")
+    policy = exit_policy(strat_id_cur)
+    threshold = policy.get("overextension_vprof_below")
     exit_plan = {
         "vprof_below": threshold,
         "trend_exit_status": te_raw.get("status", "INSUFFICIENT_DATA"),
@@ -738,6 +751,7 @@ def build_position_plan(
         "strategy_sma_weeks": strat_sma_w,
         "strategy_sma_level": strat_sma_lvl,
         "weekly_close": wk_c,
+        "price_date": te_raw.get("price_date"),
         "below_strategy_sma": below_strat_sma,
         "exit_split": exit_2step["split"],
         "exit_split_reason": exit_2step["split_reason"],
@@ -746,7 +760,12 @@ def build_position_plan(
             f"Señales técnicas al corte. Solo cuentan para la salida si vProf < {threshold}. Comprueba ambas condiciones en Seguimiento.",
             f"Technical signals at cutoff. Exit criteria also require vProf < {threshold}. Check both conditions in Tracking.",
         ),
-    } if threshold is not None else {}
+    } if threshold is not None and policy.get("overextension_sma_weeks") else {}
+    if exit_plan and strat_sma_lvl is None:
+        exit_plan["guidance"] = ch(
+            f"Sin confirmación semanal de SMA {strat_sma_w}. El soporte es solo contexto. ",
+            f"No weekly confirmation for the {strat_sma_w}-week SMA. Support is context only. ",
+        ) + exit_plan["guidance"]
 
     # Overall plan reliability
     tech_rel = profile.get("technical_reliability", "MEDIUM")

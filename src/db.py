@@ -1451,9 +1451,17 @@ ALTER TABLE datum ADD COLUMN heading TEXT;
 ALTER TABLE datum ADD COLUMN excerpt TEXT;
 """
 
+SCHEMA_21 = """
+ALTER TABLE fast_company_result ADD COLUMN publication_json TEXT;
+"""
+
+SCHEMA_22 = """
+ALTER TABLE fast_run ADD COLUMN exclusions_json TEXT NOT NULL DEFAULT '[]';
+"""
+
 MIGRATIONS = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10,
               SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18, SCHEMA_19,
-              SCHEMA_20]     # applied in order; an applied migration is never edited
+              SCHEMA_20, SCHEMA_21, SCHEMA_22]     # applied in order; an applied migration is never edited
 
 
 def db_path() -> Path:

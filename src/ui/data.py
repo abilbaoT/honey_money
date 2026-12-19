@@ -371,7 +371,9 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
         return {"available": False, "runs": [], "selected": None, "summary": {}, "companies": [], "bias_html": "", "strategies": list_strategies()}
 
     try:
-        fr_meta = conn.execute("SELECT summary_json, bias_html FROM fast_run WHERE id = ?", (selected_meta["id"],)).fetchone()
+        fr_meta = conn.execute("SELECT summary_json, bias_html, exclusions_json FROM fast_run WHERE id = ?",
+                               (selected_meta["id"],)).fetchone()
+        exclusions = json.loads(fr_meta["exclusions_json"]) if fr_meta else []
         saved_summary = json.loads(fr_meta["summary_json"] or "{}") if fr_meta else {}
         bias_html = st.localize_bias_html((fr_meta["bias_html"] or "") if fr_meta else "")
 
@@ -391,6 +393,14 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
         auto_t = float(saved_summary.get("auto_threshold", auto_t))
         manual_t = float(saved_summary.get("manual_threshold", manual_t))
         max_auto = int(saved_summary.get("max_auto_companies", max_auto))
+        previous = {
+            row["cik"]: json.loads(row["pillars_json"])
+            for row in conn.execute(
+                "SELECT cik, pillars_json FROM fast_company_result WHERE fast_run_id=("
+                "SELECT id FROM fast_run WHERE strategy_id=? AND is_control=0 AND data_cutoff<? "
+                "ORDER BY data_cutoff DESC, id DESC LIMIT 1)", (strat_id, selected_meta["data_cutoff"])
+            )
+        }
         companies: List[Dict[str, Any]] = []
         for r in rows:
             qual = r["quality"]
@@ -409,7 +419,17 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
             # Single action rule: run DEEP only if eligible and no current DEEP (or rerun explicitly permitted)
             can_send_deep = (gate in ("auto", "manual") and not deep_id) or (bool(deep_id) and can_rerun)
 
+            prior = previous.get(r["cik"], {})
+            changes = {k: round(value - prior[k], 2) for k, value in json.loads(r["pillars_json"]).items()
+                       if value is not None and prior.get(k) is not None}
+            distances = {}
+            if comb is not None:
+                distances = {"auto": round(comb - auto_t, 2), "manual": round(comb - manual_t, 2)}
+            if qual is not None:
+                distances["quality"] = round(qual - qmin, 2)
             companies.append({
+                "pillar_changes": changes,
+                "gate_distances": distances,
                 "rank": r["rank"],
                 "selected": gate == "auto",
                 "gate": gate,
@@ -480,6 +500,8 @@ def load_fast_run_view(run_name: Optional[str] = None) -> Dict[str, Any]:
             "runs": runs,
             "selected": selected_meta,
             "summary": funnel,
+            "exclusions": exclusions,
+            "inflections": [ticker for ticker, _, _, _, spike in exclusions if spike],
             "companies": companies,
             "industries": industries,
             "bias_html": bias_html,
@@ -2314,7 +2336,7 @@ def _build_company_tracking(
     # 2. FAST runs history for this (cik, strategy_id)
     from src.monitoring.triggers import load_fast_history_for_exit
 
-    fast_history = load_fast_history_for_exit(conn, cik, strategy_id, today_iso, limit=12) if is_studied else []
+    fast_history = load_fast_history_for_exit(conn, cik, strategy_id, today_iso) if is_studied else []
 
     # 3. Block A: Strategy exit criteria (shared config-driven evaluators with `monitoring/triggers.py`)
     exit_criteria: List[Dict[str, Any]] = []
@@ -2330,8 +2352,8 @@ def _build_company_tracking(
         )
 
         pos_open_row = conn.execute(
-            "SELECT opened_at FROM portfolio_position WHERE cik=? AND status='open' LIMIT 1",
-            (cik,),
+            "SELECT opened_at FROM portfolio_position WHERE cik=? AND strategy_id=? AND status='open' LIMIT 1",
+            (cik, strategy_id),
         ).fetchone()
         opened_at = pos_open_row["opened_at"] if pos_open_row else None
         entry_q = entry_quality_for_target(conn, cik, strategy_id, opened_at, today_iso)
@@ -2342,6 +2364,7 @@ def _build_company_tracking(
 
         det = evaluate_deterioration_state(
             strat_cfg, fast_history, entry_quality=entry_q, agile_metrics=agile_m, watch_margins=watch_margins,
+            entry_date=opened_at,
         )
         if det["applicable"]:
             det_title = (
@@ -2364,9 +2387,10 @@ def _build_company_tracking(
                 "note": det_note,
             })
 
-        if det["mode"] == "quality_or_mandate":
+        if em.get("overextension_vprof_below") is not None:
             vprof = latest_fast.get("vprof") if latest_fast else None
-            ov = evaluate_overextension_state(ticker_sym, strategy_id, vprof, stock_df, today_iso, strat_cfg)
+            ov = evaluate_overextension_state(ticker_sym, strategy_id, vprof, stock_df, today_iso, strat_cfg,
+                                              conn=conn, cik=cik)
             if ov["applicable"]:
                 sma_info = ov["sma_info"]
                 te_info = ov["te_info"]
@@ -2382,6 +2406,12 @@ def _build_company_tracking(
 
                 parts_cur: List[str] = []
                 parts_cur.append(f"vProf {F.num(float(vprof), 1)}" if vprof is not None else "vProf —")
+                if ov.get("cross_date"):
+                    parts_cur.append(choose("Cruce", "Crossing") + f" {ov['cross_date']}")
+                if ov.get("suggested_fraction") is not None:
+                    parts_cur.append(choose("Sugerido", "Suggested") + f" {ov['suggested_fraction']:.0%}")
+                if ov.get("executed_fraction"):
+                    parts_cur.append(choose("Ejecutado", "Executed") + f" {ov['executed_fraction']:.1%}")
                 if step1_w and step1_lvl is not None:
                     parts_cur.append(
                         choose(
@@ -2406,11 +2436,9 @@ def _build_company_tracking(
                     )
                 exit_criteria.append({
                     "key": "overextension",
-                    "title": choose("Sobreextensión (2 escalones técnicos)", "Overextension (2 technical steps)"),
-                    "rule_label": choose(
-                        f"vProf < {vprof_th:.0f} + señal técnica de tendencia (2 escalones)",
-                        f"vProf < {vprof_th:.0f} + technical trend signal (2 steps)",
-                    ),
+                    "title": choose("Sobreextensión", "Overextension"),
+                    "rule_label": f"vProf < {vprof_th:g}" + (
+                        choose(f" + SMA semanal {sma_wks}", f" + {sma_wks}w SMA") if sma_wks else ""),
                     "current_text": " · ".join(parts_cur),
                     "status_label": ov["label"],
                     "color": ov["color"],
@@ -2424,10 +2452,7 @@ def _build_company_tracking(
                             f"Suggested split: {ov['exit_split_reason']}.",
                         )
                         if ov.get("exit_split_reason")
-                        else choose(
-                            "Solo activa vigilancia técnica cuando coincide valoración exigente (vProf) con el plan de salida en 2 escalones.",
-                            "Only activates technical monitoring when demanding valuation (vProf) aligns with the 2-step exit plan.",
-                        )
+                        else ov.get("reason") or ""
                     ),
                 })
 
@@ -2448,7 +2473,7 @@ def _build_company_tracking(
         "confirm_rules": confirm_rules,
         "cross_confirmed": cross_confirmed,
         "triggered_groups": sorted(triggered_groups),
-        "fast_history": fast_history,
+        "fast_history": fast_history[:12],
         "reviews": reviews,
         "latest_review": reviews[0] if reviews else None,
     }

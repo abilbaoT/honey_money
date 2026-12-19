@@ -308,7 +308,7 @@ def test_fast_deterioration_and_overextension_exit_monitoring(tmp_path: Path, mo
     from src.screening.config.settings import settings
 
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
-    # Seed latest FAST runs for VALUE_INVESTING and MID_LARGE_COMPOUNDER (2 consecutive cuts for CMP2 persistence)
+    # Two independent reports for CMP2 after entry.
     r_val = tmp_path / "runs" / "2026-12-05_value-investing"
     r_ml_prev = tmp_path / "runs" / "2026-10-05_mid-large"
     r_ml = tmp_path / "runs" / "2026-12-05_mid-large"
@@ -334,7 +334,8 @@ def test_fast_deterioration_and_overextension_exit_monitoring(tmp_path: Path, mo
     (r_ml_prev / "filter.json").write_text(json.dumps({
         "companies": [
             {"cik": "0000000002", "ticker": "CMP1", "passed": True},
-            {"cik": "0000000003", "ticker": "CMP2", "passed": True},
+            {"cik": "0000000003", "ticker": "CMP2", "passed": True,
+             "publication": {"period_end": "2026-06-30", "filed": "2026-08-01", "form": "10-Q", "accn": "q2"}},
         ]
     }), encoding="utf-8")
     (r_ml / "company_scores.json").write_text(json.dumps({
@@ -349,14 +350,15 @@ def test_fast_deterioration_and_overextension_exit_monitoring(tmp_path: Path, mo
     (r_ml / "filter.json").write_text(json.dumps({
         "companies": [
             {"cik": "0000000002", "ticker": "CMP1", "passed": True},
-            {"cik": "0000000003", "ticker": "CMP2", "passed": True},
+            {"cik": "0000000003", "ticker": "CMP2", "passed": True,
+             "publication": {"period_end": "2026-09-30", "filed": "2026-11-01", "form": "10-Q", "accn": "q3"}},
         ]
     }), encoding="utf-8")
 
     conn = connect(tmp_path / "t.db")
     _seed_tracked(conn, cik="0000000001", ticker="VAL1", strategy="VALUE_INVESTING", deep_cutoff="2026-10-01", in_portfolio=True)
     _seed_tracked(conn, cik="0000000002", ticker="CMP1", strategy="MID_LARGE_COMPOUNDER", deep_cutoff="2026-10-01", in_portfolio=True)
-    _seed_tracked(conn, cik="0000000003", ticker="CMP2", strategy="MID_LARGE_COMPOUNDER", deep_cutoff="2026-10-01", in_portfolio=True)
+    _seed_tracked(conn, cik="0000000003", ticker="CMP2", strategy="MID_LARGE_COMPOUNDER", deep_cutoff="2026-07-01", in_portfolio=True)
     from src import state as _st
     _st.import_fast_run_to_db(conn, r_val)
     _st.import_fast_run_to_db(conn, r_ml_prev)
@@ -444,7 +446,8 @@ def test_compounders_option_a_persistence_and_sharp_quality_drop():
     ml_cfg = load_strategy("mid-large")
     # 1st S2 dip (57 < 60, drop -13 pts < 18): watch (amber), NOT exit
     h1 = [
-        {"data_cutoff": "2026-12-05", "passed_filter": 1, "quality": 57.0, "combined": 58.0},
+        {"data_cutoff": "2026-12-05", "passed_filter": 1, "quality": 57.0, "combined": 58.0,
+         "period_end": "2026-09-30", "form": "10-Q", "filed": "2026-11-05", "accn": "q3"},
         {"data_cutoff": "2026-09-05", "passed_filter": 1, "quality": 70.0, "combined": 72.0},
     ]
     r1 = evaluate_deterioration_state(ml_cfg, h1, entry_quality=70.0)
@@ -452,11 +455,11 @@ def test_compounders_option_a_persistence_and_sharp_quality_drop():
     assert r1["color"] == "amber"
     assert r1["s2_streak"] == 1
 
-    # 2nd consecutive S2 cut -> confirmed exit (red)
+    # A different filing period, not another run of the same quarter.
     h2 = [
-        {"data_cutoff": "2027-03-05", "passed_filter": 1, "quality": 56.0, "combined": 57.0},
-        {"data_cutoff": "2026-12-05", "passed_filter": 1, "quality": 57.0, "combined": 58.0},
-        {"data_cutoff": "2026-09-05", "passed_filter": 1, "quality": 70.0, "combined": 72.0},
+        {"data_cutoff": "2027-03-05", "passed_filter": 1, "quality": 56.0, "combined": 57.0,
+         "period_end": "2026-12-31", "form": "10-K", "filed": "2027-02-20", "accn": "fy"},
+        *h1,
     ]
     r2 = evaluate_deterioration_state(ml_cfg, h2, entry_quality=70.0)
     assert r2["status"] == "exit"
@@ -469,6 +472,57 @@ def test_compounders_option_a_persistence_and_sharp_quality_drop():
     assert r3["status"] == "exit"
     assert r3["color"] == "red"
     assert r3["delta_quality"] == pytest.approx(-19.0)
+
+
+def test_compounders_need_independent_post_entry_periods():
+    from src.monitoring.triggers import evaluate_deterioration_state
+    from src.strategy import load
+
+    cfg = load("mid-large")
+    q3 = dict(data_cutoff="2026-12-05", period_end="2026-09-30", form="10-Q",
+              filed="2026-11-05", accn="3", quality=59, strategy_version="1")
+    repeat = dict(q3, data_cutoff="2026-12-08")
+    amend = dict(repeat, form="10-Q/A", filed="2026-12-07", accn="3a")
+    fy = dict(q3, data_cutoff="2027-03-02", period_end="2026-12-31", form="10-K",
+              filed="2027-03-01", accn="4")
+
+    def check(*events, entry="2026-09-01"):
+        result = evaluate_deterioration_state(cfg, events, entry_quality=70, entry_date=entry)
+        return result["s2_streak"], result["status"]
+
+    assert check(repeat, q3) == (1, "watch")
+    assert check(amend, q3) == (1, "watch")
+    assert check(fy, amend, q3) == (2, "exit")
+    assert check(fy, dict(amend, quality=60), q3) == (1, "watch")
+    assert check(fy, dict(repeat, quality=None), q3) == (2, "exit")
+    assert check(fy, q3, entry="2026-11-06") == (1, "watch")
+    assert check(fy, dict(q3, strategy_version="0")) == (1, "watch")
+    assert check(fy, dict(q3, period_end="2026-06-30")) == (1, "watch")
+    assert check(fy, dict(q3, passed_filter=False, failure_type="ECONOMIC", quality=None)) == (2, "exit")
+    assert check(fy, dict(q3, passed_filter=False, failure_type="DATA_QUALITY")) == (1, "watch")
+    assert check(fy, dict(q3, data_cutoff=fy["data_cutoff"], filed=fy["filed"])) == (2, "exit")
+    assert check(fy, dict(fy, form="10-Q")) == (1, "watch")
+    assert check(dict(fy, filed="2027-03-03"), q3)[1] != "exit"
+    assert check(dict(fy, quality=None), q3)[0] == 0
+    assert check(fy, dict(q3, cik="another")) == (1, "watch")
+    assert check(fy, dict(q3, accn=fy["accn"])) == (1, "watch")
+    assert check(fy, dict(q3, quality=60.01)) == (1, "watch")
+    assert check(fy, dict(q3, quality=59.99)) == (2, "exit")
+    assert check(fy, dict(q3, quality=60)) == (1, "watch")
+
+
+def test_missing_entry_quality_cannot_be_supplied_by_a_later_score(tmp_path):
+    from src.monitoring.triggers import entry_quality_for_target
+
+    conn = connect(tmp_path / "entry.db")
+    conn.execute("INSERT INTO company(cik,ticker,name) VALUES ('1','T','Test')")
+    conn.execute("INSERT INTO fast_run(id,run_dir,strategy_id,strategy_version,data_cutoff) "
+                 "VALUES (1,'cut','MID_LARGE_COMPOUNDER','1','2026-10-09')")
+    conn.execute("INSERT INTO fast_company_result(fast_run_id,cik,ticker,name,quality) "
+                 "VALUES (1,'1','T','Test',80)")
+    assert entry_quality_for_target(conn, "1", "MID_LARGE_COMPOUNDER", "2026-10-08") is None
+    assert entry_quality_for_target(conn, "1", "MID_LARGE_COMPOUNDER", "2026-10-09") == 80
+    conn.close()
 
 
 def test_small_cap_option_a_agile_cross_confirmation_and_survival_guard():

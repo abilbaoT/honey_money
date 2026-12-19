@@ -162,17 +162,37 @@ def is_session(day: date) -> bool:
     return day.weekday() < 5 and day not in _market_holidays(day.year)
 
 
+@lru_cache(maxsize=2048)
+def week_end_session(friday: date) -> date:
+    while not is_session(friday):
+        friday -= timedelta(days=1)
+    return friday
+
+
 def complete_week_rows(dates: pd.DatetimeIndex, cutoff: str) -> pd.Series:
     """Map each completed W-FRI period to its last actual session."""
-    observed = dates[dates <= pd.Timestamp(cutoff)]
+    observed = dates[dates <= pd.Timestamp(cutoff)].normalize().unique()
+    observed = observed[[is_session(d) for d in observed.date]]
     last = pd.Series(observed, index=observed).resample("W-FRI").max().dropna()
     last = last.loc[:cutoff]
-    def complete(friday, actual):
-        end = friday.date()
-        while not is_session(end):
-            end -= timedelta(days=1)
-        return actual.date() >= end
-    return last.loc[[complete(f, d) for f, d in last.items()]]
+    return last.loc[[d.date() == week_end_session(f.date()) for f, d in last.items()]]
+
+
+def consecutive_weekly_closes(weekly: pd.DataFrame, cutoff: Optional[str] = None) -> pd.Series:
+    """A missing closing session breaks a moving average; never silently shorten its calendar."""
+    if weekly.empty:
+        return pd.Series(dtype=float)
+    closes = pd.to_numeric(weekly["close"], errors="coerce")
+    if "datetime" in weekly:
+        closes.index = pd.to_datetime(weekly["datetime"])
+        closes = closes.sort_index().asfreq("W-FRI")
+        if cutoff is not None:
+            expected = pd.offsets.Week(weekday=4).rollback(pd.Timestamp(cutoff))
+            if closes.index[-1] != expected:
+                return closes.iloc[:0]
+    valid = np.isfinite(closes) & (closes > 0)
+    gaps = np.flatnonzero(~valid)
+    return closes.iloc[gaps[-1] + 1:] if len(gaps) else closes
 
 
 def resample_weekly(df_daily: pd.DataFrame, cutoff: Optional[str] = None) -> pd.DataFrame:
@@ -180,13 +200,20 @@ def resample_weekly(df_daily: pd.DataFrame, cutoff: Optional[str] = None) -> pd.
     if df_daily.empty:
         return pd.DataFrame()
     df = df_daily.copy()
-    df["datetime"] = pd.to_datetime(df["datetime"])
+    df["datetime"] = pd.to_datetime(df["datetime"]).dt.normalize()
+    df = df.drop_duplicates("datetime", keep="last")
+    df = df.loc[df["datetime"].dt.date.map(is_session)]
+    if df.empty:
+        return pd.DataFrame()
     df = df.set_index("datetime").sort_index()
-    labels = complete_week_rows(df.index, cutoff or df.index[-1].date().isoformat()).index
+    actual = complete_week_rows(df.index, cutoff or df.index[-1].date().isoformat())
     weekly = df.resample("W-FRI").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
     )
-    return weekly.loc[labels].reset_index()
+    weekly = weekly.loc[actual.index]
+    weekly["close"] = df.loc[actual.to_numpy(), "close"].to_numpy()
+    weekly["price_date"] = actual
+    return weekly.reset_index()
 
 
 def calculate_returns(df_daily: pd.DataFrame, rules: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,5 +1,5 @@
 {
-  "version": "1.3.4",
+  "version": "1.3.5",
   "description": "Configuration for Portfolio, Watchlist, Investment Journal, New Money Assistant, fast market updates, dividend withholding defaults and portfolio risk alerts.",
   "base_currency": "EUR",
   "market": {
@@ -50,6 +50,7 @@
     "exit_reasons": [
       {"id": "tesis_debilitada_rota", "label": "Tesis debilitada / rota", "label_en": "Weakened / broken thesis"},
       {"id": "precio_sobre_valor", "label": "Precio por encima de valor", "label_en": "Price above estimated value"},
+      {"id": "overextension_step1", "label": "Sobreextensión · reducción del primer escalón", "label_en": "Overextension · step 1 reduction"},
       {"id": "mejor_alternativa", "label": "Mejor alternativa", "label_en": "Better alternative"},
       {"id": "rebalanceo_peso", "label": "Rebalanceo por peso", "label_en": "Position weight rebalancing"},
       {"id": "error_analisis", "label": "Error de análisis", "label_en": "Analysis error"},

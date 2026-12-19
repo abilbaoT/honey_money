@@ -678,3 +678,24 @@ def test_a_new_rule_never_inherits_the_checks_of_a_deleted_one(tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM rule_check WHERE rule_id = ?", (new_id,)).fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_first_exclusions_are_searchable_but_never_become_candidates(tmp_path):
+    import json
+    from src import db, state
+
+    run = tmp_path / "2026-12-18_small"
+    run.mkdir()
+    (run / "company_scores.json").write_text(json.dumps({
+        "strategy_id": "SMALL_CAP_ASYMMETRY", "data_cutoff": "2026-12-18", "companies": [],
+    }))
+    (run / "filter.json").write_text(json.dumps({"companies": [
+        {"ticker": "TEST", "cik": "1", "passed": False, "failure_type": "ECONOMIC",
+         "reasons": ["spike", "dilution"], "inflection": True},
+    ]}))
+    conn = db.connect(tmp_path / "sample.db")
+    rid = state.import_fast_run_to_db(conn, run)
+    saved = conn.execute("SELECT exclusions_json FROM fast_run WHERE id=?", (rid,)).fetchone()
+    assert json.loads(saved[0]) == [["TEST", "0000000001", "ECONOMIC", "spike", True]]
+    assert conn.execute("SELECT COUNT(*) FROM fast_company_result").fetchone()[0] == 0
+    conn.close()
