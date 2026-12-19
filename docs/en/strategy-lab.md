@@ -24,7 +24,7 @@ Building strategies with a historical simulator makes it tempting to tweak thres
 
 - **Start with an economic thesis first:** every filter or scoring metric should have a clear business reason *before* you look at the backtest.
 - **Keep rule counts small:** 4–7 robust metrics with sensible `P10 → P98` curves generalize far better than 20 tightly fitted cutoffs.
-- **Check sensitivity.** Vary one threshold at a time. Quick mode uses annual filings for listed companies. Full mode adds quarterly filings and a mechanical DEEP entry check. Both draft curves remain exposed to survivorship bias. Engine Track Record shows separate delisting stress tests for the reference strategies.
+- **Check sensitivity.** Compare the draft with an untouched clone and vary one threshold at a time. Quick mode uses annual filings and cannot confirm adjacent quarters. Full mode adds quarterly filings, a mechanical DEEP check and separate delisting stress tests (`0%`, `−50%`, `−100%`). These are assumed returns, not recovered prices. Both modes retain survivorship bias and omit the documentary 10-K check.
 - **Track out-of-sample going forward:** once activated, let **Engine Track Record** record weekly live cohorts so you can verify performance on unseen future data.
 
 ---

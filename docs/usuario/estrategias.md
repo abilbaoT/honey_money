@@ -14,10 +14,12 @@ Honey Money incluye tres estrategias base listas para usar —y clonables en el 
 | **Tasa exigida en DEEP** | **9 %** anual | **10 %** anual | **11 %** anual |
 | **Puerta FAST → DEEP** | Auto `≥ 90` · Manual `80–90` (calidad `≥ 70`) | Auto `≥ 85` · Manual `75–85` (calidad `≥ 60`) | Auto `≥ 85` · Manual `75–85` (calidad `≥ 55`) |
 | **Peso calidad / precio** | 65 % calidad / 35 % precio | 85 % calidad / 15 % precio | 75 % calidad / 25 % precio |
-| **Salida por deterioro (calibrada)** | Nota combinada FAST `< 75` o fallo de mandato | Dos cortes FAST consecutivos con calidad `< 60` o fallo de mandato, o caída de calidad `≥ 18 pts` desde la entrada | Un corte FAST con calidad `< 55` o fallo de mandato, doble confirmación ágil o guarda de solvencia/dilución |
+| **Salida por deterioro (calibrada)** | Nota combinada FAST `< 75` o fallo de mandato | Dos periodos financieros consecutivos con calidad `< 60` o fallo de mandato, o caída de calidad `≥ 18 pts` desde la entrada | Un corte FAST con calidad `< 55` o fallo de mandato, doble confirmación ágil o guarda de solvencia/dilución |
 | **Salida por sobreextensión** | Integrada en combinada `< 75` | `vProf < 35` + 2 escalones semanales (`50 %` bajo `SMA 30s` / `50 %` bajo `SMA 50s`) | `vProf < 50` + 2 escalones semanales (`60 %` bajo `SMA 20s` / `40 %` bajo `SMA 40s`) |
 
-*Cifras procedentes de la configuración vigente (`Value Investing 2.2.2 / DEEP 1.5.1`, `Compounders 4.2.3 / DEEP 2.2.1`, `Small Caps 4.4.3 / DEEP 2.2.1`). Tope de seguridad: **10** candidatas automáticas por estrategia.*
+*Cifras procedentes de la configuración vigente (`Value Investing 2.2.2 / DEEP 1.5.2`, `Compounders 4.2.4 / DEEP 2.2.2`, `Small Caps 4.4.4 / DEEP 2.2.2`). Tope de seguridad: **10** candidatas automáticas por estrategia.*
+
+El valor de empresa nulo o negativo no sirve de denominador ni permite deducir una rentabilidad implícita. El suelo de valoración solo se aplica a valores positivos. En FAST, busca el símbolo exacto para ver la primera exclusión. Las posibles inflexiones por picos de ventas se muestran aparte y no abren la puerta a DEEP.
 
 ---
 
@@ -38,7 +40,7 @@ Honey Money incluye tres estrategias base listas para usar —y clonables en el 
 - **Nota de calidad (4 pilares iguales al 25 %):** *Rentabilidad del capital* (ROIC, ROIIC 3 años, margen de mantenimiento), *Ventaja competitiva* (margen bruto, estabilidad y beneficio bruto sobre activos), *Calidad del crecimiento* (orgánico y por acción) y *Balance*.
 - **Valoración y DEEP (tasa 10 %):** comprueba si cada dólar reinvertido rinde por encima del 10 %, la pista de crecimiento y si el precio ya descuenta expectativas irreales.
 - **Salida calibrada:**
-  - *Por deterioro:* la aplicación cuenta **dos cortes FAST consecutivos** con calidad `< 60` o fallo de mandato. También avisa ante una caída de calidad `≥ 18` puntos desde la entrada. El estudio cuenta nuevas publicaciones financieras. Dos ejecuciones FAST en fechas distintas pueden usar las mismas cuentas.
+  - *Por deterioro:* el primer periodo con calidad `< 60` o pérdida de mandato activa vigilancia. El segundo consecutivo confirma el deterioro. Cuentan los 10-Q y 10-K publicados tras la entrada, no las ejecuciones de FAST. Una enmienda corrige su periodo; un trimestre sin datos no confirma ni une dos trimestres separados. Una recuperación reinicia la racha. Una caída de al menos 18 puntos desde una calidad inicial conocida activa el aviso de inmediato, incluso por encima de 60. En 360° se distinguen corte, cierre fiscal y publicación. Las fichas antiguas sin periodo documentado no aportan una confirmación.
   - *Por sobreextensión:* cuando `vProf < 35`, activa la vigilancia técnica en **2 escalones semanales** (`50 %` bajo `SMA 30s` y `50 %` bajo `SMA 50s`, ajustado a la volatilidad de la acción).
 
 ---
@@ -56,6 +58,10 @@ Honey Money incluye tres estrategias base listas para usar —y clonables en el 
 
 ## Cómo se calibraron las 3 estrategias con el estudio histórico (2012–2026)
 
+Las cifras siguientes son la **referencia original**, no una previsión ni el resultado de reconstruir hoy los precios. El Registro distingue los umbrales del estudio (85/80/80) de los automáticos de FAST (90/85/85). Superar el mandato no basta para superar esas puertas. En FAST, sitúa el cursor sobre el nombre para ver las distancias, las penalizaciones y los cambios de pilares frente al corte anterior.
+
+La reconstrucción semanal utiliza los precios recuperables y un universo reconstruido. El PIB sin revisiones fechadas se identifica como última versión con desfase estimado. El contraste documental del 10-K no se simula. Los avisos técnicos no son movimientos: sin media semanal completa, el soporte solo aporta contexto. El reparto histórico fijo y el adaptado por ATR se comparan por separado. El seguimiento de las predicciones originales de 2027 exige esperar a que venzan.
+
 La tabla resume la **política aprobada** del estudio `strategy_comparison v1.3.0` (777 viernes del 06/01/2012 al 20/11/2026, revisión `2d7d807`). La simulación base usó 2.400 cotizadas con precios e historial XBRL. Otras 3.030 empresas desaparecidas o sin precio con datos de capital flotante sirvieron para pruebas de estrés separadas. Queda riesgo de sesgo de supervivencia. A1 asigna la liquidez a `BIL` y A2 a `SPY`.
 
 | Política aprobada (calibrada `v1.3.0`) | Umbral validado | Rentabilidad anual histórica (A1 en `BIL`) | Caída máxima | Sharpe |
@@ -70,6 +76,21 @@ La tabla resume la **política aprobada** del estudio `strategy_comparison v1.3.
     Las tres estrategias anteriores y sus reglas de salida fueron **calibradas sobre este mismo periodo histórico (2012–2026)**. Aunque se aplicó disciplina *point-in-time*, costes realistas y estrés explícito de empresas desaparecidas, **es esperable que parte del resultado histórico se deba a sobreajuste dentro de muestra (*in-sample overfitting*)**. Estos números sirven para comparar la coherencia relativa entre reglas, **no son una promesa ni una proyección de rentabilidad futura**. La comprobación real fuera de muestra se registra hacia adelante en la pantalla **Registro del motor (`/track-record`)**.
 
 ### De la simulación a las puertas de la app
+
+`strategy_comparison 1.4.0` · 2012-01-06 – 2026-11-20 · 777 viernes
+
+Universo reconstruido con sesgo de supervivencia residual. Sin contraste documental 10-K.
+
+| Estrategia | Puerta | CAGR A1 | CAGR A2 | Exposición A1 | Posiciones medias | Semanas solo efectivo |
+|---|---|---:|---:|---:|---:|---:|
+| Value Investing | Automática ≥ 90 | 9,69 % | 16,19 % | 51,8 % | 4,07 | 0 |
+| Value Investing | Estudio ≥ 85 | 15,78 % | 17,05 % | 93,4 % | 9,56 | 0 |
+| Mid/Large Compounders | Automática ≥ 85 | 10,14 % | 17,62 % | 41,9 % | 3,12 | 0 |
+| Mid/Large Compounders | Estudio ≥ 80 | 20,12 % | 22,06 % | 85,5 % | 8,01 | 0 |
+| Small & Micro Caps | Automática ≥ 85 | 4,24 % | 15,66 % | 8,8 % | 0,75 | 392 |
+| Small & Micro Caps | Estudio ≥ 80 | 21,66 % | 26,86 % | 70,7 % | 6,31 | 0 |
+
+Tabla generada por `honey_money study compare --offline --rebuild` (`guide.es.md`, junto a `results.json`). Se comparan los umbrales, no la intervención personal ni la lectura de informes. La exposición es la fracción media invertida en empresas. Con una puerta más exigente se pasa más tiempo en el activo de liquidez: por ejemplo, Small Caps no tuvo posiciones en 392 de los 777 viernes con el umbral automático. No se eligieron umbrales por el resultado.
 
 1. **En la app, la puerta automática se fija 5 puntos por encima** (`90` en Value, `85` en Compounders y Small Caps) para evitar análisis DEEP masivos cada semana.
 2. **Toda la franja validada queda abierta en la puerta manual** (`80–90` en Value, `75–85` en Compounders y Small Caps), para que tú elijas qué empresas estudiar a fondo.

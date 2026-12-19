@@ -31,7 +31,7 @@ El simulador histórico es una herramienta muy potente, pero también es fácil 
 - **Empieza con una tesis económica, no buscando correlaciones al azar.** Escribe en un párrafo qué tipo de empresa buscas, cuál es su peligro principal y qué tendría que ocurrir para salir.
 - **Vigila el sobreajuste (*overfitting*).** Si pruebas decenas de combinaciones de pesos y umbrales sobre el periodo 2012–2026 hasta maximizar el resultado pasado, parte de esa mejora será ruido histórico. Prefiere reglas sencillas, pocos parámetros y umbrales que funcionen razonablemente bien en un rango amplio (no solo en un punto exacto).
 - **Revisa el tiempo en liquidez y la concentración.** Una estrategia con 95 de corte puede sacar una cifra brillante con 3 operaciones en 14 años y dejar el dinero parado el 85 % del tiempo.
-- **Revisa el efecto de las empresas desaparecidas.** El Registro del motor muestra pruebas de estrés con pérdidas del `50 %` o del `100 %` para las estrategias de referencia. El Laboratorio no aplica esas pérdidas a la curva de tu borrador.
+- **Revisa el efecto de las empresas desaparecidas.** El modo completo separa las hipótesis de retorno del `0 %`, `−50 %` y `−100 %` de la curva observada. Son pruebas de estrés, no precios recuperados. Persiste sesgo de supervivencia. El modo rápido usa solo informes anuales y no puede confirmar dos trimestres adyacentes. El histórico no reproduce el contraste documental del 10-K. Compara el borrador con el clon intacto antes de interpretar una diferencia de rentabilidad.
 - **Pruébala primero en modo mecánico** sobre unas pocas candidatas reales antes de pasar a la lectura documental con LLM.
 
 ---
