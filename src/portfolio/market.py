@@ -132,6 +132,68 @@ def classify_sic(sic: Optional[str]) -> Tuple[str, str]:
     return c12, ff48["names"].get(c48_key, c48_key)
 
 
+def sync_symbols(conn, cutoff):
+    """Import dated snapshots once. A missing class is never filled with the canonical symbol."""
+    known = {r[0] for r in conn.execute("SELECT DISTINCT as_of FROM security_symbol")}
+    for path in sorted((settings.DATA_DIR / "universe").glob("universe_snapshot_*.json")):
+        day = path.stem.removeprefix("universe_snapshot_")
+        if day > cutoff or day in known:
+            continue
+        issuers = json.loads(path.read_text(encoding="utf-8")).get("canonical_issuers", [])
+        rows = {(day, str(x["cik"]).zfill(10), str(sym).upper()) for x in issuers
+                for sym in (x.get("classes_included") or [x.get("symbol")]) if sym}
+        if rows:
+            with conn:
+                conn.executemany("INSERT OR IGNORE INTO security_symbol VALUES (?,?,?)", sorted(rows))
+
+
+def quote_symbol(conn, cik, ticker, cutoff):
+    """Resolve a saved class at the cutoff. Only consecutive single-class observations allow renaming."""
+    ticker = ticker.upper()
+    cik = str(cik).zfill(10)
+    latest = conn.execute("SELECT max(as_of) FROM security_symbol WHERE as_of<=?", (cutoff,)).fetchone()[0]
+    if not latest:
+        return ticker
+    owners = {r[0] for r in conn.execute(
+        "SELECT DISTINCT cik FROM security_symbol WHERE symbol=? AND as_of<=?", (ticker, cutoff))}
+    if owners and owners != {cik}:
+        return None
+    symbols = [r[0] for r in conn.execute(
+        "SELECT symbol FROM security_symbol WHERE cik=? AND as_of=?", (cik, latest))]
+    if ticker in symbols:
+        return ticker
+    if not owners or len(symbols) != 1:
+        return None
+    last = conn.execute("SELECT max(as_of) FROM security_symbol WHERE cik=? AND symbol=? AND as_of<=?",
+                        (cik, ticker, cutoff)).fetchone()[0]
+    ambiguous = conn.execute(
+        "SELECT day FROM (SELECT DISTINCT as_of AS day FROM security_symbol WHERE as_of BETWEEN ? AND ?) days "
+        "LEFT JOIN security_symbol ON security_symbol.as_of=days.day AND cik=? "
+        "GROUP BY days.day HAVING count(symbol)<>1 LIMIT 1",
+        (last, latest, cik)).fetchone()
+    if ambiguous or conn.execute("SELECT 1 FROM security_symbol WHERE symbol=? AND cik<>? AND as_of<=?",
+                                 (symbols[0], cik, cutoff)).fetchone():
+        return None
+    return symbols[0]
+
+
+def tracked_quotes(conn, symbols, cutoff, **kwargs):
+    """Map prices back to operation symbols without attributing another class or issuer's history."""
+    requested = set(symbols)
+    mapped = {}
+    for cik, ticker in conn.execute(
+        "SELECT cik,ticker FROM portfolio_position UNION SELECT cik,ticker FROM watchlist_item "
+        "UNION SELECT cik,ticker FROM technical_plan UNION SELECT cik,ticker FROM company "
+        "WHERE cik IN (SELECT cik FROM analysis)"
+    ):
+        if ticker in requested:
+            mapped.setdefault(ticker, set()).add(quote_symbol(conn, cik, ticker, cutoff))
+    names = {t: next(iter(v)) if len(v) == 1 else None for t, v in mapped.items()}
+    active = {s: names.get(s, s) for s in requested}
+    batch = fetch_market_batch(sorted({s for s in active.values() if s}), cutoff, **kwargs)
+    return {t: batch[s] for t, s in active.items() if s in batch}
+
+
 def _latest_universe_index() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """Loads latest data/universe/universe_snapshot_*.json -> (by_ticker, by_cik)."""
     udir = settings.DATA_DIR / "universe"
@@ -139,7 +201,7 @@ def _latest_universe_index() -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[
     by_cik: Dict[str, Dict[str, Any]] = {}
     if not udir.is_dir():
         return by_ticker, by_cik
-    snaps = sorted(udir.glob("universe_snapshot_*.json"))
+    snaps = sorted(p for p in udir.glob("universe_snapshot_*.json") if p.stem[-10:] <= date.today().isoformat())
     if not snaps:
         return by_ticker, by_cik
     try:
@@ -185,6 +247,17 @@ def resolve_us_company(conn: sqlite3.Connection, ticker_or_cik: str) -> Dict[str
     by_ticker, by_cik = _latest_universe_index()
     uni_rec = by_cik.get(raw.zfill(10)) if raw.isdigit() else by_ticker.get(raw)
 
+    if not raw.isdigit():
+        owners = {r[0] for r in conn.execute(
+            "SELECT cik FROM security_symbol WHERE symbol=? AND as_of<=? UNION SELECT cik FROM company "
+            "WHERE upper(ticker)=? UNION SELECT cik FROM portfolio_trade WHERE upper(ticker)=?",
+            (raw, date.today().isoformat(), raw, raw))}
+        if uni_rec:
+            owners.add(uni_rec["cik"])
+        if len(owners) > 1:
+            raise ValueError(i18n.choose("Símbolo ambiguo. Indica el CIK.", "Ambiguous symbol. Enter the CIK."))
+        if row is None and uni_rec:
+            row = conn.execute("SELECT * FROM company WHERE cik=?", (uni_rec["cik"],)).fetchone()
     if row is None and uni_rec is None and not raw.isdigit():
         # A former ticker still written on the user's own records (a position, Watchlist item or trade
         # kept after the issuer changed symbol) leads to the same CIK, so its links keep working.
@@ -222,15 +295,16 @@ def resolve_us_company(conn: sqlite3.Connection, ticker_or_cik: str) -> Dict[str
     if row is not None and row["industry"] and ff12 == "Other":
         ff12 = row["industry"]
 
-    upsert(
-        conn,
-        "company",
-        {"cik": cik, "ticker": ticker, "name": name, "sic": sic, "industry": ff12},
-        ["cik"],
-    )
+    canonical = by_cik.get(cik, {}).get("ticker") or ticker
+    upsert(conn, "company", {"cik": cik, "ticker": canonical, "name": name, "sic": sic, "industry": ff12}, ["cik"])
+    if uni_rec and not raw.isdigit():
+        ticker = raw
+    elif raw.isdigit() and uni_rec:
+        ticker = canonical
     return {
         "cik": cik,
         "ticker": ticker,
+        "canonical": canonical,
         "name": name,
         "sic": sic,
         "industry_ff12": ff12,

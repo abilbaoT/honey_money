@@ -7,7 +7,7 @@ reused when all of these match:
 
 - the CRC-32 of the company's entry in companyfacts.zip (changes when the SEC updates it);
 - the latest filing date visible at the cutoff;
-- the code signature (the source files the extraction imports, pinned requirements and
+- the code signature (the source files the extraction imports and
   config/financial_data.json), so a change of the extraction or of the tag list recomputes everything,
   while a change elsewhere (UI, portfolio, DEEP...) keeps the cache.
 
@@ -56,7 +56,11 @@ def extraction_sources() -> List[Path]:
     stack = list(EXTRACTION_ENTRY)
     while stack:
         name = stack.pop()
-        if name in seen:
+        if name in seen or name in {
+            "src.paths", "src.db", "src.strategy_registry", "src.fetch.sec_http", "src.i18n",
+            "src.screening.config.settings", "src.screening.parallel",
+        } or name.startswith("src.deep"):
+            # Transport, storage paths and presentation do not compute financial facts.
             continue
         f = _module_file(name)
         if f is None:
@@ -73,18 +77,15 @@ def extraction_sources() -> List[Path]:
 
 @lru_cache(maxsize=1)
 def code_signature() -> str:
-    """sha256 of the sources of the extraction, the pinned requirements and the tag list (cache key)."""
+    """Portable key for extraction logic and effective catalog, independent of install layout."""
+    from src.financials.config import load_config
+
     h = hashlib.sha256()
-    files = extraction_sources() + [REPO_ROOT / "requirements.txt", config_dir() / "financial_data.json"]
-    for f in files:
-        if not f.is_file():
-            continue
-        try:
-            rel = str(f.relative_to(REPO_ROOT))
-        except ValueError:
-            rel = f.name
-        h.update(rel.encode())
-        h.update(f.read_bytes())
+    for f in extraction_sources():
+        h.update(f.name.encode())
+        h.update(f.read_text(encoding="utf-8").encode())
+    h.update((config_dir() / "financial_data.json").read_text(encoding="utf-8").encode())
+    h.update(load_config().version.encode())
     return h.hexdigest()
 
 

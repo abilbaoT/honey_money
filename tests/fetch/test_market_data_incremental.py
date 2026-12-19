@@ -297,3 +297,18 @@ def test_a_session_in_progress_is_never_taken_as_a_close(monkeypatch):
     # a day without a session (weekend) keeps everything
     monkeypatch.setattr(MD, "_now_new_york", lambda: pd.Timestamp("2026-12-19 10:00", tz="America/New_York"))
     assert list(MD._normalize_frame(raw).index) == list(idx)
+
+
+def test_massive_retry_and_fallback_without_live_requests(monkeypatch):
+    from unittest.mock import Mock
+    from requests import Timeout
+    client = Mock()
+    waits = []
+    monkeypatch.setattr(MD.time, "sleep", waits.append)
+    success = Mock(status_code=200)
+    success.json.return_value = {"results": [{"T": "TEST", "c": 12, "v": 5}]}
+    client.get.side_effect = [Mock(status_code=429), Timeout(), success]
+    assert MD._fetch_massive_grouped_day("2026-12-16", "", client)["TEST"] == (12, 5)
+    assert len(waits) == 2
+    client.get.side_effect = [Mock(status_code=429)] * 3
+    assert MD._fetch_massive_grouped_day("2026-12-16", "", client) is None

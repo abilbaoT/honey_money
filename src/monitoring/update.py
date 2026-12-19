@@ -20,7 +20,7 @@ from src.monitoring.config import load as load_mon_cfg
 from src.monitoring.news import sync_company_news
 from src.monitoring.triggers import evaluate_triggers
 from src.portfolio.config import load as load_pf_cfg
-from src.portfolio.market import fetch_market_batch
+from src.portfolio.market import tracked_quotes
 from src.portfolio.update import _tracked_tickers, run_fast_update
 
 logger = logging.getLogger(__name__)
@@ -57,7 +57,7 @@ def run_full_update(
         mon_cfg = load_mon_cfg()
         bench = pf_cfg["market"]["benchmark_symbol"]
         tickers = _tracked_tickers(db, cutoff=cut, cfg=pf_cfg)
-        market_data = fetch_market_batch(
+        market_data = tracked_quotes(db,
             sorted(set(tickers) | {bench}),
             cut,
             online=False,

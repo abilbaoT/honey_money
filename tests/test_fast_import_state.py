@@ -105,3 +105,22 @@ def test_a_test_cut_of_a_few_issuers_never_becomes_the_latest_cut(tmp_path):
     keep = state.get_pair_state(conn, "0000000001", "MID_LARGE_COMPOUNDER", as_of="2026-12-08")
     assert (keep["stage"], keep["fast_gate"]) == ("fast_candidate", "auto")
     conn.close()
+
+
+def test_replaying_earlier_run_preserves_company_and_live_veto(tmp_path):
+    with connect(tmp_path / "test.db") as conn:
+        ck = "0000000001"
+        sid = "MID_LARGE_COMPOUNDER"
+        new = _write_run(tmp_path, "2026-12-10", [], filter_rows=[
+            {"cik": ck, "ticker": "NEW", "passed": False, "failure_type": "ENTRY_VETO", "reasons": ["risk"]}])
+        old = _write_run(tmp_path, "2026-10-10", [_company(ck, "OLD", "auto", 91)])
+        state.import_fast_run_to_db(conn, new)
+        state.sync_all_states(conn, as_of="2026-12-15")
+        before = conn.execute("SELECT * FROM company_strategy_state").fetchall()
+        rid = state.import_fast_run_to_db(conn, old)
+        assert conn.execute("SELECT ticker FROM company WHERE cik=?", (ck,)).fetchone()[0] == "NEW"
+        assert state.fast_entry_veto(conn, ck, sid, "2026-12-15")
+        assert not state.fast_entry_veto(conn, ck, sid, "2026-10-10")
+        assert conn.execute("SELECT ticker FROM fast_company_result WHERE fast_run_id=?", (rid,)).fetchone()[0] == "OLD"
+        assert conn.execute("SELECT * FROM company_strategy_state").fetchall() == before
+    conn.close()

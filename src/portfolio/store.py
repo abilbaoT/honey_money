@@ -25,6 +25,7 @@ from src.portfolio.market import (
     fx_on_date,
     latest_close,
     resolve_us_company,
+    quote_symbol,
     sector_label,
     split_factor_between,
 )
@@ -124,7 +125,7 @@ def add_to_watchlist(
     from src.labels import strategy_label
 
     comp = resolve_us_company(conn, ticker_or_cik)
-    st.ensure_company(conn, comp["cik"], comp["ticker"], comp["name"], comp["sic"], comp["industry_ff48"] or comp["industry_ff12"])
+    st.ensure_company(conn, comp["cik"], comp["canonical"], comp["name"], comp["sic"], comp["industry_ff48"] or comp["industry_ff12"])
     tw = _validate_target_weight(target_weight)
     target_price = _validate_target_price(target_price)
     sid = normalize_strategy_id(strategy_id) if strategy_id else _default_strategy_for_cik(conn, comp["cik"])
@@ -296,7 +297,8 @@ def lookup_autofill(
 
     fx_df = fetch_eurusd(max(tdate, date.today().isoformat()), online=online)
     fx = fx_on_date(fx_df, tdate)
-    mkt = fetch_market_batch([comp["ticker"]], max(tdate, date.today().isoformat()), online=online).get(comp["ticker"])
+    symbol = quote_symbol(conn, comp["cik"], comp["ticker"], tdate)
+    mkt = fetch_market_batch([symbol], tdate, online=online).get(symbol) if symbol else None
     px, px_date = latest_close(mkt, cutoff=tdate) if mkt is not None else (None, None)
 
     return {
@@ -333,7 +335,8 @@ def check_trade_price(
 
     tdate = str(trade_date)[:10]
     comp = resolve_us_company(conn, ticker_or_cik)
-    mkt = fetch_market_batch([comp["ticker"]], max(tdate, date.today().isoformat()), online=online).get(comp["ticker"])
+    symbol = quote_symbol(conn, comp["cik"], comp["ticker"], tdate)
+    mkt = fetch_market_batch([symbol], tdate, online=online).get(symbol) if symbol else None
     close, close_date = latest_close(mkt, cutoff=tdate) if mkt is not None else (None, None)
     if close is None or (date.fromisoformat(tdate) - date.fromisoformat(close_date[:10])).days > 7:
         return None
@@ -552,7 +555,7 @@ def record_trade(
     comp = resolve_us_company(conn, ticker_or_cik)
     resolved_sid = normalize_strategy_id(strategy_id) if strategy_id else _default_strategy_for_cik(conn, comp["cik"])
     st.ensure_company(
-        conn, comp["cik"], comp["ticker"], comp["name"], comp["sic"],
+        conn, comp["cik"], comp["canonical"], comp["name"], comp["sic"],
         comp["industry_ff48"] or comp["industry_ff12"],
         is_external=(resolved_sid == "EXTERNAL"),
     )
@@ -581,6 +584,9 @@ def record_trade(
         (comp["cik"],),
     ).fetchone()
 
+    if open_pos is not None and comp["ticker"] != open_pos["ticker"]:
+        if quote_symbol(conn, comp["cik"], open_pos["ticker"], tdate) != comp["ticker"]:
+            raise ValueError("La clase de acciones no coincide con la posición abierta.")
     now = _now()
     if ttype == "BUY":
         if open_pos is not None:

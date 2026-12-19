@@ -21,8 +21,9 @@ def test_repo_checkout_paths_default(monkeypatch):
     assert paths.app_home_dir() == paths.repo_root()
     assert paths.default_data_dir() == paths.repo_root() / "data"
     assert paths.env_file() == paths.repo_root() / ".env"
-    assert paths.user_strategies_dir() == paths.repo_root() / "config" / "strategies"
-    assert paths.user_deep_strategies_dir() == paths.repo_root() / "config" / "deep_strategies"
+    from src.screening.config.settings import settings
+    assert paths.user_strategies_dir() == settings.DATA_DIR / "custom_strategies"
+    assert paths.user_deep_strategies_dir() == settings.DATA_DIR / "custom_deep_strategies"
 
 
 def test_packaged_mode_separates_bundled_config_and_user_data(monkeypatch, tmp_path):
@@ -61,6 +62,7 @@ def test_dual_dir_custom_strategy_discovery(monkeypatch, tmp_path):
     # Create a custom user strategy + deep profile in user dir
     custom_s = json.loads(orig_s.read_text(encoding="utf-8"))
     custom_s["strategy_id"] = "MY_PACKAGED_TEST"
+    custom_s["metadata"].update(short="my_packaged_test", aliases=[])
     custom_s["metadata"]["cli_key"] = "my-packaged-test"
     custom_s["metadata"]["display_name"] = "My Packaged Test"
     (user_s / "my_packaged_test.json").write_text(json.dumps(custom_s), encoding="utf-8")
@@ -103,3 +105,13 @@ def test_pyproject_bundles_config_and_ui_assets():
     assert 'honey_money = "src.cli:main"' in text
     assert (paths.repo_root() / "instalar.bat").is_file()
     assert (paths.repo_root() / "install.sh").is_file()
+
+
+def test_duplicate_ids_and_aliases_cannot_shadow_an_installed_strategy(tmp_path):
+    cfg = json.loads(next(reg.STRATEGIES_DIR.glob("*.json")).read_text(encoding="utf-8"))
+    clone = tmp_path / "second.json"
+    for sid in (cfg["strategy_id"], "SECOND"):
+        cfg["strategy_id"] = sid
+        clone.write_text(json.dumps(cfg), encoding="utf-8")
+        with pytest.raises(ValueError):
+            reg._load_specs((reg.STRATEGIES_DIR, tmp_path), ())

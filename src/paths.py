@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from contextlib import contextmanager, closing
+import sqlite3
 import os
 from pathlib import Path
 import sys
@@ -67,14 +69,19 @@ def env_file() -> Path:
 
 
 def user_strategies_dir() -> Path:
-    if is_repo_checkout():
-        return config_dir() / "strategies"
     from src.screening.config.settings import settings
     return settings.DATA_DIR / "custom_strategies"
 
 
 def user_deep_strategies_dir() -> Path:
-    if is_repo_checkout():
-        return config_dir() / "deep_strategies"
     from src.screening.config.settings import settings
     return settings.DATA_DIR / "custom_deep_strategies"
+
+
+@contextmanager
+def exclusive_access(path: Path):
+    """Serialize local writers across processes. SQLite releases the lock even after a crash."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path, timeout=30)) as lock:
+        lock.execute("BEGIN EXCLUSIVE")
+        yield

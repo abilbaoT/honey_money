@@ -1117,22 +1117,22 @@ def run(cutoff: str, refresh: bool = False) -> Path:
             (
                 "shares_outstanding",
                 shares_val,
-                "POINT_IN_TIME_VERIFIED" if shares_val is not None else "MISSING",
+                "NOT_POINT_IN_TIME_VERIFIED" if shares_val is not None else "MISSING",
                 "SHARES",
                 shares_eff or "",
                 "SEC_EDGAR",
                 f"SEC_COMPANYFACTS_ZIP_FILED_LE_{DATA_CUTOFF.replace('-', '_')}",
-                shares_val is not None,
+                False,
             ),
             (
                 "market_cap",
                 mcap_val,
-                "POINT_IN_TIME_VERIFIED" if mcap_val is not None else "NOT_POINT_IN_TIME_VERIFIED",
+                "NOT_POINT_IN_TIME_VERIFIED" if mcap_val is not None else "MISSING",
                 "USD",
                 mcap_eff,
-                "DERIVED_FROM_POINT_IN_TIME_INPUTS",
-                "PRICE_X_POINT_IN_TIME_SHARES",
-                mcap_val is not None,
+                "HISTORICAL_UNADJUSTED",
+                "PRICE_X_HISTORICAL_SHARES",
+                False,
             ),
         ]
 

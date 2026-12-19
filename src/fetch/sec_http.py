@@ -47,7 +47,7 @@ LIMITER = TokenBucketLimiter()
 
 def user_agent() -> str:
     ua = (settings.SEC_USER_AGENT or "").strip()
-    if not ua or ua == "investment_bot@example.com" or "@" not in ua:
+    if not ua or ua.lower().endswith(("@example.com", "@ejemplo.com")) or "@" not in ua:
         raise RuntimeError("SEC_USER_AGENT is not set in .env (the SEC requires a name and an email).")
     return ua
 

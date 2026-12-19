@@ -32,6 +32,8 @@ def _profiles_index() -> Dict[str, tuple[Path, Dict[str, Any]]]:
             data = json.loads(p.read_text(encoding="utf-8"))
             sid = data.get("strategy_id")
             if sid:
+                if sid in out:
+                    raise ValueError(f"Duplicate DEEP profile: {sid}")
                 out[sid] = (p, data)
     return out
 

@@ -26,6 +26,15 @@
   {% endif %}
 </div>
 
+{% if view.maintenance.protected_excess_mb %}
+<div class="alert alert-warning">{{ _('Exceso de caché por archivos protegidos o recientes', 'Cache over budget due to recent or protected files') }} · {{ view.maintenance.protected_excess_mb }} MB · {{ view.maintenance.last_run_date }}</div>
+{% endif %}
+<details class="card card-body mb-3">
+  <summary>{{ _('Desdoblamientos', 'Splits') }} · {{ view.splits.scan_failures|length }} {{ _('fallos de escaneo', 'scan failures') }} · {{ view.splits.discrepancy_count }} {{ _('divergencias', 'discrepancies') }}</summary>
+  {% if not view.splits.registry_present %}{{ _('Registro no disponible', 'Registry unavailable') }}{% endif %}
+  {% for cik, reason in view.splits.scan_failures.items() %}<div>{{ cik }} · {{ reason }}</div>{% endfor %}
+  {% for item in view.splits['items'] %}<div>{{ item.ticker }} · {{ item.cik }} · {{ item.kind }} · {{ item.date }}</div>{% endfor %}
+</details>
 <div id="settings-job-banner" class="mb-2"></div>
 
 <div class="card mb-4">
@@ -251,6 +260,12 @@
 </form>
 
 <!-- Backup download + restore -->
+<details class="card card-body mb-3">
+  <summary>{{ _('Contenido de la copia portátil', 'Portable backup contents') }} · {{ inventory.accepted }} {{ _('decisiones de calidad aceptadas', 'accepted quality decisions') }}</summary>
+  <ul>{% for name, size in inventory.files.items() %}<li>{{ name }} · {{ size }} B</li>{% endfor %}</ul>
+  {% if inventory.missing %}{{ _('Sin archivos', 'No files') }} · {{ inventory.missing|join(', ') }}{% endif %}
+</details>
+<p class="text-secondary small">{{ _('Ambas copias conservan las citas y las decisiones de calidad. El ZIP también reemplaza estrategias propias, perfiles, borradores y resultados. No incluye credenciales, tareas transitorias, colas, registros ni cachés. Para recalcular necesitas las fuentes originales o conexión a SEC y proveedores de mercado.', 'Both backups preserve quotes and quality decisions. ZIP also replaces custom strategies, profiles, drafts and results. Credentials, transient tasks, queues, logs and caches are excluded. Recalculation requires the original sources or access to SEC and market providers.') }}</p>
 <div class="row row-cards">
   <div class="col-md-6">
     <div class="card h-100">
@@ -264,6 +279,7 @@
           {% endif %}
         </div>
         <div>
+          <a href="/settings/portable" class="btn btn-primary btn-sm">{{ _('Copia portátil (.zip)', 'Portable backup (.zip)') }}</a>
           <a href="/settings/backup" class="btn btn-outline-primary btn-sm">{{ _('Descargar copia (.db)', 'Download backup (.db)') }}</a>
         </div>
       </div>
@@ -276,14 +292,53 @@
           <h3 class="card-title mb-1">{{ _('Restaurar copia de seguridad', 'Restore backup') }}</h3>
           <div class="text-secondary small">{{ _('Comprueba la integridad del fichero y guarda automáticamente un respaldo de tu base actual antes de reemplazarla.', 'Verifies file integrity and automatically saves a backup of your current database before replacing it.') }}</div>
         </div>
-        <form method="post" action="/settings/restore" enctype="multipart/form-data" class="d-flex flex-wrap align-items-center gap-2"
+        <form id="restore-form" method="post" action="/settings/restore" enctype="multipart/form-data" class="d-flex flex-wrap align-items-center gap-2"
               onsubmit="return confirm('{{ _('¿Restaurar esta copia de seguridad? Se guardará antes un respaldo automático de tus datos actuales.', 'Restore this backup? An automatic backup of your current data will be saved first.') }}');">
-          <input type="file" name="backup_file" aria-label="{{ _('Copia de seguridad (.db)', 'Backup file (.db)') }}" accept=".db,.sqlite,.sqlite3" class="form-control form-control-sm" style="max-width:260px;" required />
-          <button type="submit" class="btn btn-primary btn-sm">{{ _('Restaurar', 'Restore') }}</button>
+          <input type="file" name="backup_file" aria-label="{{ _('Copia de seguridad (.db)', 'Backup file (.db)') }}" accept=".zip,.db,.sqlite,.sqlite3" class="form-control form-control-sm" style="max-width:260px;" required />
+          <div class="w-100 small text-break" id="restore-preview" role="status"></div>
+          <button type="submit" disabled class="btn btn-primary btn-sm">{{ _('Restaurar', 'Restore') }}</button>
         </form>
       </div>
     </div>
   </div>
 </div>
+{% if copies %}
+<details class="card card-body mt-3">
+  <summary>{{ _('Copias anteriores', 'Previous backups') }} ({{ copies|length }})</summary>
+  {% for name, item in copies.items() %}
+  <form method="post" action="/settings/delete-backup" class="d-flex flex-wrap gap-2 my-2 align-items-center"
+        onsubmit="return confirm('{{ _('¿Eliminar esta copia definitivamente?', 'Permanently remove this backup?') }}')">
+    <span class="text-break">{{ name }} · {{ item.date }} · {{ item.size }} B</span>
+    <button class="btn btn-sm btn-outline-danger" name="name" value="{{ name }}">{{ _('Eliminar', 'Delete') }}</button>
+  </form>
+  {% endfor %}
+</details>
+{% endif %}
+<script>
+(function () {
+  const form = document.getElementById('restore-form');
+  const preview = document.getElementById('restore-preview');
+  const submit = form.querySelector('button');
+  form.backup_file.addEventListener('change', async function () {
+    const file = this.files[0];
+    submit.disabled = true;
+    preview.textContent = "{{ _('Comprobando…', 'Checking…') }}";
+    try {
+      const result = await fetch('/settings/preview', {method:'POST', body:new FormData(form)});
+      const info = await result.json();
+      if (this.files[0] !== file) return;
+      if (!result.ok) throw new Error(info.error);
+      const lines = Object.entries(info.files).map(([name,size]) => name + ' · ' + size + ' B');
+      lines.push("{{ _('Decisiones aceptadas', 'Accepted decisions') }} · " + info.accepted);
+      if (info.missing.length) lines.push("{{ _('Sin archivos', 'No files') }} · " + info.missing.join(', '));
+      preview.style.whiteSpace = 'pre-line';
+      preview.textContent = lines.join('\n');
+      submit.disabled = false;
+    } catch (e) {
+      preview.textContent = e.message;
+    }
+  });
+})();
+</script>
 {% endif %}
 {% endblock %}

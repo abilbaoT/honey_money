@@ -309,8 +309,12 @@ def score(run_dir: str, data_cutoff: Optional[str] = None, fetch_statements: boo
 
         _conn = _db_connect()
         try:
-            _state.import_fast_run_to_db(_conn, run_path)
-            _state.sync_all_states(_conn, as_of=data_cutoff)
+            from src.portfolio.market import sync_symbols
+            sync_symbols(_conn, data_cutoff)
+            run_id = _state.import_fast_run_to_db(_conn, run_path)
+            if _conn.execute("SELECT 1 FROM fast_run WHERE id=? AND is_latest=1", (run_id,)).fetchone():
+                # Operational state uses today's clock even when the most recent data is an older snapshot.
+                _state.sync_all_states(_conn)
         finally:
             _conn.close()
     except Exception as exc:

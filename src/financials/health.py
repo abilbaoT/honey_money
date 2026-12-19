@@ -15,7 +15,7 @@ or regression, the metric, its note and the company's own tags of its latest rep
 concept (the evidence). The LLM categorises the cause and proposes a fix citing only those tags. The proposals are
 checked against the evidence and stored as pending (`data_quality_proposal`); the user accepts or rejects each one
 (`decide()`: the application's settings or `honey_money health --accept/--reject`). Accepting an extra tag or an own
-tag pattern adds it to config/financial_data.json and raises its version; an imputation or leaving the company out
+tag pattern overlays the bundled catalog using the accepted rows; an imputation or leaving the company out
 is only recorded (it needs code or nothing). Without a model (review disabled, no API provider) the review is
 skipped and only the deterministic report is kept. Once a review is done, the case rows of the earlier runs of the
 strategy are deleted: their summary per run is enough to compare.
@@ -32,10 +32,6 @@ from src.paths import config_dir
 
 CONFIG_FILE = config_dir() / "data_health.json"
 REASON = re.compile(r"^(?P<metric>[a-z0-9_]+) missing \((?P<status>[A-Z_]+)(?::\s*(?P<note>.*))?\)?$")
-FINANCIAL_DATA = CONFIG_FILE.parent / "financial_data.json"
-TAG_TAXONOMIES = ("us-gaap", "ifrs-full", "dei", "custom")   # what config/financial_data.json can hold for a concept
-XBRL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
-
 
 def _now() -> str:
     from datetime import datetime, timezone
@@ -166,6 +162,7 @@ def splits_report(ciks: Optional[set] = None) -> Dict[str, Any]:
         "registry_present": splits.registry_path().is_file(),
         "updated_at": reg.get("updated_at"),
         "stats": reg.get("stats") or {},
+        "scan_failures": reg.get("scan_failures") or {},
         "discrepancy_count": len(items),
         "by_kind": by_kind,
         "items": items,
@@ -407,12 +404,11 @@ def proposals(conn: sqlite3.Connection, status: Optional[str] = "pending") -> Li
     return [dict(zip(cols, r)) for r in cur]
 
 
-def decide(conn: sqlite3.Connection, proposal_id: int, accept: bool, path: Path = FINANCIAL_DATA,
+def decide(conn: sqlite3.Connection, proposal_id: int, accept: bool,
            override: Optional[Dict[str, str]] = None) -> str:
-    """Accepts or rejects one proposal (with optional user adjustment of type/concept/tag before accepting).
-    Accepting an extra standard tag or an own tag pattern writes it into config/financial_data.json (raising
-    its version, so every company is extracted again at the next run); an imputation or leaving the company
-    out is only recorded. Returns what was done."""
+    """Validate edited proposals against the effective catalog before committing the decision."""
+    from src.financials.config import apply_tag, catalog, load_config
+    from src.screening.facts_cache import code_signature
     _ready(conn)
     cur = conn.execute("SELECT * FROM data_quality_proposal WHERE id = ?", (proposal_id,))
     row = cur.fetchone()
@@ -427,40 +423,13 @@ def decide(conn: sqlite3.Connection, proposal_id: int, accept: bool, path: Path 
                 p[k] = str(override[k]).strip()
     done = "rejected"
     if accept:
-        done = _apply(p, path) if p["type"] in ("add_tag", "custom_pattern") else f"accepted ({p['type']}: no configuration change)"
+        done = apply_tag(catalog(conn), p) if p["type"] in ("add_tag", "custom_pattern") else f"accepted ({p['type']}: no configuration change)"
     with conn:
         conn.execute(
             "UPDATE data_quality_proposal SET type = ?, concept = ?, tag = ?, status = ?, decided_at = ? WHERE id = ?",
             (p["type"], p["concept"], p["tag"], "accepted" if accept else "rejected", _now(), proposal_id),
         )
+    if accept:
+        load_config.cache_clear()
+        code_signature.cache_clear()
     return done
-
-
-def _apply(p: Dict[str, Any], path: Path) -> str:
-    """Adds the proposal's tag to its concept in config/financial_data.json and raises the version."""
-    data = json.loads(path.read_text(encoding="utf-8"))
-    concept = data["concepts"].get(p["concept"])
-    if concept is None:
-        raise ValueError(f"unknown concept {p['concept']!r}")
-    tax, _, tag = str(p["tag"] or "").strip().partition(":")
-    if tax not in TAG_TAXONOMIES or not XBRL_NAME.match(tag):
-        # e.g. a tag typed without its taxonomy: it would raise the version and never be read by the extraction
-        raise ValueError(f"tag {p['tag']!r} must be taxonomy:Name with taxonomy {', '.join(TAG_TAXONOMIES)}")
-    if p["type"] == "custom_pattern" or tax == "custom":
-        pattern = f"^{re.escape(tag)}$"
-        concept.setdefault("custom_patterns", [])
-        if pattern in concept["custom_patterns"]:
-            return f"own tag {tag} already in {p['concept']} (no change)"
-        concept["custom_patterns"].append(pattern)
-        what = f"own tag {tag} added to {p['concept']}"
-    else:
-        concept.setdefault(tax, [])
-        if tag in concept[tax]:
-            return f"{tax}:{tag} already in {p['concept']} (no change)"
-        concept[tax].append(tag)
-        what = f"{tax}:{tag} added to {p['concept']}"
-    data["version"] = str(int(data["version"]) + 1)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    from src.financials.config import load_config
-    load_config.cache_clear()
-    return f"{what} (financial_data.json version {data['version']})"

@@ -54,7 +54,7 @@
           </button>
         </form>
         <form method="post" action="/lab/{{ draft.slug }}/activate" class="d-inline"
-              onsubmit="return confirm('{% if current_lang() == 'en' %}Activate «{{ meta.get('display_name') or (strat.strategy_id|strategy) }}» across the entire application? FAST and DEEP JSON files will be written to config/.{% else %}¿Activar «{{ meta.get('display_name') or (strat.strategy_id|strategy) }}» en toda la aplicación? Se escribirán los ficheros JSON de FAST y DEEP en config/.{% endif %}');">
+              onsubmit="return confirm('{% if current_lang() == 'en' %}Activate «{{ meta.get('display_name') or (strat.strategy_id|strategy) }}» across the entire application? FAST and DEEP JSON files will be written to your data folder.{% else %}¿Activar «{{ meta.get('display_name') or (strat.strategy_id|strategy) }}» en toda la aplicación? Se escribirán los ficheros JSON de FAST y DEEP en tu carpeta de datos.{% endif %}');">
           <button type="submit" class="btn btn-sm btn-success" {% if validation and not validation.valid %}disabled{% endif %}>
             {% if draft.published %}{{ _('Actualizar en la app', 'Update in app') }}{% else %}{{ _('Activar en la app', 'Activate in app') }}{% endif %}
           </button>
@@ -767,11 +767,11 @@
     <form method="post" action="/lab/{{ draft.slug }}/save-json">
       <div class="row g-3 mb-2">
         <div class="col-lg-6">
-          <label class="form-label small fw-semibold">config/strategies/{{ draft.slug }}.json</label>
+          <label class="form-label small fw-semibold">data/custom_strategies/{{ draft.slug }}.json</label>
           <textarea name="strategy_json" rows="16" class="form-control font-monospace" style="font-size:0.75rem;">{{ strat|tojson(indent=2) }}</textarea>
         </div>
         <div class="col-lg-6">
-          <label class="form-label small fw-semibold">config/deep_strategies/{{ draft.slug }}.json</label>
+          <label class="form-label small fw-semibold">data/custom_deep_strategies/{{ draft.slug }}.json</label>
           <textarea name="deep_json" rows="16" class="form-control font-monospace" style="font-size:0.75rem;">{{ dp|tojson(indent=2) }}</textarea>
         </div>
       </div>
@@ -1524,57 +1524,79 @@
     ovModeSel.addEventListener("change", syncOvFields);
   }
 
-  // --- Auto-save pending form edits before "Test today" evaluates ---
+  // Keep the draft on screen on any save error, including network failures.
   var evalForm = document.getElementById("lab-header-eval-form");
   var evalBtn = document.getElementById("lab-test-today-btn");
   var jobBanner = document.getElementById("lab-job-banner");
+  var edit = document.getElementById("scoring-form") || document.getElementById("deep-form");
+  var dirty = false;
+  function showError(message) {
+    var alert = document.createElement("div");
+    alert.className = "alert alert-danger";
+    alert.setAttribute("role", "alert");
+    alert.textContent = message;
+    jobBanner.replaceChildren(alert);
+    alert.scrollIntoView({block: "center"});
+  }
+  async function saveEdits() {
+    if (!edit) return true;
+    if (edit.id === "scoring-form" && window._labSyncScoring) window._labSyncScoring();
+    if (!edit.reportValidity()) return false;
+    try {
+      var response = await fetch(edit.action, {
+        method: "POST", headers: {"X-Lab-Autosave": "1"}, body: new FormData(edit)
+      });
+      var result = await response.json();
+      if (response.ok && result.ok) {
+        dirty = false;
+        return true;
+      }
+      showError((result.errors || []).join(" · ") || L("Error de guardado", "Save error"));
+    } catch (error) {
+      showError(L("No se pudo guardar. Reintenta antes de salir.", "Save failed. Retry before leaving."));
+    }
+    return false;
+  }
+  if (edit) {
+    edit.addEventListener("input", function () { dirty = true; });
+    edit.addEventListener("change", function () { dirty = true; });
+    edit.addEventListener("click", function (ev) {
+      if (ev.target.closest("button[type=button]")) dirty = true;
+    });
+    edit.addEventListener("submit", function () { dirty = false; });
+    window.addEventListener("beforeunload", function (ev) {
+      if (dirty) { ev.preventDefault(); ev.returnValue = ""; }
+    });
+    document.querySelectorAll("a.hm-tab").forEach(function (link) {
+      link.addEventListener("click", async function (ev) {
+        if (!dirty || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        ev.preventDefault();
+        if (await saveEdits()) window.location.assign(link.href);
+      });
+    });
+  }
   if (evalForm && evalBtn) {
-    evalForm.addEventListener("submit", async function(ev) {
+    evalForm.addEventListener("submit", async function (ev) {
       ev.preventDefault();
-      var origLabel = evalBtn.textContent;
+      var label = evalBtn.textContent;
       evalBtn.disabled = true;
       try {
-        var activeEditForm = document.getElementById("scoring-form") || document.getElementById("deep-form");
-        if (activeEditForm) {
-          if (activeEditForm.id === "scoring-form" && typeof window._labSyncScoring === "function") {
-            window._labSyncScoring();
-          }
-          evalBtn.textContent = L("Guardando…", "Saving…");
-          var saveResp = await fetch(activeEditForm.action, {
-            method: "POST",
-            headers: { "X-Lab-Autosave": "1" },
-            body: new FormData(activeEditForm)
-          });
-          var saveJson = await saveResp.json().catch(function(){ return { ok: false, errors: [L("Error de guardado", "Save error")] }; });
-          if (!saveResp.ok || !saveJson.ok) {
-            var errs = (saveJson.errors || []).join(" · ") || L("Corrige los errores del formulario.", "Please fix form errors first.");
-            if (jobBanner) {
-              jobBanner.innerHTML = '<div class="alert alert-danger py-2 px-3 small mb-0">' + errs + '</div>';
-            }
-            return;
-          }
-        }
+        evalBtn.textContent = L("Guardando…", "Saving…");
+        if (!(await saveEdits())) return;
         evalBtn.textContent = L("Evaluando…", "Testing…");
-        var evalResp = await fetch(evalForm.action, {
-          method: "POST",
-          headers: { "HX-Request": "true" },
-          body: new FormData(evalForm)
+        var response = await fetch(evalForm.action, {
+          method: "POST", headers: {"HX-Request": "true"}, body: new FormData(evalForm)
         });
-        var hxRedir = evalResp.headers.get("HX-Redirect");
-        if (hxRedir) {
-          window.location.href = hxRedir;
-          return;
-        }
-        var html = await evalResp.text();
-        if (jobBanner) {
-          jobBanner.innerHTML = html;
-          if (window.htmx) window.htmx.process(jobBanner);
-        }
-      } catch (e) {
-        evalForm.submit();
+        if (!response.ok) throw new Error();
+        var redirect = response.headers.get("HX-Redirect");
+        if (redirect) { window.location.assign(redirect); return; }
+        jobBanner.innerHTML = await response.text();
+        if (window.htmx) window.htmx.process(jobBanner);
+      } catch (error) {
+        showError(L("No se pudo iniciar la evaluación.", "Could not start evaluation."));
       } finally {
         evalBtn.disabled = false;
-        evalBtn.textContent = origLabel;
+        evalBtn.textContent = label;
       }
     });
   }

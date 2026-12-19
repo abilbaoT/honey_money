@@ -99,6 +99,52 @@ def _default_short(cli_key: str) -> str:
     return cli_key.lower().replace("-", "_")
 
 
+def migrate_checkout_strategies():
+    """Relocate untracked Lab publications from old local checkouts, never tracked defaults."""
+    import subprocess
+    from src.paths import is_repo_checkout, repo_root, exclusive_access
+
+    if not is_repo_checkout() or config_dir() != repo_root() / "config" or not (repo_root() / ".git").exists():
+        return
+    root = db_path().parent
+    if root.resolve() != (repo_root() / "data").resolve():
+        return
+    try:
+        extra = subprocess.check_output(
+            ["git", "ls-files", "--others", "--", "config/strategies", "config/deep_strategies"],
+            cwd=repo_root(), text=True, stderr=subprocess.DEVNULL,
+        ).splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return
+    moves = []
+    for rel in extra:
+        src = repo_root() / rel
+        if src.suffix != ".json" or src.is_symlink() or src.parent not in (STRATEGIES_DIR, DEEP_STRATEGIES_DIR):
+            continue
+        dest = (user_strategies_dir() if src.parent == STRATEGIES_DIR else user_deep_strategies_dir()) / src.name
+        moves.append((src, dest))
+    if not moves:
+        return
+    with exclusive_access(root / ".restore.lock"):
+        clear_cache()
+        all_strategies(include_inactive=True)
+        moved = []
+        try:
+            for src, dest in moves:
+                if dest.exists():
+                    raise ValueError(f"Duplicate strategy file: {dest.name}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                src.rename(dest)
+                moved.append((src, dest))
+            clear_cache()
+            all_strategies(include_inactive=True)
+        except BaseException:
+            for src, dest in reversed(moved):
+                dest.rename(src)
+            clear_cache()
+            raise
+
+
 def strategy_dirs() -> Tuple[Path, ...]:
     """Bundled strategy dir plus writable user dir when running from a packaged install."""
     user_dir = user_strategies_dir()
@@ -127,6 +173,8 @@ def _scan_deep_profiles(deep_dirs: Tuple[Path, ...]) -> Dict[str, str]:
                 continue
             sid = str(raw.get("strategy_id") or "").strip().upper()
             if sid:
+                if sid in out:
+                    raise ValueError(f"Duplicate DEEP profile: {sid} ({p.name})")
                 out[sid] = str(raw.get("version") or "")
     return out
 
@@ -135,6 +183,7 @@ def _scan_deep_profiles(deep_dirs: Tuple[Path, ...]) -> Dict[str, str]:
 def _load_specs(s_dirs: Tuple[Path, ...], d_dirs: Tuple[Path, ...]) -> Tuple[StrategySpec, ...]:
     deep_versions = _scan_deep_profiles(d_dirs)
     by_id: Dict[str, StrategySpec] = {}
+    owners = {}
     idx = 0
     for strategies_dir in s_dirs:
         if not strategies_dir.is_dir():
@@ -175,6 +224,11 @@ def _load_specs(s_dirs: Tuple[Path, ...], d_dirs: Tuple[Path, ...]) -> Tuple[Str
             order = int(order_raw) if isinstance(order_raw, int) and not isinstance(order_raw, bool) else 100
             active = bool(meta.get("active", True))
             deep_ver = deep_versions.get(sid, "")
+            for alias in aliases:
+                token = _norm_token(alias)
+                if token in owners and owners[token] != p:
+                    raise ValueError(f"Duplicate strategy identifier {alias}: {owners[token].name}, {p.name}")
+                owners[token] = p
             by_id[sid] = StrategySpec(
                 strategy_id=sid,
                 cli_key=cli_key,

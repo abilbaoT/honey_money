@@ -238,6 +238,9 @@ def _require_run_dir(run_dir: str, needs: str, producer: str) -> None:
 
 
 def _dispatch_command(args, parser) -> int:
+    if args.command != "demo":
+        from src.strategy_registry import migrate_checkout_strategies
+        migrate_checkout_strategies()
     if getattr(args, "lang", None) and args.command != "demo":
         import os
         os.environ["HONEY_MONEY_LANG"] = args.lang

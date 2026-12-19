@@ -821,3 +821,85 @@ def test_weekly_review_dismiss_deep_read_news_filter_and_liquidity(tmp_path: Pat
         e["ticker"] == "AAPL" and e["strategy_id"] == "VALUE_INVESTING"
         for e in wl_v["eligible_options"]
     )
+
+
+def test_portable_restore_preview_rollback_and_old_copies(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from src.screening.config.settings import settings
+    from src.ui.app import create_app
+    from fastapi.testclient import TestClient
+    from src import db
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    client = TestClient(create_app())
+    db.connect().close()
+    draft = tmp_path / "lab/sample.json"
+    draft.parent.mkdir(exist_ok=True)
+    draft.write_text('{"slug":"sample","strategy":{},"deep_profile":{}}', encoding="utf-8")
+    (draft.parent / "secret.log").write_text("private", encoding="utf-8")
+    response = client.get("/settings/portable")
+    assert response.status_code == 200
+    files = {"backup_file": ("backup.zip", response.content)}
+    info = client.post("/settings/preview", files=files).json()
+    assert "lab/sample.json" in info["files"] and "lab/secret.log" not in info["files"]
+    draft.write_text('{"slug":"sample","strategy":{},"deep_profile":{},"local":true}', encoding="utf-8")
+    conn = db.connect()
+    conn.execute("INSERT INTO company(cik,ticker) VALUES ('0000000001','LIVE')")
+    conn.commit()
+    conn.close()
+    from src import recovery
+    with monkeypatch.context() as mp:
+        def fail(*args):
+            raise OSError("disk unavailable")
+        mp.setattr(recovery, "_install_database", fail)
+        assert "err=" in client.post("/settings/restore", files=files, follow_redirects=False).headers["location"]
+    assert "local" in draft.read_text()
+    conn = db.connect()
+    assert conn.execute("SELECT ticker FROM company").fetchone()[0] == "LIVE"
+    conn.close()
+    assert "msg=" in client.post("/settings/restore", files=files, follow_redirects=False).headers["location"]
+    assert "local" not in draft.read_text()
+    assert (draft.parent / "secret.log").exists()
+    previous = next(tmp_path.glob("*.pre_restore_*.zip"))
+    assert previous.name in client.get("/settings").text
+    client.post("/settings/delete-backup", data={"name": previous.name})
+    assert not previous.exists()
+    client.post("/settings/delete-backup", data={"name": "federales.db"})
+    assert db.db_path().exists()
+
+    for name in ("../escape.json", "C:/bad.json", "lab/SAMPLE.json", "lab/aux.json", "lab/linked.json"):
+        stream = io.BytesIO(response.content)
+        with zipfile.ZipFile(stream, "a") as z:
+            entry = zipfile.ZipInfo(name)
+            if "linked" in name:
+                entry.external_attr = 0o120777 << 16
+            z.writestr(entry, "{}")
+        assert client.post("/settings/preview", files={"backup_file": ("bad.zip", stream.getvalue())}).status_code == 400
+
+
+def test_class_rename_and_reused_symbol_are_not_interchangeable(tmp_path, monkeypatch):
+    from src.portfolio import market
+    from src.screening.config.settings import settings
+    import json
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    u = tmp_path / "universe"
+    u.mkdir()
+    with db.connect(tmp_path / "federales.db") as conn:
+        for i, groups in enumerate((("OLD", "A B", "REUSE"), ("NEW", "A B", "THIRD", "REUSE")), 1):
+            issuers = [{"cik": str(j).zfill(10), "symbol": syms.split()[0], "classes_included": syms.split()}
+                       for j, syms in enumerate(groups, 1)]
+            (u / f"universe_snapshot_2026-01-0{i}.json").write_text(json.dumps({"canonical_issuers": issuers}))
+        st.ensure_company(conn, "0000000002", "A", "Dual class")
+        assert market.resolve_us_company(conn, "B")["ticker"] == "B"
+        assert conn.execute("SELECT ticker FROM company WHERE cik='0000000002'").fetchone()[0] == "A"
+        market.sync_symbols(conn, "2026-01-02")
+        assert market.quote_symbol(conn, "0000000001", "OLD", "2026-01-01") == "OLD"
+        assert market.quote_symbol(conn, "0000000001", "OLD", "2026-01-02") == "NEW"
+        assert market.quote_symbol(conn, "0000000002", "B", "2026-01-02") == "B"
+        assert market.quote_symbol(conn, "0000000002", "OTHER", "2026-01-02") is None
+        assert market.quote_symbol(conn, "0000000003", "REUSE", "2026-01-02") is None
+        with pytest.raises(ValueError):
+            market.resolve_us_company(conn, "REUSE")
+    conn.close()

@@ -1477,11 +1477,11 @@ def load_technical_view(ticker: Optional[str] = None, strategy_id: Optional[str]
                 "labels": {},
             }
         from src.portfolio.allocator import recompute_live_technical_plan
-        from src.portfolio.market import fetch_market_batch
+        from src.portfolio.market import tracked_quotes
 
         today = date.today().isoformat()
         all_tickers = sorted({p["ticker"] for p in plans if p.get("ticker")})
-        mkt_batch = fetch_market_batch(all_tickers, today, online=False) if all_tickers else {}
+        mkt_batch = tracked_quotes(conn, all_tickers, today, online=False) if all_tickers else {}
         pf_by_cik: Dict[str, Dict[str, Any]] = {}
         wl_by_pair: Dict[Tuple[str, str], Dict[str, Any]] = {}
         try:
@@ -1568,7 +1568,7 @@ def load_technical_view(ticker: Optional[str] = None, strategy_id: Optional[str]
 def _load_portfolio_and_watchlist(as_of: Optional[str] = None) -> Tuple[Dict[str, Any], Dict[str, Any], Optional[str]]:
     """Loads Portfolio + Watchlist deterministically from SQLite + local caches (zero network on page load)."""
     from src.portfolio.config import load as load_pf_cfg
-    from src.portfolio.market import fetch_eurusd, fetch_market_batch
+    from src.portfolio.market import fetch_eurusd, tracked_quotes
     from src.portfolio.metrics import evaluate_portfolio, evaluate_watchlist, latest_fast_quality_map
 
     cut = as_of or date.today().isoformat()
@@ -1604,7 +1604,7 @@ def _load_portfolio_and_watchlist(as_of: Optional[str] = None) -> Tuple[Dict[str
         ).fetchall()
         bench = cfg["market"]["benchmark_symbol"]
         symbols = sorted({str(r["ticker"]).upper() for r in rows if r["ticker"]} | {bench})
-        mkt = fetch_market_batch(symbols, cut, online=False, cfg=cfg)
+        mkt = tracked_quotes(conn, symbols, cut, online=False, cfg=cfg)
         fx_df = fetch_eurusd(cut, online=False, cfg=cfg)
         fq = latest_fast_quality_map(conn)
         pf = evaluate_portfolio(conn, mkt, fx_df, mkt.get(bench), cut, fast_quality=fq, cfg=cfg)
@@ -1696,7 +1696,7 @@ def load_journal_view(ticker_filter: Optional[str] = None, strategy_filter: Opti
     evaluation vs S&P 500, frozen buy snapshots and dated personal notes."""
     from src.portfolio import journal as pf_journal
     from src.portfolio.config import load as load_pf_cfg
-    from src.portfolio.market import fetch_market_batch
+    from src.portfolio.market import tracked_quotes
 
     today_iso = date.today().isoformat()
     cfg = load_pf_cfg()
@@ -1720,7 +1720,7 @@ def load_journal_view(ticker_filter: Optional[str] = None, strategy_filter: Opti
     try:
         bench = cfg["market"]["benchmark_symbol"]
         closed_tks = [cp["ticker"] for cp in pf.get("closed_positions") or []]
-        mkt = fetch_market_batch(sorted(set(closed_tks) | {bench}), today_iso, online=False, cfg=cfg)
+        mkt = tracked_quotes(conn, sorted(set(closed_tks) | {bench}), today_iso, online=False, cfg=cfg)
         closed_eval = pf_journal.evaluate_closed_positions(conn, pf, mkt, mkt.get(bench), today_iso, cfg=cfg)
 
         raw_f = (ticker_filter or "").strip()
@@ -1807,7 +1807,7 @@ def load_allocate_view(
     """Loads the deterministic New Money Assistant crossing Macro, Portfolio, Watchlist, DEEP & Technical."""
     from src.portfolio import allocator as pf_alloc
     from src.portfolio.config import load as load_pf_cfg
-    from src.portfolio.market import fetch_market_batch
+    from src.portfolio.market import tracked_quotes
 
     today_iso = date.today().isoformat()
     cfg = load_pf_cfg()
@@ -1830,7 +1830,7 @@ def load_allocate_view(
             syms.add(p["ticker"].upper())
         for w in wl.get("active") or []:
             syms.add(w["ticker"].upper())
-        mkt = fetch_market_batch(sorted(syms), today_iso, online=False, cfg=cfg)
+        mkt = tracked_quotes(conn, sorted(syms), today_iso, online=False, cfg=cfg)
         res = pf_alloc.evaluate_new_money(
             conn=conn,
             amount=amount,
@@ -1876,7 +1876,7 @@ def load_company_360_view(
     from src.portfolio import allocator as pf_alloc
     from src.portfolio import journal as pf_journal
     from src.portfolio.config import load as load_pf_cfg
-    from src.portfolio.market import fetch_eurusd, fetch_market_batch, latest_close, resolve_us_company
+    from src.portfolio.market import fetch_eurusd, tracked_quotes, latest_close, resolve_us_company
     from src.portfolio.metrics import deep_snapshot_for_pair, evaluate_portfolio, evaluate_watchlist, latest_fast_quality_map
     from src.portfolio.store import normalize_strategy_id
 
@@ -1968,7 +1968,7 @@ def load_company_360_view(
             "SELECT ticker FROM portfolio_position UNION SELECT ticker FROM watchlist_item"
         ).fetchall()
         syms = sorted({str(r["ticker"]).upper() for r in all_tks_rows if r["ticker"]} | {ticker, bench})
-        mkt = fetch_market_batch(syms, today_iso, online=False, cfg=cfg)
+        mkt = tracked_quotes(conn, syms, today_iso, online=False, cfg=cfg)
         fx_df = fetch_eurusd(today_iso, online=False, cfg=cfg)
         fq = latest_fast_quality_map(conn)
         pf = evaluate_portfolio(conn, mkt, fx_df, mkt.get(bench), today_iso, fast_quality=fq, cfg=cfg)
@@ -3014,7 +3014,8 @@ def load_settings_health_view() -> Dict[str, Any]:
     conn = _connect_if_exists()
     cfg = health.config()
     labels = {r["id"]: i18n.pick(r, "label") for r in cfg["categories"]}
-    fd = json.loads(health.FINANCIAL_DATA.read_text(encoding="utf-8"))
+    from src.monitoring.maintenance import last_maintenance
+    fd = load_config()
     concepts = sorted(load_config().concepts.keys())
     no_model_why = health.no_model()
 
@@ -3025,7 +3026,9 @@ def load_settings_health_view() -> Dict[str, Any]:
             "pending_proposals": [],
             "decided_proposals": [],
             "concepts": concepts,
-            "financial_data_version": fd.get("version"),
+            "financial_data_version": fd.version,
+            "splits": health.splits_report(),
+            "maintenance": last_maintenance(),
             "no_model_why": no_model_why,
             "category_labels": labels,
         }
@@ -3096,7 +3099,9 @@ def load_settings_health_view() -> Dict[str, Any]:
             "pending_proposals": pending,
             "decided_proposals": decided,
             "concepts": concepts,
-            "financial_data_version": fd.get("version"),
+            "financial_data_version": fd.version,
+            "splits": health.splits_report(),
+            "maintenance": last_maintenance(),
             "no_model_why": no_model_why,
             "category_labels": labels,
         }

@@ -52,17 +52,21 @@ def host_allowed(host_header: str, extra: Set[str]) -> bool:
 
 
 def same_origin(method: str, host_header: str, origin: Optional[str], fetch_site: Optional[str],
-                referer: Optional[str]) -> bool:
+                referer: Optional[str], scheme: Optional[str] = None) -> bool:
     """True when a state-changing request comes from a page served by this same app."""
     if method.upper() in _SAFE_METHODS:
         return True
     host = (host_header or "").strip().lower()
     if origin is not None:
         o = origin.strip().lower()
-        return o != "null" and urlsplit(o).netloc == host
+        try:
+            url = urlsplit(o)
+            return o != "null" and url.netloc == host and (not scheme or url.scheme == scheme)
+        except ValueError:
+            return False
     if fetch_site is not None:
         return fetch_site.strip().lower() in ("same-origin", "none")
     if referer:
-        return urlsplit(referer.strip().lower()).netloc == host
+        return same_origin(method, host, referer, None, None, scheme)
     # No browser header at all (command-line clients, tests): nothing a web page can forge.
     return True

@@ -155,3 +155,11 @@ def test_a_context_without_dates_does_not_lose_the_whole_report():
     p = sec_xbrl.parse(instance)
     assert [(x["tag"], x["end"], x["val"]) for x in p["standard"]] == [
         ("NetCashProvidedByUsedInOperatingActivities", "2026-09-30", 9e9)]
+
+
+def test_example_identity_is_rejected_before_fetching(monkeypatch):
+    from src.fetch import sec_http
+    import pytest
+    monkeypatch.setattr(sec_http.settings, "SEC_USER_AGENT", "Nombre Apellido tu-email@ejemplo.com")
+    with pytest.raises(RuntimeError):
+        sec_http.user_agent()

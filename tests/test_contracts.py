@@ -136,7 +136,7 @@ def test_schema_18_migrates_legacy_spanish_columns_idempotently(tmp_path):
     conn.row_factory = sqlite3.Row
     # Apply migrations up to SCHEMA_17
     conn.execute("PRAGMA foreign_keys = OFF")
-    for n, script in enumerate(db.MIGRATIONS[:-1], start=1):
+    for n, script in enumerate(db.MIGRATIONS[:17], start=1):
         conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
     conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('0000000001', 'AAA', 'Alpha')")
     conn.execute(

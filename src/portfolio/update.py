@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from src.db import connect, upsert
 from src.macro import engine as macro_engine
 from src.portfolio.config import load as load_cfg
-from src.portfolio.market import fetch_eurusd, fetch_market_batch
+from src.portfolio.market import fetch_eurusd, tracked_quotes, sync_symbols
 from src.portfolio.metrics import evaluate_portfolio, evaluate_watchlist, latest_fast_quality_map
 from src.portfolio.store import sync_splits_and_propose_dividends
 
@@ -66,12 +66,13 @@ def run_fast_update(
             except Exception as exc:
                 logger.warning("Macro fast update skipped (%s)", exc)
 
+        sync_symbols(db, cut)
         tickers = _tracked_tickers(db, cutoff=cut, cfg=cfg)
         bench = cfg["market"]["benchmark_symbol"]
         batch_symbols = sorted(set(tickers) | {bench})
         logger.info("Actualización rápida (%s): %d tickers + %s + EUR/USD...", cut, len(tickers), bench)
 
-        market_data = fetch_market_batch(batch_symbols, cut, online=online, force_refresh=force_refresh, cfg=cfg)
+        market_data = tracked_quotes(db, batch_symbols, cut, online=online, force_refresh=force_refresh, cfg=cfg)
         fx_df = fetch_eurusd(cut, online=online, force_refresh=force_refresh, cfg=cfg)
         spy_df = market_data.get(bench)
 

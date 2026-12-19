@@ -1,13 +1,11 @@
 """FastAPI application for the local federales web interface."""
 from contextlib import asynccontextmanager, closing
-from datetime import date, datetime, timezone
+from datetime import date
 import json
 import os
 from pathlib import Path
 import re
 import signal
-import sqlite3
-import tempfile
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional
@@ -26,6 +24,7 @@ from src.portfolio import store as pf_store
 from src.portfolio.market import industry_label, sector_label
 from src.screening.config.settings import settings
 from src.ui import data as D
+from src import recovery
 from src.ui.jobs import TaskConflictError, job_manager
 from src.ui.registry import get_module, nav_blocks
 
@@ -317,7 +316,7 @@ def create_app(
                 ),
                 status_code=403, media_type="text/plain; charset=utf-8",
             )
-        if not _sec.same_origin(request.method, host, h.get("origin"), h.get("sec-fetch-site"), h.get("referer")):
+        if not _sec.same_origin(request.method, host, h.get("origin"), h.get("sec-fetch-site"), h.get("referer"), request.url.scheme):
             return Response(
                 choose(
                     "Honey Money ha rechazado un cambio enviado desde otra página web.",
@@ -1139,7 +1138,8 @@ def create_app(
         return templates.TemplateResponse(
             request,
             "settings.html",
-            _ctx(request, "settings", choose("Ajustes", "Settings"), view=view, user=D.load_user_settings_view(), active_tab=active_tab),
+            _ctx(request, "settings", choose("Ajustes", "Settings"), view=view, user=D.load_user_settings_view(), active_tab=active_tab,
+                 inventory=recovery.inventory(settings.DATA_DIR), copies=recovery.old_copies()),
         )
 
     @app.post("/settings/user")
@@ -1194,141 +1194,41 @@ def create_app(
             headers={"Content-Disposition": f'attachment; filename="honey_money_{date.today().isoformat()}.db"'},
         )
 
-    @app.post("/settings/restore")
-    async def settings_restore(backup_file: UploadFile = File(...)):
-        """Validates an uploaded SQLite backup, saves a safety copy of the current DB and restores it."""
-        from src import state as st
-        from src import user_settings
-        from src.db import db_path, migrate
+    @app.get("/settings/portable")
+    def portable_backup():
+        return Response(recovery.portable(), media_type="application/zip", headers={
+            "Content-Disposition": f'attachment; filename="honey_money_{date.today().isoformat()}.zip"',
+            "Cache-Control": "no-store",
+        })
 
-        if job_manager.running_count() > 0:
-            return _redirect_msg(
-                "/settings",
-                err=choose(
-                    "Hay una tarea en curso. Espera a que termine o cancélala antes de restaurar una copia.",
-                    "A task is currently running. Wait for it to finish or cancel it before restoring a backup.",
-                ),
-            )
-        raw = await backup_file.read()
-        if not raw or len(raw) < 100 or not raw.startswith(b"SQLite format 3\x00"):
-            return _redirect_msg(
-                "/settings",
-                err=choose(
-                    "El fichero subido no es una base de datos SQLite válida.",
-                    "The uploaded file is not a valid SQLite database.",
-                ),
-            )
-
-        from src.db import MIGRATIONS, SchemaError, reset_migration_cache
-
-        required_tables = {"company", "analysis", "portfolio_position", "watchlist_item"}
-        tmp_dir = tempfile.TemporaryDirectory(prefix="hm_restore_", ignore_cleanup_errors=True)
+    @app.post("/settings/delete-backup")
+    def delete_backup(name: str = Form(...)):
         try:
-            tmp_path = Path(tmp_dir.name) / "federales.db"
-            tmp_path.write_bytes(raw)
+            recovery.delete_copy(name)
+        except (ValueError, OSError) as exc:
+            return _redirect_msg("/settings", err=str(exc))
+        return _redirect_msg("/settings", msg=choose("Copia eliminada.", "Backup deleted."))
 
-            # Integrity + schema check on the uploaded file, then bring it to the current schema there:
-            # the live database is only replaced by a copy that already opens with this version.
-            src_conn = sqlite3.connect(str(tmp_path))
-            try:
-                chk = src_conn.execute("PRAGMA integrity_check").fetchone()
-                if not chk or str(chk[0]).lower() != "ok":
-                    return _redirect_msg(
-                        "/settings",
-                        err=choose(
-                            "La copia de seguridad está dañada (falló integrity_check).",
-                            "The backup file is corrupted (integrity_check failed).",
-                        ),
-                    )
-                tables = {
-                    str(r[0]) for r in src_conn.execute(
-                        "SELECT name FROM sqlite_master WHERE type='table'"
-                    ).fetchall()
-                }
-                missing = sorted(required_tables - tables)
-                if missing:
-                    return _redirect_msg(
-                        "/settings",
-                        err=choose(
-                            f"La copia no corresponde a esta aplicación (faltan tablas: {', '.join(missing)}).",
-                            f"This backup does not belong to this application (missing tables: {', '.join(missing)}).",
-                        ),
-                    )
-                version = int(src_conn.execute("PRAGMA user_version").fetchone()[0])
-                if version > len(MIGRATIONS):
-                    return _redirect_msg(
-                        "/settings",
-                        err=choose(
-                            f"La copia procede de una versión más reciente de Honey Money (esquema {version}). "
-                            "Actualiza la aplicación antes de restaurarla.",
-                            f"This backup comes from a newer Honey Money version (schema {version}). "
-                            "Update the application before restoring it.",
-                        ),
-                    )
-                src_conn.row_factory = sqlite3.Row
-                migrate(src_conn)
-
-                target = db_path()
-                target.parent.mkdir(parents=True, exist_ok=True)
-                safety: Optional[Path] = None
-                if target.is_file():
-                    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-                    safety = target.with_name(f"federales.pre_restore_{stamp}.bak")
-                    cur_conn = sqlite3.connect(str(target))
-                    bak_conn = sqlite3.connect(str(safety))
-                    try:
-                        cur_conn.backup(bak_conn)
-                    finally:
-                        bak_conn.close()
-                        cur_conn.close()
-
-                dst_conn = sqlite3.connect(str(target))
-                try:
-                    src_conn.backup(dst_conn)
-                finally:
-                    dst_conn.close()
-            finally:
-                src_conn.close()
-
-            reset_migration_cache()
-            c_new = connect(db_path())
-            try:
-                user_settings.clear_caches()
-                st.sync_all_states(c_new)
-            finally:
-                c_new.close()
-            # Written after the restore, in the language saved in the restored copy.
-            safety_note = choose(
-                f" Copia previa guardada en {safety.name}.",
-                f" Previous database saved to {safety.name}.",
-            ) if safety is not None else ""
-            return _redirect_msg(
-                "/settings",
-                msg=choose(
-                    f"Copia restaurada correctamente.{safety_note}",
-                    f"Backup restored successfully.{safety_note}",
-                ),
-            )
-        except SchemaError as exc:
-            return _redirect_msg(
-                "/settings",
-                err=choose(
-                    f"La copia no se pudo adaptar a esta versión y no se ha restaurado: {exc}",
-                    f"The backup could not be upgraded to this version and was not restored: {exc}",
-                ),
-            )
-        except sqlite3.DatabaseError as exc:
-            return _redirect_msg(
-                "/settings",
-                err=choose(f"No se pudo leer la base de datos: {exc}", f"Could not read the database: {exc}"),
-            )
+    @app.post("/settings/preview")
+    def preview_backup(backup_file: UploadFile = File(...)):
+        try:
+            return recovery.preview(backup_file.file.read(recovery.MAX_BYTES + 1))
         except Exception as exc:
-            return _redirect_msg(
-                "/settings",
-                err=choose(f"Error al restaurar la copia: {exc}", f"Error restoring backup: {exc}"),
-            )
-        finally:
-            tmp_dir.cleanup()
+            return JSONResponse({"error": choose("Copia no válida", "Invalid backup") + f" ({exc})"}, status_code=400)
+
+    @app.post("/settings/restore")
+    def settings_restore(backup_file: UploadFile = File(...)):
+        from src import user_settings
+        try:
+            safety = recovery.restore(backup_file.file.read(recovery.MAX_BYTES + 1), job_manager.running_count)
+            _follow_language(user_settings.value("ui_language"))
+            with i18n.language_context(user_settings.value("ui_language")):
+                return _redirect_msg("/settings", msg=choose(
+                    f"Copia restaurada. Respaldo previo en {safety}.",
+                    f"Backup restored. Previous database saved to {safety}."))
+        except Exception as exc:
+            return _redirect_msg("/settings", err=choose(
+                f"No se ha restaurado la copia ({exc}).", f"Backup was not restored ({exc})."))
 
     @app.post("/settings/health/proposal/{proposal_id}/decide")
     def settings_health_decide(
@@ -2301,8 +2201,9 @@ def create_app(
                 penalty_floor=penalty_floor,
                 active_signals=active_signals,
             )
-            LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
+            if v["valid"] or not is_autosave:
+                LAB.save_draft(slug, draft)
             if is_autosave:
                 return JSONResponse({"ok": v["valid"], "errors": v["errors"]})
             if not v["valid"]:
@@ -2391,8 +2292,9 @@ def create_app(
                 overextension_split_first=float(form.get("overextension_split_first_pct") or 50.0) / 100.0,
                 entry_tranche_expiry_weeks=int(form.get("entry_tranche_expiry_weeks") or 8),
             )
-            LAB.save_draft(slug, draft)
             v = LAB.validate_draft(draft)
+            if v["valid"] or not is_autosave:
+                LAB.save_draft(slug, draft)
             if is_autosave:
                 return JSONResponse({"ok": v["valid"], "errors": v["errors"]})
             if not v["valid"]:

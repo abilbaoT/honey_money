@@ -1608,8 +1608,12 @@ def import_fast_run_to_db(conn: sqlite3.Connection, run_dir: Path) -> Optional[i
 
     # A rerun of the same cut replaces its results, including resolved vetoes.
     conn.execute("DELETE FROM fast_company_result WHERE fast_run_id=?", (run_id,))
+    historical = is_control or conn.execute(
+        "SELECT 1 FROM fast_run WHERE is_control=0 AND data_cutoff>? LIMIT 1", (cutoff,)
+    ).fetchone()
     for rec in prepared:
-        ensure_company(conn, rec["cik"], rec["ticker"], rec["name"], rec["sic"], rec["industry"], is_external=False)
+        if not historical or not conn.execute("SELECT 1 FROM company WHERE cik=?", (rec["cik"],)).fetchone():
+            ensure_company(conn, rec["cik"], rec["ticker"], rec["name"], rec["sic"], rec["industry"])
         upsert(
             conn,
             "fast_company_result",

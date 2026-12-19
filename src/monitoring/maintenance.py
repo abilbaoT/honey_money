@@ -58,6 +58,8 @@ def _protected_tokens(conn: Optional[sqlite3.Connection]) -> Set[str]:
                 if tk:
                     out.add(tk)
                     out.add(tk.replace(".", "-"))
+        for cik, ticker in conn.execute("SELECT DISTINCT cik, ticker FROM technical_plan"):
+            out.update((str(cik).zfill(10), str(ticker).upper().replace(".", "-")))
     except sqlite3.OperationalError:
         pass
     return out
@@ -80,10 +82,10 @@ def _is_protected_file(p: Path, tokens: Set[str]) -> bool:
 
 # Inside the cache folder but inputs of the extraction, the 10-K contrast and the splits registry (src/fetch/sec_xbrl.py,
 # sec_statements.py, splits.py): small, and only recoverable online, so they are never pruned.
-INPUT_CACHE_PATHS = ("sec_xbrl", "sec_statements", "splits_yahoo.parquet")
+INPUT_CACHE_PATHS = ("sec_xbrl", "sec_statements", "sec_documents", "splits_yahoo.parquet", "macro", "portfolio", "monitoring")
 # Daily prices downloaded for the historical studies and the Laboratory (src/study/prices.py, technical_study.py):
 # without them a repeated study, or a Lab backtest, has no listed company.
-INPUT_CACHE_GLOBS = ("study/prices_*.parquet", "study/ohlcv_technical_*.parquet")
+INPUT_CACHE_GLOBS = ("study/prices_*.parquet", "study/ohlcv_technical_*.parquet", "study/spy_close.csv")
 
 
 def _is_input(p: Path, cache_root: Path) -> bool:
@@ -92,7 +94,8 @@ def _is_input(p: Path, cache_root: Path) -> bool:
         first = rel.parts[0]
     except (ValueError, IndexError):
         return False
-    return first in INPUT_CACHE_PATHS or any(rel.match(g) for g in INPUT_CACHE_GLOBS)
+    return (first in INPUT_CACHE_PATHS or (first == "deep" and len(rel.parts)>1 and rel.parts[1] != "companyfacts")
+            or any(rel.match(g) for g in INPUT_CACHE_GLOBS))
 
 
 def _dir_files(root: Path) -> List[Tuple[Path, int, float]]:
@@ -122,7 +125,16 @@ def _prune_file_list(
     total = sum(sz for _, sz, _ in entries)
     if total <= limit_bytes:
         return 0, 0
-    ordered = sorted(entries, key=lambda e: e[2])
+    from src.financials.config import load_config
+    facts = settings.CACHE_DIR / "sec_facts"
+    current = facts / f"financial_data_v{load_config().version}"
+
+    def priority(entry):
+        path, _, modified = entry
+        generation = 2 if current in path.parents else 0 if facts in path.parents else 1
+        return generation, modified
+
+    ordered = sorted(entries, key=priority)
     deleted_cnt = 0
     freed_bytes = 0
     for p, sz, mtime in ordered:
@@ -176,7 +188,21 @@ def _prune_old_runs(runs_dir: Path, as_of: date, retention_days: int, keep_per_s
     return deleted_runs, freed
 
 
-def prune_disk_caches(
+def last_maintenance():
+    try:
+        return json.loads((settings.CACHE_DIR / ".last_maintenance.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def prune_disk_caches(conn=None, as_of=None, force=False, cfg=None):
+    from src.paths import exclusive_access
+
+    with exclusive_access(settings.CACHE_DIR / ".maintenance.lock"):
+        return _prune(conn, as_of, force, cfg)
+
+
+def _prune(
     conn: Optional[sqlite3.Connection] = None,
     as_of: Optional[str] = None,
     force: bool = False,
@@ -253,10 +279,13 @@ def prune_disk_caches(
         "files_deleted": total_deleted,
         "runs_deleted": runs_deleted,
         "freed_mb": round(total_freed / (1024 * 1024), 1),
+        "protected_excess_mb": round(max(0, remaining_bytes / (1024 * 1024) - max_total_mb), 2),
         "remaining_cache_mb": round(remaining_bytes / (1024 * 1024), 1),
     }
     try:
-        stamp_path.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        temp = stamp_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        temp.replace(stamp_path)
     except OSError:
         pass
     if total_deleted > 0 or runs_deleted > 0:

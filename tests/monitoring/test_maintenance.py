@@ -155,3 +155,25 @@ def test_inputs_of_an_offline_run_are_never_pruned(tmp_path, monkeypatch):
                                  "subdir_limits_mb": {"sec_xbrl": 0, "sec_statements": 0, "deep": 0, "study": 0}}}
     prune_disk_caches(conn=None, cfg=cfg, force=True)
     assert all(p.exists() for p in inputs) and not any(p.exists() for p in others)
+
+
+def test_global_budget_preserves_latest_generation_and_reports_excess(tmp_path, monkeypatch):
+    import os
+    from src.monitoring import maintenance as m
+    from src.financials.config import load_config
+    root = tmp_path / "cache"
+    monkeypatch.setattr(m.settings, "CACHE_DIR", root)
+    monkeypatch.setattr(m.settings, "DATA_DIR", tmp_path)
+    current = root / "sec_facts" / f"financial_data_v{load_config().version}" / "a.pkl"
+    old = root / "sec_facts/obsolete/a.pkl"
+    prices = root / "study/prices_us.parquet"
+    for i, p in enumerate((current, old, prices)):
+        p.parent.mkdir(parents=True)
+        p.write_bytes(bytes(1024 * 1024))
+        os.utime(p, (100+i, 100+i))
+    cfg = {"cache_maintenance": {"max_total_cache_mb": 1}}
+    m.prune_disk_caches(force=True, cfg=cfg)
+    assert prices.exists() and current.exists() and not old.exists()
+    current.touch()
+    cfg["cache_maintenance"]["max_total_cache_mb"] = 0
+    assert m.prune_disk_caches(force=True, cfg=cfg)["protected_excess_mb"] == 1
