@@ -26,6 +26,275 @@ def study_dir() -> Path:
     return settings.DATA_DIR / "studies" / "strategy_comparison"
 
 
+def expected_study_contract() -> Dict[str, Any]:
+    """Current expected versions of the four studies and built-in strategies, read solely from config/."""
+    from src.paths import config_dir
+
+    cdir = config_dir()
+    sc_cfg = json.loads((cdir / "studies" / "strategy_comparison.json").read_text(encoding="utf-8"))
+    gm_cfg = json.loads((cdir / "growth_model.json").read_text(encoding="utf-8"))
+    tc_cfg = json.loads((cdir / "technical.json").read_text(encoding="utf-8"))
+    strat_files = {
+        "value-investing": "value_investing.json",
+        "mid-large": "mid_large.json",
+        "small": "small_cap.json",
+    }
+    strat_vers = {}
+    for sk, fname in strat_files.items():
+        p = cdir / "strategies" / fname
+        if p.is_file():
+            sd = json.loads(p.read_text(encoding="utf-8"))
+            strat_vers[sk] = str(sd.get("strategy_version") or sd.get("version") or "")
+    return {
+        "strategy_comparison": str(sc_cfg.get("version") or ""),
+        "growth_model_study": "3.0.0",
+        "growth_model": str(gm_cfg.get("version") or ""),
+        "exit_deterioration": "1.2.0",
+        "technical_version": str(tc_cfg.get("version") or ""),
+        "strategy_versions": strat_vers,
+    }
+
+
+def _study_public_status(info: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: v for k, v in info.items() if k != "data"}
+
+
+def inspect_comparison_study(base_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Single shared reader and validity check for `strategy_comparison/results.json`.
+
+    Distinguishes four states:
+    - `missing`: `results.json` does not exist.
+    - `incompatible`: unreadable JSON, wrong type, or missing required structural fields.
+    - `outdated`: readable prior study whose `study_version`, strategy versions, or policy schema
+      do not match the active `config/`. Never treated as current.
+    - `current`: readable, complete, and aligned with the active `config/` versions.
+    """
+    from src import i18n
+
+    root = base_dir or study_dir()
+    rpath = root / "results.json"
+    contract = expected_study_contract()
+    exp_ver = contract["strategy_comparison"]
+    exp_strats = contract["strategy_versions"]
+    regen = "honey_money study compare --rebuild"
+
+    base_out: Dict[str, Any] = {
+        "study": "strategy_comparison",
+        "status": "missing",
+        "is_current": False,
+        "readable": False,
+        "version": None,
+        "expected_version": exp_ver,
+        "generated_at": None,
+        "period": None,
+        "strategy_versions": {},
+        "expected_strategy_versions": exp_strats,
+        "reasons": [],
+        "regenerate_cmd": regen,
+        "results_path": str(rpath),
+        "data": None,
+    }
+    if not rpath.is_file():
+        base_out["reasons"] = [i18n.choose(
+            "No existe ningún resultado guardado de la comparativa histórica.",
+            "No saved historical comparison result was found.",
+        )]
+        return base_out
+
+    try:
+        raw = json.loads(rpath.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        base_out["status"] = "incompatible"
+        base_out["reasons"] = [i18n.choose(
+            f"El archivo `results.json` es ilegible ({type(exc).__name__}).",
+            f"The file `results.json` is unreadable ({type(exc).__name__}).",
+        )]
+        return base_out
+
+    if not isinstance(raw, dict):
+        base_out["status"] = "incompatible"
+        base_out["reasons"] = [i18n.choose(
+            "Formato incompatible: la raíz de `results.json` no es un objeto JSON.",
+            "Incompatible format: root of `results.json` is not a JSON object.",
+        )]
+        return base_out
+
+    meta = raw.get("meta") if isinstance(raw.get("meta"), dict) else {}
+    fridays = raw.get("fridays") if isinstance(raw.get("fridays"), list) else []
+    strategies = raw.get("strategies") if isinstance(raw.get("strategies"), dict) else {}
+    benchmarks = raw.get("benchmarks") if isinstance(raw.get("benchmarks"), dict) else {}
+
+    incomp_reasons: List[str] = []
+    if not meta:
+        incomp_reasons.append(i18n.choose("Falta el bloque `meta`.", "Missing `meta` block."))
+    if not fridays:
+        incomp_reasons.append(i18n.choose("Falta la serie semanal `fridays`.", "Missing weekly `fridays` series."))
+    if not strategies:
+        incomp_reasons.append(i18n.choose("Falta el bloque `strategies`.", "Missing `strategies` block."))
+    if not benchmarks:
+        incomp_reasons.append(i18n.choose("Falta el bloque `benchmarks`.", "Missing `benchmarks` block."))
+    if incomp_reasons:
+        base_out["status"] = "incompatible"
+        base_out["version"] = str(meta.get("study_version") or "") or None
+        base_out["generated_at"] = meta.get("generated_at")
+        base_out["reasons"] = incomp_reasons
+        return base_out
+
+    ver = str(meta.get("study_version") or "") or None
+    gen_at = meta.get("generated_at")
+    found_strats = {
+        sk: str((sv or {}).get("strategy_version") or "")
+        for sk, sv in strategies.items()
+        if isinstance(sv, dict)
+    }
+    period = {
+        "start": meta.get("start_date") or fridays[0],
+        "end": meta.get("end_date") or fridays[-1],
+        "weeks": len(fridays),
+    }
+
+    stale_reasons: List[str] = []
+    if ver != exp_ver:
+        stale_reasons.append(i18n.choose(
+            f"Versión del estudio guardada {ver or 'desconocida'} frente a la vigente {exp_ver}.",
+            f"Saved study version {ver or 'unknown'} differs from current {exp_ver}.",
+        ))
+    for sk, exp_sv in exp_strats.items():
+        if sk not in strategies:
+            stale_reasons.append(i18n.choose(
+                f"Falta la estrategia `{sk}` en los resultados guardados.",
+                f"Missing strategy `{sk}` in saved results.",
+            ))
+            continue
+        got_sv = found_strats.get(sk) or ""
+        if exp_sv and got_sv != exp_sv:
+            stale_reasons.append(i18n.choose(
+                f"Estrategia `{sk}` en v{got_sv or '?'} frente a la vigente v{exp_sv}.",
+                f"Strategy `{sk}` is v{got_sv or '?'} vs current v{exp_sv}.",
+            ))
+        if not (strategies[sk] or {}).get("policy_by_threshold"):
+            stale_reasons.append(i18n.choose(
+                f"Falta el desglose por puerta (`policy_by_threshold`) en `{sk}`.",
+                f"Missing gate breakdown (`policy_by_threshold`) for `{sk}`.",
+            ))
+
+    base_out.update({
+        "status": "outdated" if stale_reasons else "current",
+        "is_current": not stale_reasons,
+        "readable": True,
+        "version": ver,
+        "generated_at": gen_at,
+        "period": period,
+        "strategy_versions": found_strats,
+        "reasons": stale_reasons,
+        "data": raw,
+    })
+    return base_out
+
+
+def inspect_all_studies(studies_root: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
+    """Inspect all four studies (`growth_model`, `exit_deterioration`, `technical_study`, `strategy_comparison`)."""
+    from src import i18n
+
+    root = studies_root or (settings.DATA_DIR / "studies")
+    contract = expected_study_contract()
+    out: Dict[str, Dict[str, Any]] = {}
+    out["strategy_comparison"] = _study_public_status(inspect_comparison_study(root / "strategy_comparison"))
+
+    # growth_model
+    gm_p = root / "growth_model" / "results.json"
+    if not gm_p.is_file():
+        out["growth_model"] = {"study": "growth_model", "status": "missing", "is_current": False, "readable": False,
+                               "version": None, "expected_version": contract["growth_model_study"],
+                               "regenerate_cmd": "honey_money study growth-model --rebuild", "reasons": []}
+    else:
+        try:
+            gm = json.loads(gm_p.read_text(encoding="utf-8"))
+            panel = gm.get("panel") if isinstance(gm, dict) and isinstance(gm.get("panel"), dict) else {}
+            sv = str(panel.get("study_version") or "") or None
+            mv = str(panel.get("model_version") or "") or None
+            reasons = []
+            if sv != contract["growth_model_study"]:
+                reasons.append(i18n.choose(f"Versión del estudio {sv or '?'} != {contract['growth_model_study']}.",
+                                           f"Study version {sv or '?'} != {contract['growth_model_study']}."))
+            if mv != contract["growth_model"]:
+                reasons.append(i18n.choose(f"Versión del modelo {mv or '?'} != {contract['growth_model']}.",
+                                           f"Model version {mv or '?'} != {contract['growth_model']}."))
+            out["growth_model"] = {"study": "growth_model", "status": "outdated" if reasons else "current",
+                                   "is_current": not reasons, "readable": True, "version": sv,
+                                   "expected_version": contract["growth_model_study"], "model_version": mv,
+                                   "rows": panel.get("rows"), "companies": panel.get("companies"),
+                                   "regenerate_cmd": "honey_money study growth-model --rebuild", "reasons": reasons}
+        except (OSError, ValueError):
+            out["growth_model"] = {"study": "growth_model", "status": "incompatible", "is_current": False, "readable": False,
+                                   "version": None, "expected_version": contract["growth_model_study"],
+                                   "regenerate_cmd": "honey_money study growth-model --rebuild", "reasons": ["JSON ilegible"]}
+
+    # exit_deterioration
+    ex_p = root / "exit_deterioration" / "results.json"
+    if not ex_p.is_file():
+        out["exit_deterioration"] = {"study": "exit_deterioration", "status": "missing", "is_current": False, "readable": False,
+                                     "version": None, "expected_version": contract["exit_deterioration"],
+                                     "regenerate_cmd": "honey_money study exit-deterioration --rebuild", "reasons": []}
+    else:
+        try:
+            ex = json.loads(ex_p.read_text(encoding="utf-8"))
+            meta = ex.get("meta") if isinstance(ex, dict) and isinstance(ex.get("meta"), dict) else {}
+            sv = str(meta.get("version") or "") or None
+            gmv = str(meta.get("growth_model_version") or "") or None
+            reasons = []
+            if sv != contract["exit_deterioration"]:
+                reasons.append(i18n.choose(f"Versión {sv or '?'} != {contract['exit_deterioration']}.",
+                                           f"Version {sv or '?'} != {contract['exit_deterioration']}."))
+            if gmv != contract["growth_model"]:
+                reasons.append(i18n.choose(f"Modelo crecimiento {gmv or '?'} != {contract['growth_model']}.",
+                                           f"Growth model {gmv or '?'} != {contract['growth_model']}."))
+            out["exit_deterioration"] = {"study": "exit_deterioration", "status": "outdated" if reasons else "current",
+                                         "is_current": not reasons, "readable": True, "version": sv,
+                                         "expected_version": contract["exit_deterioration"],
+                                         "generated_at": meta.get("generated_at"),
+                                         "regenerate_cmd": "honey_money study exit-deterioration --rebuild", "reasons": reasons}
+        except (OSError, ValueError):
+            out["exit_deterioration"] = {"study": "exit_deterioration", "status": "incompatible", "is_current": False, "readable": False,
+                                         "version": None, "expected_version": contract["exit_deterioration"],
+                                         "regenerate_cmd": "honey_money study exit-deterioration --rebuild", "reasons": ["JSON ilegible"]}
+
+    # technical_study
+    tc_p = root / "technical_study" / "results.json"
+    if not tc_p.is_file():
+        out["technical_study"] = {"study": "technical_study", "status": "missing", "is_current": False, "readable": False,
+                                  "version": None, "expected_version": contract["strategy_comparison"],
+                                  "regenerate_cmd": "honey_money study technical --rebuild", "reasons": []}
+    else:
+        try:
+            tc = json.loads(tc_p.read_text(encoding="utf-8"))
+            if not isinstance(tc, dict):
+                raise ValueError("not dict")
+            sv = str(tc.get("study_version") or "") or None
+            tv = str(tc.get("technical_version") or "") or None
+            sver = tc.get("strategy_versions") if isinstance(tc.get("strategy_versions"), dict) else {}
+            reasons = []
+            if sv != contract["strategy_comparison"]:
+                reasons.append(i18n.choose(f"Versión estudio {sv or '?'} != {contract['strategy_comparison']}.",
+                                           f"Study version {sv or '?'} != {contract['strategy_comparison']}."))
+            if tv != contract["technical_version"]:
+                reasons.append(i18n.choose(f"Técnico {tv or '?'} != {contract['technical_version']}.",
+                                           f"Technical {tv or '?'} != {contract['technical_version']}."))
+            if sver != contract["strategy_versions"]:
+                reasons.append(i18n.choose("Versiones de estrategia distintas a las vigentes.",
+                                           "Strategy versions differ from active config."))
+            out["technical_study"] = {"study": "technical_study", "status": "outdated" if reasons else "current",
+                                      "is_current": not reasons, "readable": True, "version": sv,
+                                      "expected_version": contract["strategy_comparison"],
+                                      "technical_version": tv, "generated_at": tc.get("generated_at"),
+                                      "regenerate_cmd": "honey_money study technical --rebuild", "reasons": reasons}
+        except (OSError, ValueError):
+            out["technical_study"] = {"study": "technical_study", "status": "incompatible", "is_current": False, "readable": False,
+                                      "version": None, "expected_version": contract["strategy_comparison"],
+                                      "regenerate_cmd": "honey_money study technical --rebuild", "reasons": ["JSON ilegible"]}
+    return out
+
+
 def _lean_block(blk: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """Strip bulky delisted company lists from a single simulation block."""
     if not isinstance(blk, dict):
@@ -99,17 +368,23 @@ def _lean_strategy(sdata: Dict[str, Any]) -> Dict[str, Any]:
 def load_study_summary(base_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Load `strategy_comparison/results.json` in a compact structure ready for Jinja2 + ECharts."""
     root = base_dir or study_dir()
-    rpath = root / "results.json"
     md_path = root / "report.md"
     html_path = root / "report.html"
-    if not rpath.is_file():
+    inspected = inspect_comparison_study(root)
+    if not inspected["readable"]:
         return {
             "available": False,
+            "study_status": inspected["status"],
+            "is_current": False,
+            "status_reasons": inspected["reasons"],
+            "expected_version": inspected["expected_version"],
+            "generated_at": inspected["generated_at"],
+            "regenerate_cmd": inspected["regenerate_cmd"],
             "has_md": md_path.is_file(),
             "has_html": html_path.is_file(),
-            "results_path": str(rpath),
+            "results_path": inspected["results_path"],
         }
-    raw = json.loads(rpath.read_text(encoding="utf-8"))
+    raw = inspected["data"]
     meta = raw.get("meta") or {}
     strategies = {k: _lean_strategy(v) for k, v in (raw.get("strategies") or {}).items()}
     rec_raw = raw.get("recommended_combined") or {}
@@ -198,6 +473,12 @@ def load_study_summary(base_dir: Optional[Path] = None) -> Dict[str, Any]:
 
     return {
         "available": True,
+        "study_status": inspected["status"],
+        "is_current": inspected["is_current"],
+        "status_reasons": inspected["reasons"],
+        "expected_version": inspected["expected_version"],
+        "generated_at": inspected["generated_at"],
+        "regenerate_cmd": inspected["regenerate_cmd"],
         "has_md": md_path.is_file(),
         "has_html": html_path.is_file(),
         "meta": meta,

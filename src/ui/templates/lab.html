@@ -1180,9 +1180,11 @@
           <td class="text-end num">—</td>
           <td class="text-end num">—</td>
         </tr>
+        {% set ref_st = study_ref_status if study_ref_status is defined and study_ref_status else (bt.references_status if bt.references_status is defined else None) %}
+        {% if ref_st and ref_st.is_current %}
         {% for ref in bt.references %}
         <tr>
-          <td>{{ ref.label }} <span class="text-secondary">· {{ _('estudio', 'study') }}{% if ref.threshold %} ≥ {{ ref.threshold }}{% endif %}{% if ref.strategy_version %} · v{{ ref.strategy_version }}{% endif %}</span>
+          <td>{{ ref.label }} <span class="text-secondary">· {{ _('estudio', 'study') }} v{{ ref.study_version }}{% if ref.threshold %} ≥ {{ ref.threshold }}{% endif %}{% if ref.strategy_version %} · v{{ ref.strategy_version }}{% endif %}{% if ref.generated_at %} · {{ ref.generated_at[:10] }}{% endif %}</span>
             {% if ref.automatic_threshold %}<br>{{ _('Automática', 'Automatic') }} ≥ {{ ref.automatic_threshold }} · CAGR {{ ref.automatic_cagr|pct(1) }}{% endif %}</td>
           <td class="text-end num">{{ ref.cagr|pct(1) }}</td>
           <td class="text-end num">{{ ref.alpha_spy|pct(1, true) }}</td>
@@ -1192,8 +1194,24 @@
           <td class="text-end num">{{ ref.avg_positions|num(1) }}</td>
         </tr>
         {% endfor %}
+        {% endif %}
       </tbody>
     </table>
+    {% if ref_st and not ref_st.is_current %}
+    <div class="alert alert-warning mt-3 mb-0 small" role="alert">
+      {% if ref_st.status == 'outdated' %}
+        <strong>{{ _('Estudio de referencia desactualizado', 'Reference study outdated') }}</strong>
+        (v{{ ref_st.version or '?' }}{% if ref_st.generated_at %}, {{ ref_st.generated_at[:10] }}{% endif %} → {{ _('vigente', 'current') }} v{{ ref_st.expected_version }}).
+        {{ _('No se compara como vigente.', 'Not compared as current.') }}
+      {% elif ref_st.status == 'incompatible' %}
+        <strong>{{ _('Estudio de referencia incompatible', 'Incompatible reference study') }}</strong>.
+      {% else %}
+        <strong>{{ _('Sin estudio de referencia local', 'No local reference study') }}</strong>.
+      {% endif %}
+      {% if ref_st.reasons %}<span>{{ ref_st.reasons|join(' · ') }}</span>{% endif %}
+      {{ _('Regenera con', 'Regenerate with') }} <code>{{ ref_st.regenerate_cmd }}</code>.
+    </div>
+    {% endif %}
   </div>
 </div>
 {% else %}

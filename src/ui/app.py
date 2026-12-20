@@ -2119,6 +2119,7 @@ def create_app(
                 inspected=inspected,
                 latest_cutoff=LAB.latest_local_cutoff(),
                 previous_cutoffs=LAB.previous_cutoffs(LAB.latest_local_cutoff() or "") if active_tab == "probar" else [],
+                study_ref_status=LAB.study_reference_status(),
             ),
         )
 

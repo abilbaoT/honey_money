@@ -31,8 +31,11 @@
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
   <div class="d-flex flex-wrap align-items-center gap-2">
     {% if study.available %}
-      <span class="fed-pill fed-pill-none">{{ _('Estudio', 'Study') }} v{{ study.meta.study_version }}</span>
+      <span class="fed-pill {{ 'fed-pill-green' if study.is_current else 'fed-pill-amber' }}">{{ _('Estudio', 'Study') }} v{{ study.meta.study_version }} · {{ (_('Vigente', 'Current') if study.is_current else _('Desactualizado', 'Outdated')) }}</span>
+      {% if study.generated_at %}<span class="text-secondary small num">{{ _('Generado', 'Generated') }} {{ study.generated_at[:10] }}</span>{% endif %}
       <span class="text-secondary small num">{{ study.meta.start_date }} → {{ study.meta.end_date }} · {{ study.meta.years|num(2) }} {{ _('años', 'years') }} ({{ study.meta.weeks }} {{ _('semanas', 'weeks') }})</span>
+    {% elif study.study_status == 'incompatible' %}
+      <span class="fed-pill fed-pill-red">{{ _('Estudio incompatible', 'Incompatible study') }}</span>
     {% else %}
       <span class="text-secondary small">{{ _('Validación histórica y seguimiento real hacia adelante', 'Historical validation & live forward tracking') }}</span>
     {% endif %}
@@ -58,17 +61,45 @@
   {% if not study.available %}
     <div class="card">
       <div class="card-body py-5 text-center">
-        <h3 class="mb-2">{{ _('Aún no se ha generado la comparativa histórica', 'Historical comparison has not been generated yet') }}</h3>
+        {% if study.study_status == 'incompatible' %}
+          <h3 class="mb-2">{{ _('El estudio histórico guardado es incompatible o está incompleto', 'The saved historical study is incompatible or incomplete') }}</h3>
+          {% if study.status_reasons %}
+            <p class="text-secondary small mb-2">{{ study.status_reasons|join(' · ') }}</p>
+          {% endif %}
+        {% else %}
+          <h3 class="mb-2">{{ _('Aún no se ha generado la comparativa histórica', 'Historical comparison has not been generated yet') }}</h3>
+        {% endif %}
         <p class="text-secondary small mb-0">
           {% if current_lang() == 'en' %}
-            Run <code>honey_money study compare --offline --workers 6</code> from the terminal to generate the historical study data.
+            Run <code>{{ study.regenerate_cmd or 'honey_money study compare --rebuild' }}</code> from the terminal to generate the current study (v{{ study.expected_version }}). Add <code>--offline</code> only if all local inputs are cached.
           {% else %}
-            Ejecuta <code>honey_money study compare --offline --workers 6</code> desde la terminal para generar los datos del estudio histórico.
+            Ejecuta <code>{{ study.regenerate_cmd or 'honey_money study compare --rebuild' }}</code> desde la terminal para generar el estudio vigente (v{{ study.expected_version }}). Añade <code>--offline</code> solo si ya tienes todas las entradas en local.
           {% endif %}
         </p>
       </div>
     </div>
   {% else %}
+    {% if not study.is_current %}
+    <div class="alert alert-warning mb-3 small" role="alert">
+      <div class="fw-semibold mb-1">
+        {% if current_lang() == 'en' %}
+          Outdated historical study (v{{ study.meta.study_version }}{% if study.generated_at %}, generated {{ study.generated_at[:10] }}{% endif %}) — current version is v{{ study.expected_version }}
+        {% else %}
+          Estudio histórico desactualizado (v{{ study.meta.study_version }}{% if study.generated_at %}, generado el {{ study.generated_at[:10] }}{% endif %}) — la versión vigente es v{{ study.expected_version }}
+        {% endif %}
+      </div>
+      {% if study.status_reasons %}
+        <div class="mb-1">{{ study.status_reasons|join(' · ') }}</div>
+      {% endif %}
+      <div>
+        {% if current_lang() == 'en' %}
+          Do not compare these figures as current. Regenerate with <code>{{ study.regenerate_cmd }}</code>.
+        {% else %}
+          No compares estas cifras como vigentes. Regenera el estudio con <code>{{ study.regenerate_cmd }}</code>.
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
     {% set k = study.kpis %}
     {% set spy_cagr = (k.spy.cagr if k and k.spy else None) %}
     {% set spy_dd = (k.spy.max_drawdown if k and k.spy else None) %}

@@ -1939,18 +1939,37 @@ def _study_cost_bps(cfg: Dict[str, Any], draft: Dict[str, Any]) -> Tuple[float, 
     return (max(costs) if costs else 15.0), "max"
 
 
-def _load_reference_benchmarks() -> List[Dict[str, Any]]:
-    """Approved operating policy of each strategy in the saved historical study (A1), for side-by-side display."""
-    p = settings.DATA_DIR / "studies" / "strategy_comparison" / "results.json"
-    if not p.is_file():
-        return []
-    try:
-        res = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+def study_reference_status() -> Dict[str, Any]:
+    """Current status of the local `strategy_comparison` reference study via the shared Track Record reader."""
+    from src.study import track_record as TR
+
+    return TR._study_public_status(TR.inspect_comparison_study())
+
+
+def _load_reference_benchmarks_with_status() -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Approved operating policy of each strategy in the saved historical study (A1), plus shared validity status."""
+    from src.study import track_record as TR
+
+    inspected = TR.inspect_comparison_study()
+    status_pub = TR._study_public_status(inspected)
+    res = inspected.get("data")
+    if not isinstance(res, dict):
+        # Fallback for minimal synthetic test fixtures that lack `fridays`/`benchmarks`
+        p = settings.DATA_DIR / "studies" / "strategy_comparison" / "results.json"
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict) and isinstance(raw.get("strategies"), dict):
+                    res = raw
+            except (OSError, ValueError):
+                res = None
+    if not isinstance(res, dict):
+        return [], status_pub
     study_ver = str((res.get("meta") or {}).get("study_version") or "")
     out: List[Dict[str, Any]] = []
     for skey, sdata in (res.get("strategies") or {}).items():
+        if not isinstance(sdata, dict):
+            continue
         ap = sdata.get("approved_policy") or {}
         a1 = ap.get("a1") or {}
         if not a1:
@@ -1964,6 +1983,9 @@ def _load_reference_benchmarks() -> List[Dict[str, Any]]:
             "label": (sdata.get("meta") or {}).get("label") or skey,
             "strategy_version": sdata.get("strategy_version"),
             "study_version": study_ver,
+            "generated_at": status_pub.get("generated_at"),
+            "study_status": status_pub["status"],
+            "is_current": status_pub["is_current"],
             "threshold": ap.get("threshold"),
             "automatic_threshold": automatic["threshold"] if automatic else None,
             "automatic_cagr": automatic["a1"]["cagr"] if automatic else None,
@@ -1975,7 +1997,12 @@ def _load_reference_benchmarks() -> List[Dict[str, Any]]:
             "turnover": ops.get("annual_turnover"),
             "avg_positions": ops.get("avg_positions"),
         })
-    return out
+    return out, status_pub
+
+
+def _load_reference_benchmarks() -> List[Dict[str, Any]]:
+    """Approved operating policy of each strategy in the saved historical study (A1), for side-by-side display."""
+    return _load_reference_benchmarks_with_status()[0]
 
 
 def run_backtest(
@@ -2215,7 +2242,8 @@ def run_backtest(
             "series": spy_series,
         },
         "escalones": policies[f"{th:g}"],
-        "references": _load_reference_benchmarks(),
+        "references": _load_reference_benchmarks_with_status()[0],
+        "references_status": _load_reference_benchmarks_with_status()[1],
     }
     _write_json_atomic(_backtest_path(slug), out)
     return out
