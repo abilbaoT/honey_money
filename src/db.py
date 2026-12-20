@@ -1466,9 +1466,15 @@ ALTER TABLE macro_snapshot ADD COLUMN complete INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE portfolio_dividend ADD COLUMN cash_delta_eur REAL NOT NULL DEFAULT 0;
 """
 
+SCHEMA_24 = """
+-- Nullable for historical trades and non-form callers. A retry of the same form is not a second fill.
+ALTER TABLE portfolio_trade ADD COLUMN submission_id TEXT;
+CREATE UNIQUE INDEX trade_submission ON portfolio_trade(submission_id) WHERE submission_id IS NOT NULL;
+"""
+
 MIGRATIONS = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10,
               SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18, SCHEMA_19,
-              SCHEMA_20, SCHEMA_21, SCHEMA_22, SCHEMA_23]     # applied in order; an applied migration is never edited
+              SCHEMA_20, SCHEMA_21, SCHEMA_22, SCHEMA_23, SCHEMA_24]     # applied in order; an applied migration is never edited
 
 
 def db_path() -> Path:
@@ -1604,8 +1610,12 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     if not already_migrated:
         try:
-            conn.execute("PRAGMA journal_mode = WAL")
-            migrate(conn)
+            # A second process can open a fresh database between two migration scripts.
+            # Serialize the complete sequence, including the first switch to WAL.
+            from src.paths import exclusive_access
+            with exclusive_access(p.with_name(p.name + ".migration.lock")):
+                conn.execute("PRAGMA journal_mode = WAL")
+                migrate(conn)
         except BaseException:
             conn.close()
             raise

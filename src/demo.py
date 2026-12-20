@@ -721,8 +721,8 @@ def _seed_demo_data_impl(data_dir: Path, *, cutoff: Optional[str] = None, lang: 
     specs = _demo_company_specs()
 
     db_file = data_dir / "federales.db"
-    if db_file.exists():
-        db_file.unlink()
+    # Seed only a fresh directory, even when called outside the demo CLI.
+    db_file.touch(exist_ok=False)
 
     tech_cache = data_dir / "cache" / "technical"
     pf_cache = data_dir / "cache" / "portfolio"

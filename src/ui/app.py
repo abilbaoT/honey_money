@@ -387,6 +387,8 @@ def create_app(
     from src.labels import projection_bias_label, reconcile_verdict_label, risk_level_label, thesis_state_label
 
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    from uuid import uuid4
+    templates.env.globals["trade_submission_id"] = uuid4
     templates.env.globals["t"] = i18n.t
     templates.env.globals["choose"] = i18n.choose
     templates.env.globals["_"] = i18n.choose
@@ -940,11 +942,19 @@ def create_app(
         target_weight_pct: str = Form(""),
         cash_source: str = Form("new_money"),
         price_confirmed: str = Form(""),
+        submission_id: str = Form(""),
         return_to: str = Form("/portfolio"),
     ):
         dest = return_to if return_to.startswith("/") else "/portfolio"
         conn = connect()
         try:
+            if submission_id:
+                conn.execute("BEGIN IMMEDIATE")
+                if conn.execute("SELECT 1 FROM portfolio_trade WHERE submission_id=?", (submission_id,)).fetchone():
+                    return _redirect_msg(dest, msg=choose(
+                        "Este formulario ya se registró. Para otra operación usa un formulario nuevo.",
+                        "This form was already recorded. Use a new form for another trade.",
+                    ))
             tk_clean = ticker.strip().upper()
             sid_clean = strategy_id.strip()
             # Support unified selector value "TICKER|STRATEGY_ID"
@@ -1015,6 +1025,7 @@ def create_app(
                 require_exit_reason=is_sell,
                 online=False,
                 cash_source=cash_source,
+                submission_id=submission_id or None,
             )
             tr = res["trade"]
             kind_lbl = choose(

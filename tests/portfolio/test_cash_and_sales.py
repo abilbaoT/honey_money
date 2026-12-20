@@ -98,6 +98,22 @@ def test_dividend_adds_cash_only_when_ticked_and_only_once(conn):
     assert _cash(conn) == 100.0
 
 
+def test_replaying_a_split_or_dividend_preserves_the_original_time_and_entitlement(conn, monkeypatch):
+    store.record_trade(conn, "DECK", "BUY", "2026-01-02", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1)
+    monkeypatch.setattr(store, "_now", lambda: "2026-04-15T00:00:00Z")
+    first = store.record_split(conn, "DECK", "2026-02-02", 2)
+    div = store.record_manual_dividend(conn, "DECK", "2026-03-02", 1, fx_eurusd=1, add_to_cash=True)
+    monkeypatch.setattr(store, "_now", lambda: "2026-04-16T00:00:00Z")
+    assert store.record_split(conn, "DECK", "2026-02-02", 2) == first
+    again = store.record_manual_dividend(conn, "DECK", "2026-03-02", 1, fx_eurusd=1, add_to_cash=True)
+    assert again["decided_at"] == div["decided_at"] and again["new_cash_eur"] is None
+    store.record_trade(conn, "DECK", "SELL", "2026-03-03", 20, 50, fx_eurusd=1)
+    store.record_trade(conn, "DECK", "BUY", "2026-03-10", 5, 50, strategy_id="EXTERNAL", fx_eurusd=1)
+    late = store.record_manual_dividend(conn, "DECK", "2026-03-02", 2, pay_date="2026-03-20", fx_eurusd=1)
+    assert late["id"] == div["id"] and late["shares_at_ex"] == 20
+    assert _cash(conn) == 0
+
+
 def test_sale_reports_its_cash_effect_and_a_void_reverts_it_once(conn):
     user_settings.save(conn, {"cash_eur": 50.0})
     store.record_trade(conn, "DECK", "BUY", "2026-01-02", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1.0, commission_usd=0)

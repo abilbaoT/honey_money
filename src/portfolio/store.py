@@ -529,6 +529,7 @@ def record_trade(
     require_exit_reason: bool = False,
     online: bool = False,
     cash_source: str = "new_money",
+    submission_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Records a BUY or SELL trade for a US stock (creating/closing its single-strategy position cleanly).
     On BUY, automatically freezes a snapshot of the active DEEP thesis into `journal_trade_snapshot`.
@@ -669,8 +670,10 @@ def record_trade(
     ).fetchone()
     cur = conn.execute(
         "INSERT INTO portfolio_trade (position_id, cik, ticker, trade_type, trade_date, shares, price_usd, "
-        "fx_eurusd, commission_usd, notes, exit_reason, cash_delta_eur, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (pos_id, comp["cik"], comp["ticker"], ttype, tdate, qty, px, fx, comm, notes.strip(), clean_exit, cash_delta_eur, now),
+        "fx_eurusd, commission_usd, notes, exit_reason, cash_delta_eur, created_at, submission_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (pos_id, comp["cik"], comp["ticker"], ttype, tdate, qty, px, fx, comm, notes.strip(), clean_exit,
+         cash_delta_eur, now, submission_id),
     )
     trade_id = int(cur.lastrowid)
 
@@ -790,18 +793,11 @@ def record_split(
     if not (math.isfinite(r) and r > 0 and r != 1.0):
         raise ValueError("La relación de split debe ser un número positivo distinto de 1 (ej. 4 para 4:1).")
     comp = resolve_us_company(conn, ticker_or_cik)
-    upsert(
-        conn,
-        "corporate_split",
-        {
-            "cik": comp["cik"],
-            "ticker": comp["ticker"],
-            "split_date": sdate,
-            "ratio": r,
-            "source": source,
-            "created_at": _now(),
-        },
-        ["cik", "split_date"],
+    conn.execute(
+        "INSERT INTO corporate_split (cik, ticker, split_date, ratio, source, created_at) VALUES (?,?,?,?,?,?) "
+        "ON CONFLICT(cik, split_date) DO UPDATE SET ratio=excluded.ratio, source=excluded.source "
+        "WHERE ratio<>excluded.ratio OR source<>excluded.source",
+        (comp["cik"], comp["ticker"], sdate, r, source, _now()),
     )
     conn.commit()
     return dict(
@@ -975,8 +971,9 @@ def record_manual_dividend(
         raise ValueError("El dividendo por acción debe ser mayor que 0.")
     comp = resolve_us_company(conn, ticker_or_cik)
     pos = conn.execute(
-        "SELECT * FROM portfolio_position WHERE cik=? ORDER BY (status='open') DESC, id DESC LIMIT 1",
-        (comp["cik"],),
+        "SELECT * FROM portfolio_position WHERE cik=? AND opened_at<=? AND (closed_at IS NULL OR closed_at>=?) "
+        "ORDER BY (opened_at<?) DESC, opened_at DESC, id DESC LIMIT 1",
+        (comp["cik"], ex_dt, ex_dt, ex_dt),
     ).fetchone()
     if pos is None:
         raise ValueError(f"No hay posición registrada en {comp['ticker']} para asociar el dividendo.")
@@ -999,6 +996,16 @@ def record_manual_dividend(
             )
     else:
         fx = _check_fx(fx_eurusd)
+
+    existing = conn.execute(
+        "SELECT * FROM portfolio_dividend WHERE position_id=? AND ex_date=? AND source='manual'",
+        (pos["id"], ex_dt),
+    ).fetchone()
+    if (existing and existing["status"] == "confirmed" and existing["pay_date"] == (pay_date or ex_dt)
+            and existing["shares_at_ex"] == round(qty, 6) and existing["amount_per_share_usd"] == round(amt, 6)
+            and existing["withholding_rate"] == wh_rate and existing["fx_eurusd"] == fx
+            and bool(existing["cash_delta_eur"]) == add_to_cash):
+        return {**dict(existing), "new_cash_eur": None}
 
     # The hand-recorded dividend replaces the automatic one of the same ex-date (proposed or already
     # confirmed: this is how a confirmed amount is corrected), which stays as dismissed: never counted twice.
@@ -1035,7 +1042,7 @@ def record_manual_dividend(
             "fx_eurusd": fx,
             "status": "confirmed",
             "source": "manual",
-            "created_at": now,
+            "created_at": existing["created_at"] if existing else now,
             "decided_at": now,
             "cash_delta_eur": round(net / fx, 2) if add_to_cash else 0.0,
         },

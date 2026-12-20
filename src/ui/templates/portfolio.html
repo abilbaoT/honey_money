@@ -356,6 +356,7 @@
 
     {% if studied_opts %}
     <form method="post" action="/portfolio/trade" id="trade-form" class="row g-2 align-items-end" data-price-check>
+      <input type="hidden" name="submission_id" value="{{ trade_submission_id() }}" />
       <input type="hidden" name="price_confirmed" value="" />
       <input type="hidden" name="entry_mode" value="studied" />
       <div class="col-12 col-sm-6 col-lg-3">
@@ -436,6 +437,7 @@
           {{ _('Para posiciones estadounidenses de tu bróker sin análisis DEEP. Solo se sigue su precio y rentabilidad.', 'For US positions at your broker without DEEP analysis. Only price and return are tracked.') }}
         </div>
         <form method="post" action="/portfolio/trade" class="row g-2 align-items-end" data-price-check>
+          <input type="hidden" name="submission_id" value="{{ trade_submission_id() }}" />
           <input type="hidden" name="price_confirmed" value="" />
           <input type="hidden" name="entry_mode" value="external" />
           <input type="hidden" name="strategy_id" value="EXTERNAL" />

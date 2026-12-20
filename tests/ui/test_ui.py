@@ -327,6 +327,34 @@ def test_real_local_data_screens_render_completely(tmp_path, monkeypatch):
         assert "No es asesoramiento financiero" in r5.text
 
 
+def test_replaying_a_partial_sale_form_moves_cash_only_once(tmp_path, monkeypatch):
+    import re
+    from src import user_settings
+    from src.portfolio import store
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(user_settings, "db_path", lambda: tmp_path / "federales.db")
+    conn = connect()
+    conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('0000910521','DECK','Deckers')")
+    store.record_trade(conn, "DECK", "BUY", "2026-01-02", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1)
+    user_settings.save(conn, {"cash_eur": 0.0})
+    client = TestClient(create_app(auto_update=False))
+    data = {"ticker": "DECK", "entry_mode": "external", "trade_type": "SELL", "trade_date": "2026-02-02",
+            "shares": "2", "price_usd": "110", "fx_eurusd": "1.1", "commission_usd": "0",
+            "exit_reason": "precio_sobre_valor", "cash_source": "liquidity"}
+    for i in (1, 2):
+        tokens = re.findall(r'name="submission_id" value="([^"]+)"', client.get("/portfolio").text)
+        data["submission_id"] = tokens[-1] if tokens else str(i)
+        for _ in range(2):
+            response = client.post("/portfolio/trade", data=data, follow_redirects=False)
+            assert "msg=" in response.headers["location"], response.headers["location"]
+        assert conn.execute("SELECT COUNT(*) FROM portfolio_trade WHERE trade_type='SELL'").fetchone()[0] == i
+        assert store._declared_cash_eur(conn) == 200 * i
+        assert tokens
+    conn.close()
+
+
 def test_phase5_journal_allocate_and_company_360_ui_flows(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
     monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
