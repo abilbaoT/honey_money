@@ -349,7 +349,7 @@
             </div>
           </div>
           <div class="col-md-5">
-            <div id="home-pf-donut" style="width:100%;height:190px;" aria-label="{{ _('Reparto de tu cartera', 'Your portfolio allocation') }}"></div>
+            <div id="home-pf-donut" role="img" style="width:100%;height:190px;" aria-label="{{ _('Reparto de tu cartera', 'Your portfolio allocation') }}"></div>
           </div>
         </div>
         {% else %}
@@ -494,7 +494,7 @@
             <span><span class="hm-minical-dot is-milestone d-inline-block me-1"></span>{{ _('Hito', 'DEEP') }}</span>
           </span>
         </div>
-        <div class="hm-minical-grid" role="grid" aria-label="{{ hcal.month_label }}">
+        <div class="hm-minical-grid" role="group" aria-label="{{ hcal.month_label }}">
           {% for dow in hcal.weekdays %}
             <div class="hm-minical-dow">{{ dow }}</div>
           {% endfor %}
@@ -503,7 +503,7 @@
               {% if cell.events %}
                 <a href="{{ cell.events[0].url }}"
                    class="hm-minical-cell has-events {% if not cell.in_month %}is-outside{% endif %} {% if cell.is_today %}is-today{% endif %}"
-                   title="{{ cell.iso }} · {{ cell.tip }}">
+                   aria-label="{{ cell.day }} · {{ cell.iso }} · {{ cell.tip }}" title="{{ cell.iso }} · {{ cell.tip }}">
                   <span>{{ cell.day }}</span>
                   <span class="hm-minical-dots">{% for dt in cell.dots %}<span class="hm-minical-dot {{ dt }}"></span>{% endfor %}</span>
                 </a>

@@ -39,7 +39,7 @@
   <link rel="icon" type="image/png" href="/static/logo.png" />
   <link rel="stylesheet" href="/static/vendor/tabler.min.css" />
   <link rel="stylesheet" href="/static/vendor/tabulator_bootstrap5.min.css" />
-  <link rel="stylesheet" href="/static/app.css?v=16" />
+  <link rel="stylesheet" href="/static/app.css?v=17" />
   <script>
     (function() {
       var saved = localStorage.getItem("federales-bs-theme");
@@ -50,6 +50,7 @@
   </script>
 </head>
 <body>
+  <a class="hm-skip-link" href="#main-content">{{ _('Saltar al contenido', 'Skip to content') }}</a>
   <div class="page">
     <!-- Sidebar -->
     <aside class="navbar navbar-vertical navbar-expand-lg hm-sidebar" data-bs-theme="dark">
@@ -59,7 +60,7 @@
         </button>
         <h1 class="navbar-brand navbar-brand-autodark py-2 px-2">
           <a href="/" class="hm-brand-lockup">
-            <img src="/static/logo.png" width="56" height="56" alt="Honey Money" class="hm-brand-logo" decoding="async" />
+            <img src="/static/logo.png" width="56" height="56" alt="" class="hm-brand-logo" decoding="async" />
             <div>
               <div class="hm-brand-name">Honey Money</div>
               <div class="hm-brand-tag">{{ t('app.tagline') }}</div>
@@ -120,7 +121,7 @@
             <form method="post" action="/settings/language" class="m-0">
               <input type="hidden" name="lang" value="{{ _next_lang }}" />
               <input type="hidden" name="next_url" value="{{ request.url.path }}{% if request.url.query %}?{{ request.url.query }}{% endif %}" />
-              <button type="submit" class="btn btn-sm btn-outline-secondary" id="lang-toggle-btn" title="{{ t('app.language_title') }}" aria-label="{{ t('app.language_title') }}">
+              <button type="submit" class="btn btn-sm btn-outline-secondary" id="lang-toggle-btn" title="{{ t('app.language_title') }}" aria-label="{{ _next_lang|upper }} · {{ t('app.language_title') }}">
                 {{ _next_lang|upper }}
               </button>
             </form>
@@ -131,7 +132,7 @@
         </div>
       </header>
 
-      <div class="page-body">
+      <main class="page-body" id="main-content" tabindex="-1">
         <div class="container-fluid fed-container px-3 px-xl-4">
           {% if demo_mode %}
             <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 py-2" role="status" data-demo-banner="1">
@@ -145,23 +146,23 @@
           {% if flash_msg %}
             <div class="alert alert-success alert-dismissible mb-3" role="alert">
               <div>{{ flash_msg }}</div>
-              <a class="btn-close" data-bs-dismiss="alert" aria-label="{{ t('app.close') }}"></a>
+              <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="{{ t('app.close') }}"></button>
             </div>
           {% endif %}
           {% if flash_err %}
             <div class="alert alert-danger alert-dismissible mb-3" role="alert">
               <div>{{ flash_err }}</div>
-              <a class="btn-close" data-bs-dismiss="alert" aria-label="{{ t('app.close') }}"></a>
+              <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="{{ t('app.close') }}"></button>
             </div>
           {% endif %}
           {% block content %}{% endblock %}
 
           <footer class="disclaimer-footer">
             <span>{{ t('app.disclaimer') }}</span>
-            <span class="small opacity-75">Honey Money</span>
+            <span class="small">Honey Money</span>
           </footer>
         </div>
-      </div>
+      </main>
     </div>
   </div>
 
@@ -470,6 +471,23 @@
       document.addEventListener("DOMContentLoaded", function() { linkLabels(document); });
       document.addEventListener("htmx:afterSwap", function(ev) { linkLabels(ev.target); });
     })();
+    function accessibleGrid(table, id) {
+      table.on("tableBuilt", function() {
+        var grid = document.getElementById(id);
+        grid.querySelector(".tabulator-header-contents").removeAttribute("role");
+        grid.querySelector(".tabulator-tableholder").setAttribute("role", "rowgroup");
+        grid.querySelector(".tabulator-table").removeAttribute("role");
+        grid.querySelectorAll(".tabulator-sortable").forEach(function(header) {
+          header.tabIndex = 0;
+          header.addEventListener("keydown", function(e) {
+            if (e.target === header && (e.key === "Enter" || e.key === " ")) {
+              e.preventDefault();
+              header.click();
+            }
+          });
+        });
+      });
+    }
   </script>
   {% block scripts %}{% endblock %}
 </body>

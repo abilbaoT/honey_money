@@ -4,7 +4,7 @@
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <div class="d-flex flex-wrap align-items-center gap-2">
     <form method="get" action="/deep" class="d-flex flex-wrap align-items-center gap-2">
-      <select name="strategy" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+      <select name="strategy" aria-label="{{ _('Estrategia', 'Strategy') }}" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
         <option value="">{{ _('Todas las estrategias', 'All strategies') }}</option>
         {% for st in view.strategies %}
           <option value="{{ st }}" {% if st == view.strategy_filter %}selected{% endif %}>{{ st|strategy }}</option>
@@ -265,6 +265,8 @@
       }
     ]
   });
+
+  accessibleGrid(table, "deep-table");
 
   document.getElementById("deep-search").addEventListener("input", function(e) {
     var q = (e.target.value || "").trim().toLowerCase();

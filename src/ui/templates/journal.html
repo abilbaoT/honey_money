@@ -388,6 +388,19 @@
     headerToolbar: { left: "prev,next today", center: "title", right: "dayGridMonth,listMonth" },
     buttonText: { today: {{ _('Hoy', 'Today')|tojson }}, month: {{ _('Mes', 'Month')|tojson }}, list: {{ _('Agenda', 'List')|tojson }} },
     events: INITIAL_EVENTS,
+    dayCellDidMount: function(info) {
+      // The cell name must include the event links as well as the day number.
+      var day = info.el.getAttribute("aria-labelledby");
+      if (day) {
+        info.el.setAttribute("aria-describedby", day);
+        info.el.removeAttribute("aria-labelledby");
+      }
+    },
+    datesSet: function() {
+      el.querySelectorAll(".fc-button .fc-icon").forEach(function(icon) {
+        icon.setAttribute("aria-hidden", "true");
+      });
+    },
     eventDidMount: function(info) {
       var p = info.event.extendedProps || {};
       var tip = (p.kind_es || "") + " (" + (p.status_es || "") + ")";
