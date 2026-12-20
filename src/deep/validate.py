@@ -100,6 +100,24 @@ def _parse_usd_number(num_s: str, is_spanish_unit: bool) -> float:
     return _num(t)
 
 
+def _quote_table_numbers(quote: str) -> List[float]:
+    """Raw numeric tokens from a literal quote, excluding bare 4-digit calendar years (1900-2099)."""
+    if not quote:
+        return []
+    out: List[float] = []
+    for m in re.finditer(r"(?<![A-Za-z0-9.,])([+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[+-]?\d+(?:\.\d+)?)(?![A-Za-z0-9.,])", quote):
+        tok = m.group(1)
+        # Skip bare 4-digit years without comma (e.g. 2025) unless immediately preceded by '$'.
+        prefix = quote[max(0, m.start() - 2):m.start()]
+        if re.fullmatch(r"(?:19|20)\d{2}", tok) and "$" not in prefix:
+            continue
+        try:
+            out.append(abs(float(tok.replace(",", ""))))
+        except ValueError:
+            continue
+    return out
+
+
 def _extract_usd_amounts(text: str) -> List[float]:
     out: List[float] = []
     if not text:
@@ -206,8 +224,22 @@ class Pack:
 
     def usd_amounts_of(self, ref: str) -> List[float]:
         if ref in self.facts:
-            _, q = self.facts[ref]
-            return _extract_usd_amounts(q)
+            stmt, q = self.facts[ref]
+            out = _extract_usd_amounts(q)
+            # Financial table rows often put "(In millions)" in the header and bare numbers in the row quote.
+            # Admit a statement's scaled USD amount ONLY if its unscaled mantissa literally appears in `quote`.
+            stmt_usds = _extract_usd_amounts(stmt)
+            if stmt_usds:
+                q_nums = _quote_table_numbers(q)
+                for amt in stmt_usds:
+                    a = abs(amt)
+                    if any(
+                        abs(qn - a / scale) <= max(0.05, 0.01 * (a / scale))
+                        for scale in (1.0, 1e3, 1e6, 1e9)
+                        for qn in q_nums
+                    ):
+                        out.append(amt)
+            return out
         out = _extract_usd_amounts(self.details.get(ref, ""))
         v = self.signals.get(ref)
         if isinstance(v, (int, float)) and abs(v) >= 1e5:

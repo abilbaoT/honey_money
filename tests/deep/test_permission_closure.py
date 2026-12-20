@@ -386,6 +386,31 @@ def test_unbacked_amount_sign_change_and_wrong_period_column_block(tmp_path):
     tr3 = T.trace(conn3, 101)
     assert tr3["blocking"] and P.evaluate(conn3, 101)["blocks_entry"] is True
 
+    # 4. Table-row quote with bare numbers whose unit lives in statement passes iff digits are in quote
+    from src.deep import validate
+    pack_tbl = validate.Pack(
+        facts={
+            "F10": (
+                "Adjusted free cash flow was $443 million for the nine months ended September 30, 2026, compared with $718 million in 2025.",
+                "Adjusted free cash flow 443 718",
+            ),
+            "F11": (
+                "Management reported $500 million of backlog in 2025.",
+                "Backlog remained strong across all geographies in 2025.",
+            ),
+        },
+        signals={},
+    )
+    assert validate.check_claims(
+        {"market_test": [{"claim": "Cash narrowed", "verdict": "contradice", "text": "Adjusted free cash flow fell from $718 million to $443 million.", "evidence": ["F10"]}]},
+        pack_tbl,
+    ) == []
+    errs_bad_tbl = validate.check_claims(
+        {"market_test": [{"claim": "Backlog grew", "verdict": "confirma", "text": "Backlog reached $500 million.", "evidence": ["F11"]}]},
+        pack_tbl,
+    )
+    assert any("500" in e for e in errs_bad_tbl), f"statement-only hallucinated amount must fail: {errs_bad_tbl}"
+
 
 def test_growth_and_smell_test_unsupported_claims_block(tmp_path):
     # Growth triangulation cites unbacked percentage

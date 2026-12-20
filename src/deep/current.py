@@ -256,6 +256,7 @@ def in_progress_analyses(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         "LEFT JOIN company c ON c.cik = a.cik "
         "LEFT JOIN fast_run f ON f.id = a.fast_run_id "
         "WHERE a.stage != 'done' "
+        "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id = a.id AND s.name = 'superseded') "
         "AND COALESCE(f.is_control, 0) = 0 "
         "AND instr(COALESCE(f.run_dir, ''), 'control_') = 0 "
         "AND NOT EXISTS ("

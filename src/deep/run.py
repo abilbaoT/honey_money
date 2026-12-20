@@ -575,8 +575,11 @@ def analyse(
     except Exception as exc:
         logger.exception(f"  {comp.ticker}: error de cálculo en DEEP; el análisis se para aquí")
         conn.rollback()
-        row = conn.execute("SELECT id, stage FROM analysis WHERE id=? AND stage != 'done'",
-                           (active.get("id"),)).fetchone()
+        row = conn.execute(
+            "SELECT id, stage FROM analysis a WHERE id=? AND stage != 'done' "
+            "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id=a.id AND s.name='superseded')",
+            (active.get("id"),),
+        ).fetchone()
         if row:
             record_failure(conn, int(row["id"]), row["stage"], "error de cálculo en Python", [f"{type(exc).__name__}: {exc}"])
         return "error"
@@ -641,6 +644,32 @@ def _analyse(
         )
         conn.commit()
     aid = conn.execute("SELECT id FROM analysis WHERE cik=? AND fast_run_id=? AND inputs_key=?", (comp.cik, run_id, key)).fetchone()["id"]
+    if not row:
+        # Identity changed (profile, version, language or inputs) while an earlier attempt of the same
+        # (cik, strategy, mode) was still unfinished: mark only that affected attempt as superseded in
+        # `result(name='superseded')` and link it to its successor, preserving schema 24, read facts,
+        # other strategies and any finished sheet.
+        prior_unfinished = conn.execute(
+            "SELECT a.id, a.stage, a.inputs_key, COALESCE(NULLIF(a.facts_as_of, ''), a.cutoff) AS eff_facts "
+            "FROM analysis a WHERE a.cik=? AND UPPER(a.strategy_id)=UPPER(?) AND a.mode=? AND a.id<? "
+            "AND a.stage != 'done' AND a.inputs_key!=? "
+            "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id=a.id AND s.name='superseded')",
+            (comp.cik, fast.strategy_id, exec_mode, aid, key),
+        ).fetchall()
+        marked = False
+        for old in prior_unfinished:
+            if (old["eff_facts"] or "") > (facts_dt or cutoff):
+                continue
+            _result(conn, int(old["id"]), "superseded", {
+                "superseded_by": int(aid),
+                "old_inputs_key": old["inputs_key"],
+                "new_inputs_key": key,
+                "previous_stage": old["stage"],
+                "at": _now(),
+            })
+            marked = True
+        if marked:
+            conn.commit()
     active["id"] = aid
     llm.analysis_scope.set(f"{comp.cik}:{fast.strategy_id}:{key}")
     conn.execute("UPDATE analysis SET strategy_id=?, facts_as_of=?, mode=?, deep_profile_version=? WHERE id=?",
@@ -1299,7 +1328,8 @@ def discard_unfinished(conn, cik: str, strategy_id: str) -> List[int]:
 
     rows = conn.execute(
         "SELECT a.id, a.created_at, a.inputs_key, c.ticker FROM analysis a LEFT JOIN company c ON c.cik = a.cik "
-        "WHERE a.cik = ? AND UPPER(a.strategy_id) = UPPER(?) AND a.stage != 'done'",
+        "WHERE a.cik = ? AND UPPER(a.strategy_id) = UPPER(?) AND a.stage != 'done' "
+        "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id = a.id AND s.name = 'superseded')",
         (cik, strategy_id),
     ).fetchall()
     if not rows:

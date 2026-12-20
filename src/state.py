@@ -283,6 +283,7 @@ def _resolve_in_progress_analysis_row(
     row = conn.execute(
         "SELECT a.* FROM analysis a LEFT JOIN fast_run f ON f.id = a.fast_run_id "
         "WHERE a.cik = ? AND a.strategy_id = ? AND a.stage != 'done' AND COALESCE(f.is_control, 0) = 0 "
+        "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id = a.id AND s.name = 'superseded') "
         "ORDER BY a.id DESC LIMIT 1",
         (cik, strategy_id),
     ).fetchone()

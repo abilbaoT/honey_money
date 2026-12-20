@@ -299,7 +299,8 @@ def evaluate(conn: sqlite3.Connection, aid: int) -> Dict[str, Any]:
     newer_failed = conn.execute(
         "SELECT a.id, COALESCE(NULLIF(a.facts_as_of,''), a.cutoff) facts FROM analysis a "
         "JOIN result r ON r.analysis_id=a.id AND r.name='failure' "
-        "WHERE a.cik=? AND a.strategy_id=? AND a.id>? AND a.stage!='done' AND a.stage!='superseded' "
+        "WHERE a.cik=? AND a.strategy_id=? AND a.id>? AND a.stage!='done' "
+        "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id=a.id AND s.name='superseded') "
         "AND COALESCE(NULLIF(a.facts_as_of,''), a.cutoff) >= ? ORDER BY a.id DESC LIMIT 1",
         (a["cik"], a["strategy_id"], aid, a["facts_as_of"] or a["cutoff"]),
     ).fetchone()
