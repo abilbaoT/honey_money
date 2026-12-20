@@ -130,23 +130,124 @@ def calendar_year_returns(nav: np.ndarray, fridays: List[str]) -> Dict[str, Opti
     return out
 
 
-def rolling_beat_stats(nav: np.ndarray, bench: np.ndarray, window_weeks: int) -> Dict[str, Optional[float]]:
-    """Share of rolling `window_weeks` windows beating `bench` and median annualized excess."""
-    n = len(nav)
-    if n <= window_weeks:
-        return {"windows": 0, "beat_rate": None, "median_excess_cagr": None, "min_excess_cagr": None}
-    s_ret = nav[window_weeks:] / nav[:-window_weeks]
-    b_ret = bench[window_weeks:] / bench[:-window_weeks]
-    ok = np.isfinite(s_ret) & np.isfinite(b_ret) & (s_ret > 0) & (b_ret > 0)
-    if not ok.any():
-        return {"windows": 0, "beat_rate": None, "median_excess_cagr": None, "min_excess_cagr": None}
-    yrs = window_weeks / 52.0
-    ex_cagr = np.power(s_ret[ok], 1.0 / yrs) - np.power(b_ret[ok], 1.0 / yrs)
+def rolling_beat_stats(nav: np.ndarray, bench: np.ndarray, window_weeks: int) -> Dict[str, Any]:
+    """Share of rolling `window_weeks` windows beating `bench` and median/min annualized excess.
+
+    Filters invalid endpoints and interior anomalies before dividing (using `np.divide(..., where=valid)`
+    without suppressing warnings):
+    - Accredited total loss from a positive base (`s0 > 0, s1 == 0`) represents -100% (`s_ret = 0.0`,
+      annualized return -100%) and is INCLUDED (never silently dropped).
+    - Zero initial base (`s0 == 0`) has no calculable relative return and is excluded (`zero_initial_base`,
+      or `recovery_from_zero` when `s1 > 0`).
+    - Unverified recovery from zero inside a window (`nav[k] == 0 -> nav[k+1] > 0`) is excluded
+      (`recovery_from_zero`).
+    - Missing/non-finite/negative NAV or invalid benchmark (`<= 0` start or non-finite/negative) are
+      excluded by cause.
+    """
+    nav_a = np.asarray(nav, dtype=float)
+    bench_a = np.asarray(bench, dtype=float)
+    n = len(nav_a)
+    if window_weeks <= 0 or n <= window_weeks or len(bench_a) != n:
+        return {
+            "windows": 0,
+            "considered": 0,
+            "excluded": 0,
+            "total_loss_windows": 0,
+            "exclusion_causes": {"series_too_short": 1} if n <= window_weeks else {"length_mismatch": 1},
+            "beat_rate": None,
+            "median_excess_cagr": None,
+            "min_excess_cagr": None,
+        }
+
+    w = int(window_weeks)
+    considered = n - w
+    s0, s1 = nav_a[:-w], nav_a[w:]
+    b0, b1 = bench_a[:-w], bench_a[w:]
+
+    # Endpoint validity masks
+    bad_nav_ep = (~np.isfinite(s0)) | (~np.isfinite(s1)) | (s0 < 0.0) | (s1 < 0.0)
+    bad_bench_ep = (~np.isfinite(b0)) | (~np.isfinite(b1)) | (b0 <= 0.0) | (b1 < 0.0)
+    zero_base = (~bad_nav_ep) & (s0 == 0.0)
+    rec_ep = zero_base & (s1 > 0.0)
+    zero_stayed = zero_base & (s1 == 0.0)
+
+    # Interior gap / invalid point detection in O(n) via prefix sums
+    pt_bad_nav = ((~np.isfinite(nav_a)) | (nav_a < 0.0)).astype(np.int64)
+    cs_bad_nav = np.concatenate(([0], np.cumsum(pt_bad_nav)))
+    interior_bad_nav = (cs_bad_nav[w + 1:] - cs_bad_nav[:-w - 1]) > 0
+
+    pt_bad_bench = ((~np.isfinite(bench_a)) | (bench_a < 0.0)).astype(np.int64)
+    cs_bad_bench = np.concatenate(([0], np.cumsum(pt_bad_bench)))
+    interior_bad_bench = (cs_bad_bench[w + 1:] - cs_bad_bench[:-w - 1]) > 0
+
+    # Interior unverified recovery from zero (0 -> >0)
+    step_rec = ((nav_a[:-1] == 0.0) & np.isfinite(nav_a[1:]) & (nav_a[1:] > 0.0)).astype(np.int64)
+    cs_rec = np.concatenate(([0], np.cumsum(step_rec)))
+    interior_rec = (cs_rec[w:] - cs_rec[:-w]) > 0
+
+    # Priority classification for mutually exclusive exclusion counts
+    exc_nav = bad_nav_ep | interior_bad_nav
+    exc_bench = (~exc_nav) & (bad_bench_ep | interior_bad_bench)
+    exc_rec = (~exc_nav) & (~exc_bench) & (rec_ep | interior_rec)
+    exc_zero = (~exc_nav) & (~exc_bench) & (~exc_rec) & zero_stayed
+
+    valid = (~exc_nav) & (~exc_bench) & (~exc_rec) & (~exc_zero)
+    causes: Dict[str, int] = {}
+    for key, mask in (
+        ("nonfinite_or_negative_nav", exc_nav),
+        ("invalid_benchmark", exc_bench),
+        ("recovery_from_zero", exc_rec),
+        ("zero_initial_base", exc_zero),
+    ):
+        cnt = int(mask.sum())
+        if cnt:
+            causes[key] = cnt
+
+    valid_n = int(valid.sum())
+    excluded_n = considered - valid_n
+    if valid_n == 0:
+        return {
+            "windows": 0,
+            "considered": considered,
+            "excluded": excluded_n,
+            "total_loss_windows": 0,
+            "exclusion_causes": causes,
+            "beat_rate": None,
+            "median_excess_cagr": None,
+            "min_excess_cagr": None,
+        }
+
+    s_ret = np.full(considered, np.nan, dtype=float)
+    b_ret = np.full(considered, np.nan, dtype=float)
+    np.divide(s1, s0, out=s_ret, where=valid)
+    np.divide(b1, b0, out=b_ret, where=valid)
+
+    s_ok = s_ret[valid]
+    b_ok = b_ret[valid]
+    yrs = w / 52.0
+    # s_ok >= 0 and b_ok >= 0 (finite): 0.0 ** (1/yrs) == 0.0 corresponds to -100% annualized return.
+    s_pow = np.zeros_like(s_ok)
+    b_pow = np.zeros_like(b_ok)
+    pos_s = s_ok > 0.0
+    pos_b = b_ok > 0.0
+    if pos_s.any():
+        s_pow[pos_s] = np.power(s_ok[pos_s], 1.0 / yrs)
+    if pos_b.any():
+        b_pow[pos_b] = np.power(b_ok[pos_b], 1.0 / yrs)
+    ex_cagr = s_pow - b_pow
+
+    beat = float(np.mean(s_ok > b_ok))
+    med = float(np.median(ex_cagr))
+    mn = float(np.min(ex_cagr))
     return {
-        "windows": int(ok.sum()),
-        "beat_rate": float(np.mean(s_ret[ok] > b_ret[ok])),
-        "median_excess_cagr": float(np.median(ex_cagr)),
-        "min_excess_cagr": float(np.min(ex_cagr)),
+        "windows": valid_n,
+        "considered": considered,
+        "excluded": excluded_n,
+        "total_loss_windows": int((valid & (s1 == 0.0)).sum()),
+        "exclusion_causes": causes,
+        "beat_rate": beat if math.isfinite(beat) else None,
+        "median_excess_cagr": med if math.isfinite(med) else None,
+        "min_excess_cagr": mn if math.isfinite(mn) else None,
     }
 
 
@@ -160,12 +261,21 @@ def equity_metrics(
     stress_years: List[int],
 ) -> Dict[str, Any]:
     """Complete risk/return/consistency metrics for a weekly equity curve."""
+    nav_a = np.asarray(nav, dtype=float)
+    rf_a = np.asarray(rf_adj, dtype=float)
     yrs = _years_span(fridays[0], fridays[-1])
-    total_ret = float(nav[-1] / nav[0] - 1.0) if nav[0] > 0 else 0.0
-    cagr = float((nav[-1] / nav[0]) ** (1.0 / yrs) - 1.0) if nav[0] > 0 and nav[-1] > 0 else -1.0
-    rw = np.where(nav[:-1] > 0, nav[1:] / np.where(nav[:-1] > 0, nav[:-1], 1.0) - 1.0, 0.0)
-    rfw = np.where(np.isfinite(rf_adj[1:]) & np.isfinite(rf_adj[:-1]) & (rf_adj[:-1] > 0),
-                   rf_adj[1:] / rf_adj[:-1] - 1.0, 0.0)
+    total_ret = float(nav_a[-1] / nav_a[0] - 1.0) if (math.isfinite(nav_a[0]) and nav_a[0] > 0 and math.isfinite(nav_a[-1])) else 0.0
+    cagr = float((nav_a[-1] / nav_a[0]) ** (1.0 / yrs) - 1.0) if (math.isfinite(nav_a[0]) and nav_a[0] > 0 and math.isfinite(nav_a[-1]) and nav_a[-1] > 0) else -1.0
+
+    rw_mask = np.isfinite(nav_a[:-1]) & (nav_a[:-1] > 0.0) & np.isfinite(nav_a[1:]) & (nav_a[1:] >= 0.0)
+    rw = np.zeros(max(0, len(nav_a) - 1), dtype=float)
+    if rw_mask.any():
+        np.divide(nav_a[1:] - nav_a[:-1], nav_a[:-1], out=rw, where=rw_mask)
+
+    rf_mask = np.isfinite(rf_a[:-1]) & (rf_a[:-1] > 0.0) & np.isfinite(rf_a[1:]) & (rf_a[1:] >= 0.0)
+    rfw = np.zeros(max(0, len(rf_a) - 1), dtype=float)
+    if rf_mask.any():
+        np.divide(rf_a[1:] - rf_a[:-1], rf_a[:-1], out=rfw, where=rf_mask)
     ex = rw - rfw
     vol = float(np.std(rw, ddof=1) * math.sqrt(52.0)) if len(rw) > 1 else 0.0
     ex_std = float(np.std(ex, ddof=1)) if len(ex) > 1 else 0.0
