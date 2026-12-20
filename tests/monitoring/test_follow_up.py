@@ -52,6 +52,32 @@ def test_an_unread_8k_stays_pending_after_another_one_is_read(tmp_path: Path):
         "SELECT dedup_key, event_type FROM monitoring_event WHERE event_type LIKE 'sec_8k%'")}
     assert kinds == {"0001-26-000041": "sec_8k_context", "0001-26-000042": "sec_8k_leadership"}
     assert conn.execute("SELECT last_sec_filed_at FROM company_sync_state").fetchone()[0] == "2026-03-10"
+    evaluate_triggers(conn, "2026-03-26", _MKT_MARCH, online=False, filings_fetcher=lambda *a: filings,
+                      body_fetcher=lambda *a: "")
+    assert conn.execute("SELECT COUNT(*) FROM monitoring_event WHERE event_type='sec_8k_context'").fetchone()[0] == 1
+    conn.close()
+
+
+def test_unread_filing_survives_a_later_review_and_a_temporary_index_gap(tmp_path):
+    conn = connect(tmp_path / "t.db")
+    _seed_pair(conn, "VALUE_INVESTING", "2026-01-15", in_portfolio=True)
+    old = _filing("8-K", "2026-03-10", "0001-26-000041", "5.02")
+    new = _filing("10-Q/A", "2026-03-22", "0001-26-000043")
+
+    def update(day, rows, body=""):
+        evaluate_triggers(conn, day, _MKT_MARCH, online=False, filings_fetcher=lambda *a: rows,
+                          body_fetcher=lambda *a: body)
+        return conn.execute("SELECT last_sec_filed_at FROM company_sync_state").fetchone()[0]
+
+    assert update("2026-03-25", [old, new]) == old["filingDate"]
+    conn.execute("UPDATE analysis SET cutoff='2026-03-15'")
+    assert update("2026-03-26", [new]) == old["filingDate"]
+    body = "Item 5.02. The Board accepted the resignation of Jane Doe as Chief Executive Officer effective immediately."
+    for day in ("2026-03-27", "2026-03-28"):
+        assert update(day, [old, new], body) == new["filingDate"]
+        events = conn.execute("SELECT event_type, recommends_deep FROM monitoring_event WHERE event_type LIKE 'sec_8k%'")
+        assert [tuple(r) for r in events] == [("sec_8k_leadership", 1)]
+    conn.close()
 
 
 def test_structured_alerts_are_shown_in_the_active_language_and_prose_is_kept():

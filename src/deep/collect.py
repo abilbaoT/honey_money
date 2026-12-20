@@ -20,6 +20,7 @@ from src.db import resolve_path, stored_path, upsert
 from src.deep import documents as D
 from src.deep.config import load
 from src.fetch.sec_http import fetch_sec_bytes
+from src.monitoring.config import load as monitoring_config
 from src.screening.config.settings import settings
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,12 @@ def _ordered(rows):
     return ordered
 
 
+def _event_items(cfg: Dict[str, Any]) -> set[str]:
+    # The body of every material alert must be available to a blind review.
+    critical = monitoring_config()["triggers"]["sec_events"]["always_critical_8k_items"]
+    return set(cfg["8-K"]["event_items"]).union(critical)
+
+
 def select(rows: List[Dict[str, Any]], cutoff: str) -> List[Dict[str, Any]]:
     """The filings DEEP reads, each with the role it plays; only those filed on or before the cutoff."""
     cfg = load()["documents"]
@@ -115,7 +122,7 @@ def select(rows: List[Dict[str, Any]], cutoff: str) -> List[Dict[str, Any]]:
     n = cfg["8-K"]["earnings_releases"]
     out += [dict(r, role="8-K:2.02") for r in releases[:n]]
     out += [dict(r, role="8-K:2.02 guide") for r in releases[n: g["max_releases"]]]   # older: only their outlook
-    events = set(cfg["8-K"]["event_items"])
+    events = _event_items(cfg)
     for r in eightk:
         if events & set(r["items"].split(",")):
             out.append(dict(r, role="8-K"))
@@ -193,7 +200,7 @@ def _download(cik: str, r: Dict[str, Any], online: bool = True) -> Optional[Dict
             logger.warning(f"  10-Q {r['accessionNumber']} section MDA unusually short ({len(mdna)} chars)")
         return {"MDA": mdna} if mdna else {}
     out = {}
-    if set(cfg["8-K"]["event_items"]) & set(r["items"].split(",")) and (
+    if _event_items(cfg) & set(r["items"].split(",")) and (
         r["role"] != "8-K:2.02 guide" or r.get("include_event")
     ):
         out["BODY"] = text

@@ -1657,7 +1657,7 @@ def _close_review(conn: sqlite3.Connection, cik: str, sid: str, new_aid: int, cu
     open triggers up to its cutoff. Without LLM, or with incomplete document evidence, only the
     numeric triggers close; the ones that need reading documents stay open."""
     from src.deep import reconcile as REC
-    from src.monitoring.triggers import resolve_triggers_for_analysis
+    from src.monitoring.triggers import resolve_triggers_for_analysis, reviewed_bodies
 
     if exec_mode == "mechanical":
         return None, resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers())
@@ -1665,7 +1665,8 @@ def _close_review(conn: sqlite3.Connection, cik: str, sid: str, new_aid: int, cu
     evidence = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='evidence'", (new_aid,)).fetchone()
     coverage = json.loads(evidence["content"]) if evidence else {}
     incomplete = not coverage.get("documents") or coverage.get("missing")
-    resolved = resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers() if incomplete else None)
+    resolved = resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers() if incomplete else None,
+                                             reviewed_8k=reviewed_bodies(coverage))
     return rec_info, resolved
 
 

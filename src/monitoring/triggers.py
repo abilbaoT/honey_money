@@ -151,6 +151,10 @@ def _scope_company_event(ev: Dict[str, Any], deep_cutoffs: Dict[str, str], known
     the filing: one strategy → its own event; several → one shared event that each strategy's review
     closes separately; none → context only (every analysis already read it)."""
     applicable = sorted(s for s, cut in deep_cutoffs.items() if cut and str(cut) < known_date)
+    return _assign_scope(ev, applicable)
+
+
+def _assign_scope(ev: Dict[str, Any], applicable: List[str]) -> Dict[str, Any]:
     if not ev.get("recommends_deep"):
         ev["strategy_id"] = ""
         return ev
@@ -162,6 +166,14 @@ def _scope_company_event(ev: Dict[str, Any], deep_cutoffs: Dict[str, str], known
         ev["strategy_id"] = ""
         ev["payload"] = {**(ev.get("payload") or {}), "strategies": applicable}
     return ev
+
+
+def reviewed_bodies(coverage: Dict[str, Any]) -> set[str]:
+    """An earnings exhibit or outlook from the same filing cannot settle a body alert."""
+    empty = set(coverage.get("confirmed_empty") or [])
+    return {doc["accession"] for key, doc in (coverage.get("reading") or {}).items()
+            if doc.get("section") == "BODY" and doc.get("accession")
+            and (doc.get("confirmed") or key in empty) and key not in (coverage.get("missing") or [])}
 
 
 def record_event(conn: sqlite3.Connection, ev: Dict[str, Any]) -> bool:
@@ -194,7 +206,9 @@ def record_event(conn: sqlite3.Connection, ev: Dict[str, Any]) -> bool:
             ),
         )
         return True
-    if existing["status"] == "unread":
+    recovered = (ev["event_type"] == "sec_8k_context" and not pl.get("unread_body")
+                 and (json.loads(existing["payload_json"] or "{}") or {}).get("unread_body"))
+    if existing["status"] == "unread" or recovered:
         conn.execute(
             "UPDATE monitoring_event SET event_type=?, severity=?, strategy_id=?, event_date=?, title=?, detail=?, "
             "payload_json=?, url=?, recommends_deep=? WHERE id=?",
@@ -229,10 +243,18 @@ def localize_event(ev: Dict[str, Any]) -> Dict[str, Any]:
                         f"Filed with the SEC on {fdate} ({acc}). Context only: it does not trigger a review.")
     elif kind == "sec_13d":
         d["title"] = c(f"{tk}: presentación de {form} (inversor activista > 5 %)", f"{tk}: {form} filed (activist investor > 5%)")
+        d["detail"] = c(f"Presentado el {fdate} ante la SEC ({acc}). Revisar gobierno y asignación de capital.",
+                        f"Filed with the SEC on {fdate} ({acc}). Review governance and capital allocation.")
     elif kind == "sec_8k_critical" and pl.get("critical_items"):
         crit = pl["critical_items"]
         d["title"] = c(f"{tk}: {form} crítico — ítem {', '.join(crit)}", f"{tk}: critical {form} — item {', '.join(crit)}")
         d["detail"] = c("Presentado el ", "Filed on ") + f"{fdate}: " + ", ".join(f"{it} ({labels.get(it, it)})" for it in crit) + "."
+    elif kind == "sec_8k_leadership" and "points" in pl:
+        d["title"] = c(f"{tk}: relevo en alta dirección (CEO/CFO) en {form} 5.02",
+                       f"{tk}: executive change (CEO/CFO) in {form} 5.02")
+        d["detail"] = c(f"Presentado el {fdate}", f"Filed on {fdate}") + f" ({acc}). " + (pl.get("leadership_detail") or "")
+    elif kind == "sec_8k_context" and pl.get("recovered"):
+        d["title"] = c(f"{tk}: {form} 5.02 leído", f"{tk}: {form} 5.02 read")
     elif kind == "sec_8k_context" and pl.get("unread_body"):
         d["title"] = c(f"{tk}: {form} 5.02 pendiente de lectura (cambio en dirección o consejo)",
                        f"{tk}: {form} 5.02 awaiting reading (executive or board change)")
@@ -241,6 +263,12 @@ def localize_event(ev: Dict[str, Any]) -> Dict[str, Any]:
             "de nuevo en la próxima actualización.",
             f"Filed on {fdate} (items {', '.join(pl.get('items') or [])}). The text could not be read; it will be read "
             "again on the next update.")
+    elif kind == "sec_8k_context" and pl.get("items"):
+        items = ", ".join(labels.get(it, it) for it in pl["items"])
+        d["title"] = c(f"{tk}: {form} informativo ({items})", f"{tk}: {form} for information ({items})")
+        d["detail"] = c(f"Presentado el {fdate}. Solo contexto.", f"Filed on {fdate}. Context only.")
+        if pl.get("leadership_detail"):
+            d["detail"] += " " + pl["leadership_detail"]
     return d
 
 
@@ -2047,11 +2075,17 @@ def evaluate_triggers(
             sec_since = max(init_lookback, (date.fromisoformat(last_sec) - timedelta(days=3)).isoformat())
         if earliest_deep:
             sec_since = max(sec_since, earliest_deep)
-        retry_from: Optional[str] = None  # earliest 8-K 5.02 whose text could not be read yet
+        # A temporary gap in the SEC index or an unrelated DEEP review cannot clear a failed read.
+        pending_bodies = {
+            r["accession"]: r["event_date"] for r in conn.execute(
+                "SELECT event_date, json_extract(payload_json, '$.accession') AS accession FROM monitoring_event "
+                "WHERE cik=? AND event_type='sec_8k_context' AND event_date<=? "
+                "AND json_extract(payload_json, '$.unread_body')=1", (cik, cutoff))
+        }
 
         for r in rows:
             fdate = r.get("filingDate", "")
-            if fdate <= sec_since or fdate > cutoff:
+            if (fdate <= sec_since and r.get("accessionNumber") not in pending_bodies) or fdate > cutoff:
                 continue
             form = str(r.get("form") or "").upper().strip()
             acc = str(r.get("accessionNumber") or "")
@@ -2105,9 +2139,15 @@ def evaluate_triggers(
                 body = b_fetch(cik, r, online)
                 ctx_key = f"sec_8k_ctx:{cik}:{acc}"
                 if not body:
+                    if conn.execute(
+                        "SELECT 1 FROM monitoring_event WHERE dedup_key IN (?, ?) "
+                        "AND COALESCE(json_extract(payload_json, '$.unread_body'), 0)=0",
+                        (ctx_key, f"sec_8k_lead:{cik}:{acc}"),
+                    ).fetchone():
+                        continue  # Losing the cache cannot reverse a successful read.
                     # Unreadable text (no network, SEC error): say so and read it again on the next run
                     # instead of filing it as an informative change.
-                    retry_from = min(filter(None, [retry_from, fdate]))
+                    pending_bodies[acc] = fdate
                     ev = {
                         "cik": cik, "ticker": ticker, "event_type": "sec_8k_context",
                         "severity": "context", "source": "sec", "event_date": fdate,
@@ -2119,6 +2159,16 @@ def evaluate_triggers(
                     }
                     new_events += int(record_event(conn, ev))
                     continue
+                affected = {sid for sid, when in deep_cut_by_sid.items() if when < fdate}
+                if pending_bodies.pop(acc, None):
+                    # Only a verified reading of THIS filing can settle it in a later review.
+                    for sid in deep_cut_by_sid.keys() - affected:
+                        row = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='evidence'",
+                                           (analyses_by_strat[sid]["id"],)).fetchone()
+                        evidence = json.loads(row["content"]) if row else {}
+                        if acc not in reviewed_bodies(evidence):
+                            affected.add(sid)
+                    has_deep = bool(affected)
                 lsig = S.leadership_auditor([{"items": items, "filed_at": fdate, "text": body}])
                 if (lsig.value or 0.0) >= lead_min_pts:
                     ev = {
@@ -2130,9 +2180,14 @@ def evaluate_triggers(
                         "payload": {"form": form, "accession": acc, "items": items, "points": lsig.value, "leadership_detail": lsig.detail},
                         "url": url, "recommends_deep": has_deep,
                     }
-                    ev = _scope_company_event(ev, deep_cut_by_sid, fdate)
+                    ev = _assign_scope(ev, sorted(affected))
                     # The «pending reading» notice of this filing gives way to the leadership alert
-                    conn.execute("DELETE FROM monitoring_event WHERE dedup_key=? AND status='unread'", (ctx_key,))
+                    conn.execute("DELETE FROM monitoring_event WHERE dedup_key=? AND status='unread' AND "
+                                 "json_extract(payload_json, '$.unread_body')=1", (ctx_key,))
+                    conn.execute("UPDATE monitoring_event SET payload_json=json_set(json_remove(payload_json, "
+                                 "'$.unread_body'), '$.recovered', 1), title=?, detail=? WHERE dedup_key=? AND "
+                                 "json_extract(payload_json, '$.unread_body')=1",
+                                 (f"{ticker}: {form} 5.02 leído", f"{fdate} ({acc})", ctx_key))
                 elif (lsig.value or 0.0) > 0:
                     ev = {
                         "cik": cik, "strategy_id": "", "ticker": ticker, "event_type": "sec_8k_context",
@@ -2180,8 +2235,8 @@ def evaluate_triggers(
 
         # Update per-company incremental sync watermark (held back to an 8-K whose text is still unread)
         sec_mark = max(filter(None, [last_sec, latest_sec_date]), default=None)
-        if retry_from and sec_mark:
-            sec_mark = min(sec_mark, retry_from)
+        if pending_bodies:
+            sec_mark = min(filter(None, [sec_mark, *pending_bodies.values()]))
         upsert(
             conn,
             "company_sync_state",
@@ -2556,6 +2611,7 @@ def resolve_triggers_for_analysis(
     new_analysis_id: int,
     new_cutoff: str,
     event_types: Optional[Sequence[str]] = None,
+    reviewed_8k: Optional[set[str]] = None,
 ) -> int:
     """Closes for `(cik, strategy_id)` the open DEEP-review triggers up to `new_cutoff` (only those of
     `event_types` when given: a review without LLM closes only the numeric ones). A company-level event
@@ -2563,12 +2619,15 @@ def resolve_triggers_for_analysis(
     sid = str(strategy_id or "").strip().upper()
     only = f" AND event_type IN ({','.join('?' * len(event_types))})" if event_types else ""
     rows = conn.execute(
-        f"SELECT id, strategy_id, payload_json FROM monitoring_event WHERE cik=? AND {pair_event_sql()} "
+        f"SELECT id, strategy_id, event_type, payload_json FROM monitoring_event WHERE cik=? AND {pair_event_sql()} "
         "AND recommends_deep=1 AND status IN ('unread', 'read') AND event_date <= ?" + only,
         (cik, *pair_event_params(sid), new_cutoff, *(event_types or ())),
     ).fetchall()
     now = _now()
     tracked: Optional[set] = None
+    if reviewed_8k is not None:
+        rows = [r for r in rows if not r["event_type"].startswith("sec_8k_")
+                or json.loads(r["payload_json"] or "{}").get("accession") in reviewed_8k]
     for r in rows:
         if r["strategy_id"]:
             conn.execute(

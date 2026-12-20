@@ -189,7 +189,7 @@ def test_story_4_symbol_change_splits_dividend_sale_and_void(home, monkeypatch):
 
 
 # 6 ------------------------------------------------------------------------------------------------
-def test_story_6_compounders_persistence_amendment_recovery_and_sharp_drop():
+def test_story_6_compounders_persistence_amendment_recovery_and_sharp_drop(home):
     from src.monitoring.triggers import evaluate_deterioration_state
     from src.strategy import load
 
@@ -199,7 +199,7 @@ def test_story_6_compounders_persistence_amendment_recovery_and_sharp_drop():
     same_accounts = dict(q3, data_cutoff="2026-12-08")              # two cutoffs, same accounts
     amendment = dict(same_accounts, form="10-Q/A", filed="2026-12-07", accn="3a")
     next_period = dict(q3, data_cutoff="2027-03-02", period_end="2026-12-31", form="10-K", filed="2027-03-01", accn="4")
-    recovered = dict(next_period, quality=61)
+    recovered = dict(next_period, form="10-K/A", data_cutoff="2027-03-03", filed="2027-03-03", accn="4a", quality=61)
     state = lambda *ev, entry_q=70: evaluate_deterioration_state(cfg, list(ev), entry_quality=entry_q, entry_date="2026-09-01")
     assert state(same_accounts, q3)["status"] == "watch"            # 2 cutoffs ≠ 2 periods
     assert state(amendment, same_accounts, q3)["s2_streak"] == 1   # an amendment adds no period
@@ -208,11 +208,37 @@ def test_story_6_compounders_persistence_amendment_recovery_and_sharp_drop():
     drop = dict(q3, quality=62)
     assert state(drop, entry_q=80)["status"] == "exit"              # 18 points below entry, above 60
     assert state(dict(q3, quality=62.01), entry_q=80)["status"] != "exit"
-    assert state(next_period, amendment, q3) == state(next_period, amendment, q3)   # repeating changes nothing
+    from src.monitoring.triggers import load_fast_history_for_exit
+    from src.ui.app import create_app
+
+    conn = connect()
+    conn.execute("INSERT INTO company (cik, ticker, name) VALUES (?, 'DECK', 'Deckers')", (DECK,))
+    sid = "MID_LARGE_COMPOUNDER"
+
+    def record(event, cutoff):
+        rid = conn.execute("INSERT OR IGNORE INTO fast_run (run_dir, strategy_id, strategy_version, data_cutoff) "
+                           "VALUES (?, ?, '1', ?) RETURNING id", (cutoff, sid, cutoff)).fetchone()
+        if rid:
+            conn.execute("INSERT INTO fast_company_result (fast_run_id, cik, ticker, quality, publication_json) "
+                         "VALUES (?, ?, 'DECK', ?, ?)", (rid[0], DECK, event["quality"], json.dumps(event)))
+            conn.commit()
+        return load_fast_history_for_exit(conn, DECK, sid, cutoff)
+
+    for event, cut, expected in [(q3, "2026-12-05", 1), (same_accounts, "2026-12-06", 1),
+                                 (amendment, "2026-12-08", 1), (next_period, "2027-03-02", 2),
+                                 (recovered, "2027-03-03", 0)]:
+        assert state(*record(event, cut))["s2_streak"] == expected
+    drop = dict(drop, period_end="2027-03-31", filed="2027-05-01", accn="5")
+    last = record(drop, "2027-06-02")
+    assert state(*last, entry_q=80)["status"] == "exit"
+    assert record(drop, "2027-06-02") == last
+    assert state(*load_fast_history_for_exit(conn, DECK, sid, "2026-12-08"))["status"] == "watch"
+    conn.close()
+    assert "DECK" in TestClient(create_app(auto_update=False)).get("/fast?strategy=mid-large").text
 
 
 # 9 ------------------------------------------------------------------------------------------------
-def test_story_9_future_horizon_sales_at_six_and_twelve_months(home):
+def test_story_9_future_horizon_sales_at_six_and_twelve_months(home, monkeypatch):
     from src.portfolio import journal, store
 
     conn = connect()
@@ -230,6 +256,40 @@ def test_story_9_future_horizon_sales_at_six_and_twelve_months(home):
     assert views["2025-09-03"]["post_6m"]["excess_vs_spy"] == pytest.approx(-0.05)
     assert views["2025-09-03"]["post_12m"]["matured"] is False      # partial and final kept apart
     assert views["2026-03-04"]["post_12m"]["excess_vs_spy"] == pytest.approx(-0.05)
+    from src.study import track_record as registry
+    from tests.study.test_track_record import Fact, _mk_cf, _seed_analysis, fstore
+
+    company = {"cik": "0000089439", "ticker": "MLI", "facts_as_of": "2026-09-26"}
+    original = _seed_analysis(conn, **company, cutoff="2026-11-22",
+                              projections=[(1, "2027-09-26", 0.1, 1100e6, 0.2)])
+    _seed_analysis(conn, **company, cutoff="2027-03-02",
+                   projections=[(1, "2027-10-02", 0.25, 1250e6, 0.2)])
+    periods = ["2026-12-26", "2027-03-27", "2027-06-26"]
+    published = ["2027-02-01", "2027-05-01", "2027-08-01"]
+
+    def filings(cik, cutoff, *args, **kwargs):
+        base = [(d, 250e6) for d in ("2025-12-27", "2026-03-28", "2026-06-27", "2026-09-26")]
+        cf = _mk_cf(cik, base + [(d, 260e6) for d, pub in zip(periods, published) if pub <= cutoff],
+                    annual_rev={"2026-09-26": 1000e6})
+        cf.annual["revenue"]["2027-10-02"] = Fact(end="2027-10-02", filed="2027-11-14", val=1110e6, form="10-K")
+        return cf
+
+    monkeypatch.setattr(fstore, "load", filings)
+    def score(cutoff):
+        return registry.load_projection_calibration(conn, cutoff=cutoff)
+
+    for n, day in enumerate(published, 1):
+        interim = score(day)
+        assert not interim["closed"]
+        row = next(r for r in interim["pending_y1"] if r["analysis_id"] == original)
+        assert row["interim"]["quarters_elapsed"] == n
+    assert not score("2027-11-13")["closed"]
+    before = _snapshot(conn, ["projection", "analysis", "portfolio_trade"])
+    for _ in range(2):
+        closed = score("2027-11-14")["closed"]
+        assert [(row["analysis_id"], row["actual_rev"]) for row in closed] == [(original, 1110e6)]
+        assert not score("2027-08-01")["closed"]
+    assert _snapshot(conn, list(before)) == before
     # Reopening the earlier cutoff gives back the earlier view: the sale and the journal are unchanged
     assert journal.evaluate_sales(conn, {"DECK": deck}, spy, "2025-09-03")["sales"][0] == views["2025-09-03"]
     conn.close()
@@ -237,8 +297,8 @@ def test_story_9_future_horizon_sales_at_six_and_twelve_months(home):
 
 # 5 ------------------------------------------------------------------------------------------------
 def test_story_5_thesis_under_review_reports_failure_and_selective_resolution(home):
-    from src.deep.current import resolvable_without_llm_types
-    from src.monitoring.triggers import evaluate_triggers, resolve_triggers_for_analysis
+    from src.deep.run import _close_review
+    from src.monitoring.triggers import evaluate_triggers
     from tests.monitoring.test_triggers import _form4_xml, _seed_tracked
 
     conn = connect()
@@ -271,11 +331,24 @@ def test_story_5_thesis_under_review_reports_failure_and_selective_resolution(ho
                  "VALUES (?, 1, '2026-06-02', 'done', '3.7.0', 'k_review', 100.0)", (DECK,))
     review_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
     conn.commit()
-    resolve_triggers_for_analysis(conn, DECK, "VALUE_INVESTING", review_id, "2026-06-02",
-                                  event_types=resolvable_without_llm_types())
+    _close_review(conn, DECK, "VALUE_INVESTING", review_id, "2026-06-02", "mechanical")
     open_after = {r[0] for r in conn.execute("SELECT event_type FROM monitoring_event WHERE status='unread' AND recommends_deep=1")}
     assert {"sec_8k_critical", "insider_sale_ceo_cfo"} <= open_after
-    resolve_triggers_for_analysis(conn, DECK, "VALUE_INVESTING", review_id, "2026-06-02")   # material review
+    conn.execute("INSERT INTO result (analysis_id, name, content) SELECT ?, name, "
+                 "json_set(content, '$.weighted_return', -0.07, '$.scenarios.base.range.mid', 75) "
+                 "FROM result WHERE analysis_id=? AND name='numbers'", (review_id, aid))
+    from src.deep.collect import select
+    assert {row["accessionNumber"] for row in select(later, "2026-06-02") if row["role"] == "8-K"} == {"k402", "k502"}
+    for section in ("EX99", "BODY"):
+        evidence = {"data": [], "facts": [], "documents": ["doc"],
+                    "reading": {"doc": {"accession": "k402", "section": section, "confirmed": 1}}}
+        conn.execute("INSERT OR REPLACE INTO result (analysis_id, name, content) VALUES (?, 'evidence', ?)",
+                     (review_id, json.dumps(evidence)))
+        rec, _ = _close_review(conn, DECK, "VALUE_INVESTING", review_id, "2026-06-02", "llm", run_reconcile_llm=False)
+        assert rec["prev_analysis_id"] == aid and rec["status"] == "python_only"
+        if section == "EX99":
+            assert conn.execute("SELECT status FROM monitoring_event WHERE event_type='sec_8k_critical'").fetchone()[0] == "unread"
+    assert conn.execute("SELECT COUNT(*) FROM analysis_reconciliation").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM monitoring_event WHERE status='unread' AND recommends_deep=1").fetchone()[0] == 0
     assert conn.execute("SELECT stage FROM analysis WHERE id=?", (aid,)).fetchone()[0] == "done"   # earlier one kept
     assert conn.execute("SELECT status FROM monitoring_event WHERE event_type='sec_8k_context'").fetchone()[0] == "unread"
