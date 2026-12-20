@@ -130,8 +130,20 @@ def _flow_ttm(raw: Dict[str, Any], tags: List[str], cutoff: str) -> Tuple[float,
     return total, used
 
 
-def assess(conn: Optional[sqlite3.Connection], cik: str, cutoff: str, doc_ids: List[str], *, revenue_ttm: Optional[float],
-           ocf_ttm: Optional[float], capex_ttm: Optional[float], raw: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def assess(
+    conn: Optional[sqlite3.Connection],
+    cik: str,
+    cutoff: str,
+    doc_ids: List[str],
+    *,
+    revenue_ttm: Optional[float],
+    ocf_ttm: Optional[float],
+    capex_ttm: Optional[float],
+    raw: Optional[Dict[str, Any]] = None,
+    revenue_end: Optional[str] = None,
+    annual_revenues: Optional[Dict[str, float]] = None,
+    capex_tags_used: Optional[Any] = None,
+) -> Dict[str, Any]:
     """Whether the cash flow of the DCF starting point belongs to the operating business."""
     from src.deep import capital
     from src.deep.collect import text_of
@@ -192,16 +204,49 @@ def assess(conn: Optional[sqlite3.Connection], cik: str, cutoff: str, doc_ids: L
                                "material": bool(revenue_ttm) and sum(abs(r["value"]) for r in fin_rows) * scale / revenue_ttm >= min_share,
                                "rows": [r["label"] for r in fin_rows]})
     # Investment the capex series of the extraction does not include (capitalised software): declared with its
-    # effect in margin points, never added to the common catalog or to the DCF without a reviewed proposal.
+    # effect in margin points ONLY on an aligned 12-month revenue window, never double-counted when the tag is
+    # already in extracted capex and never added universally to the common catalog or DCF without review.
+    from datetime import date
     from src.deep.capital import annual as annual_flow
 
+    def _within_days(a_iso: Optional[str], b_iso: Optional[str], tol: int = 20) -> bool:
+        if not a_iso or not b_iso:
+            return False
+        try:
+            return abs((date.fromisoformat(str(a_iso)[:10]) - date.fromisoformat(str(b_iso)[:10])).days) <= tol
+        except ValueError:
+            return False
+
+    used_capex = {str(t) for t in (capex_tags_used or ()) if t}
     excluded = []
-    if revenue_ttm:
+    if revenue_ttm or annual_revenues:
         for tag in cfg.get("capex_like_excluded_tags") or []:
+            if tag in used_capex:
+                continue
             pts = annual_flow(raw, tag, cutoff)
             if pts and pts[0][1]:
-                excluded.append({"tag": tag, "fiscal_year_end": pts[0][0], "value": float(pts[0][1]),
-                                 "margin_points": -float(pts[0][1]) / revenue_ttm})
+                fy_end = str(pts[0][0])[:10]
+                val = float(pts[0][1])
+                denom: Optional[float] = None
+                denom_period: Optional[str] = None
+                aligned = False
+                for rev_d, rev_v in (annual_revenues or {}).items():
+                    if rev_v and rev_v > 0 and _within_days(rev_d, fy_end):
+                        denom, denom_period, aligned = float(rev_v), str(rev_d)[:10], True
+                        break
+                if not aligned and revenue_ttm and revenue_ttm > 0:
+                    if revenue_end is None:
+                        denom, denom_period, aligned = float(revenue_ttm), None, True
+                    elif _within_days(revenue_end, fy_end):
+                        denom, denom_period, aligned = float(revenue_ttm), str(revenue_end)[:10], True
+                excluded.append({
+                    "tag": tag,
+                    "fiscal_year_end": fy_end,
+                    "value": val,
+                    "aligned": aligned,
+                    "denominator_period": denom_period,
+                    "margin_points": (-val / denom) if (aligned and denom) else None,
+                })
                 break
     conventional = (ocf_ttm - capex_ttm) if ocf_ttm is not None and capex_ttm is not None else None
     financial = any(x["material"] for x in indicators)

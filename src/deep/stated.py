@@ -100,27 +100,42 @@ def guidance_check(conn, doc_ids: List[str], cf: CompanyFacts, cik: str, cutoff:
         if key[0] not in ("revenue", "eps_gaap"):
             continue
         reported = (low, high)
-        factor = 1.0
+        factor: Optional[float] = 1.0
+        limitation: Optional[str] = None
         if key[0] == "eps_gaap":
             # EPS guidance keeps its figure and basis; it is normalised once to the basis after later splits.
-            from src.financials.facts import split_factor_after
-            factor = split_factor_after(getattr(cf, "split_events", None) or [], d["filed_at"], "9999-12-31")
-            low, high = low / factor, high / factor
+            # If the issuer has multiple share classes with conflicting splits, abstain instead of transferring a factor.
+            from src.financials.facts import conflicting_class_splits, split_factor_after
+            evs = getattr(cf, "split_events", None) or []
+            if conflicting_class_splits(evs, d["filed_at"], "9999-12-31", cover_classes=getattr(cf, "cover_classes", None)):
+                factor = None
+                limitation = (
+                    "clases de acciones con factores de split distintos tras la guía: "
+                    "no se compara el BPA consolidado sin clase explícita"
+                )
+            else:
+                factor = split_factor_after(evs, d["filed_at"], "9999-12-31")
+                low, high = low / factor, high / factor
         end = period_end(cal, key[1], key[2])
         if not end or d["filed_at"] > end:
             continue                                          # guidance given after the period closed
-        a = actual(cf, key[0], end, key[2])
+        a = None if limitation else actual(cf, key[0], end, key[2])
         if a and not 0.5 <= a / ((low + high) / 2 or 1) <= 2:
             continue                                          # mislabelled period (a quarter read as the year)
         if key not in latest or d["filed_at"] >= latest[key]["issued"]:
             latest[key] = {"metric": key[0], "fiscal_year": key[1], "fiscal_quarter": key[2], "end": end,
                            "low": min(low, high), "high": max(low, high), "issued": d["filed_at"], "url": d["url"], "quote": d["quote"],
-                           "reported_low": min(reported), "reported_high": max(reported), "split_factor": factor}
+                           "reported_low": min(reported), "reported_high": max(reported), "split_factor": factor,
+                           "limitation": limitation}
     out = []
     for g in sorted(latest.values(), key=lambda g: (g["end"], g["metric"])):
-        a = actual(cf, g["metric"], g["end"], g["fiscal_quarter"])
-        g["actual"] = a
-        g["result"] = None if a is None else "por debajo" if a < g["low"] else "por encima" if a > g["high"] else "dentro"
+        if g.get("limitation"):
+            g["actual"] = None
+            g["result"] = None
+        else:
+            a = actual(cf, g["metric"], g["end"], g["fiscal_quarter"])
+            g["actual"] = a
+            g["result"] = None if a is None else "por debajo" if a < g["low"] else "por encima" if a > g["high"] else "dentro"
         out.append(g)
     return out
 

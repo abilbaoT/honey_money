@@ -384,7 +384,7 @@ def _base_rates_text(lim: Dict[str, Any], react: Optional[Dict[str, Any]], growt
 
 
 _LLM_NON_INVALIDATING_CFG_SECTIONS = frozenset({"llm", "tracking", "milestones", "writing", "description", "version"})
-_MECH_CFG_SECTIONS = ("valuation", "base_rates", "signals", "capital")
+_MECH_CFG_SECTIONS = ("valuation", "base_rates", "signals", "capital", "cash_quality")
 _MECH_PROFILE_SECTIONS = ("strategy_id", "version", "scenarios", "checklist", "strengths")
 
 
@@ -755,8 +755,20 @@ def _analyse(
         # line items). When it cannot be isolated, the scenarios are diagnostic only: no ceiling, no
         # no-growth price, no permission.
         ocf_t, cap_t = S.ttm(S.quarters(cf, "operating_cash_flow")), S.ttm(S.quarters(cf, "capex"))
-        cash_q = CQ.assess(conn, comp.cik, cutoff, doc_ids, revenue_ttm=b.revenue,
-                           ocf_ttm=ocf_t[1] if ocf_t else None, capex_ttm=cap_t[1] if cap_t else None)
+        ann_rev = {k: float(f.val) for k, f in (cf.annual.get("revenue") or {}).items() if f is not None and f.val}
+        cap_tags = (
+            {f.tag for f in (cf.quarters.get("capex") or []) if getattr(f, "tag", None)}
+            | {f.tag for f in (cf.annual.get("capex") or {}).values() if getattr(f, "tag", None)}
+        )
+        cash_q = CQ.assess(
+            conn, comp.cik, cutoff, doc_ids,
+            revenue_ttm=b.revenue,
+            ocf_ttm=ocf_t[1] if ocf_t else None,
+            capex_ttm=cap_t[1] if cap_t else None,
+            revenue_end=b.as_of,
+            annual_revenues=ann_rev,
+            capex_tags_used=cap_tags,
+        )
         _result(conn, aid, "cash_quality", cash_q)
         if not cash_q["valuable"]:
             # Nothing derived from the no-growth value or from a ceiling may reach the thesis, the text or a screen.

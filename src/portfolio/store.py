@@ -361,25 +361,43 @@ def check_trade_price(
     }
 
 
-def splits_for_cik(conn: sqlite3.Connection, cik: str) -> List[Tuple[str, float]]:
-    """Same-class splits for one CIK: unified registry merged with SQLite corporate_split (manual rows win)."""
-    return splits_for_ciks(conn, [cik]).get(cik, [])
+def splits_for_cik(conn: sqlite3.Connection, cik: str, symbol: Optional[str] = None) -> List[Tuple[str, float]]:
+    """Same-class splits for one CIK: unified registry merged with SQLite corporate_split (manual rows win).
+    When `symbol` is given, symbol-scoped registry events for other share classes are ignored."""
+    syms = {str(cik): symbol} if symbol else None
+    return splits_for_ciks(conn, [cik], symbols=syms).get(str(cik), [])
 
 
-def splits_for_ciks(conn: sqlite3.Connection, ciks: Iterable[str]) -> Dict[str, List[Tuple[str, float]]]:
+def splits_for_ciks(
+    conn: sqlite3.Connection,
+    ciks: Iterable[str],
+    *,
+    symbols: Optional[Dict[str, str]] = None,
+) -> Dict[str, List[Tuple[str, float]]]:
     """Batch version of `splits_for_cik`: one SQLite query for all requested CIKs."""
     from src.financials import splits as splits_reg
 
     uniq = sorted({str(c) for c in ciks if c})
     if not uniq:
         return {}
-    by_cik: Dict[str, Dict[str, float]] = {
-        c: {
-            str(ev["effective_date"])[:10]: float(ev["ratio"])
-            for ev in splits_reg.portfolio_events(c)
-        }
-        for c in uniq
-    }
+    by_cik: Dict[str, Dict[str, float]] = {}
+    for c in uniq:
+        want = str((symbols or {}).get(c) or "").strip().upper()
+        date_ratios: Dict[str, List[float]] = {}
+        for ev in splits_reg.portfolio_events(c):
+            ev_sym = str(ev.get("symbol") or ev.get("ticker") or "").strip().upper()
+            if want and ev_sym and ev_sym != want:
+                continue
+            dt = str(ev["effective_date"])[:10]
+            date_ratios.setdefault(dt, []).append(float(ev["ratio"]))
+        bucket: Dict[str, float] = {}
+        for dt, rats in date_ratios.items():
+            # If multiple share classes had different splits on the same date and no symbol was specified,
+            # abstain instead of silently overwriting one class's factor with another's.
+            if not want and len(rats) > 1 and (max(rats) / min(rats)) > 1.0 + 1e-6:
+                continue
+            bucket[dt] = rats[-1]
+        by_cik[c] = bucket
     marks = ",".join("?" for _ in uniq)
     rows = conn.execute(
         f"SELECT cik, split_date, ratio, source FROM corporate_split WHERE cik IN ({marks}) ORDER BY split_date ASC",
@@ -401,7 +419,7 @@ def position_shares_as_of(
     strict_before: bool = False,
 ) -> float:
     """Split-adjusted share count of a position on `as_of` (or strictly before `as_of` for ex-dividend date)."""
-    pos = conn.execute("SELECT cik FROM portfolio_position WHERE id=?", (position_id,)).fetchone()
+    pos = conn.execute("SELECT cik, ticker FROM portfolio_position WHERE id=?", (position_id,)).fetchone()
     if not pos:
         return 0.0
     op = "<" if strict_before else "<="
@@ -410,7 +428,7 @@ def position_shares_as_of(
         f"WHERE position_id=? AND voided_at IS NULL AND trade_date {op} ? ORDER BY trade_date ASC, id ASC",
         (position_id, as_of),
     ).fetchall()
-    splits = splits_for_cik(conn, pos["cik"])
+    splits = splits_for_cik(conn, pos["cik"], pos["ticker"])
     total = 0.0
     for tr in trades:
         fac = split_factor_between(splits, tr["trade_date"], as_of)

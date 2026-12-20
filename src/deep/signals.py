@@ -101,12 +101,12 @@ def ttm_series(points: List[Tuple[str, float]], n: int = 16) -> List[Tuple[str, 
     return [t for t in (ttm(points, i) for i in range(n)) if t]
 
 
-def eps_on_latest_basis(cf: CompanyFacts, value: float, filed: Optional[str]) -> float:
+def eps_on_latest_basis(cf: CompanyFacts, value: float, filed: Optional[str], *, symbol: Optional[str] = None) -> float:
     """A per-share figure presented on `filed` brought once to the share basis after every split or reverse
     split known to the extraction. A figure restated after a split was filed after it and is not adjusted again."""
     from src.financials.facts import split_factor_after
 
-    return value / split_factor_after(getattr(cf, "split_events", None) or [], filed or "", "9999-12-31")
+    return value / split_factor_after(getattr(cf, "split_events", None) or [], filed or "", "9999-12-31", symbol=symbol)
 
 
 def forward_book(cf: CompanyFacts) -> Tuple[List[Tuple[str, float]], str]:

@@ -703,8 +703,11 @@ def evaluate_deterministic(
         rd = dict(r)
         if r["metric"] == "eps_diluted_fy" and cf and rd.get("threshold") is not None:
             # Per-share thresholds were set on the share basis of the analysis; the series is on today's.
-            from src.financials.facts import split_factor_after
-            rd["threshold"] = float(rd["threshold"]) / split_factor_after(cf.split_events or [], a["cutoff"], cutoff)
+            from src.financials.facts import conflicting_class_splits, split_factor_after
+            if not conflicting_class_splits(cf.split_events or [], a["cutoff"], cutoff, cover_classes=getattr(cf, "cover_classes", None)):
+                rd["threshold"] = float(rd["threshold"]) / split_factor_after(
+                    cf.split_events or [], a["cutoff"], cutoff, symbol=a["ticker"]
+                )
         if r["kind"] == "confirm":
             status, last = evaluate_milestone(rd, ser, cutoff, a["cutoff"])
             met += status == "MET"
@@ -744,7 +747,11 @@ def evaluate_deterministic(
     from src.portfolio.market import split_factor_between
     from src.portfolio.store import splits_for_cik
 
-    split_fac = split_factor_between(splits_for_cik(conn, a["cik"]), str(a["cutoff"]), str(price_as_of or cutoff))
+    split_fac = split_factor_between(
+        splits_for_cik(conn, a["cik"], a["ticker"]),
+        str(a["cutoff"]),
+        str(price_as_of or cutoff),
+    )
     px_basis = cur_price * split_fac if cur_price else cur_price
     nd_row = conn.execute("SELECT value FROM signal WHERE analysis_id=? AND name='net_debt'", (a["id"],)).fetchone()
     net_debt = nd_row["value"] if nd_row else None

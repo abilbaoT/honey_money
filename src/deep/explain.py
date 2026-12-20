@@ -117,13 +117,22 @@ def ceiling_drivers(num: Dict[str, Any], net_debt: Optional[float], sig: Dict[st
             missing.append({"kind": kind, "points": float(s["value"]), "ceiling": ceiling_of(sc, b2, pol, probs),
                             "detail": s["detail"]})
     for x in ((cash_quality or {}).get("excluded_capex") or []):
-        b2 = replace(b, margin=b.margin + float(x["margin_points"]))
-        missing.append({"kind": "capex_excluded", "points": float(x["margin_points"]), "ceiling": ceiling_of(sc, b2, pol, probs),
-                        "detail": i18n.choose(
-                            f"{x['tag']} ({x['value'] / 1e6:,.1f} M$ en el ejercicio a {x['fiscal_year_end']}) no está en el capex de la extracción: "
-                            f"restaría {abs(x['margin_points']) * 100:.2f} puntos al margen de partida (sensibilidad)",
-                            f"{x['tag']} (${x['value'] / 1e6:,.1f}M in the fiscal year to {x['fiscal_year_end']}) is not in the extracted capex: "
-                            f"it would take {abs(x['margin_points']) * 100:.2f} points off the starting margin (sensitivity)")})
+        mp = x.get("margin_points")
+        if mp is not None:
+            b2 = replace(b, margin=b.margin + float(mp))
+            missing.append({"kind": "capex_excluded", "points": float(mp), "ceiling": ceiling_of(sc, b2, pol, probs),
+                            "detail": i18n.choose(
+                                f"{x['tag']} ({x['value'] / 1e6:,.1f} M$ en el ejercicio a {x['fiscal_year_end']}) no está en el capex de la extracción: "
+                                f"restaría {abs(float(mp)) * 100:.2f} puntos al margen de partida (sensibilidad)",
+                                f"{x['tag']} (${x['value'] / 1e6:,.1f}M in the fiscal year to {x['fiscal_year_end']}) is not in the extracted capex: "
+                                f"it would take {abs(float(mp)) * 100:.2f} points off the starting margin (sensitivity)")})
+        else:
+            missing.append({"kind": "capex_excluded", "points": None, "ceiling": None,
+                            "detail": i18n.choose(
+                                f"{x['tag']} ({x['value'] / 1e6:,.1f} M$ en el ejercicio a {x['fiscal_year_end']}) no está en el capex de la extracción "
+                                f"(sin % en puntos de margen por distinta ventana frente a las ventas TTM)",
+                                f"{x['tag']} (${x['value'] / 1e6:,.1f}M in the fiscal year to {x['fiscal_year_end']}) is not in the extracted capex "
+                                f"(margin-point % omitted because its fiscal period differs from the TTM sales window)")})
     prorated = sig.get("fcf_after_sbc_margin_ttm")
     if prorated is not None and "prorrateado" in (prorated["detail"] or ""):
         missing.append({"kind": "capex_prorated", "points": None, "ceiling": None, "detail": prorated["detail"]})
