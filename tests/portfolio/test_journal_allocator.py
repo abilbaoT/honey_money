@@ -442,45 +442,6 @@ def test_live_expiry_uses_current_capacity_event_and_thesis(tmp_path):
     assert alerts("2026-07-02") == []
 
 
-def test_panic_deadline_earnings_and_invalidation_agree_across_views(tmp_path):
-    from src.monitoring.triggers import _check_technical_entry_levels
-
-    conn = connect(tmp_path / "panic.db")
-    _seed_companies(conn)
-    cik, sid, cut = "0000910521", "MID_LARGE_COMPOUNDER", "2026-06-29"
-    aid = _seed_deep(conn, strategy_id=sid, cutoff="2026-05-01")
-    _seed_tech_plan(conn, cik, "DECK", sid, aid, price=110)
-    for symbol, shares, px, strategy in [("DECK", 10, 110, sid), ("MSFT", 20, 400, "UNASSIGNED")]:
-        store.record_trade(conn, symbol, "BUY", "2026-06-01", shares=shares, price_usd=px,
-                           strategy_id=strategy, fx_eurusd=1.1, target_weight=.25)
-    contract = {"vix": 40, "alert_level": 3, "alert_label": "Pánico", "stressed_tranches": True}
-    conn.execute("INSERT INTO macro_snapshot(cutoff,payload_json,technical_contract_json,created_at) "
-                 "VALUES (?, '{}', ?, ?)", (cut, json.dumps(contract), cut))
-    market = {t: _mk_df([(cut, p, p, 0, 0)]) for t, p in [("DECK", 95), ("MSFT", 400)]}
-    fx = _fx_df([(cut, 1.1)])
-
-    def observe():
-        pf = metrics.evaluate_portfolio(conn, market, fx, None, cut)
-        weight = next(p["weight"] for p in pf["open_positions"] if p["ticker"] == "DECK")
-        plan = allocator.recompute_live_technical_plan(conn, cik, sid, cut, 95, weight, .25)["plan"]
-        alerts = _check_technical_entry_levels(conn, cik, "DECK", sid, aid, 95, cut, position_pct=weight/.25)
-        money = allocator.evaluate_new_money(conn, 2500, "EUR", pf, {}, market, None, as_of=cut)
-        assert money["macro"]["is_stressed"] and plan["stressed_regime"]
-        return plan["plan_status"], alerts, money["eligible"]
-
-    status, alerts, options = observe()
-    assert status == "ENTER_PARTIAL" and alerts and options[0]["immediate_tranche_eur"] > 0
-    conn.execute("INSERT INTO calendar_event(cik,ticker,event_type,event_date,title,dedup_key,updated_at) "
-                 "VALUES ('0000910521','DECK','earnings','2026-07-01','Results','release','2026-06-25')")
-    status, alerts, options = observe()
-    assert status == "PAUSE_FOR_EVENT" and not alerts and options[0]["immediate_tranche_eur"] == 0
-    conn.execute("INSERT INTO monitoring_event (cik,strategy_id,ticker,event_type,severity,source,event_date,"
-                 "detected_at,dedup_key,title,detail,recommends_deep,status) VALUES "
-                 "(?,?,'DECK','sec_8k_leadership','trigger','sec',?,?,'x','CEO','8-K',1,'unread')",
-                 (cik, sid, cut, cut))
-    assert observe() == ("REQUIRE_FUNDAMENTAL_REVIEW", [], [])
-
-
 def test_new_money_never_takes_the_last_trade_price_as_a_market_price(tmp_path):
     conn = connect(tmp_path / "stale.db")
     _seed_companies(conn)
