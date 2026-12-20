@@ -21,6 +21,8 @@ Click the **EN / ES** button in the top bar at any time, change it in **Settings
 ### Can I export my portfolio transactions?
 Yes. Under **Portfolio**, click **Export CSV** to download all your buys, sells, dividends, withholdings, and commissions in either **Excel** format or **Portfolio Performance** format.
 
+In Portfolio Performance, import trades as **Portfolio Transactions** and dividends as **Account Transactions**, filtering the rows by type for each import. For a USD security and an EUR account, the exchange rate in this CSV is EUR per USD. Check the currency, fees and withholding in the preview before saving. Excel retains the original USD per EUR quote.
+
 ### Does the local cache grow forever on my hard drive?
 No. Automatic weekly maintenance checks the downloadable disk caches and prunes the oldest cached files whenever they exceed your configured limit (default `2,500 MB`), always protecting Portfolio/Watchlist companies. Your SQLite database (`federales.db`), `companyfacts.zip`, custom strategies, backups, and the inputs an offline FAST needs to repeat a cutoff (report XBRL, 10-K statements and split history) are never touched.
 

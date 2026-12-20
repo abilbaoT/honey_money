@@ -1,5 +1,5 @@
 {
-  "version": "1.3.6",
+  "version": "1.3.7",
   "description": "Configuration for Portfolio, Watchlist, Investment Journal, New Money Assistant, fast market updates, dividend withholding defaults and portfolio risk alerts.",
   "base_currency": "EUR",
   "market": {

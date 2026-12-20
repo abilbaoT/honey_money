@@ -114,7 +114,7 @@ def note_tag_label(tag_id: Optional[str], cfg: Optional[Dict[str, Any]] = None) 
     return m.get(tag_id, tag_id)
 
 
-def _latest_macro_context_line(conn: Optional[sqlite3.Connection] = None) -> str:
+def _latest_macro_context_line(conn: Optional[sqlite3.Connection] = None, as_of: Optional[str] = None) -> str:
     own_conn = False
     if conn is None:
         from src.db import connect, db_path
@@ -123,7 +123,10 @@ def _latest_macro_context_line(conn: Optional[sqlite3.Connection] = None) -> str
         conn = connect()
         own_conn = True
     try:
-        row = conn.execute("SELECT payload_json FROM macro_snapshot WHERE complete = 1 ORDER BY cutoff DESC LIMIT 1").fetchone()
+        row = conn.execute(
+            "SELECT payload_json FROM macro_snapshot WHERE complete = 1 AND cutoff <= ? ORDER BY cutoff DESC LIMIT 1",
+            (as_of or date.today().isoformat(),),
+        ).fetchone()
         if not row or not row["payload_json"]:
             return ""
         snap = json.loads(row["payload_json"])
@@ -153,7 +156,7 @@ def freeze_buy_snapshot(
     entry_px = float(trade["price_usd"])
     fx = float(trade["fx_eurusd"])
     now = _now()
-    macro_line = _latest_macro_context_line(conn)
+    macro_line = _latest_macro_context_line(conn, tdate)
 
     snap_row: Dict[str, Any] = {
         "trade_id": int(trade["id"]),
@@ -192,10 +195,10 @@ def freeze_buy_snapshot(
 
     if strategy_id and strategy_id not in ("UNASSIGNED", "EXTERNAL"):
         from src.deep.current import current_analysis
-        arow = current_analysis(conn, cik, strategy_id, cutoff=tdate) or current_analysis(conn, cik, strategy_id)
+        arow = current_analysis(conn, cik, strategy_id, cutoff=tdate)
         if arow is not None:
             aid = int(arow["id"])
-            eval_cutoff = max(tdate, str(arow["cutoff"]))
+            eval_cutoff = tdate
             ctx = tech_bridge.load_deep_context(conn, aid, eval_cutoff)
             val = ctx["valuation"]
             rev = ctx["review"]
@@ -693,24 +696,24 @@ def _post_sale_window(
                 "excess_vs_spy": None,
             }
         target_iso = (c_dt + timedelta(days=horizon_days)).isoformat()
-        px_end, dt_end = _total_return_price(stock_df, target_iso, after=True)
-        if px_end is None:
-            px_end, dt_end = _total_return_price(stock_df, as_of, after=False)
-        spy_end, _ = _series_price_on_or_after(spy_df, target_iso, "adj_close")
-        if spy_end is None:
-            spy_end, _ = _series_price_on_or_before(spy_df, as_of, "adj_close")
     else:
         target_iso = as_of
-        px_end, dt_end = _total_return_price(stock_df, as_of, after=False)
-        spy_end, _ = _series_price_on_or_before(spy_df, as_of, "adj_close")
 
-    # Stock and S&P 500 both in total-return terms (dividends after the sale count on both sides)
-    close_d, _ = _series_price_on_or_before(stock_df, close_date, "close")
+    # A missing quote cannot extend a historical window into the future or shift just one leg.
+    px_end, dt_end = _total_return_price(stock_df, target_iso, after=horizon_days is not None)
+    if not dt_end or dt_end > as_of:
+        dt_end, px_end = None, None
+    spy_end, spy_dt = _total_return_price(spy_df, dt_end or target_iso, after=False)
+    if spy_dt != dt_end:
+        spy_end = None
+    close_d, start_dt = _series_price_on_or_before(stock_df, close_date, "close")
     adj_d, _ = _total_return_price(stock_df, close_date, after=False)
-    px_start = exit_price_adj if exit_price_adj is not None else close_d
-    if px_start is not None and close_d and adj_d:
-        px_start = px_start * adj_d / close_d
-    spy_start, _ = _series_price_on_or_before(spy_df, close_date, "adj_close")
+    spy_start, spy_start_dt = _total_return_price(spy_df, close_date, after=False)
+    px_start = None
+    if start_dt == close_date and close_d and adj_d:
+        px_start = (exit_price_adj or close_d) * adj_d / close_d
+    if spy_start_dt != close_date:
+        spy_start = None
 
     s_ret = round(px_end / px_start - 1.0, 4) if (px_end and px_start and px_start > 0) else None
     m_ret = round(spy_end / spy_start - 1.0, 4) if (spy_end and spy_start and spy_start > 0) else None
@@ -754,22 +757,6 @@ def _total_return_price(df: Optional[pd.DataFrame], target: str, after: bool) ->
     return (_series_price_on_or_after if after else _series_price_on_or_before)(df, target, col)
 
 
-def _sale_window(stock_df: Optional[pd.DataFrame], spy_df: Optional[pd.DataFrame], sale_date: str,
-                 start_adj: Optional[float], spy_start: Optional[float], as_of: str, days: int) -> Dict[str, Any]:
-    target = (date.fromisoformat(sale_date) + timedelta(days=days)).isoformat()
-    if as_of < target:
-        return {"matured": False, "target_date": target,
-                "days_remaining": (date.fromisoformat(target) - date.fromisoformat(as_of)).days}
-    end, end_dt = _total_return_price(stock_df, target, after=True)
-    spy_end, _ = _total_return_price(spy_df, target, after=True)
-    if end_dt is None or end_dt > as_of:
-        end, spy_end = None, None
-    s_ret = round(end / start_adj - 1.0, 4) if (end and start_adj) else None
-    m_ret = round(spy_end / spy_start - 1.0, 4) if (spy_end and spy_start) else None
-    return {"matured": True, "target_date": end_dt or target, "stock_return": s_ret, "spy_return": m_ret,
-            "excess_vs_spy": round(s_ret - m_ret, 4) if (s_ret is not None and m_ret is not None) else None}
-
-
 def evaluate_sales(
     conn: sqlite3.Connection,
     market_data: Dict[str, pd.DataFrame],
@@ -783,38 +770,40 @@ def evaluate_sales(
     Summaries weight the matured sales by the amount realized, in EUR at the trade's own rate; voided sales
     and horizons not reached yet stay out, and partial sales are kept apart from the closing ones."""
     c = cfg or load_portfolio_cfg()
-    horizons = list((c.get("journal") or {}).get("post_sale_horizons_days") or [182, 365])
-    h6, h12 = int(horizons[0]), int(horizons[1])
+    h6, h12 = c["journal"]["post_sale_horizons_days"]
     rows = [dict(r) for r in conn.execute(
         "SELECT t.*, p.strategy_id FROM portfolio_trade t JOIN portfolio_position p ON p.id = t.position_id "
-        "WHERE t.trade_type='SELL' AND t.voided_at IS NULL AND t.trade_date <= ? ORDER BY t.trade_date, t.id",
+        "WHERE t.voided_at IS NULL AND t.trade_date <= ? ORDER BY t.trade_date, t.id",
         (as_of,),
     ).fetchall()]
     splits_by_cik: Dict[str, List[Tuple[str, float]]] = {}
     sales: List[Dict[str, Any]] = []
+    balances: Dict[int, float] = {}
     for t in rows:
         cik, tk, sdate = t["cik"], str(t["ticker"]).upper(), str(t["trade_date"])[:10]
         if cik not in splits_by_cik:
             splits_by_cik[cik] = splits_for_cik(conn, cik)
-        left = conn.execute(
-            "SELECT COALESCE(SUM(CASE WHEN trade_type='BUY' THEN shares ELSE -shares END), 0) FROM portfolio_trade "
-            "WHERE position_id=? AND voided_at IS NULL AND (trade_date < ? OR (trade_date = ? AND id <= ?))",
-            (t["position_id"], sdate, sdate, t["id"]),
-        ).fetchone()[0]
+        # Keep each running balance on one share basis, including same-day transactions in id order.
+        factor = split_factor_between(splits_by_cik[cik], sdate, as_of)
+        pid = t["position_id"]
+        change = float(t["shares"]) * factor
+        balances[pid] = balances.get(pid, 0.0) + (change if t["trade_type"] == "BUY" else -change)
+        if t["trade_type"] != "SELL":
+            continue
+        left = balances[pid] / factor
         stock_df = market_data.get(tk)
-        # Start: the sale price on the as-of share basis, carried to total-return terms with that day's ratio
-        px_adj = float(t["price_usd"]) / split_factor_between(splits_by_cik[cik], sdate, as_of)
-        close_d, _ = _series_price_on_or_before(stock_df, sdate, "close")
-        adj_d, _ = _total_return_price(stock_df, sdate, after=False)
-        start = px_adj * (adj_d / close_d) if (close_d and adj_d) else px_adj
-        spy_start, _ = _total_return_price(spy_df, sdate, after=False)
+        px_adj = float(t["price_usd"]) / factor
+        windows = {}
+        for label, days in (("post_6m", h6), ("post_12m", h12)):
+            window = _post_sale_window(stock_df, spy_df, sdate, px_adj, as_of, days)
+            window["matured"] = window.pop("ready")
+            windows[label] = window
         sales.append({
             "trade_id": int(t["id"]), "ticker": tk, "cik": cik, "strategy_id": t["strategy_id"],
             "sale_date": sdate, "shares": float(t["shares"]), "price_usd": float(t["price_usd"]),
             "realized_eur": round(float(t["shares"]) * float(t["price_usd"]) / float(t["fx_eurusd"]), 2),
             "kind": "final" if abs(float(left)) <= 1e-6 else "partial",
-            "post_6m": _sale_window(stock_df, spy_df, sdate, start, spy_start, as_of, h6),
-            "post_12m": _sale_window(stock_df, spy_df, sdate, start, spy_start, as_of, h12),
+            **windows,
         })
 
     def _summary(items: List[Dict[str, Any]], key: str) -> Dict[str, Any]:
@@ -848,10 +837,7 @@ def evaluate_closed_positions(
     """Evaluates closed positions with realized EUR/USD returns, post-sale performance vs S&P 500
     (6m, 12m, today) and deterministic summary tables by exit reason and strategy."""
     c = cfg or load_portfolio_cfg()
-    horizons = list((c.get("journal") or {}).get("post_sale_horizons_days") or [182, 365])
-    h6 = int(horizons[0]) if len(horizons) >= 1 else 182
-    h12 = int(horizons[1]) if len(horizons) >= 2 else 365
-
+    h6, h12 = c["journal"]["post_sale_horizons_days"]
     closed_raw = list(portfolio_view.get("closed_positions") or [])
     if not closed_raw:
         return {"positions": [], "by_reason": [], "by_strategy": [], "totals": {"count": 0}}
@@ -875,7 +861,7 @@ def evaluate_closed_positions(
         ]
         sells = [t for t in trades if t["trade_type"] == "SELL"]
         buys = [t for t in trades if t["trade_type"] == "BUY"]
-        if not sells:
+        if not sells or sells[-1]["trade_date"] > as_of:
             continue
 
         close_dt = str(cp.get("closed_at") or sells[-1]["trade_date"])[:10]

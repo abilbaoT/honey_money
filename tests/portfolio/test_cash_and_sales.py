@@ -135,6 +135,45 @@ def test_dividend_paid_after_the_sale_stays_out_of_the_twr_and_in_the_bridge(con
     assert br["market_value_eur"] == pytest.approx(10 * 104 / 1.2, abs=0.01)
 
 
+def test_partial_and_final_sales_after_split_even_on_the_same_day(conn, monkeypatch):
+    splits = [("2025-01-15", 2.0)]
+    monkeypatch.setattr(store, "splits_for_cik", lambda *_: splits)
+    monkeypatch.setattr(journal, "splits_for_cik", lambda *_: splits)
+    store.record_trade(conn, "DECK", "BUY", "2025-01-02", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1.0)
+    for _ in range(2):
+        store.record_trade(conn, "DECK", "SELL", "2025-01-20", 10, 50, fx_eurusd=1.0, exit_reason="valuation")
+    out = journal.evaluate_sales(conn, {}, None, "2025-01-20")
+    assert [s["kind"] for s in out["sales"]] == ["final", "partial"]
+
+
+def test_sale_and_close_never_compare_different_dates_or_future_quotes(conn):
+    store.record_trade(conn, "DECK", "BUY", "2025-01-02", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1.0)
+    store.record_trade(conn, "DECK", "SELL", "2025-01-20", 10, 100, fx_eurusd=1.0, exit_reason="valuation")
+    def frame(day, price):
+        return _df([("2025-01-20", 100, 100, 0, 0), (day, price, price, 0, 0)])
+    stock, spy = frame("2025-07-21", 110), frame("2025-07-22", 150)
+    for cutoff in ("2025-07-21", "2025-07-22"):
+        out = journal.evaluate_sales(conn, {"DECK": stock}, spy, cutoff)
+        assert out["summary"]["final"]["6m"]["without_price"] == 1
+        assert out["sales"][0]["post_6m"]["excess_vs_spy"] is None
+        closed = journal._post_sale_window(stock, spy, "2025-01-20", 100, cutoff, 182)
+        assert closed["excess_vs_spy"] is None
+
+
+def test_backdated_entry_never_freezes_a_future_thesis_or_macro_reading(conn):
+    from src import state
+    from tests.study.test_track_record import _seed_analysis
+
+    _seed_analysis(conn, cik="0000910521", ticker="DECK", cutoff="2026-03-01", projections=[])
+    for day in ("2026-01-02", "2026-03-01"):
+        state.save_macro_snapshot(conn, {"cutoff": day, "deep_context_line": day,
+                                        "tactical": {}, "technical_contract": {}}, charts={})
+    store.record_trade(conn, "DECK", "BUY", "2026-02-02", 10, 100, strategy_id="VALUE_INVESTING", fx_eurusd=1.0)
+    row = conn.execute("SELECT has_deep, macro_context_line FROM journal_trade_snapshot").fetchone()
+    assert tuple(row) == (0, "2026-01-02")
+    assert metrics._latest_macro_bands(conn, "2026-02-02") == {}
+
+
 def test_each_sale_is_followed_from_its_own_date_weighted_by_euros(conn):
     store.record_trade(conn, "DECK", "BUY", "2025-01-02", 30, 100, strategy_id="EXTERNAL", fx_eurusd=1.0)
     store.record_trade(conn, "DECK", "SELL", "2025-02-03", 10, 100, fx_eurusd=1.0, exit_reason="valuation")   # partial

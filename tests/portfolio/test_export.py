@@ -62,6 +62,11 @@ def test_export_excel_and_portfolio_performance_formats(tmp_path: Path):
     assert rows_pp[0][:5] == ["Date", "Type", "Ticker Symbol", "Security Name", "Shares"]
     assert [r[1] for r in rows_pp[1:]] == ["Buy", "Dividend", "Sell"]
     assert rows_pp[1][6] == "USD" and rows_pp[1][11] == "EUR"
+    # Portfolio Performance stores transaction currency per unit of gross currency.
+    for row in rows_pp[1:]:
+        gross_eur = float(row[10]) + (-1 if row[1] == "Buy" else 1) * (float(row[8]) + float(row[9]))
+        assert abs(float(row[5]) * float(row[7]) - gross_eur) < 0.01
+    assert rows_es[1][13] == "1,1000"
     conn.close()
 
 

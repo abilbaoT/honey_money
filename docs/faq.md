@@ -65,6 +65,8 @@ Todo se guarda **únicamente en tu ordenador**:
 ### ¿Honey Money calcula impuestos o importa CSV de brókers?
 No. Lleva el control de rentabilidad real en EUR y USD (TWR, TIR, dividendos y efecto divisa) y te permite **exportar tus movimientos a CSV** para llevarlos a tu hoja fiscal o a Portfolio Performance, pero el cálculo fiscal y la importación desde brókers quedan fuera de alcance.
 
+En Portfolio Performance, separa las filas por tipo. Importa las compras y ventas como **movimientos de valores** y los dividendos como **movimientos de cuenta**. Para un título en USD y una cuenta en EUR, el cambio del CSV expresa EUR por USD. Revisa la divisa, las comisiones y la retención en la vista previa antes de guardar. Excel conserva la cotización original en USD por EUR.
+
 ---
 
 ### ¿Puedo añadir una empresa que ya tengo en mi bróker aunque no haya pasado FAST/DEEP?

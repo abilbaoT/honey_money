@@ -675,7 +675,7 @@ def _wealth_bridge(flow: Dict[str, float], value_usd: float, value_eur: float, d
     }
 
 
-def _latest_macro_bands(conn: Optional[sqlite3.Connection] = None) -> Dict[str, float]:
+def _latest_macro_bands(conn: Optional[sqlite3.Connection] = None, as_of: Optional[str] = None) -> Dict[str, float]:
     own_conn = False
     if conn is None:
         from src.db import connect, db_path
@@ -684,7 +684,10 @@ def _latest_macro_bands(conn: Optional[sqlite3.Connection] = None) -> Dict[str, 
         conn = connect()
         own_conn = True
     try:
-        row = conn.execute("SELECT payload_json FROM macro_snapshot WHERE complete = 1 ORDER BY cutoff DESC LIMIT 1").fetchone()
+        row = conn.execute(
+            "SELECT payload_json FROM macro_snapshot WHERE complete = 1 AND cutoff <= ? ORDER BY cutoff DESC LIMIT 1",
+            (as_of or date.today().isoformat(),),
+        ).fetchone()
         if not row or not row["payload_json"]:
             return {}
         snap = json.loads(row["payload_json"])
@@ -1301,7 +1304,7 @@ def evaluate_portfolio(
     open_positions.sort(key=lambda x: (-x["weight"], x["ticker"]))
 
     # Strategy weights vs Macro orientation bands
-    macro_bands = _latest_macro_bands(conn)
+    macro_bands = _latest_macro_bands(conn, as_of)
     band_dev = float(rcfg["strategy_macro_band_deviation"])
     strategy_rows: List[Dict[str, Any]] = []
     all_sids = list(dict.fromkeys(list(macro_bands.keys()) + list(by_strategy.keys())))

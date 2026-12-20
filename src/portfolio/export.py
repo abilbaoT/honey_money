@@ -179,7 +179,8 @@ def export_portfolio_csv(
             _fmt_en(r["shares"], 4),
             _fmt_en(r["gross_usd"], 2),
             "USD",
-            _fmt_en(fx, 4),
+            # PP uses EUR per USD (transaction currency per gross currency).
+            _fmt_en(1.0 / fx, 10),
             _fmt_en(fees_eur, 2),
             _fmt_en(taxes_eur, 2),
             _fmt_en(val_eur, 2),
