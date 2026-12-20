@@ -103,7 +103,7 @@ Por eso:
 | `assumption` | Escenario → variable, años, valor, justificación, hechos citados. Es lo que la Fase 6 comparará con la realidad |
 | `invalidation` | Análisis → métrica, operador, umbral, periodos seguidos, descripción, estado, último valor comprobado |
 | `llm_call` | Etapa, proveedor, modelo, tokens de entrada y salida, segundos, fecha. Sirve para medir el coste y llevar el cupo diario |
-| `text_change` | Número de registro del 10-K × apartado (1A, 7): parte del texto nueva o cambiada frente al 10-K del año anterior, para todo el universo (`federales deep baseline`). Es la distribución de referencia de la señal de redacción |
+| `text_change` | Número de registro del 10-K × apartado (1A, 7): parte del texto nueva o cambiada frente al 10-K del año anterior, para todo el universo (`honey_money deep baseline`). Es la distribución de referencia de la señal de redacción |
 
 Los textos descargados y las cachés grandes siguen siendo ficheros en `data/cache/`.
 
@@ -135,7 +135,7 @@ Lo mediré de verdad en la vertical.
 3. **DECK como segunda,** de perfil distinto: consumo, con inventario y sin RPO. El frenazo es visible.
 4. **El resto,** de forma incremental y reanudable.
 
-**Código:** `src/deep/` (`collect`, `signals`, `read`, `argue`, `valuation`, `validate`, `report`) y `src/db.py`. Un subcomando, `federales deep --run <carpeta> [--only ADBE]`, más `federales deep check`, que recalcula los criterios de invalidación con datos nuevos.
+**Código:** `src/deep/` (`collect`, `signals`, `read`, `argue`, `valuation`, `validate`, `report`) y `src/db.py`. Un subcomando, `honey_money deep --run-dir <carpeta> [--only ADBE]`, más `honey_money deep check`, que recalcula los criterios de invalidación con datos nuevos.
 
 **Limpieza:** se borra `docs/deep/etapas_dossier_…_BORRADOR.md`, que es la gobernanza antigua de sellos.
 
@@ -215,7 +215,7 @@ Para la guía se leen las notas de resultados de 2 años (unas 8), no solo las 2
 | Contingencias provisionadas | 6 | Solo como apoyo; los litigios salen de la lectura |
 | Ingresos pro forma de las compradas | 0 | La aportación de las compradas sale del MD&A (lectura) |
 
-- **Tasas base y supervivencia:** `companyfacts.zip` tiene 20.609 empresas e incluye las que dejaron de presentar informes, por ejemplo Bed Bath & Beyond (último informe en 2023), SVB Financial (2023) y Sears (2018). Las tasas base pueden calcularse sin sesgo de supervivencia si se usa todo el fichero y no solo el universo de hoy. El historial trimestral empieza hacia 2009 (XBRL), así que las tasas base cubren unos 15 años.
+- **Tasas base y supervivencia.** `companyfacts.zip` incluye emisores que dejaron de presentar informes. Usar el archivo completo reduce el sesgo de seleccionar únicamente las empresas actuales. Las bajas y los huecos en precios y cuentas aún limitan la cobertura. El historial XBRL comienza hacia 2009.
 - **Guía:** falta ver qué parte de las notas de resultados la da en cifras. Algunas empresas solo la dan en la conferencia, que no leemos; quedarán como «sin guía publicada».
 - **Fechas y litigios:** solo salen de la lectura. Cuántos aparecen lo veré con ADBE y DECK.
 - **Coste:** el cuestionario ampliado y las 8 notas de resultados se miden con la skill y por API en la ronda de decisiones.

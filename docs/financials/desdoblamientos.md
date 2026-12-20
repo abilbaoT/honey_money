@@ -124,9 +124,9 @@ detectar si un dato «ya está reexpresado».
 1. **Fuente de verdad y precedencia.** Propuesta: Yahoo para la fecha efectiva y la proporción de las empresas que
    cotizan; etiquetas XBRL para confirmar la proporción; deducción por reexpresiones solo para las empresas sin historial
    de mercado (desaparecidas) y como comprobación cruzada del resto. Hay que decidir qué hacer cuando discrepan (por
-   ejemplo: bloquear la empresa en `DATA_QUALITY`, avisar en `federales health` o elegir una fuente).
+   ejemplo: bloquear la empresa en `DATA_QUALITY`, avisar en `honey_money health` o elegir una fuente).
 2. **Un único registro para todo el proyecto.** Que FAST, DEEP, el estudio y la cartera lean la misma tabla de eventos
-   (por ejemplo, un fichero producido por `federales fetch splits` o la tabla `corporate_split` ampliada con la fuente).
+   (por ejemplo, un fichero producido por `honey_money fetch splits` o la tabla `corporate_split` ampliada con la fuente).
    Implica decidir si la cartera pasa a usar ese registro.
 3. **Qué cuenta como desdoblamiento.** Contrasplits (proporción < 1), dividendos en acciones de otra clase (Under Armour,
    Alphabet 2014), dividendos en acciones pequeños (5 %), escisiones (no son desdoblamientos: cambian el negocio), y
@@ -143,15 +143,15 @@ detectar si un dato «ya está reexpresado».
 
 ### 3.4. Plan de implementación (cuando se decida)
 
-1. **Productor de eventos:** `federales fetch splits` que construye el registro con las fuentes elegidas, su fuente y la
+1. **Productor de eventos:** `honey_money fetch splits` que construye el registro con las fuentes elegidas, su fuente y la
    fecha de consulta (caché local; para Yahoo se reutiliza la descarga de precios).
 2. **Normalizador simplificado:** sustituir la detección actual por la regla de 3.1 leyendo el registro; la deducción
    por reexpresiones queda como comprobación cruzada y como fuente solo para empresas sin historial de mercado.
-3. **Controles:** discrepancias entre fuentes y series con saltos de base residuales en `federales health`, con su causa.
+3. **Controles:** discrepancias entre fuentes y series con saltos de base residuales en `honey_money health`, con su causa.
 4. **Tests de comportamiento** con casos reales conocidos: CPRT, MNST, NVDA, AAPL, UAA, GOOGL (clase C), una contrasplit
    y una salida a bolsa (ZM).
 5. **Comparación con la referencia:** ejecuciones completas de value y `mid_large`, y reconstrucción del panel del
-   estudio (`federales study growth-persistence --rebuild`) y del backtest, explicando cada diferencia (las diferencias
+   estudio (`honey_money study growth-persistence --rebuild`) y del backtest, explicando cada diferencia (las diferencias
    buscadas requieren tu aprobación).
 6. **Borrar el código sustituido** (la deducción como fuente principal y, si se decide, el `red_requires` de la
    dilución), sin dejar versiones paralelas.
@@ -165,8 +165,8 @@ del roadmap con su auditoría, no dentro de una estrategia.
 
 Aprobado por el usuario (2026-12-03):
 
-1. **Fuente de verdad y discrepancias:** Yahoo aporta fecha efectiva y listado base en empresas cotizadas, filtrado y confirmado frente a etiquetas XBRL y reexpresiones comparativas SEC (gana la proporción exacta de SEC/XBRL en dividendos de otra clase como `GOOGL` `2,0` frente a `1,998`). Las empresas desaparecidas sin historial en Yahoo usan XBRL y reexpresiones comparativas. Las discrepancias no bloquean en `DATA_QUALITY`: se registran en `federales health` (`federales health --splits`).
-2. **Registro único y cartera:** `federales fetch splits` produce `data/corporate_actions/splits.json` (`src/fetch/splits.py`, leído por `src/financials/splits.py`). La cartera (`src/portfolio/store.py`, `src/portfolio/metrics.py`) lee el mismo registro aplicando solo eventos de la misma clase y emitiendo aviso en dividendos de otra clase o escisiones (respetando correcciones manuales en `corporate_split`).
+1. **Fuente de verdad y discrepancias:** Yahoo aporta fecha efectiva y listado base en empresas cotizadas, filtrado y confirmado frente a etiquetas XBRL y reexpresiones comparativas SEC (gana la proporción exacta de SEC/XBRL en dividendos de otra clase como `GOOGL` `2,0` frente a `1,998`). Las empresas desaparecidas sin historial en Yahoo usan XBRL y reexpresiones comparativas. Las discrepancias no bloquean en `DATA_QUALITY`: se registran en `honey_money health` (`honey_money health --splits`).
+2. **Registro único y cartera:** `honey_money fetch splits` produce `data/corporate_actions/splits.json` (`src/fetch/splits.py`, leído por `src/financials/splits.py`). La cartera (`src/portfolio/store.py`, `src/portfolio/metrics.py`) lee el mismo registro aplicando solo eventos de la misma clase y emitiendo aviso en dividendos de otra clase o escisiones (respetando correcciones manuales en `corporate_split`).
 3. **Qué cuenta como desdoblamiento:** splits, contrasplits y dividendos en acciones pequeños (confirmados) aplican en SEC y Cartera; dividendos en acciones de otra clase (`other_class_dividend`) aplican en SEC y generan aviso en Cartera; escisiones (`spinoff`) se excluyen del ajuste de acciones en ambos.
 4. **Punto en el tiempo:** fecha efectiva (ex-date), con la regla simple de multiplicar cada dato presentado el día `F` por los desdoblamientos SEC con fecha efectiva en `(F, corte]`.
 5. **Salidas a bolsa:** se excluyen de las series de acciones todos los periodos cuyo inicio es anterior a `ipo_date` (incluidos el trimestre y ejercicio parciales de la IPO), preservando el Q4 derivado del año de salida y las escisiones con acciones homogéneas.

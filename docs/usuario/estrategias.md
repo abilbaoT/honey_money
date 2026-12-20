@@ -58,24 +58,18 @@ El valor de empresa nulo o negativo no sirve de denominador ni permite deducir u
 
 ## Cómo se calibraron las 3 estrategias con el estudio histórico (2012–2026)
 
-Las cifras siguientes son la **referencia original**, no una previsión ni el resultado de reconstruir hoy los precios. El Registro distingue los umbrales del estudio (85/80/80) de los automáticos de FAST (90/85/85). Superar el mandato no basta para superar esas puertas. En FAST, sitúa el cursor sobre el nombre para ver las distancias, las penalizaciones y los cambios de pilares frente al corte anterior.
+El Registro distingue los umbrales del estudio (85/80/80) de los automáticos de FAST (90/85/85). Superar el mandato no basta para superar esas puertas. En FAST, sitúa el cursor sobre el nombre para ver las distancias, las penalizaciones y los cambios de pilares frente al corte anterior.
 
-La reconstrucción semanal utiliza los precios recuperables y un universo reconstruido. El PIB sin revisiones fechadas se identifica como última versión con desfase estimado. El contraste documental del 10-K no se simula. Los avisos técnicos no son movimientos: sin media semanal completa, el soporte solo aporta contexto. El reparto histórico fijo y el adaptado por ATR se comparan por separado. El seguimiento de las predicciones originales de 2027 exige esperar a que venzan.
+La base de la simulación utiliza cotizadas con precios recuperables. Las pruebas de estrés asignan por separado retornos del 0 %, −50 % y −100 % a las bajas sin precio final. El PIB sin revisiones fechadas se reconstruye con la última versión y un retraso estimado de 125 días. El histórico no simula la lectura documental del 10-K. Los repartos técnicos fijos y los ajustados por volatilidad se evalúan por separado.
 
-La tabla resume la **política aprobada** del estudio `strategy_comparison v1.3.0` (777 viernes del 06/01/2012 al 20/11/2026, revisión `2d7d807`). La simulación base usó 2.400 cotizadas con precios e historial XBRL. Otras 3.030 empresas desaparecidas o sin precio con datos de capital flotante sirvieron para pruebas de estrés separadas. Queda riesgo de sesgo de supervivencia. A1 asigna la liquidez a `BIL` y A2 a `SPY`.
-
-| Política aprobada (calibrada `v1.3.0`) | Umbral validado | Rentabilidad anual histórica (A1 en `BIL`) | Caída máxima | Sharpe |
-|---|---:|---:|---:|---:|
-| **Value Investing** (`combined < 75`) | **`≥ 85`** | **15,7 %** | `−32,6 %` | `0,76` |
-| **Compounders** (`S2 2T/ΔQ≥18` + `SMA 30s/50s`) | **`≥ 80`** | **20,1 %** | `−30,3 %` | `0,90` |
-| **Small Caps** (`1T ágil + solvencia` + `SMA 20s/40s`) | **`≥ 80`** | **19,1 %** | `−45,8 %` | `0,92` |
-| **Combinada Bandas Macro** | `85 / 80 / 80` | **19,1 %** *(21,2 % A2 en SPY)* | `−27,3 %` | `1,00` |
-| *Referencia S&P 500 (`SPY`)* | — | *13,9 %* | *`−31,8 %`* | *`0,81`* |
+A1 mantiene la liquidez en `BIL` y A2 en `SPY`. La exposición a empresas puede variar mucho al cambiar el umbral, incluso si las demás reglas coinciden.
 
 !!! warning "Aviso importante sobre calibración histórica y sobreajuste"
-    Las tres estrategias anteriores y sus reglas de salida fueron **calibradas sobre este mismo periodo histórico (2012–2026)**. Aunque se aplicó disciplina *point-in-time*, costes realistas y estrés explícito de empresas desaparecidas, **es esperable que parte del resultado histórico se deba a sobreajuste dentro de muestra (*in-sample overfitting*)**. Estos números sirven para comparar la coherencia relativa entre reglas, **no son una promesa ni una proyección de rentabilidad futura**. La comprobación real fuera de muestra se registra hacia adelante en la pantalla **Registro del motor (`/track-record`)**.
+    Las tres estrategias se ajustaron sobre este mismo periodo. Existe riesgo de sobreajuste. El Registro del motor conserva la primera predicción de cada empresa, estrategia y periodo. Los avances trimestrales se muestran por separado. La evaluación anual requiere la publicación de las cuentas que cubren ese periodo.
 
 ### De la simulación a las puertas de la app
+
+Consulta la versión del estudio en el Registro. Una instalación nueva puede carecer de resultados y una actualización puede conservar un estudio anterior. Para reconstruir el estudio vigente con acceso a las fuentes, ejecuta `honey_money study compare --rebuild`. Reserva tiempo y espacio para la descarga y el cálculo. Añade `--offline` solo si ya dispones de todas las entradas. Guarda antes una copia del estudio que quieras conservar.
 
 `strategy_comparison 1.4.0` · 2012-01-06 – 2026-11-20 · 777 viernes
 

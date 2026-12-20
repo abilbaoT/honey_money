@@ -1,5 +1,11 @@
 # Secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Python bytecode & cache
 __pycache__/
@@ -14,8 +20,16 @@ docs/project/
 outputs/
 site/
 *.bak
-*.db-wal
-*.db-shm
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+# Portable backups and local transaction exports
+*.zip
+/*.csv
 
 # Virtual environments
 .venv/
@@ -35,6 +49,9 @@ scratch/
 build/
 dist/
 .coverage
+.coverage.*
+.ruff_cache/
+.mypy_cache/
 htmlcov/
 
 # Local AI-assistant instructions (kept out of the public repo)

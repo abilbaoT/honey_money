@@ -9,6 +9,7 @@ docs_dir: docs
 exclude_docs: |
   /en/
   /en_images_hook.py
+  /__pycache__/
   /audits/
   /project/
   /deep/
@@ -72,3 +73,4 @@ nav:
   - Guía de pantallas: usuario/pantallas.md
   - Glosario y limitaciones: usuario/glosario-y-limites.md
   - Preguntas frecuentes: faq.md
+  - Proyecto y hoja de ruta: proyecto.md

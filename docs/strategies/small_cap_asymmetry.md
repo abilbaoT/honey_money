@@ -23,10 +23,10 @@ patrón de `docs/strategies/mid_large_compounder.md`.
 
 ---
 
-## 2. Estudio histórico reproducible previo (`federales study small-cap-asymmetry`)
+## 2. Estudio histórico reproducible previo (`honey_money study small-cap-asymmetry`)
 
 - Configuración: `config/studies/small_cap_asymmetry.json` (`src/study/`). Panel *point-in-time* sobre
-  `companyfacts.zip` (empresas vivas y desaparecidas, sin sesgo de supervivencia en fundamentales), **14 cohortes
+  `companyfacts.zip` (incluye emisores que dejaron de presentar informes), **14 cohortes
   anuales (`2012–2025`)** —se excluye 2011 porque las *non-accelerated filers* no presentaron XBRL hasta mediados de
   2011— y horizontes de 1, 2 y 3 años. Tamaño: capitalización flotante `50–4.400 M$` deflactada por `SPY`. Benchmark
   secundario: **`IWM`** (Russell 2000).

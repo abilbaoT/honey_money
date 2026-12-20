@@ -17,7 +17,7 @@ Honey Money never asks for paid API keys. When an analysis needs qualitative rea
 
 ### Clear separation of responsibilities
 - **What the LLM does:** reads real SEC filings (10-K, 10-Q, 8-K) and context headlines, extracts facts with **verified verbatim quotes**, writes the 10-question DEEP report in your selected language (**English or Spanish**), builds thesis and antithesis arguments, flags qualitative risks (customer concentration, patent cliffs, management turnover), and proposes reasoned growth and margin assumptions.
-- **What Python always calculates:** every final number—DCF valuation, reverse DCF, scenario ranges, dynamic probabilities, expected annual return, technical tranches, portfolio TWR/IRR, and objective monitoring triggers. The LLM never invents valuation outputs or overrides risk rules.
+- **Python calculations.** The application computes discounted cash flows, reverse DCF, probabilities, technical plans, portfolio metrics and monitoring triggers from accepted inputs. Review the assumptions and their effect on the range.
 
 ---
 
@@ -31,9 +31,9 @@ Before the thesis, the app counts by filing, section and chunk what the assistan
 
 ### Permission for new entries and add-ons
 
-Each report has a class: first analysis, qualitative report with enough coverage, chosen mechanical report, state error, missing material document evidence, citations without valid support, incomplete new attempt or **not valuable by this method**. The last four, except a failed re-run on the same accounts, **block new entries and add-ons** in the report, Technical, Watchlist, alerts and New Money. The report shows the cause and how to retry. You can still read the figures and record an already executed trade in Portfolio. Reports older than this check are not blocked only because they lack the evidence inventory.
+The report shows whether a new entry or add-on is allowed and what needs attention. Check the reason in Technical, Watchlist, alerts and New Money. If a review fails on newer financial statements, the previous report becomes a historical reference. A failed retry on the same statements can leave the existing report in force. You can still record a completed trade in Portfolio.
 
-A company with a documented financial activity (customer loans, customer funds, financial income) mixes movements of that activity into its operating cash flow. If the operating business cash cannot be isolated, the report keeps the analysis and diagnostic ranges, but without a ceiling, a no-growth price or a permission. Below it you will find the issuer's own reconciliation, line by line.
+The engine looks for loans, customer funds, financial income and reconciliation items. The initial materiality threshold is **10% of trailing twelve-month revenue**. This configurable precaution has yet to be calibrated. When material financial activity is detected, DEEP retains the diagnosis and withholds the ceiling, no-growth value and entry permission. It displays the issuer’s reconciliation when available. The issuer’s adjusted cash flow may include financing.
 
 ### Where each figure comes from
 

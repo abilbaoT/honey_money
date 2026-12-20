@@ -8,16 +8,16 @@
 
 ## What you can do with Honey Money
 
-1. **Design and test your own strategies (`/lab`):** build custom screening and scoring strategies from 155+ accounting and market metrics, auto-calibrate score curves (`P10 → P98`), preview live U.S. candidates, run a **2012–2026 weekly backtest**, and activate them across the whole app without writing Python.
+1. **Design and test your own strategies (`/lab`):** build custom screening and scoring strategies from 155 accounting and market metrics, auto-calibrate score curves (`P10 → P98`), preview candidates at the latest local cutoff, run a **2012–2026 weekly backtest**, and activate them across the whole app without writing Python.
 2. **Start from three calibrated reference strategies:** *Value Investing*, *Compounders*, and *Small Caps* give you a ready-to-use benchmark—with full transparency on their 2012–2026 in-sample calibration and forward out-of-sample tracking in **Engine Track Record**.
-3. **Go deep with numbers in Python and judgment in the LLM:** every calculation (SEC extraction, FAST scores, 3-path growth, `FCF − SBC` margin, deterministic DCF, technical levels, TWR/IRR) is reproducible Python. Optionally connect your existing **Codex**, **Antigravity**, or **Claude Code** subscription for filing review—or run 100% in **Mechanical mode** with zero LLM calls.
-4. **Stay disciplined after entry:** 2-tranche entry plans with expiry, 2-step technical exits, automated SEC/Insider triggers, CSV portfolio export (Excel & Portfolio Performance), and automatic disk cache pruning.
+3. **Check the assumptions.** Python calculates scores, growth, cash flow margins and valuation scenarios. Review sources in the 360° view. Mechanical mode works without an LLM. Codex, Antigravity and Claude Code can assist with filings if configured.
+4. **Follow a position.** Check entry tranches, expiry dates, strategy-specific exit rules, filing alerts and portfolio returns. Export CSV files for Excel or Portfolio Performance.
 
 ---
 
 ## Start in 30 seconds (no API keys, no network)
 
-- **1-click install:** double-click `instalar.bat` on Windows or run `./install.sh` on macOS/Linux (uses `uv` to manage an isolated Python 3.12 runtime automatically).
+- **Automatic install:** double-click `instalar.bat` on Windows or run `bash install.sh` on macOS/Linux (uses `uv` to manage an isolated Python 3.12 runtime automatically).
 - **Try Demo Mode immediately:**
   ```bash
   honey_money demo --lang en
@@ -36,6 +36,7 @@
 - **[Recommended Routines](routines.md)** — a 10-minute weekend workflow and a crash-week checklist.
 - **[Screen-by-Screen Guide](screens.md)** — complete map of every screen in the app.
 - **[Glossary & Limitations](glossary.md)** and **[FAQ](faq.md)**.
+- **[Project and roadmap](roadmap.md)** — scope, current limits and priorities.
 
 !!! note "Disclaimer"
     Honey Money is neither a broker nor financial advice. It applies your configured rules transparently, reports which companies meet those strategy criteria, and estimates value ranges from explicit assumptions that may not hold.

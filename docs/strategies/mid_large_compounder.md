@@ -26,15 +26,15 @@ aquí y por qué.
 En value la prueba histórica llegó al final, con scripts temporales y solo con las empresas que siguen vivas. Aquí el
 estudio va **antes** del diseño y es reproducible:
 
-- `federales study growth-persistence [--rebuild]` (`config/studies/growth_persistence.json`, `src/study/`): panel
-  point-in-time de `companyfacts.zip`, que incluye las empresas que dejaron de existir (sin sesgo de supervivencia en
-  los fundamentales). 15 cohortes anuales (2011–2025) en 4 regímenes de mercado, entrenamiento 2011–2016 y prueba
+- `honey_money study growth-persistence [--rebuild]` (`config/studies/growth_persistence.json`, `src/study/`): panel
+  de `companyfacts.zip`, que incluye empresas que dejaron de presentar informes. El estudio utilizó
+  15 cohortes anuales (2011–2025) en 4 regímenes de mercado, entrenamiento 2011–2016 y prueba
   2017–2025. Tamaño: capitalización flotante del 10-K frente a 3.600 M$ deflactados por el SPY.
 - Las variables candidatas se declaran con el mismo formato que los inputs de FAST, así que una variable que gana pasa
   tal cual al score.
 - Con precios (yfinance, solo empresas que cotizan hoy): rentabilidad de cada etiqueta, de cada variable y de carteras
   simuladas (top N con rebalanceo anual) para comparar propuestas de calidad, valoración y filtro.
-- `federales study growth-persistence --backtest <estrategias>`: la estrategia completa con el **motor real** de FAST en
+- `honey_money study growth-persistence --backtest <estrategias>`: la estrategia completa con el **motor real** de FAST en
   cada fecha (hechos y precios de esa fecha). Sirve para cualquier estrategia y para el registro del motor (Fase 7).
 
 **Qué encontró (y corrigió hipótesis):**

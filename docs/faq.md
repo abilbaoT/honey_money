@@ -17,9 +17,9 @@ Crea una base SQLite temporal con cuatro empresas ficticias (`ALDR`, `VLTR`, `KS
 ---
 
 ### ¿Cómo la instalo de la forma más sencilla posible?
-Puedes usar el instalador en 1 clic incluido en el repositorio:
+El instalador del repositorio prepara el entorno automáticamente.
 - **Windows:** doble clic en `instalar.bat`.
-- **macOS / Linux:** `./install.sh`.
+- **macOS / Linux:** `bash install.sh`.
 
 Ambos utilizan `uv` para descargar Python 3.12 automáticamente e instalar `honey_money` aislado, manteniendo tus datos personales en la carpeta de datos de tu usuario (`%LOCALAPPDATA%\HoneyMoney\data` en Windows, `~/Library/Application Support/HoneyMoney/data` en macOS, `~/.local/share/honey-money/data` en Linux).
 
@@ -31,7 +31,7 @@ Sí. Desde la barra superior puedes alternar **ES / EN** en un clic (o en **Ajus
 ---
 
 ### ¿Puedo crear mi propia estrategia sin programar?
-Sí. En **Análisis → Laboratorio (`/lab`)** puedes clonar una estrategia existente o empezar desde cero eligiendo entre más de 155 métricas contables y de mercado, auto-calibrar los tramos de puntuación, probarla hoy empresa a empresa, lanzar un estudio histórico 2012–2026 y activarla para que aparezca en toda la app. Más detalle en [Laboratorio y creación de estrategias](crear_estrategia.md).
+Sí. En **Análisis → Laboratorio (`/lab`)** puedes clonar una estrategia existente o empezar desde cero eligiendo entre 155 métricas contables y de mercado, auto-calibrar los tramos de puntuación, probarla hoy empresa a empresa, lanzar un estudio histórico 2012–2026 y activarla para que aparezca en toda la app. Más detalle en [Laboratorio y creación de estrategias](crear_estrategia.md).
 
 ---
 
@@ -49,12 +49,13 @@ No. Honey Money **no usa APIs de pago** y ofrece dos modos en **Ajustes**:
 ---
 
 ### ¿Cuánto tarda la primera ejecución real (`honey_money run`)?
-La primera vez descarga `companyfacts.zip` de la SEC (> 1 GB) y construye la caché incremental de precios de unas 6.000 cotizadas estadounidenses, lo que lleva varios minutos según tu conexión. Después las ejecuciones son incrementales y suelen resolverse en menos de un minuto.
+La primera ejecución descarga `companyfacts.zip` de la SEC y prepara la caché de precios. Reserva varios minutos y espacio para la descarga y su extracción. Las siguientes ejecuciones aprovechan los datos que sigan vigentes.
 
 ---
 
 ### ¿Dónde se guardan mis datos? ¿Se limpia la caché sola?
-Todo se guarda **únicamente en tu ordenador**:
+La base de datos y los archivos se guardan en tu equipo. La aplicación consulta proveedores externos de precios e informes. Si activas la IA, el asistente recibe las instrucciones y la evidencia necesaria.
+
 - Base de datos principal: `data/federales.db` (cartera, Watchlist, análisis DEEP, notas del Diario y ajustes).
 - Estrategias creadas en `/lab`: `data/custom_strategies/`.
 - Copias de seguridad: descargables y restaurables en un clic desde **Ajustes**, y exportación de operaciones/dividendos a **CSV** (Excel español o Portfolio Performance) desde **Cartera**.

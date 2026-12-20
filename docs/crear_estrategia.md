@@ -2,7 +2,7 @@
 
 Uno de los pilares de **Honey Money** es darte libertad para investigar, construir y poner a prueba tus propios criterios de inversión fundamental, sin quedar atado a una única fórmula cerrada.
 
-Desde la versión `v1.2.0`, las estrategias son **100 % dinámicas** y cuentan con un **Laboratorio visual integrado en la web (`/lab`)**: cualquier estrategia que crees o clones aparece automáticamente en FAST, Macro, Watchlist, Cartera, Seguimiento y el Asistente de dinero nuevo, sin tocar código Python.
+En el **Laboratorio (`/lab`)** puedes diseñar, probar y activar una estrategia sin editar Python. El borrador se mantiene separado de las estrategias activas hasta que lo publiques en tu instalación.
 
 ![Laboratorio de estrategias en Honey Money](images/demo_lab.png)
 
@@ -38,11 +38,11 @@ El simulador histórico es una herramienta muy potente, pero también es fácil 
 
 ## ¿Y si necesito una métrica que no existe en el catálogo?
 
-El catálogo ya cubre más de 155 variables contables y de mercado (`src/financials/metrics.py`). Solo si necesitas un concepto XBRL de la SEC que ninguna métrica actual extrae:
+El catálogo ya cubre 155 variables contables y de mercado (`src/financials/metrics.py`). Solo si necesitas un concepto XBRL de la SEC que ninguna métrica actual extrae:
 
 1. Añade la etiqueta o patrón en `config/financial_data.json`.
 2. Registra el cálculo determinista en `src/financials/metrics.py` devolviendo siempre su fecha y motivo cuando falte.
-3. A partir de ahí, la nueva variable aparece automáticamente disponible en el desplegable del **Laboratorio (`/lab`)** y en el motor histórico.
+3. Registra la métrica con su unidad, sentido y familia. Comprueba su cobertura tanto en el inspector de hoy como en el histórico antes de usarla como regla.
 
 ---
 

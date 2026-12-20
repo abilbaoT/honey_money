@@ -1,7 +1,7 @@
 # Frequently Asked Questions (FAQ)
 
 ### Do I need to know Python to install or use Honey Money?
-No. On Windows just double-click `instalar.bat` (or run `./install.sh` on macOS/Linux). The 1-click installer uses `uv` to set up an isolated Python 3.12 runtime automatically and gives you the `honey_money` command right away.
+No. On Windows just double-click `instalar.bat` (or run `bash install.sh` on macOS/Linux). The installer uses `uv` to set up an isolated Python 3.12 runtime automatically and gives you the `honey_money` command right away.
 
 ### Can I try the app without downloading SEC data or adding API keys?
 Yes. Run `honey_money demo --lang en` (or `honey_money demo` for Spanish). It opens a temporary local database populated with four 100% fictional companies (`ALDR`, `VLTR`, `KSTR`, `BORL`) in seconds, completely offline.
@@ -10,10 +10,10 @@ Yes. Run `honey_money demo --lang en` (or `honey_money demo` for Spanish). It op
 No. Honey Money never uses paid API keys. You can run 100% in **Mechanical mode** (pure Python) or connect the CLI assistant from a subscription you already pay for (**Codex**, **Antigravity**, or **Claude Code**).
 
 ### Can I create my own fundamental strategies without editing code?
-Yes. Open **Explore → Strategy Lab (`/lab`)** to clone an existing strategy or create one from scratch using 155+ SEC accounting and market metrics, auto-calibrate `P10 → P98` scoring curves, preview today's matching companies, backtest on 2012–2026 historical data, and activate it across the whole app in one click.
+Yes. Open **Explore → Strategy Lab (`/lab`)** to clone an existing strategy or create one from scratch using 155 SEC accounting and market metrics, auto-calibrate `P10 → P98` scoring curves, preview today's matching companies, backtest on 2012–2026 historical data, and activate it across the whole app in one click.
 
 ### Are the 2012–2026 historical returns guaranteed?
-No. The built-in strategies (`v1.3.0`) were refined using the 2012–2026 study, so those historical curves reflect **in-sample calibration** and carry inherent overfitting risk. Always inspect the sensitivity and delisted stress tests, and rely on forward-only live cohorts in **Engine Track Record** (`/track-record`) for true out-of-sample evaluation.
+No. The built-in strategies were refined using the 2012–2026 study, so those historical curves reflect **in-sample calibration** and carry inherent overfitting risk. Always inspect the sensitivity and delisted stress tests, and rely on forward-only live cohorts in **Engine Track Record** (`/track-record`) for true out-of-sample evaluation.
 
 ### How do I switch between English and Spanish?
 Click the **EN / ES** button in the top bar at any time, change it in **Settings**, or pass `--lang en` / `--lang es` to `honey_money ui` or `honey_money demo`. Existing AI reports generated earlier remain in the language in which they were written; new reports follow your active language.

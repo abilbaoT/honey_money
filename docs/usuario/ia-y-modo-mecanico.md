@@ -16,7 +16,7 @@ El asistente utiliza un modelo más ligero para lecturas de documentos y noticia
 
 ### Qué aporta la IA y qué calcula siempre la aplicación
 - **Qué hace la IA:** lee los informes reales de la empresa (informe anual 10-K, trimestrales 10-Q, hechos relevantes 8-K y titulares recientes), extrae hechos con **citas textuales verificadas**, redacta las diez preguntas en lenguaje llano (en español o inglés según tu idioma configurado), plantea la tesis y la antítesis (el caso contrario), detecta fragilidades cualitativas (concentración de producto, vencimiento de patentes, cambios de dirección, presión de precios) y propone los supuestos razonados de crecimiento y margen.
-- **Qué calcula siempre la aplicación (sin IA):** todas las cifras finales —flujos de caja descontados, DCF inverso, valor por escenario, probabilidades dinámicas, rentabilidad anual esperada, planes técnicos, métricas de cartera y disparadores objetivos— se calculan de forma determinista. La IA nunca inventa una valoración final ni puede saltarse las reglas de riesgo.
+- **Cálculos en Python.** La aplicación calcula los flujos descontados, el DCF inverso, las probabilidades, los planes técnicos, las métricas de cartera y los disparadores a partir de los datos y supuestos aceptados. Revisa las hipótesis del asistente y cómo afectan al rango.
 
 ---
 
@@ -30,9 +30,9 @@ Antes de la tesis, la aplicación cuenta por presentación, apartado y fragmento
 
 ### Permiso de nueva entrada y ampliación
 
-Cada ficha tiene una clase: primer análisis, ficha cualitativa con cobertura suficiente, ficha mecánica elegida, error de estado, falta de evidencia documental material, citas sin respaldo válido, nuevo intento incompleto o **no valorable por este método**. Las cuatro últimas, salvo un reintento fallido sobre las mismas cuentas, **bloquean el permiso de nueva entrada y de ampliación** en la ficha, Técnico, Watchlist, alertas y Dinero nuevo. La ficha muestra la causa y cómo reintentar. Puedes seguir consultando las cifras y registrar en Cartera una operación ya ejecutada. Las fichas anteriores a este control no se bloquean solo porque les falte el inventario de evidencia.
+La ficha muestra si permite una entrada o ampliación y qué impide continuar. Revisa el motivo tanto en Técnico como en Watchlist, alertas y Dinero nuevo. Si falla una revisión con cuentas más recientes, la ficha anterior queda como referencia histórica. Un reintento fallido con las mismas cuentas puede conservar la ficha vigente. Puedes registrar en Cartera una operación ya ejecutada.
 
-Una empresa con actividad financiera documentada (préstamos a clientes, fondos de clientes, ingresos financieros) mezcla en su caja operativa movimientos de esa actividad. Si no se puede aislar la caja del negocio operativo, la ficha conserva el análisis y unos rangos diagnósticos, pero sin techo, sin precio sin crecimiento y sin permiso. Debajo verás la conciliación del propio emisor, partida a partida.
+El motor busca préstamos, fondos de clientes, ingresos financieros y partidas de conciliación. El umbral inicial de materialidad es el **10 % de los ingresos de doce meses**. Es una cautela configurable y aún no está calibrada. Si se detecta actividad material, DEEP conserva el diagnóstico sin techo, valor sin crecimiento ni permiso de entrada. Cuando está disponible, muestra la conciliación del emisor. El flujo ajustado del emisor puede incluir financiación.
 
 ### Procedencia de cada cifra
 

@@ -1,6 +1,6 @@
 # Guía de usuario de Honey Money
 
-> **Para empezar:** instala en 1 clic con `instalar.bat` (Windows) o `./install.sh` (macOS/Linux), arranca con `honey_money ui`, o prueba la demostración sin red ni claves con `honey_money demo` (`--lang en` para inglés). Tus datos se guardan exclusivamente en tu ordenador.
+> **Para empezar**, usa `instalar.bat` en Windows o `bash install.sh` en macOS y Linux. Después ejecuta `honey_money demo` para explorar sin red ni claves, o `honey_money ui` para trabajar con tu base local.
 
 ---
 
@@ -12,9 +12,9 @@
 
 La herramienta te ayuda a responder cuatro preguntas prácticas:
 
-1. **¿Qué criterio fundamental funciona de verdad?** Con el **Laboratorio de estrategias (`/lab`)** puedes crear tus propias estrategias sobre más de 155 métricas SEC/mercado y contrastarlas con el simulador histórico 2012–2026.
+1. **¿Qué cambia si modifico una regla?** Con el **Laboratorio de estrategias (`/lab`)** puedes elegir entre 155 métricas contables y de mercado y comparar el borrador con un clon sin cambios en el simulador histórico 2012–2026.
 2. **¿Encaja esta empresa en una de mis estrategias?** (calidad del negocio, balance, crecimiento y precio razonable).
-3. **¿Qué tiene que ocurrir para justificar su precio actual?** (rango de valor estimado bajo tres escenarios explícitos: bajista, normal y alcista, apoyado en 3 vías independientes de crecimiento y margen `FCF − SBC`).
+3. **¿Qué tendría que ocurrir para justificar el precio actual?** Compara los escenarios de DEEP y abre las fuentes y los supuestos. Si el método no permite valorar el negocio, la ficha explica la limitación.
 4. **¿Qué hechos concretos me avisarían de que la tesis ya no se sostiene?** (reglas medibles de seguimiento y criterios de salida calibrados por estrategia).
 
 ### Lo que Honey Money NO es
@@ -39,3 +39,4 @@ La herramienta te ayuda a responder cuatro preguntas prácticas:
 | [Guía de pantallas](usuario/pantallas.md) | Mapa de todas las pantallas, incluyendo `/lab`, la pestaña **Escenarios** de Vista 360° y la exportación CSV. |
 | [Glosario y limitaciones](usuario/glosario-y-limites.md) | Explicación sencilla de términos (CIK, vProf, DCF inverso, doble confirmación, TWR, TIR…) y límites conocidos. |
 | [Preguntas frecuentes](faq.md) | Respuestas directas a las dudas habituales de instalación, idioma, modo demo y privacidad. |
+| [Proyecto y hoja de ruta](proyecto.md) | Alcance, limitaciones actuales y prioridades de desarrollo. |

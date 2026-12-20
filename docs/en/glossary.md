@@ -21,7 +21,7 @@
 
 1. **U.S. SEC issuers only (USD quotes / EUR or USD portfolio display):** non-U.S. companies outside SEC EDGAR are not yet supported in FAST/DEEP (they can be tracked only as unstudied external positions).
 2. **Free public data sources:** Yahoo Finance, Twelve Data, Finnhub, and SEC XBRL filings can occasionally contain delays, rate limits, or custom company accounting tags. FAST and automated 10-K cross-checks catch most anomalies, but always verify dates before acting.
-3. **Simulated history is not a forecast:** the 2012–2026 historical study (`v1.3.0`) was used to calibrate the three built-in strategies and therefore reflects **in-sample calibration**; it also cannot simulate qualitative LLM filing reads. True out-of-sample verification happens forward-only in **Engine Track Record**.
+3. **Simulation limits.** The 2012–2026 study informed the three strategies. Overfitting and survivorship bias remain possible. The simulator omits qualitative filing review. Engine Track Record follows original projections as financial reports become available.
 4. **Valuation sensitivity:** small changes in growth, terminal margin, or discount rate move intrinsic value significantly. Honey Money always displays ranges and sensitivity tables rather than a single "exact target price".
 5. **Mechanical mode does not read filings:** treat mechanical DEEP valuations (`low reliability`) as a quantitative baseline only.
 6. **No tax calculation:** Honey Money exports clean CSVs for external tools but does not compute capital gains tax lots or country-specific wash-sale rules.

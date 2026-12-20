@@ -19,7 +19,7 @@
 
 **Aplicación web local, gratuita y bilingüe (ES / EN) para diseñar, probar y seguir tus propias estrategias de inversión fundamental sobre empresas de Estados Unidos con datos oficiales de la SEC.**
 
-Todo funciona sobre una base de datos SQLite en tu equipo, sin servidores externos, sin APIs de pago y con un **Laboratorio de estrategias** visual conectado a un simulador histórico 2012–2026.
+Tras la instalación, ejecuta `honey_money demo`. Prueba una regla con cuatro empresas ficticias y observa cómo cambia el resultado. La demo funciona sin red ni claves. Para investigar empresas reales, Honey Money guarda tu cartera en SQLite en tu equipo y consulta fuentes externas de informes y precios.
 
 ---
 
@@ -41,22 +41,22 @@ Todo funciona sobre una base de datos SQLite en tu equipo, sin servidores extern
 
 ## Por qué Honey Money
 
-- **Crea y valida tus propias estrategias sin tocar Python (`/lab`):** clona una plantilla o empieza de cero eligiendo entre más de 155 métricas contables (SEC XBRL) y de mercado, auto-calibra los tramos (`P10 → P98`), inspecciona qué empresas pasan el filtro hoy, lanza un **backtest semanal point-in-time (2012–2026)** y actívala para que aparezca automáticamente en toda la aplicación.
-- **Tres estrategias base calibradas con transparencia:** *Value Investing*, *Compounders* y *Small Caps* se diseñaron y afinaron usando el mismo estudio histórico (`2012–2026`, con empresas desaparecidas, costes realistas y seguimiento semanal en `/track-record`). La app avisa explícitamente de que los resultados históricos reflejan **calibración dentro de muestra** (y pueden incorporar parte de sobreajuste); la prueba real se registra hacia adelante en *Registro del motor*.
-- **Números en Python, criterio en el LLM:** todo cálculo (extracción SEC, nota FAST, modelo calibrado de crecimiento y margen `FCF − SBC`, valoración DCF, probabilidades, indicadores técnicos, TWR/TIR) es Python determinista. Cuando activas un asistente LLM, este lee informes SEC con citas literales verificadas y propone supuestos, nunca inventa cifras finales.
-- **Modo mecánico o con asistente por suscripción (sin APIs de pago):** funciona de punta a punta en modo mecánico (solo Python) o conectado al asistente de tu suscripción (**Codex**, **Antigravity** o **Claude Code**).
-- **100 % bilingüe (Español / English):** cambia de idioma en 1 clic desde la barra superior o arranca directamente en inglés con `honey_money demo --lang en`.
+- **Diseña una estrategia en el [Laboratorio](docs/crear_estrategia.md).** Clona Value Investing, Compounders o Small Caps, o empieza de cero. Elige entre 155 métricas contables y de mercado, excluye sectores, ajusta las curvas de puntuación a los percentiles P10–P98 e inspecciona qué empresas pasan el filtro hoy. Activa el borrador cuando quieras usarlo.
+- **Prueba un cambio cada vez.** Compara un clon intacto con tu borrador. El estudio semanal de 2012–2026 incluye costes y pruebas separadas de estrés con empresas desaparecidas. El universo está reconstruido, queda sesgo de supervivencia y el mismo periodo sirvió para calibrar las reglas. El Registro del motor conserva las predicciones originales para contrastarlas al vencer.
+- **Comprueba la evidencia.** Python calcula las puntuaciones FAST, el crecimiento, los márgenes de caja, los escenarios de valoración y la rentabilidad de la cartera. El asistente opcional lee informes y propone supuestos. Abre las fuentes en la Vista 360°. Si no es posible aislar la caja del negocio, la ficha puede quedar sin techo de valoración.
+- **Elige cómo trabajar.** El modo mecánico funciona sin LLM. Si lo activas, Codex, Antigravity o Claude Code recibe instrucciones y evidencias mediante su cliente instalado. El acceso depende de tu cuenta. Puedes cambiar de español a inglés en cualquier momento. La prosa guardada conserva el idioma original.
+- **Conserva tu trabajo.** Exporta movimientos en CSV para Excel o Portfolio Performance. El ZIP portátil de Ajustes incluye la base, las estrategias propias y sus perfiles. Guárdalo en privado.
 
 ---
 
 ## El flujo completo
 
 ```text
-Laboratorio (/lab: diseña, calibra y valida tus estrategias en 2012–2026)
+Laboratorio (/lab, diseño y simulación histórica)
   └──► Macro (clima de mercado y bandas de reparto)
          └──► FAST (cribado contable + nota de Calidad y Precio sobre EE. UU.)
                 └──► DEEP (10 preguntas, 3 vías de crecimiento, margen FCF−SBC y DCF en Python)
-                       └──► Técnico (plan de entrada en 2 tramos con caducidad y salida en 2 escalones)
+                       └──► Técnico (tramos de entrada con caducidad y salidas según la estrategia)
                               └──► Watchlist / Cartera (CSV) / Diario / Alertas SEC e Insiders
 ```
 
@@ -64,12 +64,12 @@ Laboratorio (/lab: diseña, calibra y valida tus estrategias en 2012–2026)
 
 ## Inicio rápido
 
-### Opción A — Instalación en 1 clic (recomendada, gestiona Python automáticamente)
+### Opción A — Instalador automático (recomendado)
 
 Usa **`uv`** para instalar `honey_money` aislado con Python 3.12 (sin configurar entornos a mano):
 
 - **Windows:** descarga el repositorio y haz doble clic en [`instalar.bat`](instalar.bat).
-- **macOS / Linux:** ejecuta [`./install.sh`](install.sh).
+- **macOS / Linux:** abre la carpeta del repositorio y ejecuta [`bash install.sh`](install.sh).
 
 ### Opción B — Entorno Python manual (`Python >= 3.12`, probado en `3.14`)
 
@@ -113,18 +113,18 @@ Se creará una base SQLite temporal con **cuatro empresas ficticias** (`ALDR`, `
 
 ## Servicios externos y claves gratuitas
 
-Honey Money no requiere ningún servicio de pago. Todas las claves opcionales se guardan solo en `.env` (fuera de git).
+El modo mecánico no requiere una API de pago. Guarda las claves opcionales de los proveedores en `.env`, excluido de Git.
 
 | Servicio / integración | Requisito | Para qué sirve | Si no lo configuras |
 |---|---|---|---|
 | **Modo Demo** (`honey_money demo`) | **Ninguno** (sin red) | Explorar toda la app en ES o EN con 4 empresas ficticias | — |
 | **Yahoo Finance** y **FRED** | **Sin clave** | Precios históricos, EUR/USD, dividendos/splits, PIB nominal y Macro | Funciona de serie |
-| **SEC EDGAR** | `SEC_USER_AGENT` *(gratis, sin registro)* | Fundamentales XBRL (`companyfacts`), 10-K, 10-Q, 8-K, Form 4 y 13D | Necesario para `fetch`, `run`, `deep` y seguimiento real |
+| **SEC EDGAR** | `SEC_USER_AGENT` *(gratis, sin registro)* | Fundamentales XBRL (`companyfacts`), 10-K, 10-Q, 8-K, Form 4 y 13D/G | Necesario para `fetch`, `run`, `deep` y seguimiento real |
 | **Finnhub** | `FINNHUB_API_KEY` *(plan gratuito opcional)* | Noticias de contexto y fechas confirmadas de resultados | Se omiten noticias; resultados estimados por Yahoo / SEC |
 | **Twelve Data** | `TWELVE_DATA_API_KEY` *(plan gratuito opcional)* | Histórico diario OHLCV para Análisis técnico | Respaldo automático con Yahoo Finance |
 | **Massive** *(antes Polygon.io)* | `MASSIVE_API_KEY` *(plan gratuito opcional)* | Cierre diario de todo EE. UU. en 1 petición/sesión | Respaldo automático con caché incremental de Yahoo Finance |
 | **Modo mecánico (sin LLM)** | **Ninguno** (opción en Ajustes) | Escenarios DEEP por tasas base y seguimiento numérico en Python | Marcado como «fiabilidad baja»; sin lectura cualitativa |
-| **Asistente LLM por suscripción** | **Codex**, **Antigravity** o **Claude Code** | Lectura de informes SEC, tesis/antítesis y fichas en ES o EN | Cola local segura; nunca usa claves de API de pago |
+| **Asistente LLM por suscripción** | **Codex**, **Antigravity** o **Claude Code** | Lectura de informes SEC, tesis/antítesis y fichas en ES o EN | El modo mecánico sigue disponible |
 
 ---
 
@@ -136,6 +136,7 @@ Lee la guía completa en **[GitHub Pages (Español)](https://abilbaot.github.io/
 - **[Las tres estrategias y su calibración histórica](docs/usuario/estrategias.md)** — *Value Investing*, *Compounders* y *Small Caps*, reglas de salida y transparencia sobre el estudio 2012–2026.
 - **[Guía de pantallas](docs/usuario/pantallas.md)** — mapa completo de todas las secciones, incluida la Vista 360° con Escenarios y la exportación CSV.
 - **[Preguntas frecuentes (FAQ)](docs/faq.md)** — instalación, uso sin LLM, idiomas, cachés automáticas y privacidad.
+- **[Proyecto y hoja de ruta](docs/proyecto.md)** — alcance, límites conocidos y próximos pasos.
 
 ---
 
@@ -159,14 +160,14 @@ src/
   scoring/        Puntuación FAST dinámica (calidad, valoración, selección y contraste 10-K)
   deep/           Análisis profundo DEEP, crecimiento/margen calibrados, DCF en Python y cola LLM
   macro/          Clima de mercado y bandas de reparto
-  technical/      Perfil técnico, entradas en 2 tramos con caducidad y salidas en 2 escalones
+  technical/      Perfil técnico, entradas con caducidad y salidas según estrategia
   portfolio/      Cartera, Watchlist, TWR/TIR, Diario, exportación CSV y Asistente de dinero nuevo
   monitoring/     Disparadores SEC/Insiders, noticias, Calendario y mantenimiento automático de caché
   study/          Estudios históricos y pruebas de estrés, Registro del motor y Lab (`/lab`)
   ui/             Interfaz web (FastAPI + Jinja2 + HTMX + Tabler + ECharts)
 config/           Estrategias FAST/DEEP, prompts ES/EN, catálogos i18n y parámetros económicos
 docs/             Guías de usuario (ES y EN), capturas e imágenes
-tests/            Suite de pruebas de comportamiento (>500 tests)
+tests/            Suite de pruebas de comportamiento (>800 tests)
 ```
 
 ---

@@ -16,7 +16,7 @@ Honey Money organizes the entire workflow into four clean sidebar groups, with a
 - **Macro (`/macro`):** Treasury yields, credit spreads, VIX structure, index drawdowns, Macro alert level, and indicative allocation bands across strategies.
 - **FAST (`/fast`):** dynamic multi-strategy screening table with Quality, Valuation, and Combined scores, gate labels (*Automatic*, *Manual*, *Blocked*), 10-K cross-check details, and 1-click DEEP launch.
 - **DEEP (`/deep`):** completed and queued deep research reports, mechanical vs. LLM provenance badges, and one-click version comparison.
-- **Strategy Lab (`/lab`):** 5-tab visual studio to clone or design custom strategies from 155+ SEC/market metrics, auto-calibrate `P10 → P98` curves, preview today's U.S. passes, run 2012–2026 historical backtests, and activate new strategies with zero Python edits.
+- **Strategy Lab (`/lab`):** 5-tab visual studio to clone or design custom strategies from 155 SEC/market metrics, auto-calibrate `P10 → P98` curves, preview today's U.S. passes, run 2012–2026 historical backtests, and activate new strategies with zero Python edits.
 
 ## 360° Company View (`/company/{ticker}`)
 
@@ -33,5 +33,5 @@ Every company opens a unified **6-tab dossier** (with a strategy switcher at the
 
 - **Calendar (`/journal?tab=calendario`):** upcoming earnings (*Confirmed* vs. *Estimated*), dividends, technical tranche expiries, and DEEP milestones.
 - **Journal (`/journal`):** global filterable investment journal across all companies, with every sale (partial or final) followed 6 and 12 months from its own date against the S&P 500, dividends and splits included, averages weighted by the euros sold.
-- **Engine Track Record (`/track-record`):** interactive 2012–2026 historical study (`v1.3.0`), explicit in-sample overfitting warning, weekly forward-only live cohorts, and DEEP projection calibration tracking.
+- **Engine Track Record (`/track-record`):** interactive 2012–2026 historical study (`strategy_comparison 1.4.0`), explicit in-sample overfitting warning, weekly forward-only live cohorts, and DEEP projection calibration tracking.
 - **Settings (`/settings`):** ES/EN language preference, LLM vs. Mechanical mode, subscription assistant selection (**Codex**, **Antigravity**, **Claude Code**), tranche defaults, cache size limit, and SQLite and portable ZIP backups.
