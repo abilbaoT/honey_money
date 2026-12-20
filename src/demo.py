@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 import json
 import math
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -936,6 +937,54 @@ def _seed_demo_data_impl(data_dir: Path, *, cutoff: Optional[str] = None, lang: 
                 (aid, json.dumps(numbers_payload, ensure_ascii=False)),
             )
 
+            # Synthetic verified 10-K document, fact, evidence inventory and cash quality (DEEP 3.7.0 contract)
+            demo_doc_id = f"demo-{tk.lower()}-10k:7"
+            demo_quote = f"{spec['headline']} {spec['intro']}"
+            conn.execute(
+                "INSERT OR REPLACE INTO document "
+                "(id, cik, form, accession, section, items, filed_at, period_end, url, text_path, text_sha256, tokens) "
+                "VALUES (?, ?, '10-K', ?, '7', '', ?, ?, 'https://example.invalid/demo-10k', '', 'demo', 100)",
+                (demo_doc_id, cik, f"demo-{tk.lower()}-10k", facts_as_of, facts_as_of),
+            )
+            demo_fid = conn.execute(
+                "INSERT INTO fact (document_id, questionnaire_version, chunk, topic, type, statement, quote, verified) "
+                "VALUES (?, 'demo', 0, 'business', 'fact', ?, ?, 1)",
+                (demo_doc_id, spec["headline"], demo_quote),
+            ).lastrowid
+            demo_fref = f"F{demo_fid}"
+            conn.execute(
+                "INSERT INTO result (analysis_id, name, content) VALUES (?, 'evidence', ?)",
+                (
+                    aid,
+                    json.dumps(
+                        {
+                            "documents": [demo_doc_id],
+                            "facts": [int(demo_fid)],
+                            "data": [],
+                            "missing": [],
+                            "confirmed_empty": [],
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+            conn.execute(
+                "INSERT INTO result (analysis_id, name, content) VALUES (?, 'cash_quality', ?)",
+                (
+                    aid,
+                    json.dumps(
+                        {
+                            "valuable": True,
+                            "financial_activity": False,
+                            "indicators": [],
+                            "excluded_capex": [],
+                            "config_version": versions["deep"],
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+
             for sig_name, sig_val, sig_detail, sig_col in spec["signals"]:
                 conn.execute(
                     "INSERT INTO signal (analysis_id, name, value, as_of, detail, color) VALUES (?, ?, ?, ?, ?, ?)",
@@ -944,8 +993,8 @@ def _seed_demo_data_impl(data_dir: Path, *, cutoff: Optional[str] = None, lang: 
 
             # Thesis & antithesis JSON arguments
             thesis_json = {
-                "verdict": {"headline": spec["headline"], "conviction": "high" if spec["alert_level"] == 0 else "medium"},
-                "business": {"summary": spec["intro"], "moat_type": c("costes de cambio / nicho especializado", "switching costs / specialized niche")},
+                "verdict": {"headline": spec["headline"], "conviction": "high" if spec["alert_level"] == 0 else "medium", "evidence": [demo_fref]},
+                "business": {"summary": spec["intro"], "moat_type": c("costes de cambio / nicho especializado", "switching costs / specialized niche"), "evidence": [demo_fref]},
                 "market_belief": c(
                     "El mercado extrapola debilidad temporal de corto plazo frente a la generación de caja a 5 años.",
                     "The market extrapolates temporary short-term softness against 5-year cash generation.",
@@ -964,20 +1013,23 @@ def _seed_demo_data_impl(data_dir: Path, *, cutoff: Optional[str] = None, lang: 
                 (aid, json.dumps(anti_json, ensure_ascii=False)),
             )
 
-            # Narrative parts (headline, intro, q2..q10)
+            # Narrative parts (headline, intro, q2..q10): templates mask numeric tokens as demo markers
+            def _demo_tpl(txt: str) -> str:
+                return re.sub(r"[+-]?\d+(?:[.,]\d+)?%?(?:-[a-zA-Z]+)?", "{D:demo}", txt)
+
             conn.execute(
                 "INSERT INTO narrative (analysis_id, part, template, text, tone, valid) VALUES (?, 'headline', ?, ?, 'green', 1)",
-                (aid, spec["headline"], spec["headline"]),
+                (aid, _demo_tpl(spec["headline"]), spec["headline"]),
             )
             conn.execute(
                 "INSERT INTO narrative (analysis_id, part, template, text, tone, valid) VALUES (?, 'intro', ?, ?, 'none', 1)",
-                (aid, spec["intro"], spec["intro"]),
+                (aid, _demo_tpl(spec["intro"]), spec["intro"]),
             )
             for qk, qtxt in spec["questions"].items():
                 tone = "amber" if (tk == "KSTR" and qk in ("q7", "q8")) else "green"
                 conn.execute(
                     "INSERT INTO narrative (analysis_id, part, template, text, tone, valid) VALUES (?, ?, ?, ?, ?, 1)",
-                    (aid, qk, qtxt, qtxt, tone),
+                    (aid, qk, _demo_tpl(qtxt), qtxt, tone),
                 )
 
             # Rules & latest rule checks

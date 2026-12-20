@@ -90,7 +90,10 @@ def _setup_env(tmp_path, monkeypatch, sid: str = "VALUE_INVESTING"):
     run_id = deep_run._register(conn, fast, [comp])
     # Stub heavy external loaders
     from src.financials import store as fin_store
+    from src.deep import capital, stated
     monkeypatch.setattr(fin_store, "load", lambda cik, cutoff: _make_cf())
+    monkeypatch.setattr(capital, "raw_facts", lambda cik: {})
+    monkeypatch.setattr(stated, "fiscal_years", lambda cik, cutoff: {2025: "2025-12-31"})
     monkeypatch.setattr(deep_run, "collect", lambda c, cik, cut, on, missing=None: ["0009990002-26-000001:7"])
     monkeypatch.setattr(deep_run, "_market", lambda cik, tk, cut, cf: None)
     monkeypatch.setattr(deep_run, "_signals", lambda *a, **kw: [])
