@@ -1,5 +1,5 @@
 {
-  "version": "2.5.0",
+  "version": "2.5.1",
   "description": "Deterministic market-climate and multi-strategy context (daily/weekly market prices + credit direction/CCC/NFCI + short-term 2Y rates + IWM/QQQ/SPY; tilts keyed by strategy macro_profile; internal FAST/DEEP thermometer disabled by default).",
   "cache_max_age_hours": 12,
   "freshness": {

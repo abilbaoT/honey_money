@@ -7,7 +7,7 @@
     {% if view.available %}
       <form method="get" action="/macro" class="d-flex align-items-center gap-2">
         <input type="hidden" name="years" value="{{ view.years }}" />
-        <select name="cutoff" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+        <select name="cutoff" aria-label="{{ _('Corte Macro', 'Macro cutoff') }}" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
           {% for c in view.cutoffs %}
             <option value="{{ c }}" {% if c == view.selected %}selected{% endif %}>{{ _('Corte', 'Cutoff') }} {{ c }}</option>
           {% endfor %}
@@ -141,6 +141,7 @@
   </div>
 </div>
 
+{% if view.complete %}
 <!-- LLM Grounded Commentary (right below the 6 KPIs) -->
 {% if not s.llm_commentary and s.explain_status in ('waiting', 'invalid') %}
 <div class="alert alert-warning mb-3" role="status">
@@ -261,6 +262,7 @@
   </div>
 </div>
 
+{% endif %}
 <!-- Interactive Apache ECharts + interval selector scoped directly to the charts -->
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2 mt-1" id="macro-charts">
   <div>

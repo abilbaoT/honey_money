@@ -1723,6 +1723,13 @@ def save_macro_snapshot(
     cutoff = str(snap.get("cutoff") or date.today().isoformat())[:10]
     tac = snap.get("tactical") or {}
     ch = charts if charts is not None else _build_macro_charts_from_cache(cutoff)
+    if snap.get("freshness"):
+        series = {"real10y": "us10y_real", "curve": "curve_10y_2y", "hy": "hy_oas",
+                  "bbb": "bbb_oas", "spy_sma200": "spy"}
+        for key, points in ch.items():
+            status = snap["freshness"].get(series.get(key, key))
+            if status is not None:
+                ch[key] = [pt for pt in points if pt[0] <= (status.get("observed") or "")]
     upsert(
         conn,
         "macro_snapshot",

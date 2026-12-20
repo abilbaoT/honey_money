@@ -57,12 +57,13 @@ def run_fast_update(
 
     try:
         macro_ok = False
-        macro_alert_level = 0
+        macro_alert_level = None
         if refresh_macro:
             try:
                 snap, _, _ = macro_engine.run(cutoff=cut, online=online, explain=False)
-                macro_ok = True
-                macro_alert_level = int((snap.get("tactical") or {}).get("alert_level") or 0)
+                macro_ok = snap.get("complete", True)
+                if macro_ok:
+                    macro_alert_level = snap["tactical"]["alert_level"]
             except Exception as exc:
                 logger.warning("Macro fast update skipped (%s)", exc)
 

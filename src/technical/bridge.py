@@ -446,6 +446,6 @@ def load_macro_contract(cutoff: str, online: bool = False, conn: Optional[sqlite
         "deep_context_line": snap.get("deep_context_line", ""),
     }
     if not snap.get("complete", True):
-        contract.update({"stressed_tranches": False, "incomplete": True,
-                         "incomplete_series": snap.get("incomplete_series") or []})
+        return {"source": contract["source"], "stressed_tranches": False, "incomplete": True,
+                "alert_level": None, "incomplete_series": snap.get("incomplete_series") or []}
     return contract

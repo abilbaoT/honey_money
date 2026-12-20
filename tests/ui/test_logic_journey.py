@@ -156,12 +156,20 @@ def seed_portfolio(data):
 
 
 def insert_macro(conn, cutoff, level, weights):
-    payload = evaluate_macro({"vix": [(cutoff, (18, 24, 30, 45)[level])]}, cutoff, internal={})
+    from src.fetch.sessions import add_sessions, last_closed_session, session_on_or_before
+
+    day = session_on_or_before(min(date.fromisoformat(cutoff), last_closed_session()))
+    credit_day = add_sessions(day, -1).isoformat()
+    series = {key: [(day.isoformat(), price)] for key, price in {
+        "vix": (18, 24, 30, 45)[level], "vix3m": 25, "spy": 500, "iwm": 210, "qqq": 450,
+    }.items()}
+    series.update(hy_oas=[(credit_day, 3.2)], ccc_oas=[(credit_day, 7.0)])
+    payload = evaluate_macro(series, cutoff, internal={})
+    assert payload["complete"]
     contract = payload["technical_contract"]
     assert contract["alert_level"] == level
     label = contract["alert_label"] or ""
     payload["allocation"]["suggested_weights"] = weights
-    payload.update(complete=True, incomplete_series=[])      # a complete reading: the other series are current
     conn.execute(
         "INSERT INTO macro_snapshot(cutoff,alert_level,alert_label,payload_json,technical_contract_json,created_at) "
         "VALUES(?,?,?,?,?,?)", (cutoff, level, label, json.dumps(payload), json.dumps(contract), cutoff + "T13:00:00"),

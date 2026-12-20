@@ -213,17 +213,16 @@ def _normalize_frame(sub: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
     return out
 
 
-MARKET_CLOSE_NY = (16, 30)   # US close (16:00 New York) plus a margin for the final print
-
-
 def _now_new_york() -> pd.Timestamp:
     return pd.Timestamp.now(tz="America/New_York")
 
 
 def _unclosed_session() -> Optional[pd.Timestamp]:
     """Today's date (New York) while its session has not closed yet; None after the close."""
+    from src.fetch.sessions import close_time
+
     now = _now_new_york()
-    if (now.hour, now.minute) >= MARKET_CLOSE_NY:
+    if now >= close_time(now.date()):
         return None
     return pd.Timestamp(now.date())
 

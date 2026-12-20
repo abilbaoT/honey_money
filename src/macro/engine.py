@@ -1259,9 +1259,14 @@ def evaluate(series: Dict[str, SeriesPoints], cutoff: str,
     keys = ("us2y", "us10y", "us10y_real", "curve_10y_2y", "hy_oas", "bbb_oas", "ccc_oas", "nfci",
             "vix", "vix3m", "spy", "qqq", "iwm")
     # Keep the last revision of a date, never a later observation.
-    present = [k for k in _series_specs(c) if k in keys or series.get(k)]
+    from src.fetch.sessions import last_closed_session
+
+    ref = min(date.fromisoformat(cutoff), last_closed_session(now))
+    specs = _series_specs(c)
+    present = [k for k in specs if k in keys or series.get(k)]
+    available = {k: (_expected_observation(specs[k], ref)[0] or ref).isoformat() for k in present}
     series = {k: sorted({d: v for d, v in series.get(k) or []
-                         if d <= cutoff and math.isfinite(v)}.items()) for k in present}
+                         if d <= available[k] and math.isfinite(v)}.items()) for k in present}
     freshness = series_freshness(series, cutoff, c, downloads, now)
     unproven = completeness(freshness, c)
     stats = {k: _series_stats(series.get(k) or [], win, hyrs, cutoff, min_pyrs) for k in keys}
@@ -1313,7 +1318,7 @@ def evaluate(series: Dict[str, SeriesPoints], cutoff: str,
     snap["freshness"] = freshness
     snap["complete"] = not unproven
     snap["incomplete_series"] = unproven
-    snap["deep_context_line"] = deep_context_line(snap)
+    snap["deep_context_line"] = deep_context_line(snap) if not unproven else ""
     return snap
 
 
@@ -1357,7 +1362,9 @@ def run(cutoff: Optional[str] = None, online: bool = True,
     from src.macro.fetch import series_downloads
     snap = evaluate(series, cut, downloads=series_downloads())
 
-    if explain:
+    if not snap["complete"]:
+        snap["explain_status"] = "incomplete"
+    elif explain:
         if not _is_llm_enabled():
             snap["explain_status"] = "skipped_no_llm"
         else:
@@ -1386,7 +1393,7 @@ def run(cutoff: Optional[str] = None, online: bool = True,
                 snap["explain_queue_key"] = key
     else:
         snap["explain_status"] = "off"
-    if not snap.get("llm_commentary"):
+    if snap["complete"] and not snap.get("llm_commentary"):
         _keep_same_day_reading(snap)
 
     conn_m = _db_connect()

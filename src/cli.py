@@ -516,6 +516,11 @@ def _macro(args) -> None:
         explain=args.explain,
         include_tracked=bool(getattr(args, "include_tracked", False)),
     )
+    if snap.get("complete") is False:
+        from src.i18n import choose
+        print(choose("Lectura Macro incompleta. Sin cambios automáticos.",
+                     "Incomplete Macro reading. No automatic changes."), ", ".join(snap["incomplete_series"]))
+        return
     print(snap["deep_context_line"])
     alloc = snap["allocation"]
     w_str = " · ".join(f"{alloc['labels'].get(k, k)}: {F.pct(v, 0)}" for k, v in alloc["suggested_weights"].items())

@@ -70,10 +70,10 @@ def now_new_york(now: Optional[datetime] = None) -> datetime:
 
 
 def last_closed_session(now: Optional[datetime] = None) -> date:
-    """The last session whose close has passed in New York: today only after 16:30."""
+    """Last completed New York session, including shortened sessions."""
     ny = now_new_york(now)
     today = ny.date()
-    if is_session(today) and ny.time() >= CLOSE_NY:
+    if is_session(today) and ny >= close_time(today):
         return today
     return session_on_or_before(today - timedelta(days=1))
 
@@ -87,7 +87,11 @@ def price_age_sessions(price_date: Optional[str], as_of: str, now: Optional[date
 
 
 def close_time(day: date) -> datetime:
-    return datetime.combine(day, CLOSE_NY, NEW_YORK)
+    # NYSE equity calendar: July 3 and Christmas Eve when open, and the Friday after
+    # the fourth Thursday of November. Keep the same final-print margin as on a full day.
+    short = ((day.month, day.day) in {(7, 3), (12, 24)}
+             or (day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29))
+    return datetime.combine(day, time(13, CLOSE_NY.minute) if short else CLOSE_NY, NEW_YORK)
 
 
 def closed_since(moment: datetime, now: Optional[datetime] = None) -> bool:

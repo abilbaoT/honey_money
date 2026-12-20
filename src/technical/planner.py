@@ -299,7 +299,7 @@ def build_position_plan(
         restriction = ch("Falta el peso actual de la posición.", "Current position weight unavailable.")
 
     vix_state = macro_contract.get("vix_state", "normal")
-    macro_level = int(macro_contract.get("alert_level") or 0)
+    macro_level = None if macro_contract.get("incomplete") else int(macro_contract.get("alert_level") or 0)
     from src import user_settings
     macro_stressed = bool(macro_contract.get("stressed_tranches")) and user_settings.value("macro_auto_prudent_tranches") == "on"
     hy_wide = bool(macro_contract.get("hy_sharp_widening"))

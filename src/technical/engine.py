@@ -162,7 +162,7 @@ def _run(conn, c, cut, only, online, explain, current_position_pct, strategy):
                 "allow_pyramiding": int(plan["allow_pyramiding"]),
                 "thesis_state": plan["fundamental_context"]["thesis_state"],
                 "alert_level": plan["fundamental_context"]["alert_level"],
-                "macro_alert_level": int(plan["macro_context"]["alert_level"]),
+                "macro_alert_level": plan["macro_context"]["alert_level"],
                 "profile_json": profile,
                 "plan_json": plan,
                 "explain_json": commentary,

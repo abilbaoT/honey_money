@@ -18,7 +18,7 @@ def _snap():
         "hy_oas": _series([3.2] * n), "bbb_oas": _series([1.2] * n),
         "vix": _series([18.0] * n), "vix3m": _series([19.0] * n), "spy": _series([600.0] * n),
     }
-    return engine.evaluate(series, "2026-11-27", internal={}, cfg=macro_cfg.load())
+    return engine.evaluate(series, "2026-11-30", internal={}, cfg=macro_cfg.load())
 
 
 def _answer(text):
@@ -73,7 +73,7 @@ def test_retry_fixes_the_swap_without_touching_the_computed_level(monkeypatch):
 
     monkeypatch.setattr(explain.deep_llm, "ask", fake_ask)
     key, filled, errors = explain.run_explain(None, snap, [])
-    assert errors == [] and asked == ["macro:2026-11-27", "macro:2026-11-27:retry1"]
+    assert errors == [] and asked == ["macro:2026-11-30", "macro:2026-11-30:retry1"]
     assert "nominal" in filled["plain_reading"] and snap["tactical"]["alert_level"] == level
 
 

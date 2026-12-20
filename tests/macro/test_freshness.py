@@ -30,6 +30,27 @@ def test_calendar_knows_holidays_and_the_close_in_new_york():
     assert not sessions.closed_since(_ny("2026-12-18T17:00"), now=_ny("2026-12-19T10:00"))
 
 
+def test_short_session_expires_intraday_cache_and_releases_the_daily_bar(monkeypatch):
+    from src.fetch import market_data
+
+    for day in ("2025-07-03", "2026-11-27", "2026-12-24"):
+        before, after = _ny(day + "T13:29"), _ny(day + "T13:30")
+        assert sessions.last_closed_session(before) < before.date()
+        assert sessions.closed_since(before, after)
+        monkeypatch.setattr(market_data, "_now_new_york", lambda: after)
+        assert market_data.closed_cutoff(day) == day
+    assert sessions.last_closed_session(_ny("2026-07-02T13:30")) == date(2026, 7, 1)
+
+
+def test_reading_does_not_peek_at_intraday_quotes_or_unpublished_data():
+    data = {"vix": [("2026-12-18", 15), ("2026-12-21", 50)],
+            "nfci": [("2026-12-11", 0.1), ("2026-12-18", 1.5)]}
+    snap = engine.evaluate(data, "2026-12-21", internal={}, now=_ny("2026-12-21T11:00"))
+    assert snap["tactical"]["vix"]["value"] == 15
+    assert snap["freshness"]["nfci"]["observed"] == "2026-12-11"
+    assert not snap["complete"] and "50" not in snap["deep_context_line"]
+
+
 def test_daily_market_series_on_both_sides_of_the_tolerance():
     cfg = macro_cfg.load()
     fri = {"vix": _series("2026-12-18")}

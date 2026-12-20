@@ -10,6 +10,13 @@ def _make_series(values, end_date="2026-11-27"):
     return [((d0 - timedelta(days=n - 1 - i)).isoformat(), float(v)) for i, v in enumerate(values)]
 
 
+def _complete(series):
+    # Reports need every decisive source, even in tests targeting only one signal.
+    inputs = {k: _make_series([v] * 260) for k, v in
+              dict(qqq=400, iwm=200, spy=500, vix=18, vix3m=19, ccc_oas=7).items()}
+    return {**inputs, **series}
+
+
 def test_panic_and_credit_stress_triggers_watchlist_and_reduces_small_caps():
     cfg = macro_cfg.load()
     n = 260
@@ -26,7 +33,7 @@ def test_panic_and_credit_stress_triggers_watchlist_and_reduces_small_caps():
         "vix3m": _make_series([20.0] * (n - 5) + [30.0] * 5),
         "spy": _make_series(spy_vals),
     }
-    snap = engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+    snap = engine.evaluate(_complete(series), "2026-11-27", internal={}, cfg=cfg)
     assert snap["rates"]["level"] == "altos"
     assert snap["credit"]["state"] == "estres"
     assert snap["credit"]["sharp_widening_1m"] is True
@@ -67,7 +74,7 @@ def test_complacency_low_rates_relaxed_credit_tilts_toward_growth_and_small():
         "VALUE_INVESTING": {"strategy_version": "2.0.0", "data_cutoff": "2026-11-22", "survivors": 546,
                             "selected_valuation_median": 95.4, "deep_analysed": 3, "deep_weighted_return_median": 0.127},
     }
-    snap = engine.evaluate(series, "2026-11-27", internal=internal, cfg=cfg)
+    snap = engine.evaluate(_complete(series), "2026-11-27", internal=internal, cfg=cfg)
     assert snap["rates"]["level"] == "bajos"
     assert snap["rates"]["trend_3m"] == "bajando"
     assert snap["credit"]["state"] == "relajado"
@@ -90,7 +97,8 @@ def test_empty_series_does_not_crash():
     assert snap["credit"]["state"] == "sin_dato"
     assert snap["tactical"]["alert_level"] == 0
     assert abs(sum(snap["allocation"]["suggested_weights"].values()) - 1.0) < 1e-6
-    assert "Contexto de mercado" in report.render_markdown(snap)
+    assert "Lectura incompleta" in report.render_markdown(snap)
+    assert "Aviso Macro nivel" not in report.render_markdown(snap)
 
 
 def test_credit_3m_jump_triggers_alert_and_watchlist_even_in_normal_level():
@@ -108,7 +116,7 @@ def test_credit_3m_jump_triggers_alert_and_watchlist_even_in_normal_level():
         "vix3m": _make_series([20.0] * n),
         "spy": _make_series([500.0] * n),
     }
-    snap = engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+    snap = engine.evaluate(_complete(series), "2026-11-27", internal={}, cfg=cfg)
     assert snap["credit"]["state"] == "normal"
     assert snap["credit"]["sharp_widening_1m"] is False
     assert snap["credit"]["sharp_widening_3m"] is True
@@ -134,7 +142,7 @@ def test_explain_validator_and_filler_enforce_grounding_and_citations():
         "vix3m": _make_series([23.8] * n),
         "spy": _make_series([730.0] * n),
     }
-    snap = engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+    snap = engine.evaluate(_complete(series), "2026-11-27", internal={}, cfg=cfg)
     vals = explain.markers(snap, cfg)
     headlines = [
         {"id": "N1", "date": "2026-11-27", "source": "Reuters", "headline": "Oil rises on geopolitical talks", "summary": "..."},
@@ -280,7 +288,7 @@ def test_fetch_csv_merge_preserves_history_and_short_history_is_flagged(tmp_path
 
     # Short history (<5y) gets marked with (3a*) in report so rolling vendor percentiles never mislead
     short_hy = _make_series([3.0 + (i % 10) * 0.05 for i in range(400)], end_date="2026-11-27")
-    snap = engine.evaluate({"hy_oas": short_hy}, "2026-11-27", internal={})
+    snap = engine.evaluate(_complete({"hy_oas": short_hy}), "2026-11-27", internal={})
     assert snap["credit"]["hy_oas"]["short_history"] is True
     assert "a*)" in report.render_markdown(snap)
 
@@ -400,7 +408,7 @@ def test_alert_transitions_and_disabled_thermometer():
 
 
 def test_credit_reason_identifies_ccc_when_hy_is_flat():
-    data = {"ccc_oas": _make_series([8] * 64 + [9.5]), "hy_oas": _make_series([4] * 65)}
+    data = {"ccc_oas": _make_series([8] * 64 + [9.5], "2026-11-25"), "hy_oas": _make_series([4] * 65, "2026-11-25")}
     tactical = engine.evaluate(data, "2026-11-27", internal={})["tactical"]
     assert tactical["alert_level"] == 1 and "CCC" in tactical["note"]
 
