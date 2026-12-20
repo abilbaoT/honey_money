@@ -781,6 +781,7 @@ def structural_slowdown(signals: List[Signal]) -> Optional[Signal]:
 
     p = deep_cfg()["signals"]["structural_slowdown"]
     by = {s.name: s.value for s in signals}
+    by_date = {s.name: s.as_of for s in signals if s.as_of}
     acc, ttm, cagr = by.get("revenue_yoy_acceleration"), by.get("revenue_ttm_yoy"), by.get("revenue_cagr_3y")
     vs_ind, book = by.get("revenue_growth_vs_industry"), by.get("forward_book_vs_revenue")
     if ttm is None and acc is None:
@@ -799,21 +800,30 @@ def structural_slowdown(signals: List[Signal]) -> Optional[Signal]:
         v = 0.0
     if v == 2.0 and acc is not None and acc > 0:
         v, why = 1.0, why + ["pero el último trimestre vuelve a acelerar"]
-    return Signal("structural_slowdown", v, None, "; ".join(why) or "sin frenazo")
+    src_dates = sorted({
+        by_date[k][:10]
+        for k in ("revenue_yoy_acceleration", "revenue_ttm_yoy", "revenue_cagr_3y", "revenue_growth_vs_industry", "forward_book_vs_revenue")
+        if k in by_date
+    })
+    as_of = src_dates[-1] if src_dates else None
+    span = f" (fuentes {src_dates[0]}..{src_dates[-1]})" if len(src_dates) >= 2 else ""
+    return Signal("structural_slowdown", v, as_of, ("; ".join(why) or "sin frenazo") + span)
 
 
 def expectations_percentile(signals: List[Signal], growth_dist: Optional[Dict[str, Any]]) -> Optional[Signal]:
     """Percentile of the growth the price discounts (reverse DCF; the maintenance-capex variant when there is one)
     among the later growth of comparable companies (base rates of the company's size and growth)."""
-    by = {s.name: s.value for s in signals}
-    g = by.get("reverse_dcf_maintenance_growth")
-    g = g if g is not None else by.get("reverse_dcf_growth")
+    by = {s.name: s for s in signals}
+    src = by.get("reverse_dcf_maintenance_growth")
+    if src is None or src.value is None:
+        src = by.get("reverse_dcf_growth")
+    g = src.value if src is not None else None
     if g is None or not growth_dist or not growth_dist.get("values"):
         return None
     vals = growth_dist["values"]
     import bisect
     pct = bisect.bisect_left(vals, g) / len(vals)
-    return Signal("expectations_percentile", pct, None,
+    return Signal("expectations_percentile", pct, src.as_of if src else None,
                   f"el precio descuenta un crecimiento de {g:.1%} anual a 5 años, más que el {pct:.0%} de las empresas "
                   f"comparables en la historia ({growth_dist.get('bucket', '')})")
 

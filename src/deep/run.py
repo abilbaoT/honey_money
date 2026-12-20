@@ -734,9 +734,14 @@ def _analyse(
             not_valuable = True
             sigs = [x for x in sigs if x.name not in _NO_GROWTH_SIGNALS]
             ngv_ps = None
+        nd_as_of = next(
+            (pts[0][0] for concept in ("cash_and_equivalents", "long_term_debt_noncurrent", "debt_current")
+             for pts in [S.instants(cf, concept)] if pts),
+            None,
+        )
         sigs += [S.Signal("price", b.price, cutoff, "precio en la fecha de corte (instantánea de mercado de FAST)"),
                  S.Signal("market_cap", b.market_cap, cutoff, "capitalización"),
-                 S.Signal("net_debt", b.net_debt, None,
+                 S.Signal("net_debt", b.net_debt, nd_as_of,
                           "deuda neta del DCF: deuda financiera con arrendamientos financieros − caja − inversiones a corto plazo"
                           + (f" (sin arrendamientos financieros: {(b.net_debt - market['finance_leases']) / 1e6:,.0f} M$)"
                              if market.get("finance_leases") else "")),
