@@ -287,4 +287,3 @@ def test_profile_or_version_change_supersedes_unfinished_attempt_preserving_read
     # State resolver sees only aid2, never aid1
     in_prog_row = state._resolve_in_progress_analysis_row(conn, CIK, "VALUE_INVESTING", None)
     assert in_prog_row is not None and int(in_prog_row["id"]) == int(rows[1]["id"])
-

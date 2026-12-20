@@ -562,4 +562,3 @@ def test_five_consumers_block_recover_and_allow_executed_trade_es_en(tmp_path):
                 assert ctx["review"]["permission"]["blocks_entry"] is False
     finally:
         recovered.close()
-
