@@ -34,6 +34,28 @@ def test_tenk_sections_skip_the_table_of_contents():
     assert "grew 11%" in s["7"]
 
 
+def test_item_seven_referring_to_the_separate_financial_review():
+    pointer = "The discussion is contained under the caption “Financial Review” commencing on page F-2."
+    text = TENK.replace("Revenue grew 11% driven by subscription revenue from our creative cloud offering.", pointer)
+    appendix = """
+Financial Review
+F-2
+Consolidated Statements of Income
+F-15
+FINANCIAL REVIEW
+Management's Discussion and Analysis of Results of Operations and Financial Condition
+Revenue increased through higher utilization.
+CONSOLIDATED STATEMENTS OF INCOME
+Standalone table
+"""
+    sections = D.tenk_sections(text + appendix)
+    assert "higher utilization" in sections["MDA"]
+    assert "Standalone table" not in sections["MDA"] and "F-15" not in sections["MDA"]
+    assert "MDA" not in D.tenk_sections(TENK + appendix)
+    assert not D.tenk_sections(text).get("7")
+    assert not D.tenk_sections(text + appendix.split("CONSOLIDATED STATEMENTS")[0]).get("MDA")
+
+
 def test_change_measure_by_paragraph():
     old = "A" * 90 + " stays the same in 2024.\n" + "Competition is intense in all of our markets and segments today.\n"
     new = "A" * 90 + " stays the same in 2025.\n" + "Generative AI is a new threat that could make our products obsolete soon.\n"

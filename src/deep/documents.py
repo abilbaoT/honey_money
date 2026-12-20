@@ -94,6 +94,19 @@ def tenk_sections(text: str, wanted=("1", "1A", "7")) -> Dict[str, str]:
         for k, body in fb.items():
             if len(body) > len(out.get(k, "")):
                 out[k] = body
+    item = out.get("7", "")
+    if len(item) < _MIN_FALLBACK_CHARS and re.search(
+        r"(?i)contained under the caption\s+[\"“]?financial review\b", item
+    ):
+        # A cross-reference is not MD&A. Keep the historical Item 7 document and its citations
+        # intact by storing the actual discussion under the separate material MDA section.
+        del out["7"]
+        starts = list(re.finditer(r"(?im)^financial review[ \t]*$", text))
+        if starts:
+            review = text[starts[-1].start():]
+            end = re.search(r"(?im)^consolidated statements of (?:income|operations|earnings)\b", review)
+            if end and re.search(r"(?i)management['’]s discussion and analysis", review[:end.start()]):
+                out["MDA"] = review[:end.start()].strip()
     return out
 
 

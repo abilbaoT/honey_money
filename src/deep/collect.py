@@ -188,6 +188,8 @@ def _download(cik: str, r: Dict[str, Any], online: bool = True) -> Optional[Dict
     if r["role"].startswith("10-K"):
         out = D.tenk_sections(text, cfg["10-K"]["sections"])
         for sec in ("1", "1A", "7"):
+            if sec == "7" and out.get("MDA"):
+                continue
             if sec in cfg["10-K"]["sections"] and len(out.get(sec, "")) < min_warn:
                 logger.warning(f"  10-K {r['accessionNumber']} section {sec} unusually short ({len(out.get(sec, ''))} chars)")
         note = D.contingencies_note(text)
@@ -240,7 +242,8 @@ def collect(conn: sqlite3.Connection, cik: str, cutoff: str, online: bool, *, mi
                 missing.append(f"{r['form']} {r['filingDate']}")
             elif r["role"] == "10-K":
                 missing.extend(f"10-K {r['filingDate']} §{sec}" for sec in ("1", "1A", "7")
-                               if sec in cfg["10-K"]["sections"] and not sections.get(sec, "").strip())
+                               if sec in cfg["10-K"]["sections"] and not sections.get(sec, "").strip()
+                               and not (sec == "7" and sections.get("MDA")))
         if sections is None:
             logger.warning(f"  {r['form']} {r['accessionNumber']} not available (run online)")
             continue
