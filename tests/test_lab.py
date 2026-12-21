@@ -585,11 +585,14 @@ def test_lab_redesign_tabs_humanized_labels_merged_filter_and_autosave(tmp_path:
     r_score = client.get("/lab?slug=clean_value&tab=puntuacion&lang=en")
     assert r_score.status_code == 200
     assert "Included sectors (12 Fama-French sectors)" in r_score.text
+    assert "Included structural profiles" not in r_score.text
     assert "Live real funnel" not in r_score.text
     assert "Absolute curve" not in r_score.text
     assert "Failed internal control audit" in r_score.text
+    assert r_score.text.index("Valuation (price / EV ratios)") < r_score.text.index("Accounting penalties &amp; quality floor")
 
     d = LAB.load_draft("clean_value")
+    orig_ex_profiles = list(d["strategy"]["hygiene"]["exclude_profiles"])
     pillars = [{"id": "quality", "weight": 100, "metrics": [
         {"id": "roa", "catalog_metric": "roa", "aggregate": "recency_mean", "weight": 100, "normalization": "peer", "higher_is_better": True}
     ]}]
@@ -599,9 +602,7 @@ def test_lab_redesign_tabs_humanized_labels_merged_filter_and_autosave(tmp_path:
         headers={"X-Lab-Autosave": "1"},
         data={
             "filter_included": "1",
-            "sectors_mode": "include",
             "display_name": "Clean Value Updated",
-            "include_profiles": ["DEFAULT", "CYCLICAL"],
             "exclude_foreign": "1",
             "pillars_json": json.dumps(pillars),
             "valuation_yields_json": json.dumps(yields),
@@ -619,8 +620,8 @@ def test_lab_redesign_tabs_humanized_labels_merged_filter_and_autosave(tmp_path:
     assert r_auto.json()["ok"] is True
     d2 = LAB.load_draft("clean_value")
     assert d2["strategy"]["metadata"]["display_name"] == "Clean Value Updated"
-    ex = set(d2["strategy"]["hygiene"]["exclude_profiles"])
-    assert "DEFAULT" not in ex and "CYCLICAL" not in ex and "BANK" in ex and "SPAC" in ex
+    # Structural profiles from the base template are preserved untouched
+    assert d2["strategy"]["hygiene"]["exclude_profiles"] == orig_ex_profiles
 
     # 4. FF12 Fama-French 12 industries filter works end-to-end (Lab save + FAST hygiene filter)
     from types import SimpleNamespace
@@ -630,10 +631,8 @@ def test_lab_redesign_tabs_humanized_labels_merged_filter_and_autosave(tmp_path:
         headers={"X-Lab-Autosave": "1"},
         data={
             "filter_included": "1",
-            "sectors_mode": "include",
             "industries_mode": "include",
             "display_name": "Tech & Health Only",
-            "include_profiles": ["DEFAULT"],
             "include_industries": ["BusEq", "Hlth"],
             "exclude_foreign": "1",
             "pillars_json": json.dumps(pillars),

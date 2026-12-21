@@ -960,7 +960,7 @@ def apply_filter_edits(
     display_name: str,
     mcap_min_m: Optional[float],
     mcap_max_m: Optional[float],
-    exclude_profiles: List[str],
+    exclude_profiles: Optional[List[str]] = None,
     exclude_foreign: bool,
     flat_rules: List[Dict[str, Any]],
     keep_complex_rules: bool = True,
@@ -977,9 +977,10 @@ def apply_filter_edits(
     lo = float(mcap_min_m) * 1e6 if (mcap_min_m is not None and mcap_min_m > 0) else None
     hi = float(mcap_max_m) * 1e6 if (mcap_max_m is not None and mcap_max_m > 0) else None
     hyg["market_cap_usd"] = [lo, hi]
-    new_ex = list(dict.fromkeys(exclude_profiles))
-    if set(new_ex) != set(hyg.get("exclude_profiles") or []):
-        hyg["exclude_profiles"] = sorted(new_ex)
+    if exclude_profiles is not None:
+        new_ex = list(dict.fromkeys(exclude_profiles))
+        if set(new_ex) != set(hyg.get("exclude_profiles") or []):
+            hyg["exclude_profiles"] = sorted(new_ex)
     if exclude_industries is not None:
         clean_ind = sorted(dict.fromkeys(exclude_industries))
         if clean_ind:

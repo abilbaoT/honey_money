@@ -262,10 +262,8 @@
 {% elif active_tab == 'puntuacion' and draft %}
 {% set hyg = strat.hygiene or {} %}
 {% set mcap = hyg.get('market_cap_usd') or [None, None] %}
-{% set excluded_set = hyg.get('exclude_profiles') or [] %}
 {% set excluded_ind = hyg.get('exclude_industries') or [] %}
 {% set included_ind_count = (catalog.industries_info|length) - (excluded_ind|length) %}
-{% set included_count = (catalog.sector_profiles_info|length) - (excluded_set|length) %}
 <div class="card mb-3">
   <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
     <div>
@@ -290,7 +288,6 @@
   </div>
   <form id="scoring-form" method="post" action="/lab/{{ draft.slug }}/save-scoring">
     <input type="hidden" name="filter_included" value="1" />
-    <input type="hidden" name="sectors_mode" value="include" />
     <input type="hidden" name="industries_mode" value="include" />
     <input type="hidden" name="pillars_json" id="pillars-json-input" />
     <input type="hidden" name="valuation_yields_json" id="valuation-yields-json-input" />
@@ -346,28 +343,7 @@
               </div>
               {% endfor %}
             </div>
-          </fieldset>
-
-          <fieldset class="mb-3 border-top pt-3">
-            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-              <legend class="form-label small fw-semibold m-0">{{ _('Perfiles estructurales incluidos', 'Included structural profiles') }}</legend>
-              <div class="d-flex gap-2 small">
-                <button type="button" class="btn btn-sm btn-link p-0" id="btn-sectors-all">{{ _('Marcar todos', 'Select all') }}</button>
-                <span class="text-secondary">·</span>
-                <button type="button" class="btn btn-sm btn-link p-0" id="btn-sectors-op">{{ _('Solo operativas', 'Operating only') }}</button>
-              </div>
-            </div>
-            <div class="d-flex flex-wrap gap-3 small" id="included-sectors-box">
-              {% for sp in catalog.sector_profiles_info %}
-              <label class="form-check m-0">
-                <input type="checkbox" class="form-check-input sector-inc-chk" name="include_profiles" value="{{ sp.key }}"
-                       data-default="{{ '1' if sp.default_included else '0' }}"
-                       {% if sp.key not in excluded_set %}checked{% endif %} />
-                <span class="form-check-label">{{ sp.label }}</span>
-              </label>
-              {% endfor %}
-            </div>
-            <label class="form-check mt-2 small">
+            <label class="form-check mt-3 small">
               <input type="checkbox" class="form-check-input" name="exclude_foreign" value="1" {% if hyg.get('exclude_foreign_issuers', True) %}checked{% endif %} />
               <span class="form-check-label">{{ _('Excluir emisores extranjeros (solo 10-K / US-GAAP domésticos)', 'Exclude foreign issuers (domestic 10-K / US-GAAP only)') }}</span>
             </label>
@@ -487,34 +463,37 @@
 
       <div id="pillars-editor" class="d-flex flex-column gap-3 mb-4"></div>
 
-      <!-- Valuation yields + Accounting penalties -->
-      <div class="row row-cards border-top pt-3">
-        <div class="col-lg-5">
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <strong class="small">{{ _('Valoración (ratios de precio / EV)', 'Valuation (price / EV ratios)') }}</strong>
-            <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="btn-add-yield">{{ _('+ Añadir ratio', '+ Add ratio') }}</button>
-          </div>
-          <div id="yields-editor" class="d-flex flex-column gap-2"></div>
+      <!-- Valuation yields (full width) -->
+      <div class="border-top pt-3 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <strong class="small">{{ _('Valoración (ratios de precio / EV)', 'Valuation (price / EV ratios)') }}</strong>
+          <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="btn-add-yield">{{ _('+ Añadir ratio', '+ Add ratio') }}</button>
         </div>
+        <div id="yields-editor" class="d-flex flex-column gap-2"></div>
+      </div>
 
-        <div class="col-lg-7">
-          <strong class="small d-block mb-2">{{ _('Penalizaciones contables y suelo de calidad', 'Accounting penalties & quality floor') }}</strong>
-          <div class="row g-2 mb-2 align-items-center small">
-            <div class="col-auto"><label for="pen-floor" class="m-0">{{ _('Suelo multiplicador:', 'Multiplier floor:') }}</label></div>
-            <div class="col-auto"><input id="pen-floor" type="number" step="0.05" min="0.1" max="1.0" name="penalty_floor" value="{{ strat.penalties.floor }}" class="form-control form-control-sm num" style="width:88px;" /></div>
+      <!-- Accounting penalties & quality floor (below Valuation, aligned 2/3-column grid) -->
+      <div class="border-top pt-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+          <strong class="small m-0">{{ _('Penalizaciones contables y suelo de calidad', 'Accounting penalties & quality floor') }}</strong>
+          <div class="d-flex align-items-center gap-2 small">
+            <label for="pen-floor" class="m-0 text-secondary">{{ _('Suelo multiplicador:', 'Multiplier floor:') }}</label>
+            <input id="pen-floor" type="number" step="0.05" min="0.1" max="1.0" name="penalty_floor" value="{{ strat.penalties.floor }}" class="form-control form-control-sm num" style="width:88px;" />
           </div>
-          {% set active_sigs = [] %}
-          {% for pr in strat.penalties.rules or [] %}{% if pr.get('signal') %}{% set _ = active_sigs.append(pr.signal) %}{% endif %}{% endfor %}
-          <div class="d-flex flex-wrap gap-3 small">
-            {% for sg in catalog.signals %}
-            <label class="form-check m-0 d-inline-flex align-items-center gap-1">
+        </div>
+        {% set active_sigs = [] %}
+        {% for pr in strat.penalties.rules or [] %}{% if pr.get('signal') %}{% set _ = active_sigs.append(pr.signal) %}{% endif %}{% endfor %}
+        <div class="row g-2 small">
+          {% for sg in catalog.signals %}
+          <div class="col-12 col-md-6 col-xl-4">
+            <label class="form-check m-0 d-flex align-items-center gap-1">
               <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="active_signals" value="{{ sg.key }}" {% if sg.key in active_sigs %}checked{% endif %} />
               <span class="form-check-label ms-1">
                 {{ sg.label }} {{ info_tip('tip-sig-' ~ sg.key, sg.help) }}
               </span>
             </label>
-            {% endfor %}
           </div>
+          {% endfor %}
         </div>
       </div>
     </div>
@@ -1343,24 +1322,6 @@
     c.addEventListener("change", updateFilterSummaryPill);
   });
 
-  var btnSecAll = document.getElementById("btn-sectors-all");
-  var btnSecOp = document.getElementById("btn-sectors-op");
-  if (btnSecAll) {
-    btnSecAll.addEventListener("click", function() {
-      document.querySelectorAll(".sector-inc-chk").forEach(function(c){ c.checked = true; });
-      updateFilterSummaryPill();
-    });
-  }
-  if (btnSecOp) {
-    btnSecOp.addEventListener("click", function() {
-      document.querySelectorAll(".sector-inc-chk").forEach(function(c){ c.checked = c.getAttribute("data-default") === "1"; });
-      updateFilterSummaryPill();
-    });
-  }
-  document.querySelectorAll(".sector-inc-chk").forEach(function(c) {
-    c.addEventListener("change", updateFilterSummaryPill);
-  });
-
   var pillarsState = [];
   var yieldsState = [];
 
@@ -1543,9 +1504,9 @@
         var row = document.createElement("div");
         row.className = "row g-2 align-items-center border rounded p-2 small";
         row.innerHTML =
-          '<div class="col-7"><select class="form-select form-select-sm y-cat"></select></div>' +
-          '<div class="col-3"><div class="input-group input-group-sm"><input type="number" class="form-control num y-w" value="' + y.weight + '" /><span class="input-group-text">%</span></div></div>' +
-          '<div class="col-2 text-end"><button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-y">×</button></div>';
+          '<div class="col-md-8"><select class="form-select form-select-sm y-cat"></select></div>' +
+          '<div class="col-8 col-md-3"><div class="input-group input-group-sm"><input type="number" class="form-control num y-w" value="' + y.weight + '" /><span class="input-group-text">%</span></div></div>' +
+          '<div class="col-4 col-md-1 text-end"><button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-y">×</button></div>';
         var sel = row.querySelector(".y-cat");
         populateMetricSelect(sel, y.metric, true, !y.implied_return);
         sel.addEventListener("change", function(e){ y.metric = e.target.value; y.implied_return = null; });

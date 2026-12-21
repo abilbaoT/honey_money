@@ -2163,9 +2163,11 @@ def create_app(
             m_max = _opt_float(str(form_data.get("mcap_max_m") or ""))
             if str(form_data.get("sectors_mode") or "") == "include":
                 included = set(str(x) for x in form_data.getlist("include_profiles"))
-                ex_profiles = [sp for sp in sorted(_all_sector_profiles()) if sp not in included]
-            else:
+                ex_profiles: Optional[List[str]] = [sp for sp in sorted(_all_sector_profiles()) if sp not in included]
+            elif "exclude_profiles" in form_data:
                 ex_profiles = [str(x) for x in form_data.getlist("exclude_profiles")]
+            else:
+                ex_profiles = None
             if str(form_data.get("industries_mode") or "") == "include":
                 inc_ind = set(str(x) for x in form_data.getlist("include_industries"))
                 ex_industries: Optional[List[str]] = [ic for ic in _all_industries() if ic not in inc_ind]
@@ -2246,9 +2248,11 @@ def create_app(
                 mcap_max_m = _opt_float(str(form.get("mcap_max_m") or ""))
                 if str(form.get("sectors_mode") or "") == "include":
                     included = set(str(x) for x in form.getlist("include_profiles"))
-                    exclude_profiles = [sp for sp in sorted(_all_sector_profiles()) if sp not in included]
-                else:
+                    exclude_profiles: Optional[List[str]] = [sp for sp in sorted(_all_sector_profiles()) if sp not in included]
+                elif "exclude_profiles" in form:
                     exclude_profiles = [str(x) for x in form.getlist("exclude_profiles")]
+                else:
+                    exclude_profiles = None
                 if str(form.get("industries_mode") or "") == "include":
                     inc_ind = set(str(x) for x in form.getlist("include_industries"))
                     exclude_industries: Optional[List[str]] = [ic for ic in _all_industries() if ic not in inc_ind]
