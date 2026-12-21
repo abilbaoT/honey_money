@@ -18,6 +18,7 @@ import hashlib
 import json
 import logging
 import sqlite3
+from contextlib import closing
 from dataclasses import replace
 from datetime import date, datetime, timezone
 from functools import lru_cache
@@ -25,11 +26,12 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from src.db import connect, resolve_path, stored_path, upsert
-from src.deep import (argue, base_rates, capital, fmt as F, growth as G, insiders, llm, news, numbers as N, read, report, segments,
+from src.deep import cash_quality as CQ
+from src.deep import (argue, base_rates, capital, fmt as F, growth as G, growth_model as GM, insiders, llm, news, numbers as N, read, report, segments,
                       signals as S, stated, tracking, valuation as V, write)
 from src.deep.baseline import percentile_of
 from src.deep.collect import collect, text_of
-from src.deep.config import CONFIG_FILE, PROMPTS_DIR, ROOT, load, profile_signals, strategy_profile
+from src.deep.config import PROMPTS_DIR, ROOT, load, profile_signals, strategy_profile
 from src.deep.fast_reader import FastCompanyResult, FastRun, read_fast_run
 from src.deep.invalidation import evaluate, record
 from src.screening.config.settings import settings
@@ -47,6 +49,9 @@ _VALUE_SIGNALS = {
 }
 
 
+_NO_GROWTH_SIGNALS = frozenset({"no_growth_value_per_share", "no_growth_value_to_price", "margin_of_safety_no_growth"})
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -57,6 +62,7 @@ def _register(conn: sqlite3.Connection, fast: FastRun, companies: List[FastCompa
                               "strategy_version": fast.strategy_version, "data_cutoff": fast.data_cutoff,
                               "code_commit": meta.get("code_commit"),
                               "companyfacts_modified": (meta.get("companyfacts_zip") or {}).get("sec_last_modified"),
+                              "is_control": int(bool(meta.get("universe_limit")) or "control_" in fast.run_dir.name.lower()),
                               "imported_at": _now()}, ["run_dir"])
     run_id = conn.execute("SELECT id FROM fast_run WHERE run_dir=?", (stored_path(fast.run_dir),)).fetchone()["id"]
     for c in companies:
@@ -75,7 +81,9 @@ def _register(conn: sqlite3.Connection, fast: FastRun, companies: List[FastCompa
 
 @lru_cache(maxsize=1)
 def _ff48() -> Dict[str, Any]:
-    return json.loads((ROOT / "config" / "industries_ff48.json").read_text(encoding="utf-8"))
+    from src.paths import config_dir
+
+    return json.loads((config_dir() / "industries_ff48.json").read_text(encoding="utf-8"))
 
 
 def ff48_of(sic: Optional[str]) -> str:
@@ -86,15 +94,30 @@ def ff48_of(sic: Optional[str]) -> str:
     return next((k for k, rs in _ff48()["industries"].items() if any(lo <= code <= hi for lo, hi in rs)), _ff48()["other"])
 
 
-def _industry_rows(run_dir: Path, cutoff: str) -> Dict[str, Dict[str, Any]]:
-    """{cik: industry_row with its SIC, FF48 and FF12 industries} for the universe of the strategy of the run."""
-    from src.financials import store
+_INDUSTRY_ROWS: Dict[tuple, Dict[str, Dict[str, Any]]] = {}
+_REREAD_GRANTS: Dict[tuple, int] = {}
 
-    uni = json.loads((run_dir / "universe.json").read_text(encoding="utf-8"))["companies"]
+
+def _industry_rows(run_dir: Path, cutoff: str) -> Dict[str, Dict[str, Any]]:
+    """{cik: industry_row with its SIC, FF48 and FF12 industries} for the universe of the strategy of the run.
+
+    Kept for the process while the universe file, the cutoff and the extraction catalog do not change, so the
+    rounds of an assistant loop never measure the whole universe again."""
+    from src.financials import store
+    from src.financials.config import load_config
+
+    uni_path = run_dir / "universe.json"
+    key = (str(uni_path.resolve()), uni_path.stat().st_mtime_ns, cutoff, load_config().version)
+    if key in _INDUSTRY_ROWS:
+        return _INDUSTRY_ROWS[key]
+    uni = json.loads(uni_path.read_text(encoding="utf-8"))["companies"]
     entries = [{"cik": u["cik"], "symbol": u["ticker"]} for u in uni]
     meta = {u["cik"]: {"sic4": str(u.get("sic") or ""), "ff48": ff48_of(u.get("sic")),
                        "ff12": (u.get("classification") or {}).get("industry")} for u in uni}
-    return {t["cik"]: dict(row, **meta[t["cik"]]) for t, row in store.map_companies(S.industry_row, entries, cutoff)}
+    rows = {t["cik"]: dict(row, **meta[t["cik"]]) for t, row in store.map_companies(S.industry_row, entries, cutoff)}
+    _INDUSTRY_ROWS.clear()
+    _INDUSTRY_ROWS[key] = rows
+    return rows
 
 
 def peers(cik: str, rows: Dict[str, Dict[str, Any]]) -> Tuple[str, List[Dict[str, Any]]]:
@@ -202,14 +225,18 @@ def _market(cik: str, ticker: str, cutoff: str, cf) -> Optional[Dict[str, float]
             fcf = fcf_ttm[1]
     if not (price and cap and rev and fcf is not None and nd is not None):
         return None
-    return {"price": price, "shares": cap / price, "net_debt": nd}
+    leases = c.value("finance_lease_liability")
+    return {"price": price, "shares": cap / price, "net_debt": nd, "finance_leases": leases}
 
 
 def policy(profile_or_id: Union[Dict[str, Any], str]) -> V.Policy:
     prof = strategy_profile(profile_or_id) if isinstance(profile_or_id, str) else profile_or_id
     v = load()["valuation"]
-    rate = float(prof["scenarios"]["discount_rate"])
-    return V.Policy(rate, v["terminal_growth"], v["explicit_years"], v["fade_years"])
+    sc = prof["scenarios"]
+    rate = float(sc["discount_rate"])
+    # A profile may set its own terminal growth (Laboratory); the three built-in profiles use the global one.
+    tg = float(sc["terminal_growth"]) if sc.get("terminal_growth") is not None else float(v["terminal_growth"])
+    return V.Policy(rate, tg, v["explicit_years"], v["fade_years"])
 
 
 def _signals(conn, cik: str, ticker: str, cf, doc_ids: List[str], industry_rows, market, business_model,
@@ -219,10 +246,10 @@ def _signals(conn, cik: str, ticker: str, cf, doc_ids: List[str], industry_rows,
     sigs = S.company_signals(cf, business_model)
     own = industry_rows.get(cik) or S.industry_row({}, cf)
     label, ps = peers(cik, industry_rows)
-    sigs += S.industry_signals(own, ps, label)
+    sigs += S.industry_signals(own, ps, label, sample_as_of=cutoff)
     docs = [conn.execute("SELECT * FROM document WHERE id=?", (d,)).fetchone() for d in doc_ids]
     events = [{"items": d["items"].split(","), "filed_at": d["filed_at"], "text": text_of(conn, d["id"])}
-              for d in docs if d["form"] == "8-K" and d["section"] == "BODY"]
+              for d in docs if d["form"] in ("8-K", "8-K/A") and d["section"] == "BODY"]
     sigs.append(S.leadership_auditor(events))
     need_own = "insider_ownership_share" in wanted
     sh = market["shares"] if (market and need_own) else None
@@ -353,11 +380,11 @@ def _base_rates_text(lim: Dict[str, Any], react: Optional[Dict[str, Any]], growt
     if react and react.get("share_above_10pct") is not None:
         out.append(f"- De las empresas que pasaron de crecer en el tramo {react['bucket']}, el {react['share_above_10pct']:.0%} creció "
                    f"más del 10 % anual en los 3 años siguientes ({react['n']} casos).")
-    return "\n".join(out) or "(sin tasas base para esta fecha de corte: `federales deep base-rates`)"
+    return "\n".join(out) or "(sin tasas base para esta fecha de corte: `honey_money deep base-rates`)"
 
 
 _LLM_NON_INVALIDATING_CFG_SECTIONS = frozenset({"llm", "tracking", "milestones", "writing", "description", "version"})
-_MECH_CFG_SECTIONS = ("valuation", "base_rates", "signals", "capital")
+_MECH_CFG_SECTIONS = ("valuation", "base_rates", "signals", "capital", "cash_quality")
 _MECH_PROFILE_SECTIONS = ("strategy_id", "version", "scenarios", "checklist", "strengths")
 
 
@@ -366,14 +393,13 @@ def _facts_as_of(conn, cf, doc_ids: List[str], cutoff: str) -> str:
     cands: List[str] = []
     if cf is not None:
         rev_q = S.quarters(cf, "revenue")
-        if rev_q and rev_q[0][0]:
-            cands.append(str(rev_q[0][0])[:10])
+        cands.extend(str(end)[:10] for end, _ in rev_q if end and str(end)[:10] <= cutoff)
     if doc_ids:
         marks = ",".join("?" for _ in doc_ids)
         row = conn.execute(
             f"SELECT MAX(period_end) AS pe FROM document WHERE id IN ({marks}) "
-            "AND form IN ('10-K', '10-Q') AND period_end IS NOT NULL AND period_end != ''",
-            tuple(doc_ids),
+            "AND form IN ('10-K', '10-Q') AND period_end != '' AND period_end<=? AND filed_at<=?",
+            (*doc_ids, cutoff, cutoff),
         ).fetchone()
         if row and row["pe"]:
             cands.append(str(row["pe"])[:10])
@@ -387,9 +413,11 @@ def _inputs_key(conn, run_id: int, cutoff: str, doc_ids: List[str], profile: Dic
     Changes to non-economic sections (llm backend, tracking, milestones, writing rules, review/reconcile
     prompts, or in mechanical mode any prompt file / filing prose) never invalidate or duplicate an analysis.
     """
+    from src.paths import config_dir
+
     h = hashlib.sha256()
     cfg = load()
-    ff48 = (ROOT / "config" / "industries_ff48.json").read_bytes()
+    ff48 = (config_dir() / "industries_ff48.json").read_bytes()
     if no_llm:
         h.update(b"mechanical|")
         econ_cfg = {k: cfg.get(k) for k in _MECH_CFG_SECTIONS}
@@ -405,10 +433,12 @@ def _inputs_key(conn, run_id: int, cutoff: str, doc_ids: List[str], profile: Dic
     h.update(json.dumps(llm_cfg, sort_keys=True, ensure_ascii=False).encode("utf-8"))
     h.update(ff48)
     h.update(json.dumps(profile, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    from src import i18n
+    h.update(i18n.active_lang().encode())
     for f in sorted(PROMPTS_DIR.glob("*.md")):
         if f.name.startswith(("review", "reconcile")):
             continue
-        h.update(str(f.relative_to(ROOT)).encode("utf-8") + f.read_bytes())
+        h.update(f.name.encode() + i18n.render_prompt(PROMPTS_DIR, f.name).encode())
     h.update(f"{run_id}|{cutoff}".encode("utf-8"))
     for d in sorted(doc_ids):
         row = conn.execute("SELECT text_sha256 FROM document WHERE id=?", (d,)).fetchone()
@@ -496,10 +526,12 @@ def _rules(conn, aid: int, cik: str, the, anti, cf, cutoff: str, auto_ms: Option
     for kind, src, r in rules:
         if check_rules([r], available, "rule"):
             continue
+        # Who proposed it (thesis or antithesis pass), the signal, the horizon in periods and the reason.
         cur = conn.execute(
-            "INSERT INTO rule (analysis_id, cik, kind, metric, operator, threshold, periods, description, created_at, source) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (aid, cik, kind, r["metric"], r["operator"], float(r["threshold"]), int(r["periods"]), r.get("description", ""), cutoff, src),
+            "INSERT INTO rule (analysis_id, cik, kind, metric, operator, threshold, periods, description, created_at, source, "
+            "rationale, evidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (aid, cik, kind, r["metric"], r["operator"], float(r["threshold"]), int(r["periods"]), r.get("description", ""), cutoff, src,
+             r.get("why") or r.get("rationale") or r.get("description", ""), json.dumps(r.get("evidence") or [], ensure_ascii=False)),
         )
         status, last = evaluate(r, ser[r["metric"]])
         record(conn, cur.lastrowid, cutoff, status, last)
@@ -529,24 +561,30 @@ def analyse(
     industry_rows,
     cutoff_override: Optional[str] = None,
     force_new: bool = False,
+    reread: bool = False,
 ) -> str:
     """Runs (or continues) one analysis. A calculation error is logged with its traceback and recorded as
     the analysis failure, so the next companies still run and the app stops showing it as in progress."""
+    active = {}
+    token = llm.analysis_scope.set("")
     try:
-        return _analyse(conn, fast, run_id, comp, online, industry_rows, cutoff_override, force_new)
+        return _analyse(conn, fast, run_id, comp, online, industry_rows, cutoff_override, force_new, active=active,
+                        reread=reread)
     except llm.Unavailable:
         raise
     except Exception as exc:
         logger.exception(f"  {comp.ticker}: error de cálculo en DEEP; el análisis se para aquí")
         conn.rollback()
         row = conn.execute(
-            "SELECT id, stage FROM analysis WHERE cik=? AND UPPER(strategy_id)=UPPER(?) AND stage != 'done' "
-            "ORDER BY updated_at DESC, id DESC LIMIT 1",
-            (comp.cik, fast.strategy_id),
+            "SELECT id, stage FROM analysis a WHERE id=? AND stage != 'done' "
+            "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id=a.id AND s.name='superseded')",
+            (active.get("id"),),
         ).fetchone()
         if row:
             record_failure(conn, int(row["id"]), row["stage"], "error de cálculo en Python", [f"{type(exc).__name__}: {exc}"])
         return "error"
+    finally:
+        llm.analysis_scope.reset(token)
 
 
 def _analyse(
@@ -558,6 +596,8 @@ def _analyse(
     industry_rows,
     cutoff_override: Optional[str] = None,
     force_new: bool = False,
+    *, active: dict,
+    reread: bool = False,
 ) -> str:
     from src.financials import store
 
@@ -569,22 +609,27 @@ def _analyse(
     exec_mode = llm.mode(conn)
     no_llm = exec_mode == "mechanical"
     cf = store.load(comp.cik, cutoff)
-    doc_ids = collect(conn, comp.cik, cutoff, online)
+    missing = []
+    doc_ids = collect(conn, comp.cik, cutoff, online, missing=missing)
     facts_dt = _facts_as_of(conn, cf, doc_ids, cutoff)
     key = _inputs_key(conn, run_id, cutoff, doc_ids, profile, no_llm, facts_as_of=facts_dt)
-    row = conn.execute("SELECT id, stage, mode FROM analysis WHERE cik=? AND fast_run_id=? AND inputs_key=?", (comp.cik, run_id, key)).fetchone()
+    # A forced revision can pause at any assistant stage. Resume that same row on subsequent passes.
+    row = conn.execute(
+        "SELECT id, stage, mode, inputs_key FROM analysis WHERE cik=? AND fast_run_id=? "
+        "AND (inputs_key=? OR inputs_key GLOB ?) ORDER BY id DESC LIMIT 1",
+        (comp.cik, run_id, key, key + ":rev*"),
+    ).fetchone()
     if row and row["stage"] == "done" and not force_new:
         if row["mode"] == "llm":
             report.write(conn, row["id"], fast)
+            conn.commit()
         return "done"
     if row and row["stage"] == "done" and force_new:
         # Never overwrite a finished analysis; append a deterministic revision suffix for same-day forced re-runs
-        rev_n = conn.execute(
-            "SELECT COUNT(*) FROM analysis WHERE cik=? AND fast_run_id=? AND cutoff=?",
-            (comp.cik, run_id, cutoff),
-        ).fetchone()[0]
-        key = hashlib.sha256(f"{key}|rev{rev_n}".encode()).hexdigest()[:16]
-        row = conn.execute("SELECT id, stage, mode FROM analysis WHERE cik=? AND fast_run_id=? AND inputs_key=?", (comp.cik, run_id, key)).fetchone()
+        key = f"{key}:rev{row['id']}"
+        row = None
+    elif row:
+        key = row["inputs_key"]
     prof_ver = str(profile.get("version") or "")
     if not row:
         from src import state as _st
@@ -599,6 +644,34 @@ def _analyse(
         )
         conn.commit()
     aid = conn.execute("SELECT id FROM analysis WHERE cik=? AND fast_run_id=? AND inputs_key=?", (comp.cik, run_id, key)).fetchone()["id"]
+    if not row:
+        # Identity changed (profile, version, language or inputs) while an earlier attempt of the same
+        # (cik, strategy, mode) was still unfinished: mark only that affected attempt as superseded in
+        # `result(name='superseded')` and link it to its successor, preserving schema 24, read facts,
+        # other strategies and any finished sheet.
+        prior_unfinished = conn.execute(
+            "SELECT a.id, a.stage, a.inputs_key, COALESCE(NULLIF(a.facts_as_of, ''), a.cutoff) AS eff_facts "
+            "FROM analysis a WHERE a.cik=? AND UPPER(a.strategy_id)=UPPER(?) AND a.mode=? AND a.id<? "
+            "AND a.stage != 'done' AND a.inputs_key!=? "
+            "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id=a.id AND s.name='superseded')",
+            (comp.cik, fast.strategy_id, exec_mode, aid, key),
+        ).fetchall()
+        marked = False
+        for old in prior_unfinished:
+            if (old["eff_facts"] or "") > (facts_dt or cutoff):
+                continue
+            _result(conn, int(old["id"]), "superseded", {
+                "superseded_by": int(aid),
+                "old_inputs_key": old["inputs_key"],
+                "new_inputs_key": key,
+                "previous_stage": old["stage"],
+                "at": _now(),
+            })
+            marked = True
+        if marked:
+            conn.commit()
+    active["id"] = aid
+    llm.analysis_scope.set(f"{comp.cik}:{fast.strategy_id}:{key}")
     conn.execute("UPDATE analysis SET strategy_id=?, facts_as_of=?, mode=?, deep_profile_version=? WHERE id=?",
                  (fast.strategy_id, facts_dt, exec_mode, prof_ver, aid))
     # Relaunching an analysis retries it: a previous failure is forgotten (it is recorded again if it repeats)
@@ -616,18 +689,35 @@ def _analyse(
     market = _market(comp.cik, comp.ticker, cutoff, cf)
     sigs = _signals(conn, comp.cik, comp.ticker, cf, doc_ids, industry_rows, market,
                     comp.classification.get("business_model"), cutoff, online, profile, pol.discount_rate)
-    if online and not no_llm:
-        try:
-            news.headlines(comp.ticker, cutoff, online=True)  # cache Finnhub news during the online pass before pausing at reading
-        except Exception as exc:
-            logger.warning(f"  {comp.ticker}: no se pudieron descargar titulares de Finnhub ({exc})")
     _store_signals(conn, aid, sigs, profile)
+    reading_state = None
     if not no_llm:
         stage("reading")
         waiting = sum(read.read_document(conn, d, comp.name, profile=profile)[1] for d in doc_ids)
         if waiting:
             logger.info(f"  {comp.ticker}: {waiting} fragmentos esperan al LLM")
             return "reading"
+        # Control before the thesis: a set without support, or a material section without anything verified,
+        # gets a targeted re-read of its empty chunks (within the configured retries) before going on.
+        # `reread` (asked explicitly) grants the sections whose retries were spent one more attempt, once.
+        # The grant is decided once per process, so the rounds of the assistant loop collect it without granting more.
+        extra = 0
+        if reread:
+            if (comp.cik, fast.strategy_id) not in _REREAD_GRANTS:
+                spent = conn.execute("SELECT MAX(attempt) FROM reading WHERE document_id IN (SELECT value FROM json_each(?)) "
+                                     "AND questionnaire_version=?", (json.dumps(doc_ids), read.reading_version(profile))).fetchone()[0]
+                _REREAD_GRANTS[(comp.cik, fast.strategy_id)] = max(0, int(spent or 0) + 1 - int(load()["llm"]["max_validation_retries"]))
+            extra = _REREAD_GRANTS[(comp.cik, fast.strategy_id)]
+        reading_state = read.status(conn, doc_ids, profile, extra_attempts=extra)
+        if reading_state["unsupported"]:
+            why = ("ningún fragmento del conjunto tiene hechos verificados" if not reading_state["confirmed"]
+                   else "apartado material sin hechos verificados")
+            waiting = sum(read.reread(conn, d, comp.name, profile=profile, why=why, extra_attempts=extra)[1]
+                          for d in reading_state["unsupported"])
+            if waiting:
+                logger.info(f"  {comp.ticker}: {waiting} relecturas dirigidas esperan al LLM")
+                return "reading"
+            reading_state = read.status(conn, doc_ids, profile, extra_attempts=extra)
 
     # What the company says, checked against the numbers (only in LLM mode; mechanical mode never reads LLM datum/fact)
     if no_llm:
@@ -646,6 +736,7 @@ def _analyse(
     ngv_ps = by_pre.get("no_growth_value_per_share")
     has_ngv = "no_growth_value_per_share" in wanted
     b = reported = None
+    not_valuable = False
     if market and not N.has_starting_point(cf):
         logger.warning(f"  {comp.ticker}: sin 12 meses completos de ingresos y de flujo de caja (FCF - SBC); "
                        "se sigue sin valoración (escenarios ni DCF inverso)")
@@ -660,9 +751,41 @@ def _analyse(
         b, extra = N.base(cf, market["price"], market["shares"], market["net_debt"], offs, share, stated.tax_rate(cf))
         reported = b.margin - (offs["after_tax"] / b.revenue if offs["items"] else 0.0)
         sigs += extra
+        # Whether the starting cash flow belongs to the operating business (financial activity documented by
+        # line items). When it cannot be isolated, the scenarios are diagnostic only: no ceiling, no
+        # no-growth price, no permission.
+        ocf_t, cap_t = S.ttm(S.quarters(cf, "operating_cash_flow")), S.ttm(S.quarters(cf, "capex"))
+        ann_rev = {k: float(f.val) for k, f in (cf.annual.get("revenue") or {}).items() if f is not None and f.val}
+        cap_tags = (
+            {f.tag for f in (cf.quarters.get("capex") or []) if getattr(f, "tag", None)}
+            | {f.tag for f in (cf.annual.get("capex") or {}).values() if getattr(f, "tag", None)}
+        )
+        cash_q = CQ.assess(
+            conn, comp.cik, cutoff, doc_ids,
+            revenue_ttm=b.revenue,
+            ocf_ttm=ocf_t[1] if ocf_t else None,
+            capex_ttm=cap_t[1] if cap_t else None,
+            revenue_end=b.as_of,
+            annual_revenues=ann_rev,
+            capex_tags_used=cap_tags,
+        )
+        _result(conn, aid, "cash_quality", cash_q)
+        if not cash_q["valuable"]:
+            # Nothing derived from the no-growth value or from a ceiling may reach the thesis, the text or a screen.
+            not_valuable = True
+            sigs = [x for x in sigs if x.name not in _NO_GROWTH_SIGNALS]
+            ngv_ps = None
+        nd_as_of = next(
+            (pts[0][0] for concept in ("cash_and_equivalents", "long_term_debt_noncurrent", "debt_current")
+             for pts in [S.instants(cf, concept)] if pts),
+            None,
+        )
         sigs += [S.Signal("price", b.price, cutoff, "precio en la fecha de corte (instantánea de mercado de FAST)"),
                  S.Signal("market_cap", b.market_cap, cutoff, "capitalización"),
-                 S.Signal("net_debt", b.net_debt, None, "deuda neta (con arrendamientos financieros)"),
+                 S.Signal("net_debt", b.net_debt, nd_as_of,
+                          "deuda neta del DCF: deuda financiera con arrendamientos financieros − caja − inversiones a corto plazo"
+                          + (f" (sin arrendamientos financieros: {(b.net_debt - market['finance_leases']) / 1e6:,.0f} M$)"
+                             if market.get("finance_leases") else "")),
                  S.Signal("enterprise_value", b.enterprise_value, cutoff, "capitalización + deuda neta"),
                  S.Signal("revenue_ttm", b.revenue, b.as_of, "ingresos de 12 meses")]
         vcfg = load()["valuation"]
@@ -671,7 +794,10 @@ def _analyse(
                 b, pol, eff_rr_growth,
                 tuple(vcfg["half_life_bounds"]), tuple(vcfg["reverse_dcf_growth_bounds"]), vcfg["default_half_life"],
             )
-            if rev_info["half_life_years"] is not None:
+            if rev_info["mode"] == "unsolvable":
+                rev_detail = (f"no calculable: con el margen FCF−SBC de partida ({b.margin:.1%}) ningún crecimiento "
+                              f"justifica el precio; tasa {pol.discount_rate:.0%}")
+            elif rev_info["half_life_years"] is not None:
                 rev_detail = (f"crecimiento anual compuesto de 5 años que descuenta el precio (año 1 {F.pct(rev_info['year1_growth'])}, "
                               f"vida media {F.num(rev_info['half_life_years'], 1)} años, margen {b.margin:.1%}; tasa {pol.discount_rate:.0%})")
             else:
@@ -690,8 +816,8 @@ def _analyse(
         maint_m_sig = by_pre.get("maintenance_fcf_margin_ttm")
         cap_da_sig = by_pre.get("capex_to_da")
         ecp = vcfg.get("expansion_capex_peak") or {}
-        min_cap_da = float(ecp.get("min_capex_to_da", 1.5))
-        min_m_gap = float(ecp.get("min_margin_gap_pts", 0.03))
+        min_cap_da = float(ecp["min_capex_to_da"])
+        min_m_gap = float(ecp["min_margin_gap_pts"])
         rev_maint_g = None
         if cap_da_sig is not None and cap_da_sig > min_cap_da and maint_m_sig is not None and maint_m_sig > b.margin + min_m_gap:
             b_maint = replace(b, margin=maint_m_sig)
@@ -732,24 +858,49 @@ def _analyse(
         lim_m = base_rates.limits(conn, cutoff, growth_now_m, margin_now_m, revenue_now=b.revenue if b else None)
         _result(conn, aid, "base_rates", {"limits": lim_m, "reacceleration": None,
                                           "growth_now": growth_now_m, "margin_now": margin_now_m})
+        cal_m: Optional[Dict[str, Any]] = None
+        if b is not None:
+            try:
+                sic4_m = str(comp.record.get("sic") or "")
+                cal_m = GM.evaluate_live_company(comp.cik, sic4_m, cf, cutoff, sigs=sigs, online=online)
+                if cal_m is not None:
+                    bu_py_m = G.bottom_up_summary(cf, sigs, {}, b.revenue)
+                    syms_m = G.regime_break_symptoms(cf, sigs)
+                    tri_m = G.assemble(bu_py_m, None, cal_m, None, syms_m, b.revenue)
+                    _result(conn, aid, "growth_triangulation", tri_m)
+            except Exception as exc:
+                logger.warning("  %s: fallo en modelo de crecimiento calibrado (se usa base_rates): %s", comp.ticker, exc)
+                cal_m = None
         mech_res: Optional[Dict[str, Any]] = None
-        mech_sc = N.mechanical_scenarios(lim_m, b, pol, run_rate_growth=eff_rr_growth)
+        tri_anchors = None
+        if cal_m is not None:
+            row_tri = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='growth_triangulation'", (aid,)).fetchone()
+            tri_anchors = (json.loads(row_tri["content"]) if row_tri else {}).get("terminal_anchors")
+        mech_sc = N.mechanical_scenarios(lim_m, b, pol, run_rate_growth=eff_rr_growth, calibrated=cal_m,
+                                         anchors=tri_anchors, profile_terminal=sc_cfg.get("terminal_growth"),
+                                         terminal_bounds=sc_cfg.get("terminal_growth_bounds"))
         if b is not None and mech_sc is not None:
             probs_m, prob_basis_m = N.scenario_probabilities(sigs, profile)
             mech_res = N.compute(
                 mech_sc, b, pol, ngv_per_share=ngv_ps, run_rate_growth=eff_rr_growth,
                 probabilities=probs_m, probability_basis=prob_basis_m,
             )
-            mech_res["source"] = "base_rates"
+            mech_res["source"] = mech_sc["base"]["evidence"][0].split(":")[0]
             mech_res["reliability"] = "low"
-            mech_res["base_rate_bucket"] = (lim_m.get("growth") or {}).get("bucket")
-            mech_res["base_rate_n"] = (lim_m.get("growth") or {}).get("n")
+            mech_res["base_rate_bucket"] = (
+                f"{cal_m.get('archetype')} / {cal_m.get('size_bucket')}"
+                if mech_res["source"] == "growth_model"
+                else (lim_m.get("growth") or {}).get("bucket")
+            )
+            mech_res["base_rate_n"] = (lim_m.get("growth") or {}).get("n") if mech_res["source"] == "base_rates" else None
             mech_res["base"] = {
                 "revenue": b.revenue, "margin": b.margin, "reported_margin": reported, "as_of": b.as_of,
                 "net_margin_gap": b.net_margin_gap, "share_change": b.share_change, "shares": b.shares,
                 "price": b.price, "no_growth_value": ngv_ps, "run_rate_revenue": run_rate_rev,
             }
-            N.store(conn, aid, mech_sc, mech_res, pol)
+            N.store(conn, aid, mech_sc, mech_res, pol, diagnostic=not_valuable)
+            if not_valuable:
+                N.as_diagnostic(mech_res, cash_q)
             for k in ("bear", "base", "bull", "price"):
                 if k in mech_res["scenarios"]:
                     mech_res["scenarios"][k].pop("rows", None)
@@ -764,7 +915,7 @@ def _analyse(
             ).fetchone()
             if prev_row:
                 sheet["changes"] = basic_changes(json.loads(prev_row["content"]), sheet, prev_row["cutoff"])
-        prev_llm = latest_for_mode(conn, comp.cik, fast.strategy_id, "llm")
+        prev_llm = latest_for_mode(conn, comp.cik, fast.strategy_id, "llm", cutoff=cutoff)
         if prev_llm and facts_dt > (prev_llm["facts_as_of"] or prev_llm["cutoff"] or ""):
             sheet["superseded_llm"] = {
                 "analysis_id": int(prev_llm["id"]),
@@ -773,22 +924,25 @@ def _analyse(
             }
         _result(conn, aid, "basic", sheet)
         _result(conn, aid, "industry", industry_reference(comp.cik, industry_rows))
-        logger.info(
-            f"  {comp.ticker}: análisis mecánico sin LLM (tasas base P25/P50/P75 + Opción A, fiabilidad baja; "
-            f"datos al {facts_dt})"
-        )
+        source = mech_res["source"] if mech_res else "sin valoración"
+        logger.info("  %s: análisis mecánico (%s, fiabilidad baja, datos al %s)", comp.ticker, source, facts_dt)
         return stage("done")
 
-    if news.tone(conn, aid, comp.name, comp.ticker, cutoff, online) == "waiting":
+    try:
+        heads = news.headlines(comp.ticker, cutoff, online) or []
+    except (OSError, ValueError) as exc:
+        logger.warning("  %s: Finnhub no disponible (%s)", comp.ticker, type(exc).__name__)
+        heads = []
+    if news.tone(conn, aid, comp.name, comp.ticker, cutoff, online, rows=heads) == "waiting":
         return stage("news")
-    heads = news.headlines(comp.ticker, cutoff, online) or []
 
     by = {s.name: s.value for s in sigs}
     growth_now = by.get("revenue_ttm_yoy")
     # Anchor base-rate margin bucket & change check to maintenance margin when heavy expansion capex depresses FCF margin
     maint_m = by.get("maintenance_fcf_margin_ttm")
     cap_da = by.get("capex_to_da")
-    heavy_capex = bool(b is not None and cap_da is not None and cap_da > 1.3 and maint_m is not None and maint_m > b.margin)
+    heavy_min = float(load()["valuation"]["heavy_capex_warning"]["min_capex_to_da"])
+    heavy_capex = bool(b is not None and cap_da is not None and cap_da > heavy_min and maint_m is not None and maint_m > b.margin)
     margin_ref = max(b.margin, maint_m) if heavy_capex else (b.margin if b else None)
     margin_now = margin_ref
     lim = base_rates.limits(conn, cutoff, growth_now, margin_now, revenue_now=b.revenue if b else None)
@@ -804,6 +958,23 @@ def _analyse(
                                f"{base_rates.bucket(growth_now, cfgb['growth_buckets'])}") if prev is not None and growth_now is not None else None)
     _result(conn, aid, "base_rates", {"limits": lim, "reacceleration": react, "growth_now": growth_now, "margin_now": margin_now})
     ev = argue.evidence(conn, aid, comp.cik, cutoff, doc_ids, heads, profile=profile)
+    coverage = ev["coverage"]
+    covered = set(coverage["documents"])
+    rs = reading_state or read.status(conn, doc_ids, profile)
+    coverage["missing"] = sorted(set(missing + rs["unsupported"] + rs["exhausted"] + [
+        d for d in doc_ids if d not in covered and read.material_section(d) and d not in rs["confirmed_empty"]
+    ]))
+    coverage["confirmed_empty"] = rs["confirmed_empty"]
+    coverage["reading"] = {
+        d: {"form": x["form"], "section": x["section"], "accession": x["accession"], "material": x["material"],
+            "chunks": len(x["chunks"]), "received": x["received"], "confirmed": x["confirmed"],
+            "attempts": max((int(c["attempt"] or 0) for c in x["chunks"]), default=0),
+            "outcomes": [c["outcome"] for c in x["chunks"]],
+            "empty_reasons": [c["empty_reason"] for c in x["chunks"] if c["empty_reason"]]}
+        for d, x in rs["documents"].items()}
+    _result(conn, aid, "evidence", coverage)
+    if not covered or coverage["missing"]:
+        ev["facts"] += "\nLectura incompleta. Declara las lagunas y no deduzcas que no hay riesgos. " + ", ".join(coverage["missing"])
     slow_test = (profile.get("framing") or {}).get("slowdown_test")
     slow_sig = (((profile.get("checklist") or {}).get("tests") or {}).get(slow_test) or {}).get("signal") if slow_test else None
     slow_color = next((s.color for s in sigs if s.name == slow_sig), None) if slow_sig else None
@@ -837,7 +1008,7 @@ def _analyse(
         sic4 = str(comp.record.get("sic") or "")
         ff48 = ff48_of(sic4)
         bu_py = G.bottom_up_summary(cf, sigs, ag, b.revenue)
-        td_py = G.sector_top_down(comp.cik, b.revenue, growth_now or 0.0, sic4, ff48, panel, cutoff)
+        cal_py = GM.evaluate_live_company(comp.cik, sic4, cf, cutoff, sigs=sigs, online=online)
         hist = G.historical_analogs(comp.cik, b.revenue, growth_now, by.get("revenue_cagr_3y"),
                                     margins_now.get("operating_margin"), ff48, panel, cutoff)
         syms = G.regime_break_symptoms(cf, sigs)
@@ -846,14 +1017,7 @@ def _analyse(
             return stage("growth_bottom_up")
         if bu_errs:
             return _stop(conn, aid, stage("growth_bottom_up"), comp.ticker, "la estimación abajo arriba", bu_errs)
-        td_llm = None
-        if td_py is not None:
-            td_llm, td_errs = G.ask_top_down(conn, comp.cik, comp.name, comp.ticker, cutoff, doc_ids, td_py, profile)
-            if td_llm is None:
-                return stage("growth_top_down")
-            if td_errs:
-                return _stop(conn, aid, stage("growth_top_down"), comp.ticker, "la estimación arriba abajo", td_errs)
-        tri = G.assemble(bu_py, bu_llm, td_py, td_llm, hist, syms, b.revenue)
+        tri = G.assemble(bu_py, bu_llm, cal_py, hist, syms, b.revenue)
         _result(conn, aid, "growth_triangulation", tri)
         tri_text = G.prompt_text(tri)
 
@@ -967,9 +1131,10 @@ def _analyse(
                 "evidence": smell.get("evidence") or [],
                 "before": before_summary,
             }
-        N.store(conn, aid, sc, res, pol)
+        N.store(conn, aid, sc, res, pol, diagnostic=not_valuable)
         discarded_ms: List[str] = []
-        auto_ms = tracking.auto_milestones(b, res, checks, run_rate_rev=run_rate_rev, discarded_out=discarded_ms)
+        auto_ms = [] if not_valuable else tracking.auto_milestones(b, res, checks, run_rate_rev=run_rate_rev,
+                                                                   discarded_out=discarded_ms)
         if discarded_ms:
             res["discarded_milestones"] = discarded_ms
         coh_tbl = tracking.coherence_table(sc, b, res, lim, hist_cagr, checks, the, tracking_ok=True, run_rate_rev=run_rate_rev)
@@ -1001,6 +1166,8 @@ def _analyse(
         for k in ("bear", "base", "bull", "price"):
             if k in res["scenarios"]:
                 res["scenarios"][k].pop("rows", None)
+        if not_valuable:
+            N.as_diagnostic(res, cash_q)
         _result(conn, aid, "numbers", res)
     _result(conn, aid, "industry", industry_reference(comp.cik, industry_rows))
     _rules(conn, aid, comp.cik, the, anti, cf, cutoff, auto_ms=auto_ms)
@@ -1008,7 +1175,12 @@ def _analyse(
 
     d = report._load(conn, aid, profile=profile)
     vals = write.values(conn, d, report.fast_record(d, fast), profile=profile)
-    text, errors = write.write(conn, aid, d, vals, report.answers(d, fast, profile=profile), the, anti, ev["facts"],
+    facts_txt = ev["facts"]
+    if not_valuable:
+        facts_txt += ("\nFICHA NO VALORABLE POR ESTE MÉTODO: " + (cash_q.get("reason_es") or "") +
+                      ". Los escenarios son solo rangos diagnósticos. No presentes techo, precio sin crecimiento, margen de "
+                      "seguridad ni rentabilidad implícita como conclusión; explica por qué no se puede aislar la caja.")
+    text, errors = write.write(conn, aid, d, vals, report.answers(d, fast, profile=profile), the, anti, facts_txt,
                                set(ev["pack"].facts), profile=profile)
     if text is None:
         return stage("write")
@@ -1017,13 +1189,16 @@ def _analyse(
     has_base_sc = bool(conn.execute(
         "SELECT 1 FROM scenario WHERE analysis_id=? AND name='base' LIMIT 1", (aid,)
     ).fetchone())
-    if b is None or not has_base_sc:
+    if b is None or not (has_base_sc or not_valuable):
         return _stop(
             conn, aid, "numbers",
             comp.ticker,
             "la valoración",
             ["Faltan datos de mercado o flujo de caja para calcular escenarios y proyecciones; no se marca como completado."],
         )
+    from src.deep import trace as T
+
+    _result(conn, aid, "trace", T.trace(conn, aid))
     stage("done", commit=False)
     report.write(conn, aid, fast)
     conn.commit()
@@ -1065,12 +1240,10 @@ def basic_sheet(
         sc_map = mech_res["scenarios"]
         comp_m = mech_res.get("comparison") or {}
         w_val = comp_m.get("weighted_value")
-        base_low = (sc_map["base"].get("range") or {}).get("low")
-        cands_max = [x for x in (base_low, w_val) if x is not None and x > 0]
-        max_p = round(min(cands_max), 2) if cands_max else None
+        max_p = V.maximum_acceptable_price((sc_map["base"].get("range") or {}).get("low"), w_val)
         mech_block = {
             "reliability": "low",
-            "source": "base_rates",
+            "source": mech_res.get("source") or "base_rates",
             "base_rate_bucket": mech_res.get("base_rate_bucket"),
             "base_rate_n": mech_res.get("base_rate_n"),
             "weighted_value": round(w_val, 2) if w_val is not None else None,
@@ -1166,8 +1339,9 @@ def discard_unfinished(conn, cik: str, strategy_id: str) -> List[int]:
     from src import state as _st
 
     rows = conn.execute(
-        "SELECT a.id, a.created_at, c.ticker FROM analysis a LEFT JOIN company c ON c.cik = a.cik "
-        "WHERE a.cik = ? AND UPPER(a.strategy_id) = UPPER(?) AND a.stage != 'done'",
+        "SELECT a.id, a.created_at, a.inputs_key, c.ticker FROM analysis a LEFT JOIN company c ON c.cik = a.cik "
+        "WHERE a.cik = ? AND UPPER(a.strategy_id) = UPPER(?) AND a.stage != 'done' "
+        "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id = a.id AND s.name = 'superseded')",
         (cik, strategy_id),
     ).fetchall()
     if not rows:
@@ -1175,9 +1349,20 @@ def discard_unfinished(conn, cik: str, strategy_id: str) -> List[int]:
     ticker = rows[0]["ticker"] or cik
     since = min(str(r["created_at"] or "") for r in rows)
     stages = [f"{p}:{ticker}" for p in _ANALYSIS_LLM_STAGES]
-    where = " OR ".join("stage = ? OR stage LIKE ?" for _ in stages)
-    params = [x for st in stages for x in (st, f"{st}:retry%")]
-    conn.execute(f"DELETE FROM llm_call WHERE created_at >= ? AND ({where})", (since, *params))
+    scopes = tuple(f":{cik}:{strategy_id.upper()}:{r['inputs_key']}" for r in rows)
+    ambiguous = conn.execute(
+        "SELECT 1 FROM analysis a JOIN company c ON c.cik=a.cik WHERE c.ticker=? "
+        "AND (a.cik<>? OR UPPER(a.strategy_id)<>UPPER(?)) LIMIT 1", (ticker, cik, strategy_id)
+    ).fetchone()
+
+    def belongs(stage: str) -> bool:
+        if stage.endswith(scopes):
+            return True
+        # Older unscoped entries cannot be attributed when the ticker has several strategies.
+        return not ambiguous and stage.split(":retry")[0] in stages and stage.count(":") <= 2
+
+    calls = conn.execute("SELECT key, stage FROM llm_call WHERE created_at >= ?", (since,)).fetchall()
+    conn.executemany("DELETE FROM llm_call WHERE key=?", [(r["key"],) for r in calls if belongs(r["stage"] or "")])
     for r in rows:
         _st.delete_analysis(conn, int(r["id"]))
     _st.sync_pair_state(conn, cik, strategy_id, commit=False)
@@ -1187,9 +1372,9 @@ def discard_unfinished(conn, cik: str, strategy_id: str) -> List[int]:
         for req in qd.glob("*.request.json"):
             try:
                 stage_name = str(json.loads(req.read_text(encoding="utf-8")).get("stage") or "")
-            except (OSError, ValueError):
+            except (OSError, ValueError, AttributeError):
                 continue
-            if any(stage_name == st or stage_name.startswith(st + ":") for st in stages):
+            if belongs(stage_name):
                 req.unlink(missing_ok=True)
                 req.with_name(req.name.replace(".request.json", ".response.json")).unlink(missing_ok=True)
     return [int(r["id"]) for r in rows]
@@ -1271,7 +1456,11 @@ def _resolve_company_for_deep(
 
 def run(run_dir: str, only: Optional[List[str]] = None, online: bool = True) -> Dict[str, str]:
     fast = read_fast_run(run_dir)
-    conn = connect()
+    with closing(connect()) as conn:
+        return _run(conn, fast, only, online)
+
+
+def _run(conn: sqlite3.Connection, fast: FastRun, only: Optional[List[str]], online: bool) -> Dict[str, str]:
     companies: List[FastCompanyResult] = []
     if only:
         wanted = [o.strip() for o in only if o.strip()]
@@ -1323,7 +1512,6 @@ def run(run_dir: str, only: Optional[List[str]] = None, online: bool = True) -> 
         today = date.today().isoformat()
         companies = [company for company in companies if not fast_entry_veto(conn, company.cik, fast.strategy_id, today)]
         if not companies:
-            conn.close()
             return {}
 
     run_id = _register(conn, fast, companies)
@@ -1337,7 +1525,7 @@ def run(run_dir: str, only: Optional[List[str]] = None, online: bool = True) -> 
     for comp in companies:
         logger.info(f"{comp.ticker} ({comp.name})")
         if exec_mode == "mechanical":
-            prev_llm = latest_for_mode(conn, comp.cik, fast.strategy_id, "llm")
+            prev_llm = latest_for_mode(conn, comp.cik, fast.strategy_id, "llm", cutoff=fast.data_cutoff)
             if prev_llm:
                 cf_chk = fin_store.load(comp.cik, fast.data_cutoff)
                 cur_facts = _facts_as_of(conn, cf_chk, [], fast.data_cutoff)
@@ -1349,11 +1537,19 @@ def run(run_dir: str, only: Optional[List[str]] = None, online: bool = True) -> 
                     )
                     out[comp.ticker] = "kept-llm"
                     continue
+        from src.deep.current import current_analysis
+
+        before = current_analysis(conn, comp.cik, fast.strategy_id)
         try:
             out[comp.ticker] = analyse(conn, fast, run_id, comp, online, industry_rows)
+            after = current_analysis(conn, comp.cik, fast.strategy_id) if out[comp.ticker] == "done" else None
+            if after is not None and before is not None and int(after["id"]) != int(before["id"]):
+                # A newer analysis of an already analysed pair (new FAST cut or a resumed review)
+                _close_review(conn, comp.cik, fast.strategy_id, int(after["id"]), str(after["cutoff"]), exec_mode)
         except llm.Unavailable as e:
             logger.warning(f"  {comp.ticker}: sin LLM ({str(e)[:200]}). Sigue con la siguiente.")
             out[comp.ticker] = "llm-unavailable"
+    _finish_waiting_reconciliations(conn)
     n = llm.pending() if llm.is_llm_enabled(conn) else 0
     if n:
         logger.info(f"{n} peticiones esperan respuesta en {llm.queue_dir()} (skill deep-llm); después, vuelve a lanzar.")
@@ -1396,35 +1592,52 @@ def resume(online: bool = True) -> Dict[str, str]:
         rdir = resolve_path(run_dir)
         if rdir.is_dir():
             out.update(run(str(rdir), only=ciks, online=online))
+            continue
+        # The FAST cut folder was pruned from data/runs/: say so instead of skipping in silence.
+        for a in todo:
+            if a["run_dir"] == run_dir and a["cik"] in ciks:
+                tk = a["ticker"] or a["cik"]
+                logger.info(f"  {tk} ({a['strategy_id']}): su corte FAST ({Path(str(run_dir)).name}) ya no está en disco; "
+                            "lanza DEEP desde el último corte FAST para analizarla de nuevo.")
+                out[tk] = "fast-run-missing"
+    conn = connect()
+    try:
+        _finish_waiting_reconciliations(conn)
+    finally:
+        conn.close()
     return out
 
 
-def _latest_fast_for_strategy(conn: sqlite3.Connection, strategy_id: str) -> Tuple[Optional[FastRun], Optional[int]]:
+def _latest_fast_for_strategy(conn: sqlite3.Connection, strategy_id: str, cutoff: str) -> Tuple[Optional[FastRun], Optional[int]]:
     """Finds the most recent FAST run on disk for `strategy_id`, plus its `fast_run.id` in SQLite."""
     from src.deep.config import default_profile
     from src.screening.config.settings import settings as _settings
 
     sid = (strategy_id or default_profile().get("strategy_id") or "").strip().upper().replace("-", "_")
     row = conn.execute(
-        "SELECT id, run_dir FROM fast_run WHERE UPPER(strategy_id)=? ORDER BY data_cutoff DESC, id DESC LIMIT 1",
-        (sid,),
+        "SELECT id, run_dir FROM fast_run WHERE UPPER(strategy_id)=? AND data_cutoff<=? AND is_control=0 "
+        "AND instr(lower(run_dir),'control_')=0 ORDER BY data_cutoff DESC, id DESC LIMIT 1",
+        (sid, cutoff),
     ).fetchone()
     if row:
         rdir = resolve_path(row["run_dir"])
         if (rdir / "company_scores.json").is_file():
-            return read_fast_run(str(rdir)), int(row["id"])
+            fr = read_fast_run(str(rdir))
+            if fr.data_cutoff <= cutoff and fr.strategy_id.upper() == sid:
+                return fr, int(row["id"])
 
     # Fallback: scan data/runs for matching strategy
     rroot = _settings.DATA_DIR / "runs"
     if rroot.is_dir():
         cands = []
         for p in sorted(rroot.iterdir(), reverse=True):
-            if (p / "company_scores.json").is_file():
+            if (p / "company_scores.json").is_file() and "control_" not in p.name.lower():
                 try:
                     fr = read_fast_run(str(p))
-                    if fr.strategy_id.upper() == sid:
+                    meta = json.loads((p / "run.json").read_text(encoding="utf-8"))
+                    if fr.strategy_id.upper() == sid and fr.data_cutoff <= cutoff and not meta.get("universe_limit"):
                         cands.append(fr)
-                except Exception:
+                except (OSError, ValueError, KeyError):
                     continue
         if cands:
             cands.sort(key=lambda x: x.data_cutoff, reverse=True)
@@ -1461,6 +1674,49 @@ def _numeric_triggers() -> List[str]:
     return list(monitoring_cfg()["triggers"]["resolvable_without_llm"])
 
 
+def _finish_waiting_reconciliations(conn: sqlite3.Connection) -> int:
+    """A reconciliation left waiting for the assistant is asked again by the next pass of any DEEP step, so
+    the answer is picked up even when the analysis finished in an earlier pass (resume, new FAST cut).
+    Only for the current analysis of its pair; the stored answer is reused at no cost. Returns how many."""
+    if not llm.is_llm_enabled(conn):
+        return 0
+    from src.deep import reconcile as REC
+    from src.deep.current import current_analysis
+
+    rows = conn.execute(
+        "SELECT r.prev_analysis_id, r.new_analysis_id, a.cik, a.strategy_id FROM analysis_reconciliation r "
+        "JOIN analysis a ON a.id = r.new_analysis_id WHERE r.status = 'waiting'"
+    ).fetchall()
+    n = 0
+    for r in rows:
+        cur = current_analysis(conn, r["cik"], r["strategy_id"])
+        if cur is None or int(cur["id"]) != int(r["new_analysis_id"]):
+            continue
+        REC.reconcile(conn, int(r["new_analysis_id"]), prev_analysis_id=int(r["prev_analysis_id"]), run_llm=True)
+        n += 1
+    return n
+
+
+def _close_review(conn: sqlite3.Connection, cik: str, sid: str, new_aid: int, cut: str, exec_mode: str,
+                  run_reconcile_llm: bool = True) -> Tuple[Optional[Dict[str, Any]], int]:
+    """A finished analysis that replaces an earlier one of its pair (blind review, new FAST cut or a
+    resumed review): differential reconciliation with the previous LLM analysis and closing of the
+    open triggers up to its cutoff. Without LLM, or with incomplete document evidence, only the
+    numeric triggers close; the ones that need reading documents stay open."""
+    from src.deep import reconcile as REC
+    from src.monitoring.triggers import resolve_triggers_for_analysis, reviewed_bodies
+
+    if exec_mode == "mechanical":
+        return None, resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers())
+    rec_info = REC.reconcile(conn, new_aid, run_llm=run_reconcile_llm)
+    evidence = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='evidence'", (new_aid,)).fetchone()
+    coverage = json.loads(evidence["content"]) if evidence else {}
+    incomplete = not coverage.get("documents") or coverage.get("missing")
+    resolved = resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers() if incomplete else None,
+                                             reviewed_8k=reviewed_bodies(coverage))
+    return rec_info, resolved
+
+
 def _review_without_llm(conn: sqlite3.Connection, cik: str, ticker: str, sid: str, aid: int,
                         cut: str) -> Dict[str, Any]:
     """«Revisar DEEP» without LLM on a company with an LLM analysis: the deterministic follow-up
@@ -1481,6 +1737,7 @@ def review(
     online: bool = True,
     force: bool = False,
     run_reconcile_llm: bool = True,
+    reread: bool = False,
 ) -> Dict[str, Dict[str, Any]]:
     """Blind «Revisar DEEP» + differential reconciliation for one or more companies.
 
@@ -1490,9 +1747,7 @@ def review(
        analysis for `(cik, strategy_id)` and resolves open monitoring triggers up to `cutoff`.
     """
     from datetime import date as _date
-    from src.deep import reconcile as REC
     from src.financials import store as fin_store
-    from src.monitoring.triggers import resolve_triggers_for_analysis
     from src.portfolio.market import fetch_market_batch, resolve_us_company
     from src.portfolio.store import _default_strategy_for_cik, normalize_strategy_id
 
@@ -1513,7 +1768,7 @@ def review(
 
                 sid = (default_profile().get("strategy_id") or "").strip().upper()
 
-            fast, run_id = _latest_fast_for_strategy(conn, sid)
+            fast, run_id = _latest_fast_for_strategy(conn, sid, cut)
             if fast is None or run_id is None:
                 raise SystemExit(f"No existe ningún corte FAST disponible para la estrategia {sid}.")
 
@@ -1550,7 +1805,7 @@ def review(
 
             exec_mode = llm.mode(conn)
             if exec_mode == "mechanical":
-                prev_llm = latest_for_mode(conn, cik, sid, "llm")
+                prev_llm = latest_for_mode(conn, cik, sid, "llm", cutoff=cut)
                 if prev_llm:
                     cf_chk = fin_store.load(cik, cut)
                     cur_facts = _facts_as_of(conn, cf_chk, [], cut)
@@ -1570,7 +1825,7 @@ def review(
             try:
                 stage_res = analyse(
                     conn, fast, run_id, comp, online, industry_cache[rdir_key],
-                    cutoff_override=cut, force_new=force,
+                    cutoff_override=cut, force_new=force, reread=reread,
                 )
             except llm.Unavailable as e:
                 logger.warning("  %s: sin LLM (%s).", ticker, str(e)[:200])
@@ -1581,14 +1836,10 @@ def review(
             new_aid = None
             resolved_cnt = 0
             if stage_res == "done":
-                arow = current_analysis(conn, cik, sid, mode=exec_mode)
+                arow = current_analysis(conn, cik, sid, cutoff=cut, mode=exec_mode)
                 if arow:
                     new_aid = int(arow["id"])
-                    if exec_mode == "mechanical":
-                        resolved_cnt = resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut, _numeric_triggers())
-                    else:
-                        rec_info = REC.reconcile(conn, new_aid, run_llm=run_reconcile_llm)
-                        resolved_cnt = resolve_triggers_for_analysis(conn, cik, sid, new_aid, cut)
+                    rec_info, resolved_cnt = _close_review(conn, cik, sid, new_aid, cut, exec_mode, run_reconcile_llm)
 
             out[ticker] = {
                 "stage": stage_res,

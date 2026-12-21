@@ -20,12 +20,15 @@ strategy["valuation"]:
       log(multiple) = a + b·drivers (+ industry); the residual says how much cheaper (negative) or dearer the
       company trades than companies with its quality; it is scored as the percentile of −residual. If the fit
       has R² < min_r2 or fewer than min_companies, the relative part is not used and the yields take all.
+    profitable_peer_metric   catalog metric whose value > 0 makes a company a profitable peer: the vProf
+                      (profitable_score) is the percentile of the valuation among those peers (at least 10)
 """
 import math
 from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from src.scoring.inputs import is_profitable
 from src.scoring.quality import percentile
 
 
@@ -66,7 +69,7 @@ def _yield(r: Dict[str, Any], yid: str, spec: Dict[str, Any], floor: Optional[fl
     if imp:
         g = r["inputs"][f"yield:{yid}:growth"][0]
         ev, mc = r["inputs"]["valuation:enterprise_value"][0], r["inputs"]["valuation:market_cap"][0]
-        if g is None or ev is None or mc is None:
+        if g is None or ev is None or ev <= 0 or mc is None:
             return None
         return implied_return(x, max(ev, floor * mc), g, imp["terminal_growth"], int(imp["fade_years"]), imp["max_growth"])
     if floor is not None:
@@ -77,21 +80,28 @@ def _yield(r: Dict[str, Any], yid: str, spec: Dict[str, Any], floor: Optional[fl
     return x / rate if rate else x
 
 
+def weighted_percentiles(components: list[tuple[float, float]]) -> Optional[float]:
+    """Round once, independent of the order in which a draft serialized its yields."""
+    total = math.fsum(weight for weight, _ in components)
+    if not total:
+        return None
+    return round(math.fsum(weight * pct for weight, pct in components) / total, 2)
+
+
 def _yields(rows: List[Dict[str, Any]], val: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     floor = val.get("ev_floor_to_market_cap")
     vals = {r["ticker"]: {yid: _yield(r, yid, y, floor) for yid, y in val["yields"].items()} for r in rows}
     tables = {yid: sorted(v[yid] for v in vals.values() if v[yid] is not None) for yid in val["yields"]}
     out = {}
     for r in rows:
-        parts, acc, w = {}, 0.0, 0.0
+        parts, components = {}, []
         for yid, y in val["yields"].items():
             x = vals[r["ticker"]][yid]
             pct = percentile(x, tables[yid]) if x is not None else None
             parts[yid] = {"value": x, "percentile": None if pct is None else round(pct, 2)}
             if pct is not None:
-                acc += y["weight"] * pct
-                w += y["weight"]
-        out[r["ticker"]] = {"score": round(acc / w, 2) if w else None, "yields": parts}
+                components.append((y["weight"], pct))
+        out[r["ticker"]] = {"score": weighted_percentiles(components), "yields": parts}
     return out
 
 
@@ -123,16 +133,6 @@ def fit_relative(rows: List[Dict[str, Any]], rel: Dict[str, Any], quality: Dict[
             "reason": "" if used else f"R² {r2:.3f} < {rel['min_r2']}"}
 
 
-def _is_profitable_peer(r: Dict[str, Any]) -> bool:
-    """True when the company has positive operating margin (or maintenance cash margin when absent)."""
-    inp = r.get("inputs") or {}
-    for k in ("operating_margin", "valuation:operating_margin", "maintenance_cash_margin"):
-        pair = inp.get(k)
-        if pair and pair[0] is not None:
-            return float(pair[0]) > 0.0
-    return False
-
-
 def score(rows: List[Dict[str, Any]], val: Dict[str, Any], quality: Dict[str, Optional[float]]) -> Dict[str, Any]:
     """{"companies": {ticker: valuation}, "relative_fit": fit} over the universe rows."""
     ys = _yields(rows, val)
@@ -156,8 +156,11 @@ def score(rows: List[Dict[str, Any]], val: Dict[str, Any], quality: Dict[str, Op
         out[t] = {"score": v_round, "profitable_score": None, "yields_score": y["score"], "yields": y["yields"],
                   "relative": {"residual": None if resid is None else round(resid, 4),
                                "percentile": None if rel_pct is None else round(rel_pct, 2)}}
-    # Valuation percentile restricted to profitable peers (vProf: lower = more extended vs profitable peers)
-    prof_ref = sorted(raw_scores[r["ticker"]] for r in rows if raw_scores[r["ticker"]] is not None and _is_profitable_peer(r))
+        ev = r["inputs"].get("valuation:enterprise_value", (None,))[0]
+        if v_round is None and ev is not None and ev <= 0:
+            out[t]["unavailable_reason"] = "nonpositive_enterprise_value"
+    # vProf: valuation percentile among the profitable peers (lower = more extended against them)
+    prof_ref = sorted(raw_scores[r["ticker"]] for r in rows if raw_scores[r["ticker"]] is not None and is_profitable(r.get("inputs") or {}))
     if len(prof_ref) >= 10:
         for r in rows:
             t = r["ticker"]

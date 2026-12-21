@@ -308,7 +308,12 @@ def svg_revenue_projection(d: Dict[str, Any]) -> str:
 # Structured HTML sections built from DB data
 # ---------------------------------------------------------------------------
 
-def _scenario_table_html(d: Dict[str, Any]) -> str:
+def _scenario_table_html(
+    d: Dict[str, Any],
+    *,
+    include_price_row: bool = True,
+    include_footnotes: bool = True,
+) -> str:
     num = d["res"].get("numbers") or {}
     sc, proj, price = num.get("scenarios") or {}, d["proj"], d["a"]["price"]
     if not sc:
@@ -318,7 +323,7 @@ def _scenario_table_html(d: Dict[str, Any]) -> str:
     trs = []
     footnotes: List[str] = []
     by = num.get("reverse_by_rate") or {}
-    if "price" in sc:
+    if include_price_row and "price" in sc:
         gs = " / ".join(R._pct(g) for g in by.values())
         rates = "/".join(F.num(float(r) * 100, 0) for r in by)
         trs.append(f"<tr><td><em>{_esc(R.SCEN['price'])}</em></td><td class='num'>—</td>"
@@ -328,29 +333,44 @@ def _scenario_table_html(d: Dict[str, Any]) -> str:
                    f"<td class='num'>—</td><td class='num'>—</td><td class='num'>—</td>"
                    f"<td class='num'>{_esc(R._pct(num['policy']['discount_rate']))}</td></tr>")
         footnotes.append(f"<em>Lo que exige el precio</em> muestra el crecimiento anual implícito a tasas de descuento del {_esc(rates)} %.")
+    from src import i18n
+    is_en = i18n.active_lang() == "en"
+    scen_names = {"bear": "Bear", "base": "Normal", "bull": "Bull"} if is_en else R.SCEN
     for k in ("bear", "base", "bull"):
         if k not in sc:
             continue
-        x, s = sc[k], d["scen"][k]
+        x = sc[k]
+        # A sheet not valuable by this method keeps its ranges only as a diagnostic (no scenario rows, no ceiling).
+        s = d["scen"].get(k) or {"value_low": x["range"]["low"], "value_mid": x["range"]["mid"], "value_high": x["range"]["high"]}
+        sn = scen_names.get(k, R.SCEN[k])
         r = proj.get(k) or []
         rev5 = F.usd(r[4]["revenue"]) if len(r) >= 5 else "?"
         eps1 = F.price(r[0]["eps"], 2) if r and r[0]["eps"] is not None else "—"
         pe = f"{F.num(x['pe_today'], 1)} / {F.num(x['pe_justified'], 1)}" if x.get("pe_today") else "—"
-        val_rng = f"{F.num(s['value_low'], 0)} – <strong>{F.num(s['value_mid'], 0)}</strong> – {F.num(s['value_high'], 0)} $"
+        if is_en:
+            val_rng = f"${F.num(s['value_low'], 0)} – <strong>${F.num(s['value_mid'], 0)}</strong> – ${F.num(s['value_high'], 0)}"
+        else:
+            val_rng = f"{F.num(s['value_low'], 0)} – <strong>{F.num(s['value_mid'], 0)}</strong> – {F.num(s['value_high'], 0)} $"
         g_main = _esc(F.pct(x["revenue_growth"]))
         tip_parts: List[str] = []
         if x.get("half_life_years") is not None:
-            tip_parts.append(f"Año 1: {F.pct(x['year1_growth'])}, convergencia en {F.num(x['half_life_years'], 1)} años")
+            tip_parts.append(i18n.choose(
+                f"Año 1: {F.pct(x['year1_growth'])}, convergencia en {F.num(x['half_life_years'], 1)} años",
+                f"Year 1: {F.pct(x['year1_growth'])}, fade half-life {F.num(x['half_life_years'], 1)} yrs",
+            ))
         pol_tg = (num.get("policy") or {}).get("terminal_growth")
         if x.get("terminal_growth") is not None and pol_tg is not None and abs(x["terminal_growth"] - pol_tg) > 1e-6:
-            tip_parts.append(f"crecimiento terminal {F.pct(x['terminal_growth'])}")
+            tip_parts.append(i18n.choose(
+                f"crecimiento terminal {F.pct(x['terminal_growth'])}",
+                f"terminal growth {F.pct(x['terminal_growth'])}",
+            ))
         if tip_parts:
             tip_txt = "; ".join(tip_parts)
             g_cell = f"<span class='hm-scenario-tip' title='{_esc(tip_txt)}'>{g_main}</span>"
-            footnotes.append(f"<strong>{_esc(R.SCEN[k])}:</strong> {_esc(tip_txt)}.")
+            footnotes.append(f"<strong>{_esc(sn)}:</strong> {_esc(tip_txt)}.")
         else:
             g_cell = g_main
-        trs.append(f"<tr><td><strong>{_esc(R.SCEN[k])}</strong></td>"
+        trs.append(f"<tr><td><strong>{_esc(sn)}</strong></td>"
                    f"<td class='num'>{_esc(F.pct(x['probability'], 0))}</td>"
                    f"<td class='num'>{g_cell}</td>"
                    f"<td class='num'>{_esc(rev5)}</td>"
@@ -359,12 +379,24 @@ def _scenario_table_html(d: Dict[str, Any]) -> str:
                    f"<td class='num'>{_esc(F.pct(s['value_mid'] / price - 1, 0, True))}</td>"
                    f"<td class='num'>{_esc(eps1)}</td><td class='num'>{_esc(pe)}</td>"
                    f"<td class='num'><strong>{_esc(R._pct(x.get('implied_return')))}</strong></td></tr>")
-    foot_html = f"<div class='hm-scenario-footnote'>{' · '.join(footnotes)}</div>" if footnotes else ""
-    return ("<div class='table-wrap'><table class='hm-scenario-table'><thead><tr>"
+    foot_html = f"<div class='hm-scenario-footnote'>{' · '.join(footnotes)}</div>" if (include_footnotes and footnotes) else ""
+    if is_en:
+        span_en = span.replace("A", "Y")
+        hdr = (
+            f"<th>Scenario</th><th class='num'>Prob.</th><th class='num'>Growth ({_esc(span_en)})</th>"
+            "<th class='num'>Y5 Revenue</th><th class='num'>Y5 Margin</th><th class='num'>Value (rate ±1%)</th>"
+            "<th class='num'>Vs price</th><th class='num'>Y1 EPS</th><th class='num'>P/E now / val.</th>"
+            "<th class='num'>Implied return</th>"
+        )
+    else:
+        hdr = (
             f"<th>Escenario</th><th class='num'>Prob.</th><th class='num'>Crec. ({_esc(span)})</th>"
             "<th class='num'>Ingresos A5</th><th class='num'>Margen A5</th><th class='num'>Valor (tasa ±1 %)</th>"
             "<th class='num'>Vs precio</th><th class='num'>BPA A1</th><th class='num'>PER hoy / val.</th>"
-            "<th class='num'>Rent. implícita</th></tr></thead><tbody>" + "".join(trs) + "</tbody></table></div>" + foot_html)
+            "<th class='num'>Rent. implícita</th>"
+        )
+    return (f"<div class='table-wrap'><table class='hm-scenario-table'><thead><tr>{hdr}"
+            "</tr></thead><tbody>" + "".join(trs) + "</tbody></table></div>" + foot_html)
 
 
 def _lines_to_html(lines: List[str]) -> str:
@@ -406,9 +438,7 @@ def _evidence_items_html(conn: sqlite3.Connection, d: Dict[str, Any]) -> str:
     items = []
     for e in sorted(cited, key=lambda x: (x[0], int(x[1:]) if x[1:].isdigit() else 0)):
         if e[0] in "FD" and e[1:].isdigit():
-            table = "fact" if e[0] == "F" else "datum"
-            f = conn.execute(f"SELECT f.*, d.form, d.section, d.filed_at, d.url FROM {table} f JOIN document d ON d.id=f.document_id "
-                             "WHERE f.id=?", (int(e[1:]),)).fetchone()
+            f = R.cited_row(conn, d["a"], e)
             if f:
                 what = f["statement"] if e[0] == "F" else f"{f['kind']}: {R._fields(f)}"
                 items.append(f"<li><strong>{_esc(e)}</strong> <a href='{_esc(f['url'])}' target='_blank' rel='noopener'>"
@@ -416,7 +446,10 @@ def _evidence_items_html(conn: sqlite3.Connection, d: Dict[str, Any]) -> str:
         elif e.startswith("S:") and e[2:] in d["sig"]:
             s = d["sig"][e[2:]]
             items.append(f"<li><strong>{_esc(e)}</strong> = {_esc(F.signal_value(s['name'], s['value']))} — {_esc(s['detail'])}</li>")
-    return "<ul>" + "".join(items) + "</ul>" if items else "<p>Sin citas registradas.</p>"
+    from src import i18n
+
+    empty_msg = "<p>No citations recorded.</p>" if i18n.active_lang() == "en" else "<p>Sin citas registradas.</p>"
+    return "<ul>" + "".join(items) + "</ul>" if items else empty_msg
 
 
 def _page(title: str, body: str, nav_left: str = "") -> str:
@@ -435,15 +468,21 @@ def _alert_color(level: Optional[int]) -> str:
 
 
 def _state_color(state: Optional[str]) -> str:
-    return {"reforzada": "green", "intacta": "green", "debilitada": "amber", "rota": "red"}.get(state or "", "none")
+    from src.contracts import normalize_thesis_state
+
+    return {"strengthened": "green", "intact": "green", "weakened": "amber", "broken": "red"}.get(
+        normalize_thesis_state(state, default="") or "", "none"
+    )
 
 
 def _tracking_html(d: Dict[str, Any]) -> str:
+    from src.labels import thesis_state_label
+
     rev = d.get("review")
     if not rev:
         return "<section class='card'><h2 style='margin-top:0'>Seguimiento</h2><p style='color:var(--muted)'>Sin revisiones todavía (<code>honey_money deep check</code>).</p></section>"
     pd = json.loads(rev["path_detail"]) if rev["path_detail"] else {}
-    state_pill = f"<span class='pill pill-{_state_color(rev['thesis_state'])}'>Estado: {_esc(rev['thesis_state'])}</span>"
+    state_pill = f"<span class='pill pill-{_state_color(rev['thesis_state'])}'>{_esc(thesis_state_label(rev['thesis_state']))}</span>"
     alert_pill = (f"<span class='pill pill-{_alert_color(rev['alert_level'])}'>Nivel {rev['alert_level']} · "
                   f"{_esc(rev['alert_label'])} (causa: {_esc(rev['alert_cause'])})</span>")
     ret_txt = F.pct(rev["implied_return"]) if rev["implied_return"] is not None else "sin dato"

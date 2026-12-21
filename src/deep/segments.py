@@ -164,14 +164,14 @@ def signals(cik: str, cutoff: str, online: bool) -> List[Signal]:
         return []
     try:
         rows = parse(raw, list(load_config().concepts["revenue"].tags["us-gaap"]), cfg["axes"])
-    except ET.ParseError:
+    except (ET.ParseError, ValueError):
         logger.warning(f"  XBRL of {last['accessionNumber']} unreadable")
         return []
     out = []
     for axis in cfg["axes"]:
         top = sorted((r for r in rows if r["axis"] == axis), key=lambda r: -r["value"])[: cfg["max_members"]]
         for r in top:
-            if r["prior"]:
+            if r["prior"] and r["end"] <= cutoff and r["share"] is not None:
                 sub = f", parte de {r['parent']}" if r.get("parent") else ""
                 out.append(Signal(f"segment:{axis.removesuffix('Axis')}:{r['label']}", r["value"] / r["prior"] - 1, r["end"],
                                   f"ingresos de {r['months']} meses {r['value'] / 1e6:,.0f} M$ ({r['share']:.0%} de los ingresos totales{sub}) "

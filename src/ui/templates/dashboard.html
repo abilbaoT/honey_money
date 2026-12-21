@@ -9,12 +9,12 @@
 
 <!-- 2 clean tabs: Resumen | Desde tu última revisión -->
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
-  <nav class="hm-tabs mb-0 flex-grow-1" role="tablist" aria-label="Secciones de inicio">
+  <nav class="hm-tabs mb-0 flex-grow-1" role="tablist" aria-label="{{ _('Secciones de inicio', 'Home sections') }}">
     <a href="/?tab=resumen" class="hm-tab {% if cur_tab == 'resumen' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'resumen' else 'false' }}">
-      Resumen
+      {{ _('Resumen', 'Summary') }}
     </a>
     <a href="/?tab=revision" class="hm-tab {% if cur_tab == 'revision' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'revision' else 'false' }}">
-      Desde tu última revisión
+      {{ _('Desde tu última revisión', 'Since your last review') }}
       {% if wk and wk.triggers %}
         <span class="hm-tab-count" style="background:var(--fed-red-bg);color:var(--fed-red);">{{ wk.triggers|length }}</span>
       {% elif wk_total > 0 %}
@@ -25,15 +25,15 @@
   <div class="d-flex align-items-center gap-2 pb-2 small text-secondary">
     {% set global_busy = active_scopes.get('global:update') %}
     {% if global_busy %}
-      <span class="fed-pill fed-pill-amber">Actualizando datos al inicio…</span>
+      <span class="fed-pill fed-pill-amber">{{ _('Actualizando datos al inicio…', 'Updating data on startup…') }}</span>
     {% elif summary.last_update %}
-      <span>Actualizado: <strong class="text-body num">{{ summary.last_update }}</strong></span>
+      <span>{{ _('Actualizado:', 'Updated:') }} <strong class="text-body num">{{ summary.last_update }}</strong></span>
     {% endif %}
     <form hx-post="/jobs/run" hx-target="#home-update-banner" hx-swap="innerHTML" class="d-inline">
       <input type="hidden" name="action" value="update_full" />
       <input type="hidden" name="inline_banner" value="1" />
-      <button type="submit" class="btn btn-sm btn-outline-secondary" {% if global_busy %}disabled{% endif %} title="Actualiza Macro (sin LLM), precios y seguimiento de empresas seguidas">
-        {% if global_busy %}Actualizando…{% else %}Actualizar todo{% endif %}
+      <button type="submit" class="btn btn-sm btn-outline-secondary" {% if global_busy %}disabled{% endif %} title="{{ _('Actualiza Macro (sin LLM), precios y seguimiento de empresas seguidas', 'Updates Macro (without LLM), prices, and tracking of followed companies') }}">
+        {% if global_busy %}{{ _('Actualizando…', 'Updating…') }}{% else %}{{ _('Actualizar todo', 'Update all') }}{% endif %}
       </button>
     </form>
   </div>
@@ -47,48 +47,48 @@
 <div class="card mb-4">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div>
-      <h3 class="card-title m-0">Novedades desde tu última revisión</h3>
-      <div class="text-secondary small mt-1">{{ wk.label if wk else 'Sin datos todavía' }}</div>
+      <h3 class="card-title m-0">{{ _('Novedades desde tu última revisión', 'Updates since your last review') }}</h3>
+      <div class="text-secondary small mt-1">{{ wk.label if wk else _('Sin datos todavía', 'No data yet') }}</div>
     </div>
     <form method="post" action="/monitoring/weekly-reviewed" class="d-inline">
       <input type="hidden" name="return_to" value="/?tab=revision" />
-      <button type="submit" class="btn btn-sm btn-primary">Marcar como revisado</button>
+      <button type="submit" class="btn btn-sm btn-primary">{{ _('Marcar como revisado', 'Mark as reviewed') }}</button>
     </form>
   </div>
   <div class="card-body">
     <div class="row g-3 mb-4">
       <div class="col-6 col-md-3">
         <div class="hm-kpi">
-          <div class="hm-kpi-label">Revisar DEEP</div>
+          <div class="hm-kpi-label">{{ _('Revisar DEEP', 'Review DEEP') }}</div>
           <div class="hm-kpi-value {% if wk and wk.triggers %}text-danger{% else %}text-success{% endif %}">{{ wk.triggers|length if wk else 0 }}</div>
-          <div class="hm-kpi-sub">Disparadores abiertos</div>
+          <div class="hm-kpi-sub">{{ _('Disparadores abiertos', 'Open triggers') }}</div>
         </div>
       </div>
       <div class="col-6 col-md-3">
         <div class="hm-kpi">
-          <div class="hm-kpi-label">Otros cambios</div>
+          <div class="hm-kpi-label">{{ _('Otros cambios', 'Other changes') }}</div>
           <div class="hm-kpi-value">{{ wk.context|length if wk else 0 }}</div>
-          <div class="hm-kpi-sub">Avisos informativos</div>
+          <div class="hm-kpi-sub">{{ _('Avisos informativos', 'Informational notices') }}</div>
         </div>
       </div>
       <div class="col-6 col-md-3">
         <div class="hm-kpi">
-          <div class="hm-kpi-label">Resueltos</div>
+          <div class="hm-kpi-label">{{ _('Resueltos', 'Resolved') }}</div>
           <div class="hm-kpi-value">{{ wk.resolved|length if wk else 0 }}</div>
-          <div class="hm-kpi-sub">Cerrados en este periodo</div>
+          <div class="hm-kpi-sub">{{ _('Cerrados en este periodo', 'Closed in this period') }}</div>
         </div>
       </div>
       <div class="col-6 col-md-3">
         <div class="hm-kpi">
-          <div class="hm-kpi-label">Empresas sin cambios</div>
+          <div class="hm-kpi-label">{{ _('Empresas sin cambios', 'Unchanged companies') }}</div>
           <div class="hm-kpi-value">{{ wk.quiet_companies|length if wk else 0 }}</div>
-          <div class="hm-kpi-sub">De {{ wk.tracked_count if wk else 0 }} seguidas</div>
+          <div class="hm-kpi-sub">{% if current_lang() == 'en' %}Out of {{ wk.tracked_count if wk else 0 }} tracked{% else %}De {{ wk.tracked_count if wk else 0 }} seguidas{% endif %}</div>
         </div>
       </div>
     </div>
 
     {% if wk and wk.triggers %}
-    <h4 class="mb-2 text-danger">Requieren revisar DEEP</h4>
+    <h4 class="mb-2 text-danger">{{ _('Requieren revisar DEEP', 'Require DEEP review') }}</h4>
     <div class="list-group mb-4">
       {% for ev in wk.triggers %}
       <div class="list-group-item d-flex flex-wrap align-items-start justify-content-between gap-2 py-3">
@@ -96,20 +96,20 @@
           <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
             <a href="/company/{{ ev.ticker }}{% if ev.strategy_id %}?strategy={{ ev.strategy_id }}{% endif %}" class="fw-bold text-decoration-none">{{ ev.ticker }}</a>
             {% if ev.strategy_label %}<span class="fed-pill fed-pill-none">{{ ev.strategy_label }}</span>{% endif %}
-            <span class="fed-pill fed-pill-red">Revisar DEEP</span>
+            <span class="fed-pill fed-pill-red">{{ _('Revisar DEEP', 'Review DEEP') }}</span>
             <span class="text-secondary small num">{{ ev.event_date }}</span>
           </div>
           <div class="fw-medium">{{ ev.title }}</div>
-          <div class="small text-secondary mt-1">{{ ev.detail|replace('TRAMO_1_INICIAL', 'Tramo 1 (inicial)')|replace('TRAMO_2_SOPORTE', 'Tramo 2 (soporte)')|replace('TRAMO_3_SOPORTE', 'Tramo 3 (soporte)')|replace('TRAMO_RESERVA', 'Tramo reserva') }}</div>
+          <div class="small text-secondary mt-1">{{ ev.detail|replace('TRAMO_1_INICIAL', _('Tramo 1 (inicial)', 'Tranche 1 (initial)'))|replace('TRAMO_2_SOPORTE', _('Tramo 2 (soporte)', 'Tranche 2 (support)'))|replace('TRAMO_3_SOPORTE', _('Tramo 3 (soporte)', 'Tranche 3 (support)'))|replace('TRAMO_RESERVA', _('Tramo reserva', 'Reserve tranche')) }}</div>
         </div>
         <div class="d-flex gap-2 flex-shrink-0">
           {% if ev.url %}
-            <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-danger">Abrir →</a>
+            <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-danger">{{ _('Abrir →', 'Open →') }}</a>
           {% endif %}
           <form method="post" action="/monitoring/events/{{ ev.id }}/status" class="d-inline">
             <input type="hidden" name="status" value="dismissed" />
             <input type="hidden" name="return_to" value="/?tab=revision" />
-            <button type="submit" class="btn btn-sm btn-outline-secondary">Descartar</button>
+            <button type="submit" class="btn btn-sm btn-outline-secondary" title="{{ _('Descartar cierra este aviso de empresa en todas las estrategias que lo tenían pendiente; se puede reabrir desde el historial de la ficha.', 'Dismissing closes this company alert in every strategy where it was pending; it can be reopened from the company page history.') }}">{{ _('Descartar', 'Dismiss') }}</button>
           </form>
         </div>
       </div>
@@ -118,7 +118,7 @@
     {% endif %}
 
     {% if wk and wk.context %}
-    <h4 class="mb-2">Avisos informativos y niveles alcanzados</h4>
+    <h4 class="mb-2">{{ _('Avisos informativos y niveles alcanzados', 'Informational notices and levels reached') }}</h4>
     <div class="list-group mb-4">
       {% for ev in wk.context %}
       <div class="list-group-item d-flex flex-wrap align-items-start justify-content-between gap-2 py-2">
@@ -127,21 +127,21 @@
             <a href="/company/{{ ev.ticker }}{% if ev.strategy_id %}?strategy={{ ev.strategy_id }}{% endif %}" class="fw-bold text-decoration-none">{{ ev.ticker }}</a>
             {% if ev.strategy_label %}<span class="fed-pill fed-pill-none">{{ ev.strategy_label }}</span>{% endif %}
             <span class="fed-pill {% if ev.severity == 'positive' %}fed-pill-green{% else %}fed-pill-amber{% endif %}">
-              {% if ev.severity == 'positive' %}Positivo{% else %}Aviso{% endif %}
+              {% if ev.severity == 'positive' %}{{ _('Positivo', 'Positive') }}{% else %}{{ _('Aviso', 'Notice') }}{% endif %}
             </span>
             <span class="text-secondary small num">{{ ev.event_date }}</span>
           </div>
           <div class="small fw-medium mt-1">{{ ev.title }}</div>
-          <div class="small text-secondary">{{ ev.detail|replace('TRAMO_1_INICIAL', 'Tramo 1 (inicial)')|replace('TRAMO_2_SOPORTE', 'Tramo 2 (soporte)')|replace('TRAMO_3_SOPORTE', 'Tramo 3 (soporte)')|replace('TRAMO_RESERVA', 'Tramo reserva') }}</div>
+          <div class="small text-secondary">{{ ev.detail|replace('TRAMO_1_INICIAL', _('Tramo 1 (inicial)', 'Tranche 1 (initial)'))|replace('TRAMO_2_SOPORTE', _('Tramo 2 (soporte)', 'Tranche 2 (support)'))|replace('TRAMO_3_SOPORTE', _('Tramo 3 (soporte)', 'Tranche 3 (support)'))|replace('TRAMO_RESERVA', _('Tramo reserva', 'Reserve tranche')) }}</div>
         </div>
         <div class="d-flex gap-2 flex-shrink-0">
           {% if ev.url %}
-            <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-outline-secondary">Ver →</a>
+            <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-outline-secondary">{{ _('Ver →', 'View →') }}</a>
           {% endif %}
           <form method="post" action="/monitoring/events/{{ ev.id }}/status" class="d-inline">
             <input type="hidden" name="status" value="dismissed" />
             <input type="hidden" name="return_to" value="/?tab=revision" />
-            <button type="submit" class="btn btn-sm btn-ghost-secondary">Ocultar</button>
+            <button type="submit" class="btn btn-sm btn-ghost-secondary" title="{{ _('Descartar cierra este aviso de empresa en todas las estrategias que lo tenían pendiente; se puede reabrir desde el historial de la ficha.', 'Dismissing closes this company alert in every strategy where it was pending; it can be reopened from the company page history.') }}">{{ _('Ocultar', 'Hide') }}</button>
           </form>
         </div>
       </div>
@@ -152,19 +152,19 @@
     {% if wk and not wk.triggers and not wk.context %}
       <div class="card mb-3 border-success">
         <div class="card-body py-2 px-3 small d-flex flex-wrap align-items-center gap-2">
-          <strong>Seguimiento</strong>
-          <span class="fed-pill fed-pill-green">Sin novedades</span>
-          <span class="text-secondary">Sin novedades relevantes ni disparadores en tus empresas seguidas desde <span class="num text-body fw-medium">{{ wk.since_iso }}</span>.</span>
+          <strong>{{ _('Seguimiento', 'Monitoring') }}</strong>
+          <span class="fed-pill fed-pill-green">{{ _('Sin novedades', 'No updates') }}</span>
+          <span class="text-secondary">{% if current_lang() == 'en' %}No relevant updates or triggers in your tracked companies since <span class="num text-body fw-medium">{{ wk.since_iso }}</span>.{% else %}Sin novedades relevantes ni disparadores en tus empresas seguidas desde <span class="num text-body fw-medium">{{ wk.since_iso }}</span>.{% endif %}</span>
         </div>
       </div>
     {% endif %}
 
     {% if wk and wk.quiet_companies %}
     <div class="small text-secondary">
-      <strong>Sin cambios:</strong>
+      <strong>{{ _('Sin cambios:', 'No changes:') }}</strong>
       {% for qc in wk.quiet_companies %}
         <a href="/company/{{ qc.ticker }}" class="fed-pill fed-pill-none text-decoration-none ms-1 mb-1">
-          {{ qc.ticker }} · {{ 'Cartera' if qc.in_portfolio else 'Watchlist' }}
+          {{ qc.ticker }} · {{ _('Cartera', 'Portfolio') if qc.in_portfolio else 'Watchlist' }}
         </a>
       {% endfor %}
     </div>
@@ -172,13 +172,13 @@
 
     {% if wk and wk.resolved %}
     <details class="q-detail mt-3">
-      <summary><span>Avisos resueltos u ocultados en este periodo ({{ wk.resolved|length }})</span></summary>
+      <summary><span>{% if current_lang() == 'en' %}Notices resolved or hidden in this period ({{ wk.resolved|length }}){% else %}Avisos resueltos u ocultados en este periodo ({{ wk.resolved|length }}){% endif %}</span></summary>
       <div class="detail-body p-0">
         <div class="list-group list-group-flush">
           {% for ev in wk.resolved %}
           <div class="list-group-item small d-flex justify-content-between align-items-center gap-2">
             <div>
-              <span class="fed-pill fed-pill-none me-1" style="font-size:0.68rem;">{{ 'Resuelto' if ev.status == 'resolved' else 'Ocultado' }}</span>
+              <span class="fed-pill fed-pill-none me-1" style="font-size:0.68rem;">{{ _('Resuelto', 'Resolved') if ev.status == 'resolved' else _('Ocultado', 'Hidden') }}</span>
               <strong>{{ ev.ticker }}</strong> — {{ ev.title }}
             </div>
             <span class="text-secondary num">{{ ev.event_date }}</span>
@@ -197,17 +197,44 @@
 {% if not fs.complete %}
 <div class="card mb-4">
   <div class="card-header d-flex justify-content-between align-items-center">
-    <h3 class="card-title m-0">Primeros pasos</h3>
-    <span class="text-secondary small">{{ fs.done }} de {{ fs.total }} completados</span>
+    <h3 class="card-title m-0">{{ _('Primeros pasos', 'First steps') }}</h3>
+    <span class="text-secondary small">{% if current_lang() == 'en' %}{{ fs.done }} of {{ fs.total }} completed{% else %}{{ fs.done }} de {{ fs.total }} completados{% endif %}</span>
   </div>
   <div class="list-group list-group-flush">
     {% for st in fs.steps %}
       <div class="list-group-item py-2 d-flex align-items-center gap-2 small">
         <span class="fed-pill fed-pill-{{ 'green' if st.done else 'none' }}">{{ '✓' if st.done else loop.index }}</span>
         <span class="{{ 'text-secondary text-decoration-line-through' if st.done else '' }}">{{ st.label }}</span>
-        {% if st.url and not st.done %}<a href="{{ st.url }}" class="ms-auto">Ir →</a>{% endif %}
+        {% if st.url and not st.done %}<a href="{{ st.url }}" class="ms-auto">{{ _('Ir →', 'Go →') }}</a>{% endif %}
       </div>
     {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+{% set fr = summary.get('fast_refresh') %}
+{% if fr and fr.recommended %}
+<div class="card mb-4" style="border-left:4px solid var(--fed-blue);">
+  <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
+    <div>
+      <span class="hm-eyebrow d-block" style="color:var(--fed-blue);">{{ _('Actualización FAST sugerida', 'FAST update suggested') }}</span>
+      <strong>{{ _('Conviene reejecutar el filtro FAST', 'Consider re-running the FAST filter') }}</strong>
+      <ul class="text-secondary mt-1 mb-0 ps-3">{% for st in fr.strategies %}<li><strong>{{ st.short }}</strong>: {{ st.reasons|join('; ') }}</li>{% endfor %}</ul>
+    </div>
+    <div class="d-flex flex-wrap align-items-center gap-2">
+      {% for st in fr.strategies %}
+        {% set st_busy = active_scopes.get('fast:' ~ st.strategy_id) %}
+        <form hx-post="/jobs/run" hx-target="#home-update-banner" hx-swap="innerHTML" class="d-inline">
+          <input type="hidden" name="action" value="run_fast" />
+          <input type="hidden" name="strategy" value="{{ st.cli_key }}" />
+          <input type="hidden" name="inline_banner" value="1" />
+          <button type="submit" class="btn btn-sm btn-outline-primary" {% if st_busy %}disabled{% endif %}
+                  title="{{ _('Último corte FAST:', 'Latest FAST cutoff:') }} {{ st.last_cutoff }}">
+            {% if st_busy %}{% if current_lang() == 'en' %}Updating {{ st.short }}…{% else %}Actualizando {{ st.short }}…{% endif %}{% else %}{% if current_lang() == 'en' %}Run FAST · {{ st.short }}{% else %}Lanzar FAST · {{ st.short }}{% endif %}{% endif %}
+          </button>
+        </form>
+      {% endfor %}
+    </div>
   </div>
 </div>
 {% endif %}
@@ -217,9 +244,9 @@
 <div class="card mb-4" style="border-left:4px solid var(--fed-green);">
   <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
     <div>
-      <span class="hm-eyebrow d-block" style="color:var(--fed-green);">Recientes · sin leer</span>
-      <strong>Análisis DEEP listos para leer</strong>
-      <span class="text-secondary ms-1">(se oculta al abrir cada ficha)</span>
+      <span class="hm-eyebrow d-block" style="color:var(--fed-green);">{{ _('Recientes · sin leer', 'Recent · unread') }}</span>
+      <strong>{{ _('Análisis DEEP listos para leer', 'DEEP analyses ready to read') }}</strong>
+      <span class="text-secondary ms-1">{{ _('(se oculta al abrir cada ficha)', '(hides when you open each report)') }}</span>
     </div>
     <div class="d-flex flex-wrap align-items-center gap-2">
       {% for rr in dp.ready_to_read %}
@@ -230,7 +257,7 @@
       <form method="post" action="/deep/mark-read" class="d-inline">
         <input type="hidden" name="analysis_ids" value="{{ dp.ready_to_read|map(attribute='id')|join(',') }}" />
         <input type="hidden" name="return_to" value="/" />
-        <button type="submit" class="btn btn-sm btn-ghost-secondary" title="Marcar todos como leídos">Ocultar</button>
+        <button type="submit" class="btn btn-sm btn-ghost-secondary" title="{{ _('Marcar todos como leídos', 'Mark all as read') }}">{{ _('Ocultar', 'Hide') }}</button>
       </form>
     </div>
   </div>
@@ -242,23 +269,35 @@
   <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2 small">
     <div>
       {% if dp.in_progress %}
-        <div><strong>DEEP en curso:</strong> {{ dp.in_progress|join(', ') }}.</div>
+        <div><strong>{{ _('DEEP en curso:', 'DEEP in progress:') }}</strong> {{ dp.in_progress|join(', ') }}.</div>
       {% endif %}
       {% if dp.unfinished %}
-        <div><strong>DEEP a medias:</strong> {{ dp.unfinished|join(', ') }}. Pulsa «Continuar DEEP» o cancélalos en <a href="/deep">DEEP</a>.</div>
+        {% if current_lang() == 'en' %}
+          <div><strong>Incomplete DEEP:</strong> {{ dp.unfinished|join(', ') }}. Click "Continue DEEP" or cancel them in <a href="/deep">DEEP</a>.</div>
+        {% else %}
+          <div><strong>DEEP a medias:</strong> {{ dp.unfinished|join(', ') }}. Pulsa «Continuar DEEP» o cancélalos en <a href="/deep">DEEP</a>.</div>
+        {% endif %}
       {% endif %}
       {% if dp.failed %}
-        <div><strong>DEEP con error:</strong> {{ dp.failed|join(', ') }}. Revisa el motivo y cancélalos o relánzalos en <a href="/deep">DEEP</a>.</div>
+        {% if current_lang() == 'en' %}
+          <div><strong>DEEP failed:</strong> {{ dp.failed|join(', ') }}. Review the reason and cancel or re-run them in <a href="/deep">DEEP</a>.</div>
+        {% else %}
+          <div><strong>DEEP con error:</strong> {{ dp.failed|join(', ') }}. Revisa el motivo y cancélalos o relánzalos en <a href="/deep">DEEP</a>.</div>
+        {% endif %}
       {% endif %}
       {% if dp.paused_in_progress %}
-        <div><strong>DEEP en pausa (requiere LLM):</strong> {{ dp.paused_in_progress|join(', ') }}. Activa el modo con LLM en <a href="/settings">Ajustes</a> para reanudarlos.</div>
+        {% if current_lang() == 'en' %}
+          <div><strong>DEEP paused (requires LLM):</strong> {{ dp.paused_in_progress|join(', ') }}. Enable LLM mode in <a href="/settings">Settings</a> to resume them.</div>
+        {% else %}
+          <div><strong>DEEP en pausa (requiere LLM):</strong> {{ dp.paused_in_progress|join(', ') }}. Activa el modo con LLM en <a href="/settings">Ajustes</a> para reanudarlos.</div>
+        {% endif %}
       {% endif %}
     </div>
     {% if dp.unfinished and not dp.in_progress and dp.llm_enabled and (dp.answered or not dp.waiting) %}
       <form hx-post="/jobs/run" hx-target="#home-update-banner" hx-swap="innerHTML" class="d-inline">
         <input type="hidden" name="action" value="deep_resume" />
         <input type="hidden" name="inline_banner" value="1" />
-        <button type="submit" class="btn btn-primary btn-sm">Continuar DEEP</button>
+        <button type="submit" class="btn btn-primary btn-sm">{{ _('Continuar DEEP', 'Continue DEEP') }}</button>
       </form>
     {% endif %}
   </div>
@@ -271,13 +310,13 @@
     <div class="card h-100">
       <div class="card-header d-flex align-items-center justify-content-between">
         <div>
-          <span class="hm-eyebrow">Resumen patrimonial</span>
-          <h3 class="card-title m-0">Tu Cartera</h3>
+          <span class="hm-eyebrow">{{ _('Resumen patrimonial', 'Portfolio overview') }}</span>
+          <h3 class="card-title m-0">{{ _('Tu Cartera', 'Your Portfolio') }}</h3>
         </div>
         <div class="d-flex flex-wrap gap-2">
-          <a href="/portfolio?tab=dinero-nuevo" class="btn btn-sm btn-outline-primary">Dinero nuevo</a>
+          <a href="/portfolio?tab=dinero-nuevo" class="btn btn-sm btn-outline-primary">{{ _('Dinero nuevo', 'New money') }}</a>
           <a href="/watchlist" class="btn btn-sm btn-outline-secondary">Watchlist ({{ summary.watchlist_count }})</a>
-          <a href="/portfolio" class="btn btn-sm btn-primary">Abrir Cartera →</a>
+          <a href="/portfolio" class="btn btn-sm btn-primary">{{ _('Abrir Cartera →', 'Open Portfolio →') }}</a>
         </div>
       </div>
       <div class="card-body">
@@ -286,12 +325,12 @@
           <div class="col-md-7">
             <div class="row g-3">
               <div class="col-6">
-                <div class="hm-kpi-label">Capital invertido</div>
+                <div class="hm-kpi-label">{{ _('Capital invertido', 'Invested capital') }}</div>
                 <div class="hm-kpi-value text-nowrap" style="font-size:1.35rem;">{{ pf.total_value_eur|eur(2) }}</div>
                 <div class="hm-kpi-sub num">{{ pf.total_value_usd|usd(0) }} · {{ pf.open_count }} pos.</div>
               </div>
               <div class="col-6">
-                <div class="hm-kpi-label">Liquidez declarada</div>
+                <div class="hm-kpi-label">{{ _('Liquidez declarada', 'Declared cash') }}</div>
                 <div class="hm-kpi-value text-nowrap" style="font-size:1.35rem;">{{ pf.cash_eur|eur(2) }}</div>
                 <div class="hm-kpi-sub num">Total: {{ pf.capital_eur|eur(2) }}</div>
               </div>
@@ -303,22 +342,22 @@
                 <div class="hm-kpi-sub num">S&amp;P 500: {{ pf.spy_twr_eur|pct(1, true) }}</div>
               </div>
               <div class="col-6">
-                <div class="hm-kpi-label">Rent. esperada hoy</div>
+                <div class="hm-kpi-label">{{ _('Rent. esperada hoy', 'Expected return today') }}</div>
                 <div class="h3 mb-0 mt-1 num" style="color:var(--hm-brand);">{{ pf.weighted_expected_return|pct(1) }}</div>
                 <div class="hm-kpi-sub num">Beta {{ pf.weighted_beta|num(2) }} · DEEP {{ pf.deep_coverage_weight|pct(0) }}</div>
               </div>
             </div>
           </div>
           <div class="col-md-5">
-            <div id="home-pf-donut" style="width:100%;height:190px;" aria-label="Reparto de tu cartera"></div>
+            <div id="home-pf-donut" role="img" style="width:100%;height:190px;" aria-label="{{ _('Reparto de tu cartera', 'Your portfolio allocation') }}"></div>
           </div>
         </div>
         {% else %}
         <div class="py-3 text-secondary">
-          Todavía no hay posiciones abiertas en tu Cartera.
+          {{ _('Todavía no hay posiciones abiertas en tu Cartera.', 'There are no open positions in your Portfolio yet.') }}
           <div class="mt-3 d-flex flex-wrap gap-2">
-            <a href="/portfolio" class="btn btn-sm btn-primary">Registrar primera operación</a>
-            <a href="/deep" class="btn btn-sm btn-outline-secondary">Explorar análisis DEEP ({{ summary.deep_count }})</a>
+            <a href="/portfolio" class="btn btn-sm btn-primary">{{ _('Registrar primera operación', 'Record first trade') }}</a>
+            <a href="/deep" class="btn btn-sm btn-outline-secondary">{% if current_lang() == 'en' %}Explore DEEP analyses ({{ summary.deep_count }}){% else %}Explorar análisis DEEP ({{ summary.deep_count }}){% endif %}</a>
           </div>
         </div>
         {% endif %}
@@ -330,10 +369,10 @@
     <div class="card h-100">
       <div class="card-header d-flex align-items-center justify-content-between">
         <div>
-          <span class="hm-eyebrow">Clima de mercado</span>
-          <h3 class="card-title m-0">Escenario Macro</h3>
+          <span class="hm-eyebrow">{{ _('Clima de mercado', 'Market climate') }}</span>
+          <h3 class="card-title m-0">{{ _('Escenario Macro', 'Macro Scenario') }}</h3>
         </div>
-        <a href="/macro" class="btn btn-sm btn-outline-secondary">Ver informe →</a>
+        <a href="/macro" class="btn btn-sm btn-outline-secondary">{{ _('Ver informe →', 'View report →') }}</a>
       </div>
       <div class="card-body d-flex flex-column justify-content-between">
         {% if m %}
@@ -341,47 +380,51 @@
           <div class="mb-3">
             {% if m.tactical.alert_level %}
               <span class="fed-pill fed-pill-{{ 'red' if m.tactical.alert_level >= 3 else 'amber' }}">
-                Nivel {{ m.tactical.alert_level }}/3 · {{ m.tactical.alert_label }}
+                {{ _('Nivel', 'Level') }} {{ m.tactical.alert_level }}/3 · {{ m.tactical.alert_label }}
               </span>
             {% else %}
-              <span class="fed-pill fed-pill-green">Entorno normal</span>
+              <span class="fed-pill fed-pill-green">{{ _('Entorno normal', 'Normal environment') }}</span>
             {% endif %}
             <span class="text-secondary small ms-2 num">{{ summary.macro.selected }}</span>
           </div>
           <div class="row g-2 small">
             <div class="col-6">
               <div class="p-2 rounded" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
-                <div class="text-secondary" style="font-size:0.7rem;">Bono EE. UU. 10A</div>
+                <div class="text-secondary" style="font-size:0.7rem;">{{ _('Bono EE. UU. 10A', 'US 10Y Treasury') }}</div>
                 <div class="fw-bold num">{{ m.rates.us10y.value|pts(2) }}</div>
               </div>
             </div>
             <div class="col-6">
               <div class="p-2 rounded" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
-                <div class="text-secondary" style="font-size:0.7rem;">Crédito HY</div>
+                <div class="text-secondary" style="font-size:0.7rem;">{{ _('Crédito HY', 'HY Credit') }}</div>
                 <div class="fw-bold num">{{ m.credit.hy_oas.value|pts(2) }}</div>
               </div>
             </div>
             <div class="col-6">
               <div class="p-2 rounded" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
-                <div class="text-secondary" style="font-size:0.7rem;">Volatilidad VIX</div>
+                <div class="text-secondary" style="font-size:0.7rem;">{{ _('Volatilidad VIX', 'VIX Volatility') }}</div>
                 <div class="fw-bold num">{{ m.tactical.vix.value|num(1) }}</div>
               </div>
             </div>
             <div class="col-6">
               <div class="p-2 rounded" style="background:var(--hm-surface-subtle);border:1px solid var(--hm-border);">
-                <div class="text-secondary" style="font-size:0.7rem;">SPY (desde máx. 52s)</div>
+                <div class="text-secondary" style="font-size:0.7rem;">{{ _('SPY (desde máx. 52s)', 'SPY (from 52w high)') }}</div>
                 <div class="fw-bold num">{{ m.tactical.spy_drawdown_52w|pct(1, true) }}</div>
               </div>
             </div>
           </div>
         </div>
         <div class="small text-secondary mt-3 pt-2 border-top d-flex justify-content-between">
-          <span>Tipos: <strong>{{ m.rates.level|state }}</strong></span>
-          <span>Crédito: <strong>{{ m.credit.state|state }}</strong></span>
+          <span>{{ _('Tipos:', 'Rates:') }} <strong>{{ m.rates.level|state }}</strong></span>
+          <span>{{ _('Crédito:', 'Credit:') }} <strong>{{ m.credit.state|state }}</strong></span>
         </div>
         {% else %}
         <div class="text-secondary small py-2">
-          Aún no hay corte Macro registrado. <a href="/macro">Abrir Macro →</a>
+          {% if current_lang() == 'en' %}
+            No Macro snapshot recorded yet. <a href="/macro">Open Macro →</a>
+          {% else %}
+            Aún no hay corte Macro registrado. <a href="/macro">Abrir Macro →</a>
+          {% endif %}
         </div>
         {% endif %}
       </div>
@@ -389,115 +432,132 @@
   </div>
 </div>
 
-<!-- ROW 2: Siguientes pasos recomendados (8 cols) + Próximos 15 días (4 cols, nunca más alto que Siguientes pasos) -->
-{% if summary.recommended_tasks %}
+<!-- ROW 2: Symmetric 2-column row: Recommended next steps (8 cols) + Compact Calendar & Next 15 days (4 cols) -->
 {% set _task_badges = {
-  'review_deep': 'Revisar DEEP',
-  'run_technical_exit': 'Salida técnica',
+  'review_deep': _('Revisar DEEP', 'Review DEEP'),
+  'run_technical_exit': _('Salida técnica', 'Technical exit'),
   'macro_update': 'Macro',
+  'macro_incomplete': 'Macro',
   'review_watchlist': 'Watchlist',
   'run_fast': 'FAST',
-  'run_technical': 'Técnico',
+  'run_technical': _('Técnico', 'Technical'),
   'run_deep': 'DEEP'
 } %}
-<div class="row row-cards mb-4 align-items-start">
+{% set hcal = summary.home_calendar %}
+<div class="row row-cards mb-4">
   <div class="col-lg-8">
-    <div class="card" id="home-steps-card">
+    <div class="card h-100 d-flex flex-column" id="home-steps-card">
       <div class="card-header d-flex align-items-center justify-content-between">
-        <h3 class="card-title m-0">Siguientes pasos recomendados</h3>
+        <h3 class="card-title m-0">{{ _('Siguientes pasos recomendados', 'Recommended next steps') }}</h3>
+        {% if summary.recommended_tasks %}
+          <span class="fed-pill fed-pill-none num">{{ summary.recommended_tasks|length }}</span>
+        {% else %}
+          <span class="fed-pill fed-pill-green">{{ _('Al día', 'Up to date') }}</span>
+        {% endif %}
       </div>
-      <div class="list-group list-group-flush">
+      {% if summary.recommended_tasks %}
+      <div class="list-group list-group-flush hm-scroll-panel flex-grow-1" style="max-block-size: 390px;">
         {% for t in summary.recommended_tasks %}
         <div class="list-group-item py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
           <div style="min-width:220px;flex:1;">
-            <span class="fed-pill fed-pill-{{ t.severity or 'amber' }} me-2">{{ _task_badges.get(t.kind, 'Acción') }}</span>
+            <span class="fed-pill fed-pill-{{ t.severity or 'amber' }} me-2">{{ _task_badges.get(t.kind, _('Acción', 'Action')) }}</span>
             <strong class="small">{{ t.title }}</strong>
             <div class="text-secondary small mt-1">{{ t.detail }}</div>
           </div>
-          <a href="{{ t.url }}" class="btn btn-sm {% if t.severity == 'red' %}btn-danger{% else %}btn-outline-primary{% endif %} flex-shrink-0">{{ t.cta or 'Ir' }} →</a>
+          <a href="{{ t.url }}" class="btn btn-sm {% if t.severity == 'red' %}btn-danger{% else %}btn-outline-primary{% endif %} flex-shrink-0">{{ t.cta or _('Ir', 'Go') }} →</a>
         </div>
         {% endfor %}
       </div>
+      {% else %}
+      <div class="card-body d-flex flex-column justify-content-center text-secondary small">
+        <div class="fw-medium text-body mb-1">{{ _('Todo al día en tu flujo de análisis.', 'Your research workflow is up to date.') }}</div>
+        <div>{{ _('No hay revisiones pendientes ni cortes FAST caducados en este momento.', 'There are no pending reviews or stale FAST runs right now.') }}</div>
+      </div>
+      {% endif %}
     </div>
   </div>
 
   <div class="col-lg-4">
-    <div class="card" id="home-upcoming-card">
+    <div class="card h-100 d-flex flex-column" id="home-upcoming-card">
       <div class="card-header d-flex align-items-center justify-content-between">
-        <h3 class="card-title m-0">Próximos {{ summary.upcoming_days or 15 }} días</h3>
-        <a href="/journal?tab=calendario" class="btn btn-sm btn-outline-secondary">Calendario →</a>
+        <h3 class="card-title m-0">{% if current_lang() == 'en' %}Next {{ summary.upcoming_days or 15 }} days{% else %}Próximos {{ summary.upcoming_days or 15 }} días{% endif %}</h3>
+        <a href="/journal?tab=calendario" class="btn btn-sm btn-outline-secondary">{{ _('Calendario →', 'Calendar →') }}</a>
       </div>
+
+      {% if hcal %}
+      <div class="hm-minical border-bottom">
+        <div class="hm-minical-head">
+          <span>{{ hcal.month_label }}</span>
+          <span class="d-inline-flex align-items-center gap-2 fw-normal text-secondary" style="font-size:0.68rem;">
+            <span><span class="hm-minical-dot is-earnings d-inline-block me-1"></span>{{ _('Res.', 'Earn.') }}</span>
+            <span><span class="hm-minical-dot is-div d-inline-block me-1"></span>{{ _('Div.', 'Div.') }}</span>
+            <span><span class="hm-minical-dot is-milestone d-inline-block me-1"></span>{{ _('Hito', 'DEEP') }}</span>
+          </span>
+        </div>
+        <div class="hm-minical-grid" role="group" aria-label="{{ hcal.month_label }}">
+          {% for dow in hcal.weekdays %}
+            <div class="hm-minical-dow">{{ dow }}</div>
+          {% endfor %}
+          {% for wk in hcal.weeks %}
+            {% for cell in wk %}
+              {% if cell.events %}
+                <a href="{{ cell.events[0].url }}"
+                   class="hm-minical-cell has-events {% if not cell.in_month %}is-outside{% endif %} {% if cell.is_today %}is-today{% endif %}"
+                   aria-label="{{ cell.day }} · {{ cell.iso }} · {{ cell.tip }}" title="{{ cell.iso }} · {{ cell.tip }}">
+                  <span>{{ cell.day }}</span>
+                  <span class="hm-minical-dots">{% for dt in cell.dots %}<span class="hm-minical-dot {{ dt }}"></span>{% endfor %}</span>
+                </a>
+              {% else %}
+                <span class="hm-minical-cell {% if not cell.in_month %}is-outside{% endif %} {% if cell.is_today %}is-today{% endif %}">
+                  <span>{{ cell.day }}</span>
+                  <span class="hm-minical-dots"></span>
+                </span>
+              {% endif %}
+            {% endfor %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
       {% if summary.upcoming_15d %}
-      <div class="list-group list-group-flush" id="home-upcoming-list">
+      <div class="list-group list-group-flush hm-scroll-panel flex-grow-1" style="max-block-size: 168px;" id="home-upcoming-list">
         {% for ev in summary.upcoming_15d %}
         <a href="{{ ev.url }}" class="list-group-item list-group-item-action py-2">
           <div class="d-flex justify-content-between align-items-center gap-2 small">
-            <div>
+            <div class="min-w-0 text-truncate">
               <strong>{{ ev.ticker }} · {{ ev.kind }}</strong>
-              <span class="fed-pill {% if ev.status == 'confirmed' %}fed-pill-green{% else %}fed-pill-none{% endif %} ms-1" style="font-size:0.68rem;">
-                {{ ev.status_es or ('Confirmada' if ev.status == 'confirmed' else 'Estimada') }}
+              <span class="fed-pill {% if ev.status == 'confirmed' %}fed-pill-green{% else %}fed-pill-none{% endif %} ms-1" style="font-size:0.65rem;padding:0.12rem 0.45rem;">
+                {% if current_lang() == 'en' %}{{ 'Confirmed' if ev.status == 'confirmed' else ('Estimated' if ev.status else ev.status_es) }}{% else %}{{ ev.status_es or ('Confirmada' if ev.status == 'confirmed' else 'Estimada') }}{% endif %}
               </span>
             </div>
-            <span class="num text-secondary text-nowrap flex-shrink-0">{{ ev.date }}</span>
+            <span class="num text-secondary text-nowrap flex-shrink-0" style="font-size:0.75rem;">{{ ev.date }}</span>
           </div>
-          <div class="text-secondary small text-wrap mt-1">{{ ev.title }}</div>
+          {% if ev.title %}<div class="text-secondary text-truncate mt-1" style="font-size:0.74rem;" title="{{ ev.title }}">{{ ev.title }}</div>{% endif %}
         </a>
         {% endfor %}
       </div>
-      <div class="card-footer py-2 small text-center d-none" id="home-upcoming-more">
-        <a href="/journal?tab=calendario" class="text-decoration-none">Ver todos en Calendario →</a>
-      </div>
       {% else %}
-      <div class="card-body text-secondary small">
-        Sin resultados, dividendos ni hitos en los próximos {{ summary.upcoming_days or 15 }} días.
-        <div class="mt-2"><a href="/journal?tab=calendario">Abrir calendario →</a></div>
+      <div class="card-body py-3 text-secondary small d-flex align-items-center">
+        {% if current_lang() == 'en' %}No earnings, dividends, or milestones in the next {{ summary.upcoming_days or 15 }} days.{% else %}Sin resultados, dividendos ni hitos en los próximos {{ summary.upcoming_days or 15 }} días.{% endif %}
       </div>
       {% endif %}
     </div>
   </div>
 </div>
-{% else %}
-<div class="card mb-4">
-  <div class="card-header d-flex align-items-center justify-content-between">
-    <h3 class="card-title m-0">Próximos {{ summary.upcoming_days or 15 }} días</h3>
-    <a href="/journal?tab=calendario" class="btn btn-sm btn-outline-secondary">Calendario →</a>
-  </div>
-  {% if summary.upcoming_15d %}
-  <div class="list-group list-group-flush">
-    {% for ev in summary.upcoming_15d[:5] %}
-    <a href="{{ ev.url }}" class="list-group-item list-group-item-action py-2 d-flex flex-wrap justify-content-between align-items-center gap-2 small">
-      <div>
-        <strong>{{ ev.ticker }} · {{ ev.kind }}</strong>
-        <span class="fed-pill {% if ev.status == 'confirmed' %}fed-pill-green{% else %}fed-pill-none{% endif %} ms-1" style="font-size:0.68rem;">
-          {{ ev.status_es or ('Confirmada' if ev.status == 'confirmed' else 'Estimada') }}
-        </span>
-        <span class="text-secondary ms-2">{{ ev.title }}</span>
-      </div>
-      <span class="num text-secondary text-nowrap">{{ ev.date }}</span>
-    </a>
-    {% endfor %}
-  </div>
-  {% else %}
-  <div class="card-body text-secondary small">
-    Sin resultados, dividendos ni hitos en los próximos {{ summary.upcoming_days or 15 }} días.
-  </div>
-  {% endif %}
-</div>
-{% endif %}
 
 <!-- ROW 3: Requiere tu atención (ancho completo) -->
 <div class="card mb-4">
   <div class="card-header d-flex align-items-center justify-content-between">
-    <h3 class="card-title m-0">Requiere tu atención</h3>
+    <h3 class="card-title m-0">{{ _('Requiere tu atención', 'Requires your attention') }}</h3>
     <div class="d-flex align-items-center gap-2">
       {% if summary.needs_review %}
-        <span class="fed-pill fed-pill-red">{{ summary.needs_review|length }} revisión</span>
+        <span class="fed-pill fed-pill-red">{{ summary.needs_review|length }} {{ _('revisión', 'review') }}</span>
       {% endif %}
       {% if summary.context_items %}
-        <span class="fed-pill fed-pill-amber">{{ summary.context_items|length }} avisos</span>
+        <span class="fed-pill fed-pill-amber">{{ summary.context_items|length }} {{ _('avisos', 'notices') }}</span>
       {% endif %}
       {% if not summary.needs_review and not summary.context_items %}
-        <span class="fed-pill fed-pill-green">Sin urgencias</span>
+        <span class="fed-pill fed-pill-green">{{ _('Sin urgencias', 'No urgent items') }}</span>
       {% endif %}
     </div>
   </div>
@@ -507,9 +567,9 @@
     {% for item in summary.needs_review %}
     <div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2 py-3">
       <div style="min-width:220px;flex:1;">
-        <span class="fed-pill fed-pill-red me-2">{{ item.pill or ('Revisar DEEP' if item.recommends_deep else 'Atención') }}</span>
+        <span class="fed-pill fed-pill-red me-2">{{ item.pill or (_('Revisar DEEP', 'Review DEEP') if item.recommends_deep else _('Atención', 'Attention')) }}</span>
         {% if item.needs_llm_review %}
-          <span class="fed-pill fed-pill-amber me-1">Necesita LLM</span>
+          <span class="fed-pill fed-pill-amber me-1">{{ _('Necesita LLM', 'Needs LLM') }}</span>
         {% endif %}
         <strong>{{ item.title }}</strong>
         {% if item.event_date %}<span class="text-secondary small ms-2 num">{{ item.event_date }}</span>{% endif %}
@@ -517,13 +577,13 @@
       </div>
       <div class="d-flex align-items-center gap-2 flex-shrink-0">
         {% if item.url %}
-          <a href="{{ item.url }}" {% if item.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm {% if item.recommends_deep %}btn-danger{% else %}btn-outline-primary{% endif %}">{{ item.cta or 'Ver' }} →</a>
+          <a href="{{ item.url }}" {% if item.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm {% if item.recommends_deep %}btn-danger{% else %}btn-outline-primary{% endif %}">{{ item.cta or _('Ver', 'View') }} →</a>
         {% endif %}
         {% if item.event_id %}
         <form method="post" action="/monitoring/events/{{ item.event_id }}/status" class="d-inline">
           <input type="hidden" name="status" value="dismissed" />
           <input type="hidden" name="return_to" value="/" />
-          <button type="submit" class="btn btn-sm btn-outline-secondary">Descartar</button>
+          <button type="submit" class="btn btn-sm btn-outline-secondary" title="{{ _('Descartar cierra este aviso de empresa en todas las estrategias que lo tenían pendiente; se puede reabrir desde el historial de la ficha.', 'Dismissing closes this company alert in every strategy where it was pending; it can be reopened from the company page history.') }}">{{ _('Descartar', 'Dismiss') }}</button>
         </form>
         {% endif %}
       </div>
@@ -538,7 +598,7 @@
     <div class="list-group-item d-flex flex-wrap align-items-center justify-content-between gap-2 py-2">
       <div style="min-width:220px;flex:1;">
         <span class="fed-pill fed-pill-{{ item.severity or 'none' }} me-2">
-          {% if item.severity == 'green' %}Oportunidad{% elif item.severity == 'amber' %}Aviso{% else %}Info{% endif %}
+          {% if item.severity == 'green' %}{{ _('Oportunidad', 'Opportunity') }}{% elif item.severity == 'amber' %}{{ _('Aviso', 'Notice') }}{% else %}Info{% endif %}
         </span>
         <strong class="small">{{ item.title }}</strong>
         {% if item.event_date %}<span class="text-secondary small ms-2 num">{{ item.event_date }}</span>{% endif %}
@@ -546,13 +606,13 @@
       </div>
       <div class="d-flex align-items-center gap-2 flex-shrink-0">
         {% if item.url %}
-          <a href="{{ item.url }}" {% if item.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-outline-secondary">{{ item.cta or 'Ver' }} →</a>
+          <a href="{{ item.url }}" {% if item.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-outline-secondary">{{ item.cta or _('Ver', 'View') }} →</a>
         {% endif %}
         {% if item.event_id %}
         <form method="post" action="/monitoring/events/{{ item.event_id }}/status" class="d-inline">
           <input type="hidden" name="status" value="dismissed" />
           <input type="hidden" name="return_to" value="/" />
-          <button type="submit" class="btn btn-sm btn-ghost-secondary">Ocultar</button>
+          <button type="submit" class="btn btn-sm btn-ghost-secondary" title="{{ _('Descartar cierra este aviso de empresa en todas las estrategias que lo tenían pendiente; se puede reabrir desde el historial de la ficha.', 'Dismissing closes this company alert in every strategy where it was pending; it can be reopened from the company page history.') }}">{{ _('Ocultar', 'Hide') }}</button>
         </form>
         {% endif %}
       </div>
@@ -563,7 +623,7 @@
 
   {% if not summary.needs_review and not summary.context_items %}
   <div class="card-body py-4 text-secondary small">
-    Todo en calma: no hay avisos ni disparadores abiertos en tus empresas seguidas.
+    {{ _('Todo en calma: no hay avisos ni disparadores abiertos en tus empresas seguidas.', 'All quiet: no open notices or triggers in your tracked companies.') }}
   </div>
   {% endif %}
 
@@ -571,12 +631,12 @@
   <div class="card-footer py-3">
     <details>
       <summary class="small text-secondary" style="cursor:pointer;">
-        Sin novedades ({{ summary.quiet_companies|length }} empresa(s))
+        {% if current_lang() == 'en' %}No updates ({{ summary.quiet_companies|length }} company(ies)){% else %}Sin novedades ({{ summary.quiet_companies|length }} empresa(s)){% endif %}
       </summary>
       <div class="d-flex flex-wrap gap-2 mt-2">
         {% for qc in summary.quiet_companies %}
           <a href="/company/{{ qc.ticker }}?from=dashboard" class="fed-pill fed-pill-none text-decoration-none">
-            {{ qc.ticker }} · {{ 'Cartera' if qc.in_portfolio else 'Watchlist' }}
+            {{ qc.ticker }} · {{ _('Cartera', 'Portfolio') if qc.in_portfolio else 'Watchlist' }}
           </a>
         {% endfor %}
       </div>
@@ -589,8 +649,8 @@
 {% if summary.discover %}
 <div>
   <div class="d-flex align-items-center justify-content-between mb-2">
-    <h3 class="hm-section-title m-0" style="font-size:1.04rem;">Descubrir en FAST</h3>
-    <a href="/fast" class="small text-decoration-none">Explorar todas en FAST →</a>
+    <h3 class="hm-section-title m-0" style="font-size:1.04rem;">{{ _('Descubrir en FAST', 'Discover in FAST') }}</h3>
+    <a href="/fast" class="small text-decoration-none">{{ _('Explorar todas en FAST →', 'Explore all in FAST →') }}</a>
   </div>
   <div class="row g-3">
     {% for d in summary.discover %}
@@ -600,10 +660,10 @@
           <div class="d-flex align-items-center justify-content-between mb-1">
             <span class="fw-bold">{{ d.label }}</span>
             {% if d.age_days is not none %}
-              <span class="small {{ 'text-warning fw-semibold' if d.age_days > 45 else 'text-secondary' }}">hace {{ d.age_days }} d</span>
+              <span class="small {{ 'text-warning fw-semibold' if d.age_days > 45 else 'text-secondary' }}">{% if current_lang() == 'en' %}{{ d.age_days }}d ago{% else %}hace {{ d.age_days }} d{% endif %}</span>
             {% endif %}
           </div>
-          <div class="small text-secondary mb-2 num">Corte {{ d.cutoff }} · {{ d.scored }} puntuadas</div>
+          <div class="small text-secondary mb-2 num">{% if current_lang() == 'en' %}Cutoff {{ d.cutoff }} · {{ d.scored }} scored{% else %}Corte {{ d.cutoff }} · {{ d.scored }} puntuadas{% endif %}</div>
           <div class="d-flex flex-wrap gap-2">
             <span class="fed-pill fed-pill-green">{{ d.auto }} auto (≥ {{ d.auto_threshold|num(0) }})</span>
             <span class="fed-pill fed-pill-gold">{{ d.manual }} manual ({{ d.manual_threshold|num(0) }}–{{ d.auto_threshold|num(0) }})</span>
@@ -619,49 +679,13 @@
 {% endblock %}
 
 {% block scripts %}
-{% if active_tab|default('resumen') == 'resumen' %}
-<script>
-(function() {
-  function clampUpcoming() {
-    var steps = document.getElementById("home-steps-card");
-    var upCard = document.getElementById("home-upcoming-card");
-    var list = document.getElementById("home-upcoming-list");
-    var more = document.getElementById("home-upcoming-more");
-    if (!steps || !upCard || !list) return;
-    var items = Array.prototype.slice.call(list.children);
-    items.forEach(function(el) { el.classList.remove("d-none"); });
-    if (more) more.classList.add("d-none");
-    if (window.innerWidth < 992 || items.length <= 1) return;
-    var maxH = steps.getBoundingClientRect().height;
-    var hidden = 0;
-    for (var i = items.length - 1; i >= 1; i--) {
-      if (upCard.getBoundingClientRect().height <= maxH + 1) break;
-      items[i].classList.add("d-none");
-      hidden++;
-      if (more && hidden === 1) {
-        more.classList.remove("d-none");
-        more.querySelector("a").textContent = "Ver " + hidden + " más en Calendario →";
-      }
-    }
-    if (hidden > 0 && more) {
-      more.querySelector("a").textContent = "Ver " + hidden + " más en Calendario →";
-      if (upCard.getBoundingClientRect().height > maxH + 1 && items.length - hidden > 1) {
-        items[items.length - hidden - 1].classList.add("d-none");
-        hidden++;
-        more.querySelector("a").textContent = "Ver " + hidden + " más en Calendario →";
-      }
-    }
-  }
-  clampUpcoming();
-  window.addEventListener("resize", clampUpcoming);
-})();
-</script>
-{% endif %}
 {% if active_tab|default('resumen') == 'resumen' and summary.portfolio.open_count > 0 %}
 <script>
 (function() {
   var SLICES = {{ summary.portfolio_slices|default([])|tojson_safe|safe }};
   var CASH_EUR = {{ summary.portfolio.cash_eur|default(0)|tojson_safe|safe }};
+  var CASH_LABEL = {{ _('Liquidez', 'Cash')|tojson }};
+  var NUM_LOCALE = {{ ('en-US' if current_lang() == 'en' else 'es-ES')|tojson }};
   var chart = null;
   function renderDonut() {
     var el = document.getElementById("home-pf-donut");
@@ -669,7 +693,7 @@
     if (chart) chart.dispose();
     var dark = document.documentElement.getAttribute("data-bs-theme") === "dark";
     var data = SLICES.map(function(s) { return { name: s.name, value: s.value }; });
-    if (CASH_EUR > 0) data.push({ name: "Liquidez", value: Number(CASH_EUR.toFixed(2)) });
+    if (CASH_EUR > 0) data.push({ name: CASH_LABEL, value: Number(CASH_EUR.toFixed(2)) });
     var palette = ["#166534", "#b47818", "#0f766e", "#2563eb", "#7c3aed", "#c2410c", dark ? "#475569" : "#cfc5b4"];
     chart = echarts.init(el);
     chart.setOption({
@@ -678,7 +702,7 @@
       tooltip: {
         trigger: "item",
         formatter: function(p) {
-          return "<strong>" + p.name + "</strong>: " + Number(p.value).toLocaleString("es-ES", { maximumFractionDigits: 0 }) + " € (" + p.percent + " %)";
+          return "<strong>" + p.name + "</strong>: " + Number(p.value).toLocaleString(NUM_LOCALE, { maximumFractionDigits: 0 }) + " € (" + p.percent + " %)";
         }
       },
       legend: {

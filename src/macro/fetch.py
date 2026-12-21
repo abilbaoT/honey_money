@@ -2,7 +2,7 @@
 
 Never looks ahead of `cutoff`. In offline mode reads strictly from `data/cache/macro/`.
 """
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 import logging
 import os
@@ -28,10 +28,36 @@ def cache_dir() -> Path:
 
 
 def _is_fresh(path: Path, max_age_hours: float) -> bool:
+    """A cached download is reused for `max_age_hours`, but never past the next US session close:
+    an intraday file is stale as soon as the session it was taken in has closed."""
+    from src.fetch.sessions import closed_since
+
     if not path.is_file():
         return False
-    age_sec = datetime.now().timestamp() - path.stat().st_mtime
-    return age_sec < max_age_hours * 3600.0
+    mtime = path.stat().st_mtime
+    if datetime.now().timestamp() - mtime >= max_age_hours * 3600.0:
+        return False
+    return not closed_since(datetime.fromtimestamp(mtime).astimezone())
+
+
+def _cache_path(key: str, cfg: Dict[str, Any]) -> Optional[Path]:
+    if key in cfg["fred"]["series"]:
+        return cache_dir() / f"fred_{cfg['fred']['series'][key]['id']}.csv"
+    if key in cfg["yahoo"]["series"]:
+        sym = cfg["yahoo"]["series"][key]["symbol"]
+        return cache_dir() / f"yahoo_{sym.replace('^', '').replace('/', '_').upper()}.csv"
+    return None
+
+
+def series_downloads(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[str]]:
+    """When each series was last downloaded (UTC, from its cache file), None when never."""
+    c = cfg or load()
+    out: Dict[str, Optional[str]] = {}
+    for key in list(c["fred"]["series"]) + list(c["yahoo"]["series"]):
+        path = _cache_path(key, c)
+        out[key] = (datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec="seconds")
+                    if path is not None and path.is_file() else None)
+    return out
 
 
 def _parse_csv(path: Path, cutoff: str) -> SeriesPoints:
@@ -94,6 +120,8 @@ def fetch_fred(series_id: str, cutoff: str, online: bool = True) -> SeriesPoints
 
 def fetch_yahoo(symbol: str, cutoff: str, online: bool = True) -> SeriesPoints:
     cfg = load()
+    from src.fetch.market_data import closed_cutoff
+    cutoff = closed_cutoff(cutoff)
     safe = symbol.replace("^", "").replace("/", "_").upper()
     dest = cache_dir() / f"yahoo_{safe}.csv"
     if online and not _is_fresh(dest, cfg["cache_max_age_hours"]):
@@ -110,7 +138,7 @@ def fetch_yahoo(symbol: str, cutoff: str, online: bool = True) -> SeriesPoints:
                 pts = [
                     (idx.strftime("%Y-%m-%d"), float(val))
                     for idx, val in close.items()
-                    if pd.notna(val)
+                    if pd.notna(val) and idx.strftime("%Y-%m-%d") <= cutoff
                 ]
                 if pts:
                     _write_csv(dest, pts)
@@ -128,6 +156,63 @@ def load_all_series(cutoff: str, online: bool = True) -> Dict[str, SeriesPoints]
     for key, spec in cfg["yahoo"]["series"].items():
         out[key] = fetch_yahoo(spec["symbol"], cutoff, online=online)
     return out
+
+
+def nominal_gdp_by_year(cutoff: str, online: bool = True) -> Dict[int, float]:
+    """Point-in-time US Nominal GDP in USD by calendar year from FRED `GDP` (billions USD, SAAR).
+
+    FRED dates each quarter by its first day and BEA publishes the advance estimate about 30 days after
+    the quarter ends (2025-Q1 on 30 April 2025, 119 days after 1 January): a quarter counts only when
+    `release_lag_days` (config/macro.json) have passed since its first day. Releases delayed by a federal
+    shutdown (2018-Q4, 2025-Q3) still leak for a few weeks, and the values are the latest vintage.
+    Returns `{year: gdp_usd}` where each year's level is the mean of its available quarterly SAAR
+    observations multiplied by 1e9.
+    """
+    spec = load()["fred"]["series"]["us_nominal_gdp"]
+    pts = fetch_fred(spec["id"], cutoff, online=online)
+    if not pts:
+        return {}
+    try:
+        max_q_start = (date.fromisoformat(cutoff[:10]) - timedelta(days=int(spec["release_lag_days"]))).isoformat()
+    except ValueError:
+        max_q_start = cutoff[:10]
+    by_yr: Dict[int, List[float]] = {}
+    for dt, val in pts:
+        if dt <= max_q_start and val > 0:
+            try:
+                by_yr.setdefault(int(dt[:4]), []).append(float(val) * 1e9)
+            except ValueError:
+                continue
+    return {yr: sum(vs) / len(vs) for yr, vs in sorted(by_yr.items()) if vs}
+
+
+def nominal_gdp_context(
+    fy: int,
+    cutoff: str,
+    gdp_by_year: Optional[Dict[int, float]] = None,
+    online: bool = False,
+) -> Dict[str, Optional[float]]:
+    """Return US nominal GDP level (USD) and 1y/3y/5y nominal CAGRs for fiscal year `fy`."""
+    ymap = gdp_by_year if gdp_by_year is not None else nominal_gdp_by_year(cutoff, online=online)
+    if not ymap:
+        return {"gdp_usd": None, "gdp_g1": None, "gdp_g3": None, "gdp_g5": None}
+    ref_yr = fy if fy in ymap else max((y for y in ymap if y <= fy), default=None)
+    if ref_yr is None:
+        return {"gdp_usd": None, "gdp_g1": None, "gdp_g3": None, "gdp_g5": None}
+    cur = ymap[ref_yr]
+
+    def _cagr(n: int) -> Optional[float]:
+        prev = ymap.get(ref_yr - n)
+        if prev and prev > 0 and cur > 0:
+            return (cur / prev) ** (1.0 / n) - 1.0
+        return None
+
+    return {
+        "gdp_usd": cur,
+        "gdp_g1": _cagr(1),
+        "gdp_g3": _cagr(3),
+        "gdp_g5": _cagr(5),
+    }
 
 
 def fetch_finnhub_general(cutoff: str, online: bool = True) -> List[Dict[str, Any]]:

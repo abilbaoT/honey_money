@@ -63,6 +63,9 @@ def test_public_float_is_point_in_time():
     assert float_at(floats, "2015-06-30", 550) == ("2014-06-30", 5e9)      # the 2016 cover is not filed yet
     assert float_at(floats, "2016-06-30", 550) == ("2015-06-30", 9e9)
     assert float_at(floats, "2018-06-30", 550) is None                    # too old
+    floats.append(("2015-06-30", "2016-07-01", 7e9))
+    assert float_at(floats, "2016-06-30", 550) == ("2015-06-30", 9e9)
+    assert float_at(floats, "2016-07-01", 550) == ("2015-06-30", 7e9)
 
 
 def test_size_threshold_follows_the_market_level():
@@ -282,3 +285,110 @@ def test_outcome_adjusts_shares_cagr_for_split_between_cohorts(tmp_path, monkeyp
         else:
             P._W["data_end"] = old_end
         fin_splits.clear_cache()
+
+
+def test_unavailable_future_return_never_promotes_a_lower_ranked_company():
+    from src.study.returns import portfolio
+
+    df = pd.DataFrame({"t0": ["2022-06-30"] * 3, "cik": ["A", "B", "C"],
+                       "ret_1y": [None, 0.1, 0.5], "excess_1y": [None, 0.05, 0.45]})
+    result = portfolio(df, np.array([3, 2, 1]), 2, ["2022-06-30"])
+    assert result["picks"]["cik"].tolist() == ["A", "B"]
+    assert result["missing_returns"] == 1
+    assert result["n_years"] == 0 and result["cagr"] is None
+
+
+def test_later_float_cannot_promote_company_into_backtest_history(monkeypatch):
+    from types import SimpleNamespace
+    from src.study import backtest, panel, prices
+    from src.screening import parallel
+    from src.fetch import sec_universe
+
+    dates = ["2020-06-30", "2021-06-30"]
+    cfg = {"population": {"reference_date": dates[-1], "max_float_age_days": 365},
+           "backtest": {"cohorts": dates, "candidate_min_market_cap_usd": 100}}
+    scan = pd.DataFrame([dict(cik="1", name="Test", us_gaap=True,
+                              floats='[["2020-03-31","2020-05-01",99],["2021-03-31","2021-05-01",100]]')])
+    spy = pd.Series([100, 100], index=pd.to_datetime(dates))
+    monkeypatch.setattr(panel, "scan", lambda cfg, rebuild: scan)
+    monkeypatch.setattr(panel, "spy_close", lambda until, offline: spy)
+    monkeypatch.setattr(panel, "universe_tickers", lambda: {"1": "ABC"})
+    monkeypatch.setattr(panel, "price_history", lambda *args, **kwargs: SimpleNamespace(last_date=lambda: dates[-1]))
+    monkeypatch.setattr(sec_universe, "load_sic_codes", lambda: {})
+    monkeypatch.setattr(prices, "traded_price", lambda px, ticker, when: (when, 100))
+    processed = []
+
+    def capture(fn, tasks, **kwargs):
+        for chunk, _, _ in tasks:
+            processed.extend(d for company in chunk for d in company["prices"])
+        return []
+
+    monkeypatch.setattr(parallel, "parallel_map", capture)
+    backtest.run(cfg, [], 1, offline=True, rebuild=True)
+    assert processed == [dates[-1]]
+
+
+def test_spy_offline_refuses_insufficient_history_without_downloading(tmp_path, monkeypatch):
+    from src.study import panel
+
+    monkeypatch.setattr(panel.settings, "CACHE_DIR", tmp_path)
+    (tmp_path / "study").mkdir()
+    (tmp_path / "study" / "spy_close.csv").write_text("date,spy_close\n2026-01-02,100\n")
+    assert panel.spy_close("2026-01-02", offline=True).iloc[0] == 100
+    with pytest.raises(FileNotFoundError):
+        panel.spy_close("2026-02-02", offline=True)
+
+
+def test_scan_follows_zip_content_and_explicit_rebuild(tmp_path, monkeypatch):
+    import zipfile
+    from src.study import panel
+    from src.screening import parallel
+
+    path = tmp_path / "facts.zip"
+    monkeypatch.setattr(panel.settings, "FACTS_ZIP_PATH", path)
+    monkeypatch.setattr(panel.settings, "CACHE_DIR", tmp_path)
+    calls = []
+
+    def fake_scan(fn, tasks, **kwargs):
+        calls.append(path.stat().st_size)
+        with zipfile.ZipFile(path) as z:
+            yield [{"cik": z.namelist()[0][3:13]}]
+
+    monkeypatch.setattr(parallel, "parallel_map", fake_scan)
+    for cik in ("0000000001", "0000000002"):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr(f"CIK{cik}.json", "{}")
+        assert panel.scan({"study_id": "TEST"}).cik.tolist() == [cik]
+    panel.scan({"study_id": "TEST"})
+    panel.scan({"study_id": "TEST"}, rebuild=True)
+    assert len(calls) == 3 and len(set(calls)) == 1
+
+
+def test_proposed_variables_use_training_period_coverage_only():
+    from src.study.analysis import add_percentiles, variable_table
+
+    df = pd.DataFrame({"t0": ["2011-06-30"] * 60 + ["2017-06-30"] * 60,
+                       "rev_cagr_3y": [0.2] * 120, "roic_latest": [0.1] * 120, "ff12": ["Tech"] * 120,
+                       "growth": [None] * 30 + list(range(90))})
+    cfg = {"cohorts": {"train": ["2011-06-30"], "test": ["2017-06-30"], "regimes": {}},
+           "analysis": {"quantiles": 5}, "variables": {"items": {"growth": {"group": "g", "label": "g"}}}}
+    y = pd.Series([True, False] * 60)
+    row = variable_table(add_percentiles(df, ["growth"]), cfg, y, ~y).iloc[0]
+    assert row.coverage == 0.75
+    assert row.train_coverage == 0.5
+
+
+@pytest.mark.parametrize("enterprise", [-1, 0, 1])
+def test_nonpositive_ev_cannot_be_floored_into_an_investable_multiple(enterprise):
+    from types import SimpleNamespace
+    from src.study import variables
+
+    class Balance:
+        def get(self, key):
+            return SimpleNamespace(ok=True, value=enterprise if key == "enterprise_value" else 100)
+
+        def value(self, key):
+            return 100
+
+    value = variables._sales_to_ev(Balance(), {})
+    assert value == (2 if enterprise > 0 else None)

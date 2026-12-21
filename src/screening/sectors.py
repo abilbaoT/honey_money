@@ -5,7 +5,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-SECTORS_FILE = Path(__file__).resolve().parents[2] / "config" / "sectors.json"
+from src.paths import config_dir
+
+SECTORS_FILE = config_dir() / "sectors.json"
 DEFAULT = "DEFAULT"
 
 
@@ -86,12 +88,17 @@ def profile_of(sic: str, revenue_ttm: Optional[float] = None, name: str = "", co
 
 
 
-INDUSTRIES_FILE = Path(__file__).resolve().parents[2] / "config" / "industries.json"
+INDUSTRIES_FILE = config_dir() / "industries.json"
 
 
 @lru_cache(maxsize=1)
 def industries() -> Dict[str, Any]:
     return json.loads(INDUSTRIES_FILE.read_text(encoding="utf-8"))
+
+
+def industry_names():
+    cfg = industries()
+    return tuple(cfg["industries"].keys()) + (cfg["other"],)
 
 
 def industry_of(sic: str) -> str:

@@ -1,7 +1,7 @@
 """Daily OHLCV market-data fetcher with local CSV cache (Twelve Data primary + Yahoo Finance fallback).
 
 Zero extra SDK dependencies (uses `requests` + `yfinance`, both already pinned in federales).
-Never looks ahead of `cutoff`. In offline mode reads strictly from `data/cache/technical/`.
+Never looks ahead of `cutoff`. Offline mode also accepts the portfolio OHLCV cache.
 """
 from datetime import date, datetime, timedelta
 import json
@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -36,6 +37,11 @@ def _safe_name(symbol: str) -> str:
     return symbol.replace("^", "").replace("/", "_").replace(".", "-").upper()
 
 
+def _session_dates(labels: pd.Series) -> pd.Series:
+    # Provider daily labels represent exchange dates, including across UTC offset changes.
+    return pd.to_datetime(labels.astype(str).str[:10], format="%Y-%m-%d", errors="coerce")
+
+
 def validate_ohlcv(df: pd.DataFrame) -> Tuple[str, List[str], pd.DataFrame]:
     """Validates and normalizes daily OHLCV DataFrame (columns: datetime, open, high, low, close, volume)."""
     warnings: List[str] = []
@@ -50,8 +56,8 @@ def validate_ohlcv(df: pd.DataFrame) -> Tuple[str, List[str], pd.DataFrame]:
         else:
             return "INVALID", ["Falta columna datetime"], pd.DataFrame()
 
-    out["datetime"] = pd.to_datetime(out["datetime"], errors="coerce").dt.tz_localize(None).dt.normalize()
-    out = out.dropna(subset=["datetime"]).sort_values("datetime")
+    out["datetime"] = _session_dates(out["datetime"])
+    out = out.dropna(subset=["datetime"]).sort_values("datetime", kind="stable")
 
     if out["datetime"].duplicated().any():
         dups = int(out["datetime"].duplicated().sum())
@@ -64,6 +70,7 @@ def validate_ohlcv(df: pd.DataFrame) -> Tuple[str, List[str], pd.DataFrame]:
             return "INVALID", [f"Falta columna obligatoria {col}"], pd.DataFrame()
         out[col] = pd.to_numeric(out[col], errors="coerce")
 
+    out[required] = out[required].replace([np.inf, -np.inf], np.nan)
     na_rows = out[["open", "high", "low", "close"]].isna().any(axis=1)
     if na_rows.any():
         warnings.append(f"Se descartaron {int(na_rows.sum())} sesiones con precios vacíos")
@@ -130,7 +137,7 @@ def _fetch_yfinance(symbol: str, cutoff: str, cfg: Dict[str, Any]) -> Optional[p
 
         start = (date.fromisoformat(cutoff) - timedelta(days=365 * (int(dcfg["history_years"]) + 1))).isoformat()
         end = (date.fromisoformat(cutoff) + timedelta(days=2)).isoformat()
-        raw = yf.download(symbol, start=start, end=end, progress=False, auto_adjust=True)
+        raw = yf.download(symbol, start=start, end=end, progress=False, auto_adjust=False)
         if raw is None or raw.empty:
             return None
         if isinstance(raw.columns, pd.MultiIndex):
@@ -147,6 +154,16 @@ def _fetch_yfinance(symbol: str, cutoff: str, cfg: Dict[str, Any]) -> Optional[p
         return None
 
 
+def cached_end(path: Path) -> Optional[pd.Timestamp]:
+    if path.is_file():
+        try:
+            last = _session_dates(pd.read_csv(path, usecols=["datetime"])["datetime"]).max()
+            return None if pd.isna(last) else last
+        except (OSError, ValueError):
+            pass
+    return None
+
+
 def fetch_daily_ohlcv(symbol: str, cutoff: str, online: bool = True,
                       cfg: Optional[Dict[str, Any]] = None) -> Tuple[pd.DataFrame, str, str, List[str]]:
     """Loads daily OHLCV for `symbol` strictly up to `cutoff`.
@@ -155,62 +172,63 @@ def fetch_daily_ohlcv(symbol: str, cutoff: str, online: bool = True,
     """
     c = cfg or load()
     safe = _safe_name(symbol)
-    csv_path = cache_dir() / f"{safe}_daily.csv"
-    meta_path = cache_dir() / f"{safe}_meta.json"
+    root = cache_dir() if online else settings.CACHE_DIR / "technical"
+    csv_path = root / f"{safe}_daily.csv"
+    meta_path = root / f"{safe}_meta.json"
+    from src.fetch.market_data import closed_cutoff
+    cutoff = closed_cutoff(cutoff)
+    limit = pd.Timestamp(cutoff)
+
+    def usable(raw):
+        status, warnings, bars = validate_ohlcv(raw)
+        if not bars.empty:
+            bars = bars[bars["datetime"] <= limit].reset_index(drop=True)
+        return bars, status, warnings
+
+    def cached(path):
+        if path.is_file():
+            try:
+                raw = pd.read_csv(path)
+                if "datetime" not in raw:
+                    raw = raw.rename(columns={"date": "datetime"})
+                return usable(raw)
+            except (OSError, ValueError, TypeError) as exc:
+                logger.warning("Cannot read OHLCV for %s: %s", symbol, exc)
+        return pd.DataFrame(), "INVALID", []
+
+    bars, status, warnings = cached(csv_path)
     provider = "CACHE"
-
-    need_refresh = online and not _is_fresh(csv_path, float(c["data"]["cache_max_age_hours"]))
-    if not need_refresh and csv_path.is_file():
-        # If cache doesn't reach near cutoff and we are online, refresh once
+    if not bars.empty and meta_path.is_file():
         try:
-            cached = pd.read_csv(csv_path, parse_dates=["datetime"])
-            if online and not cached.empty:
-                last_dt = cached["datetime"].max().date()
-                if (date.fromisoformat(cutoff) - last_dt).days > 4:
-                    need_refresh = True
-        except Exception:
-            need_refresh = online
-
-    if need_refresh:
-        df_new: Optional[pd.DataFrame] = None
-        used_provider: Optional[str] = None
+            provider = json.loads(meta_path.read_text(encoding="utf-8")).get("provider", provider)
+        except (OSError, ValueError, AttributeError):
+            pass
+    if online and (bars.empty or not _is_fresh(csv_path, float(c["data"]["cache_max_age_hours"]))
+                   or (limit - bars["datetime"].iloc[-1]).days > 4):
         for prov in c["data"]["provider_priority"]:
             if prov == "TWELVE_DATA":
-                df_new = _fetch_twelvedata(symbol, c)
+                raw = _fetch_twelvedata(symbol, c)
             elif prov == "YFINANCE":
-                df_new = _fetch_yfinance(symbol, cutoff, c)
-            if df_new is not None and not df_new.empty:
-                status, _, cleaned = validate_ohlcv(df_new)
-                if status != "INVALID" and not cleaned.empty:
-                    used_provider = prov
-                    cleaned.to_csv(csv_path, index=False)
-                    meta_path.write_text(
-                        json.dumps({
-                            "symbol": symbol,
-                            "provider": prov,
-                            "fetched_at": datetime.now().isoformat(timespec="seconds"),
-                            "rows": len(cleaned),
-                        }, indent=2),
-                        encoding="utf-8",
-                    )
-                    break
+                raw = _fetch_yfinance(symbol, cutoff, c)
+            else:
+                continue
+            fresh, quality, notes = usable(raw)
+            if fresh.empty or (not bars.empty and fresh.datetime.iloc[-1] < bars.datetime.iloc[-1]):
+                continue
+            # A historical request must not truncate an existing, newer cache.
+            existing = cached_end(csv_path)
+            if existing is None or existing <= limit:
+                fresh.to_csv(csv_path, index=False)
+                meta_path.write_text(json.dumps({
+                    "symbol": symbol, "provider": prov, "rows": len(fresh),
+                    "fetched_at": datetime.now().isoformat(timespec="seconds"),
+                }, indent=2), encoding="utf-8")
+            return fresh, prov, quality, notes
 
-    if not csv_path.is_file():
-        return pd.DataFrame(), "NONE", "INVALID", [f"Sin datos locales ni descarga disponible para {symbol}"]
-
-    if meta_path.is_file():
-        try:
-            provider = json.loads(meta_path.read_text(encoding="utf-8")).get("provider", "CACHE")
-        except Exception:
-            provider = "CACHE"
-
-    df = pd.read_csv(csv_path, parse_dates=["datetime"])
-    status, warnings, cleaned = validate_ohlcv(df)
-    if status == "INVALID":
-        return pd.DataFrame(), provider, status, warnings
-
-    dt_cut = pd.Timestamp(cutoff)
-    cleaned = cleaned[cleaned["datetime"] <= dt_cut].reset_index(drop=True)
-    if cleaned.empty:
-        return pd.DataFrame(), provider, "INVALID", [f"Sin barras para {symbol} hasta {cutoff}"]
-    return cleaned, provider, status, warnings
+    if not bars.empty:
+        return bars, provider, status, warnings
+    # Same split-adjusted OHLCV basis as monitoring. Never synthesize candles from closes.
+    backup, quality, notes = cached(settings.CACHE_DIR / "portfolio" / f"{safe}_market.csv")
+    if not backup.empty:
+        return backup, "PORTFOLIO", quality, notes
+    return pd.DataFrame(), "NONE", "INVALID", warnings or [f"Sin barras para {symbol} hasta {cutoff}"]

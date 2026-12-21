@@ -10,7 +10,7 @@ from src.financials.catalog import (
     IMPLAUSIBLE, NON_POSITIVE, NOT_APPLICABLE, NOT_COMPUTABLE, NOT_REPORTED, OK, STALE, Company, Value, first_missing, metric, missing,
 )
 from src.financials.config import param
-from src.financials.facts import days_between, to_date
+from src.financials.facts import days_between, split_factor_after, to_date
 
 
 # ---------------------------------------------------------------------------
@@ -65,7 +65,8 @@ def _shares_ttm(c: Company, years_back: int = 0) -> Value:
         end = fys[years_back][2]
         ni, eps = c.annual("net_income", end), c.annual("eps_diluted", end)
         if ni is not None and eps is not None and eps.val and ni.val / eps.val > 0:
-            implied = ni.val / eps.val
+            # the EPS is in the share basis of its report: a later split multiplies the shares it implies
+            implied = ni.val / eps.val * split_factor_after(c.facts.split_events, eps.filed, c.cutoff)
             cover = c.facts.instants.get("shares_outstanding_point_in_time") or {}
             near = [f.val for d, f in cover.items() if f.val > 0 and abs(days_between(d, end)) <= 200]
             by_class = [x for x in c.facts.cover_classes if x.get("shares") and abs(days_between(x["date"], end)) <= 200]
@@ -614,8 +615,9 @@ def _eps_consistent(c: Company, shares) -> bool:
     eps = next((q for q in c.quarters("eps_diluted") if q.end == shares.end), None)
     if ni is None or eps is None or not shares.val:
         return True
-    implied = ni.val / shares.val
-    return abs(implied - eps.val) <= max(param("fallback_market_cap_max_deviation") * abs(eps.val), 0.02)
+    implied = ni.val / shares.val   # shares in the basis of the cutoff; the EPS in that of its report
+    reported = eps.val / split_factor_after(c.facts.split_events, eps.filed, c.cutoff)
+    return abs(implied - reported) <= max(param("fallback_market_cap_max_deviation") * abs(reported), 0.02)
 
 
 @metric("price", window="MARKET", unit="USD_PER_SHARE", definition="Precio de cierre de la fecha de corte (Yahoo).")

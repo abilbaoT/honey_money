@@ -18,7 +18,7 @@ from typing import Any, Dict, List, Optional
 from src.db import connect, upsert
 from src.macro import engine as macro_engine
 from src.portfolio.config import load as load_cfg
-from src.portfolio.market import fetch_eurusd, fetch_market_batch
+from src.portfolio.market import fetch_eurusd, tracked_quotes, sync_symbols
 from src.portfolio.metrics import evaluate_portfolio, evaluate_watchlist, latest_fast_quality_map
 from src.portfolio.store import sync_splits_and_propose_dividends
 
@@ -46,6 +46,7 @@ def run_fast_update(
     force_refresh: bool = True,
     refresh_macro: bool = True,
     conn: Optional[sqlite3.Connection] = None,
+    position_fills: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Executes the fast deterministic update (zero LLM) and stores periodic snapshots in SQLite."""
     cut = (cutoff or date.today().isoformat())[:10]
@@ -56,32 +57,36 @@ def run_fast_update(
 
     try:
         macro_ok = False
-        macro_alert_level = 0
+        macro_alert_level = None
         if refresh_macro:
             try:
                 snap, _, _ = macro_engine.run(cutoff=cut, online=online, explain=False)
-                macro_ok = True
-                macro_alert_level = int((snap.get("tactical") or {}).get("alert_level") or 0)
+                macro_ok = snap.get("complete", True)
+                if macro_ok:
+                    macro_alert_level = snap["tactical"]["alert_level"]
             except Exception as exc:
                 logger.warning("Macro fast update skipped (%s)", exc)
 
+        sync_symbols(db, cut)
         tickers = _tracked_tickers(db, cutoff=cut, cfg=cfg)
         bench = cfg["market"]["benchmark_symbol"]
         batch_symbols = sorted(set(tickers) | {bench})
         logger.info("Actualización rápida (%s): %d tickers + %s + EUR/USD...", cut, len(tickers), bench)
 
-        market_data = fetch_market_batch(batch_symbols, cut, online=online, force_refresh=force_refresh, cfg=cfg)
+        market_data = tracked_quotes(db, batch_symbols, cut, online=online, force_refresh=force_refresh, cfg=cfg)
         fx_df = fetch_eurusd(cut, online=online, force_refresh=force_refresh, cfg=cfg)
         spy_df = market_data.get(bench)
 
         sync_res = sync_splits_and_propose_dividends(db, market_data, fx_df, cut, cfg=cfg)
 
-        fq_map = latest_fast_quality_map()
+        fq_map = latest_fast_quality_map(db)
         pf = evaluate_portfolio(db, market_data, fx_df, spy_df, cut, fast_quality=fq_map, cfg=cfg)
         wl = evaluate_watchlist(db, market_data, fx_df, cut, fast_quality=fq_map, cfg=cfg)
 
         # Persist periodic day-1 snapshots for Portfolio positions and active Watchlist items
         for p in pf["open_positions"]:
+            if position_fills is not None and p["effective_target_weight"] > 0:
+                position_fills[p["cik"]] = p["weight"] / p["effective_target_weight"]
             upsert(
                 db,
                 "tracking_snapshot",

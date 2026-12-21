@@ -12,6 +12,7 @@ from src.technical.indicators import (
     calculate_market_sensitivity,
     calculate_relative_strength,
     calculate_returns,
+    consecutive_weekly_closes,
     resample_weekly,
 )
 from src.technical.structure import (
@@ -217,16 +218,10 @@ def calculate_trend_exit(
     cur_atr: float,
     rules: Dict[str, Any],
     sma_weeks: Optional[int] = None,
+    step1_sma_weeks: Optional[int] = None,
+    cutoff: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Deterministic end-of-trend detector combining 3 independent pillars:
-      1. Structural support breakdown or Lower-High + Lower-Low swing sequence.
-      2. Weekly close below the strategy trend moving average (SMA 40w / 50w).
-      3. Momentum/distribution deterioration (close < SMA50 with falling SMA50 and bearish DI or distribution volume).
-
-    Returns status in {INTACT, EARLY_WARNING, TREND_BROKEN} plus the exact Option 2 exit references:
-      - `structural_support_level` (nearest strong/medium support lower bound - buffer * ATR)
-      - `sma_40w`, `sma_50w`, and the active strategy weekly SMA level.
-    """
+    """Only completed weekly averages trigger steps. Structure and momentum are context."""
     if df_feat.empty:
         return {"status": "INSUFFICIENT_DATA", "signals_count": 0, "signals": []}
 
@@ -236,6 +231,7 @@ def calculate_trend_exit(
     adx_min = float(te["adx_min_trend"])
     slope_neg = float(te["slope_negative_below"])
     active_w = int(sma_weeks or te["default_sma_weeks"])
+    s1_w = int(step1_sma_weeks or te.get("default_step1_sma_weeks", 20))
 
     last = df_feat.iloc[-1]
     c = float(last["close"])
@@ -252,7 +248,7 @@ def calculate_trend_exit(
     sma_50w = None
     wc = pd.Series(dtype=float)
     if df_weekly is not None and not df_weekly.empty and "close" in df_weekly.columns:
-        wc = pd.to_numeric(df_weekly["close"], errors="coerce").dropna()
+        wc = consecutive_weekly_closes(df_weekly, cutoff)
         if not wc.empty:
             wk_close = round(float(wc.iloc[-1]), 2)
             if len(wc) >= 40:
@@ -260,9 +256,11 @@ def calculate_trend_exit(
             if len(wc) >= 50:
                 sma_50w = round(float(wc.tail(50).mean()), 2)
 
-    # the window the strategy asks for (any number of weeks, not only 40 or 50)
+    # the windows the strategy asks for (Step 1 preventive weekly SMA + Step 2 definitive weekly SMA)
     active_sma = round(float(wc.tail(active_w).mean()), 2) if len(wc) >= active_w else None
-    below_active_sma = bool(wk_close is not None and active_sma is not None and wk_close < active_sma)
+    below_active_sma = bool(active_sma is not None and wc.iloc[-1] < wc.tail(active_w).mean())
+    step1_sma = round(float(wc.tail(s1_w).mean()), 2) if (s1_w < active_w and len(wc) >= s1_w) else None
+    below_step1_sma = bool(step1_sma is not None and wc.iloc[-1] < wc.tail(s1_w).mean())
 
     # Identify the moving average empirically respected during the uptrend (definitive exit signal)
     cand_ws = sorted({int(w) for w in (te.get("candidate_sma_weeks") or [10, 20, 30, 40, 50])} | {active_w})
@@ -309,7 +307,6 @@ def calculate_trend_exit(
         }
 
     definitive_level = definitive_ref["level"] if definitive_ref else None
-    definitive_label = definitive_ref["label"] if definitive_ref else None
     below_definitive = bool(wk_close is not None and definitive_level is not None and wk_close < definitive_level)
 
     # Structural support reference (Option 2): prefer nearest STRONG/MEDIUM support below price, else nearest support or last LOW pivot
@@ -376,47 +373,21 @@ def calculate_trend_exit(
         signals.append(f"Bajo SMA 50d descendente ({s50:.2f} $) con " + " y ".join(why))
 
     n_pillars = int(pillar_structure) + int(pillar_weekly_sma) + int(pillar_momentum)
-    if n_pillars >= 2 or (below_definitive and (lower_high or (definitive_ref and definitive_ref.get("respected_share") is not None))) or (pillar_weekly_sma and lower_high):
-        status = "TREND_BROKEN"
-    elif n_pillars == 1 or (lower_high and below_falling_s50):
-        status = "EARLY_WARNING"
-        if n_pillars == 0:
-            signals.append(f"Máximo decreciente con precio bajo SMA 50d descendente ({s50:.2f} $)")
-    else:
-        status = "INTACT"
+    if below_step1_sma and not below_active_sma:
+        signals.append(f"Cierre semanal ({wk_close:.2f} $) por debajo de la SMA {s1_w} semanas ({step1_sma:.2f} $) — escalón 1")
+    status = "TREND_BROKEN" if below_active_sma else ("EARLY_WARNING" if below_step1_sma else "INTACT")
+    if active_sma is None:
+        status = "INSUFFICIENT_DATA"
 
-    # 2-step technical exit levels:
-    # Step 1 (earlier technical signal above the definitive level): faster respected weekly MA, nearest structural support, or SMA 50d
-    step2_level = definitive_level if definitive_level is not None else struct_sup_lvl
-    step2_ref = (
-        f"{definitive_label}" + (f" (respetada {definitive_ref['respected_share']:.0%} del tramo alcista)" if definitive_ref and definitive_ref.get("respected_share") else "")
-        if definitive_level is not None else (struct_sup_src or "soporte estructural")
-    )
-    faster_respected = [
-        x for x in respected_candidates
-        if definitive_ref and x["weeks"] < definitive_ref["weeks"] and (step2_level is None or x["level"] > step2_level * 1.01)
-    ]
-    step1_level = None
-    step1_ref = None
-    if faster_respected:
-        fr0 = faster_respected[0]
-        step1_level = fr0["level"]
-        step1_ref = f"{fr0['label']} (señal previa respetada {fr0['respected_share']:.0%})"
-    elif struct_sup_lvl is not None and (step2_level is None or struct_sup_lvl > step2_level * 1.01):
-        step1_level = struct_sup_lvl
-        step1_ref = struct_sup_src
-    elif s50 is not None and (step2_level is None or s50 > step2_level * 1.01):
-        step1_level = round(s50, 2)
-        step1_ref = "SMA 50 sesiones (tendencia intermedia)"
-    elif struct_sup_lvl is not None:
-        step1_level = struct_sup_lvl
-        step1_ref = struct_sup_src
-
-    step1_triggered = bool(
-        status in ("EARLY_WARNING", "TREND_BROKEN")
-        or (step1_level is not None and c < step1_level)
-    )
-    step2_triggered = bool(status == "TREND_BROKEN" or below_definitive)
+    def cross_date(window: int) -> Optional[str]:
+        if not isinstance(wc.index, pd.DatetimeIndex):
+            return None
+        average = wc.rolling(window).mean()
+        below = wc < average
+        if below.empty or not below.iloc[-1]:
+            return None
+        start = below & (wc >= average).shift(fill_value=False)
+        return below.index[start][-1].date().isoformat() if start.any() else None
 
     return {
         "status": status,
@@ -424,26 +395,44 @@ def calculate_trend_exit(
         "pillars_triggered": n_pillars,
         "signals": signals,
         "weekly_close": wk_close,
+        "week_ending": wc.index[-1].date().isoformat() if len(wc) and isinstance(wc.index, pd.DatetimeIndex) else None,
+        "price_date": (df_weekly["price_date"].iloc[-1].date().isoformat()
+                       if len(wc) and "price_date" in df_weekly else None),
+        "step1_cross_date": cross_date(s1_w),
+        "step2_cross_date": cross_date(active_w),
         "sma_40w": sma_40w,
         "sma_50w": sma_50w,
+        "step1_sma_weeks": s1_w,
+        "step1_sma_level": step1_sma,
+        "below_step1_sma": below_step1_sma,
         "strategy_sma_weeks": active_w,
         "strategy_sma_level": active_sma,
+        "below_strategy_sma": below_active_sma,
         "below_sma_40w": bool(wk_close is not None and sma_40w is not None and wk_close < sma_40w),
         "below_sma_50w": bool(wk_close is not None and sma_50w is not None and wk_close < sma_50w),
-        "below_strategy_sma": below_active_sma,
         "respected_trend_signal": definitive_ref,
         "below_definitive_signal": below_definitive,
         "structural_support_level": struct_sup_lvl,
         "structural_support_source": struct_sup_src,
-        "step1_level": step1_level,
-        "step1_reference": step1_ref,
-        "step1_triggered": step1_triggered,
-        "step2_level": step2_level,
-        "step2_reference": step2_ref,
-        "step2_triggered": step2_triggered,
+        "step1_level": step1_sma,
+        "step1_reference": f"SMA {s1_w} semanas (cierre semanal)",
+        "step1_triggered": below_step1_sma,
+        "step2_level": active_sma,
+        "step2_reference": f"SMA {active_w} semanas (cierre semanal)",
+        "step2_triggered": below_active_sma,
         "lower_high_detected": lower_high,
         "lower_low_break": lower_low_break,
     }
+
+
+def chart_rows(df: pd.DataFrame, bars: int = 380) -> list:
+    """Compact OHLCV and moving averages from the very same sessions as the profile."""
+    return [
+        [pd.Timestamp(r.datetime).date().isoformat(), round(r.open, 2), round(r.high, 2),
+         round(r.low, 2), round(r.close, 2), r.volume,
+         _num(r.sma20, 2), _num(r.sma50, 2), _num(r.sma200, 2)]
+        for r in (df.tail(bars) if bars > 0 else df).itertuples(index=False)
+    ]
 
 
 def build_technical_profile(
@@ -457,13 +446,16 @@ def build_technical_profile(
     quality_warnings: Optional[List[str]] = None,
     cfg: Optional[Dict[str, Any]] = None,
     strategy_id: str = "",
+    include_chart: bool = False,
+    exit_rules: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Builds the complete deterministic technical profile up to `analysis_date` (zero lookahead)."""
     c = cfg or load()
     rules = c["rules"]
     dt = pd.Timestamp(analysis_date)
 
-    df_d = df_daily_raw[pd.to_datetime(df_daily_raw["datetime"]) <= dt].copy().reset_index(drop=True)
+    df_d = df_daily_raw[pd.to_datetime(df_daily_raw["datetime"]) <= dt].copy()
+    df_d = df_d.sort_values("datetime", kind="stable").drop_duplicates("datetime", keep="last").reset_index(drop=True)
     if df_d.empty:
         raise ValueError(f"Sin datos diarios para {ticker} hasta {analysis_date}")
     spy_d = spy_daily_raw[pd.to_datetime(spy_daily_raw["datetime"]) <= dt].copy().reset_index(drop=True) if not spy_daily_raw.empty else pd.DataFrame()
@@ -494,7 +486,7 @@ def build_technical_profile(
     zones = calculate_zones(pivots, cur_atr, s_rules)
     zones = evaluate_zone_interactions(zones, df_feat, s_rules)
 
-    valid_zones = [z for z in zones if z["available_from"] <= analysis_date]
+    valid_zones = [z for z in zones if z["available_from"] <= analysis_date and z["status"] == "VALID"]
     close_r = round(close_v, 2)
     supports = sorted(
         [z for z in valid_zones if close_r > z["upper_bound"]],
@@ -511,11 +503,17 @@ def build_technical_profile(
         reverse=True,
     )[:int(s_rules["max_broken"])]
     confluences = find_confluences(valid_zones, last, dd_info, cur_atr, s_rules)
-    from src.technical.config import exit_sma_weeks
+    from src.technical.config import exit_sma_weeks, exit_step1_sma_weeks
 
     trend_exit = calculate_trend_exit(
-        df_feat, df_weekly, pivots, supports, broken, cur_atr, rules, sma_weeks=exit_sma_weeks(c, strategy_id)
+        df_feat, df_weekly, pivots, supports, broken, cur_atr, rules,
+        sma_weeks=(exit_rules or {}).get("overextension_sma_weeks") or exit_sma_weeks(c, strategy_id),
+        step1_sma_weeks=(exit_rules or {}).get("overextension_step1_sma_weeks") or exit_step1_sma_weeks(c, strategy_id),
+        cutoff=analysis_date,
     )
+    if trend_exit.get("price_date"):
+        closed = df_feat.loc[pd.to_datetime(df_feat["datetime"]) == trend_exit["price_date"], "atr14_pct"]
+        trend_exit["atr_pct"] = _num(closed.iloc[-1], 10) if not closed.empty else None
 
     # All 6 previously-empty sections now populated cleanly!
     trend_block = {
@@ -544,7 +542,7 @@ def build_technical_profile(
     }
     volatility_block = {
         "atr14": _num(last.get("atr14"), 2),
-        "atr14_pct": _num(last.get("atr14_pct"), 4),
+        "atr14_pct": _num(last.get("atr14_pct"), 10),
         "realized_volatility_20d": _num(last.get("realized_volatility_20d"), 4),
         "realized_volatility_60d": _num(last.get("realized_volatility_60d"), 4),
         "realized_volatility_252d": _num(last.get("realized_volatility_252d"), 4),
@@ -566,15 +564,28 @@ def build_technical_profile(
     }
 
     # Contradictions & technical reliability
+    from src import i18n as _i18n
     contradictions: List[str] = []
     if "UPTREND" in regime["value"] and rs_info.get("summary") == "UNDERPERFORMING":
-        contradictions.append("Tendencia alcista en precio pero fuerza relativa débil frente al S&P 500")
+        contradictions.append(_i18n.choose(
+            "Tendencia alcista en precio pero fuerza relativa débil frente al S&P 500",
+            "Price in uptrend but weak relative strength vs S&P 500",
+        ))
     if "DOWNTREND" in regime["value"] and ext.get("extension_status") in ("OVERSOLD", "DEEPLY_OVERSOLD"):
-        contradictions.append("Tendencia bajista activa aunque con sobreventa a corto plazo")
+        contradictions.append(_i18n.choose(
+            "Tendencia bajista activa aunque con sobreventa a corto plazo",
+            "Active downtrend though oversold in the short term",
+        ))
     if exp.get("expansion_status") == "STRONG_EXPANSION" and regime["reliability"] == "LOW":
-        contradictions.append("Expansión fuerte de volatilidad con estructura poco clara")
+        contradictions.append(_i18n.choose(
+            "Expansión fuerte de volatilidad con estructura poco clara",
+            "Strong volatility expansion with unclear structure",
+        ))
     if broken:
-        contradictions.append(f"Zona técnica rota recientemente ({broken[0]['recently_broken']['role']} el {broken[0]['recently_broken']['date']})")
+        contradictions.append(_i18n.choose(
+            f"Zona técnica rota recientemente ({broken[0]['recently_broken']['role']} el {broken[0]['recently_broken']['date']})",
+            f"Recently broken technical zone ({broken[0]['recently_broken']['role']} on {broken[0]['recently_broken']['date']})",
+        ))
 
     if quality_status == "INVALID" or len(df_feat) < 200 or regime["reliability"] == "LOW":
         reliability = "LOW"
@@ -584,6 +595,7 @@ def build_technical_profile(
         reliability = "HIGH"
 
     return {
+        **({"chart_rows": chart_rows(df_feat)} if include_chart else {}),
         "ticker": ticker,
         "analysis_date": analysis_date,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -601,7 +613,7 @@ def build_technical_profile(
             "open": round(float(last["open"]), 2),
             "high": round(float(last["high"]), 2),
             "low": round(float(last["low"]), 2),
-            "close": round(close_v, 2),
+            "close": close_v,
             "as_of": last_dt,
         },
         "trend": trend_block,

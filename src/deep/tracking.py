@@ -369,20 +369,34 @@ def _snapshot_prices(path: Path) -> Dict[str, float]:
 
 def latest_price(ticker: str, cutoff: str, fallback_price: Optional[float],
                  fallback_date: Optional[str]) -> Tuple[Optional[float], Optional[str], str]:
-    """Most recent price <= cutoff from frozen FAST market snapshots (cached per snapshot, no network),
-    never older than the analysis price; falls back to the analysis price if no newer snapshot exists."""
+    """Most recent price <= cutoff without network: the daily close kept by the last update (Cartera,
+    Watchlist and DEEP companies) or the frozen FAST market snapshots, whichever is newer, never older
+    than the analysis price; falls back to the analysis price otherwise."""
+    from src.fetch.market_data import closed_cutoff
+    from src.portfolio.market import _read_market_cache, latest_close
+
+    floor = str(fallback_date)[:10] if fallback_date else ""
+    best: Optional[Tuple[float, str, str]] = None
+    try:
+        px, dt = latest_close(_read_market_cache(ticker.upper(), closed_cutoff(cutoff)))
+    except Exception:
+        px, dt = None, None
+    if px and px > 0 and dt and dt >= floor:
+        best = (px, dt, f"cierre diario guardado ({dt})")
     folder = settings.DATA_DIR / "market_data"
     if folder.is_dir():
         snaps = []
         for p in folder.glob("preliminary_market_data_snapshot_*.parquet"):
             m = re.search(r"(\d{4}-\d{2}-\d{2})\.parquet$", p.name)
-            if m and m.group(1) <= cutoff and (not fallback_date or m.group(1) >= str(fallback_date)[:10]):
+            if m and m.group(1) <= cutoff and m.group(1) >= floor and (best is None or m.group(1) > best[1]):
                 snaps.append((m.group(1), p))
         tk = ticker.upper()
         for snap_date, path in sorted(snaps, reverse=True):
             px = _snapshot_prices(path).get(tk)
             if px is not None:
                 return px, snap_date, f"instantánea de mercado FAST ({snap_date})"
+    if best is not None:
+        return best
     return fallback_price, fallback_date, "precio guardado del análisis (sin instantánea posterior)"
 
 
@@ -399,10 +413,11 @@ def recalculate_return(base_info: Dict[str, Any], net_debt: Optional[float], sc_
     for k in SCENARIOS:
         s = sc_data[k]
         tg = s.get("terminal_growth")
+        mt = s.get("margin_terminal")
         if s.get("half_life_years") is not None and s.get("year1_growth") is not None:
-            three[k] = (s["year1_growth"], s["fcf_margin"], s["half_life_years"], tg, s.get("recovery_growth"))
+            three[k] = (s["year1_growth"], s["fcf_margin"], s["half_life_years"], tg, s.get("recovery_growth"), mt)
         else:
-            three[k] = (s["revenue_growth"], s["fcf_margin"], None, tg)
+            three[k] = (s["revenue_growth"], s["fcf_margin"], None, tg, None, mt)
     raw_probs = {k: sc_data[k].get("probability") for k in SCENARIOS}
     if (
         all(isinstance(raw_probs[k], (int, float)) and raw_probs[k] > 0 for k in SCENARIOS)
@@ -417,13 +432,13 @@ def recalculate_return(base_info: Dict[str, Any], net_debt: Optional[float], sc_
 def _invalidation_group_summary(metrics: Optional[List[str]], cfg: Dict[str, Any]) -> Dict[str, Any]:
     """Classify triggered company-specific invalidation metrics into demand vs profitability/cash groups."""
     groups = cfg["invalidation_cross_groups"]
-    dem_set = set(groups["demanda"])
-    prof_set = set(groups["rentabilidad_caja"])
+    dem_set = set(groups.get("demand") or groups.get("demanda") or ())
+    prof_set = set(groups.get("profitability_cash") or groups.get("rentabilidad_caja") or ())
     uniq = list(dict.fromkeys(metrics or []))
     dem = [m for m in uniq if m in dem_set]
     prof = [m for m in uniq if m in prof_set]
     other = [m for m in uniq if m not in dem_set and m not in prof_set]
-    groups_hit = [g for g, hs in (("demanda", dem), ("rentabilidad_caja", prof), ("otros", other)) if hs]
+    groups_hit = [g for g, hs in (("demand", dem), ("profitability_cash", prof), ("other", other)) if hs]
     return {
         "demand_hits": dem,
         "profit_hits": prof,
@@ -464,17 +479,17 @@ def assess_alert(price: Optional[float], bull_mid: Optional[float], weighted_ret
     crit_names = ", ".join((new_critical_red_labels or [])[:3])
     inv_info = _invalidation_group_summary(inv_triggered_metrics, cfg)
     cross_confirmed = inv_info["cross_confirmed"]
-    thesis_level, thesis_state, thesis_why = 0, "intacta", None
+    thesis_level, thesis_state, thesis_why = 0, "intact", None
     if cross_confirmed:
         severe_extra = missed >= cfg["missed_milestones_level_3"] or below_q >= cfg["path_bear_quarters_level_3"]
         thesis_level = 4 if severe_extra else 3
-        thesis_state = "rota"
+        thesis_state = "broken"
         thesis_why = (
             f"doble confirmación cruzada: demanda ({', '.join(inv_info['demand_hits'])}) "
             f"y rentabilidad/caja ({', '.join(inv_info['profit_hits'])}) deterioradas a la vez"
         )
     elif missed >= cfg["missed_milestones_level_3"] or below_q >= cfg["path_bear_quarters_level_3"] or new_critical_reds >= crit_l3:
-        thesis_level, thesis_state = 3, "debilitada"
+        thesis_level, thesis_state = 3, "weakened"
         if new_critical_reds >= crit_l3:
             thesis_why = f"{new_critical_reds} nuevas señales críticas de la estrategia en rojo" + (f" ({crit_names})" if crit_names else "")
         elif missed >= cfg["missed_milestones_level_3"]:
@@ -488,7 +503,7 @@ def assess_alert(price: Optional[float], bull_mid: Optional[float], weighted_ret
         or heading == "bear"
         or new_critical_reds >= crit_l2
     ):
-        thesis_level, thesis_state = 2, "debilitada"
+        thesis_level, thesis_state = 2, "weakened"
         if inv_triggered >= 1:
             g_lbl = ", ".join(inv_info["groups_hit"]) if inv_info["groups_hit"] else "1 grupo"
             m_lbl = ", ".join(inv_triggered_metrics or [])
@@ -506,7 +521,7 @@ def assess_alert(price: Optional[float], bull_mid: Optional[float], weighted_ret
         else:
             thesis_why = "señales de escenario apuntan al bajista"
     elif inv_triggered >= 1:
-        thesis_level, thesis_state = 1, "debilitada"
+        thesis_level, thesis_state = 1, "weakened"
         g_lbl = ", ".join(inv_info["groups_hit"]) if inv_info["groups_hit"] else "1 grupo"
         m_lbl = ", ".join(inv_triggered_metrics or [])
         thesis_why = (
@@ -515,7 +530,7 @@ def assess_alert(price: Optional[float], bull_mid: Optional[float], weighted_ret
             + "; sin doble confirmación cruzada)"
         )
     elif met >= 1 and missed == 0 and new_critical_reds == 0 and (closest in ("base", "bull") or heading in ("base", "bull")):
-        thesis_state = "reforzada"
+        thesis_state = "strengthened"
         if has_amber_or_red:
             thesis_level, thesis_why = 1, "señales de la lista de la trampa en ámbar o rojo"
     elif has_amber_or_red:
@@ -523,22 +538,27 @@ def assess_alert(price: Optional[float], bull_mid: Optional[float], weighted_ret
 
     level = max(price_level, thesis_level)
     if level == 0:
-        cause = "ninguna"
+        cause = "none"
     elif price_level == level and thesis_level == level:
-        cause = "ambos"
+        cause = "both"
     elif price_level > thesis_level:
-        cause = "precio"
+        cause = "price"
     else:
-        cause = "tesis"
+        cause = "thesis"
     reasons = [x for x in (price_why, thesis_why) if x]
+    from src import i18n
+    alert_labels = i18n.pick_map(cfg, "alert_levels")
     return {
         "thesis_state": thesis_state,
         "alert_level": level,
-        "alert_label": cfg["alert_levels"][str(level)],
+        "alert_label": alert_labels[str(level)],
         "alert_cause": cause,
         "price_level": price_level,
         "thesis_level": thesis_level,
-        "reason": "; ".join(reasons) or "sin cambios relevantes (revisión inicial o periódica)",
+        "reason": "; ".join(reasons) or i18n.choose(
+            "sin cambios relevantes (revisión inicial o periódica)",
+            "no material changes (initial or periodic review)",
+        ),
     }
 
 
@@ -588,8 +608,9 @@ def _check_review_text(answer: Dict[str, Any], vals: Dict[str, str]) -> List[str
     stray = W.stray_numbers(text)
     if stray:
         errors.append(f"text: cifras escritas a mano fuera de un marcador: {', '.join(stray[:6])}")
+    from src import i18n
     low = text.lower()
-    for w in cfg["forbidden_words"]:
+    for w in i18n.pick_list(cfg, "forbidden_words"):
         if re.search(rf"\b{re.escape(w)}\b", low):
             errors.append(f"text: no se usa la palabra «{w}»")
     lo, hi = cfg["sentences"]["review"]
@@ -604,17 +625,21 @@ def _review_narrative(conn: sqlite3.Connection, a: sqlite3.Row, cutoff: str, ass
                       w_ret: Optional[float], discount_rate: float, bull_mid: Optional[float],
                       rules_summary: Dict[str, Any], prev: Optional[sqlite3.Row]) -> Tuple[Optional[str], Optional[str], Optional[str]]:
     """Returns (llm_key, template, filled_text); (None, None, None) while waiting for the skill."""
+    from src.contracts import normalize_thesis_state
     from src.deep import write as W
+    from src.labels import thesis_state_word
 
-    need_llm = prev is None or prev["thesis_state"] != assessment["thesis_state"] or prev["alert_level"] != assessment["alert_level"]
+    prev_ts = normalize_thesis_state(prev["thesis_state"], default="") if prev is not None else None
+    cur_ts = normalize_thesis_state(assessment["thesis_state"], default="")
+    need_llm = prev is None or prev_ts != cur_ts or prev["alert_level"] != assessment["alert_level"]
     if not need_llm:
-        note = f"Sin cambios desde la revisión anterior ({prev['cutoff']}): estado {assessment['thesis_state']}, nivel {assessment['alert_level']} ({assessment['alert_label']})."
+        note = f"Sin cambios desde la revisión anterior ({prev['cutoff']}): estado {thesis_state_word(cur_ts)}, nivel {assessment['alert_level']} ({assessment['alert_label']})."
         return None, note, note
     from src.deep import llm
     a_mode = a["mode"] if "mode" in a.keys() else "llm"
     if not llm.is_llm_enabled(conn) or a_mode == "mechanical":
         prefix = "Revisión mecánica (sin LLM)" if not llm.is_llm_enabled(conn) else "Revisión mecánica de análisis sin LLM"
-        note = (f"{prefix}: estado {assessment['thesis_state']}, nivel {assessment['alert_level']} "
+        note = (f"{prefix}: estado {thesis_state_word(cur_ts)}, nivel {assessment['alert_level']} "
                 f"({assessment['alert_label']}). {assessment['reason'][:1].upper()}{assessment['reason'][1:]}.")
         return None, note, note
     vals = {
@@ -676,6 +701,13 @@ def evaluate_deterministic(
     inv_triggered_metrics: List[str] = []
     for r in conn.execute("SELECT * FROM rule WHERE analysis_id=? ORDER BY id", (a["id"],)):
         rd = dict(r)
+        if r["metric"] == "eps_diluted_fy" and cf and rd.get("threshold") is not None:
+            # Per-share thresholds were set on the share basis of the analysis; the series is on today's.
+            from src.financials.facts import conflicting_class_splits, split_factor_after
+            if not conflicting_class_splits(cf.split_events or [], a["cutoff"], cutoff, cover_classes=getattr(cf, "cover_classes", None)):
+                rd["threshold"] = float(rd["threshold"]) / split_factor_after(
+                    cf.split_events or [], a["cutoff"], cutoff, symbol=a["ticker"]
+                )
         if r["kind"] == "confirm":
             status, last = evaluate_milestone(rd, ser, cutoff, a["cutoff"])
             met += status == "MET"
@@ -715,7 +747,11 @@ def evaluate_deterministic(
     from src.portfolio.market import split_factor_between
     from src.portfolio.store import splits_for_cik
 
-    split_fac = split_factor_between(splits_for_cik(conn, a["cik"]), str(a["cutoff"]), str(price_as_of or cutoff))
+    split_fac = split_factor_between(
+        splits_for_cik(conn, a["cik"], a["ticker"]),
+        str(a["cutoff"]),
+        str(price_as_of or cutoff),
+    )
     px_basis = cur_price * split_fac if cur_price else cur_price
     nd_row = conn.execute("SELECT value FROM signal WHERE analysis_id=? AND name='net_debt'", (a["id"],)).fetchone()
     net_debt = nd_row["value"] if nd_row else None
@@ -916,9 +952,11 @@ def check(conn: sqlite3.Connection, cutoff: str, only: Optional[List[str]] = Non
                 return old_d == {k: v for k, v in new_info.items() if k != "strategy_check"}
             return False
 
-        if (same_day and same_day["thesis_state"] == assessment["thesis_state"]
+        from src.contracts import normalize_alert_cause, normalize_thesis_state
+        if (same_day
+                and normalize_thesis_state(same_day["thesis_state"], default="") == normalize_thesis_state(assessment["thesis_state"], default="")
                 and same_day["alert_level"] == assessment["alert_level"]
-                and same_day["alert_cause"] == assessment["alert_cause"]
+                and normalize_alert_cause(same_day["alert_cause"], default="") == normalize_alert_cause(assessment["alert_cause"], default="")
                 and same_day["reason"] == assessment["reason"]
                 and same_day["price"] == cur_price
                 and _same_path(same_day["path_detail"], path_info)):

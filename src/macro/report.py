@@ -28,6 +28,9 @@ def _fmt_pctl(stats: Dict[str, Any]) -> str:
 
 
 def render_markdown(snap: Dict[str, Any]) -> str:
+    if snap.get("complete") is False:
+        missing = ", ".join(snap.get("incomplete_series", []))
+        return f"# Macro · {snap['cutoff']}\n\nLectura incompleta ({missing}). Sin cambios automáticos.\n"
     r, c, cv, t = snap["rates"], snap["credit"], snap["curve"], snap["tactical"]
     alloc = snap["allocation"]
     internal = snap.get("internal_strategies") or {}
@@ -116,7 +119,7 @@ def render_markdown(snap: Dict[str, Any]) -> str:
         f"- **Curva de tipos:** {cv['note']}",
         f"- **Estrés y entrada táctica (`tecnica`):** {t['note']}",
         "",
-        "## 2. Termómetro interno de oportunidades (`federales`)",
+        "## 2. Termómetro interno de oportunidades (Honey Money)",
         "",
     ]
 

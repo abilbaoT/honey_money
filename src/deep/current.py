@@ -51,7 +51,7 @@ def current_analysis(
     ck = str(cik).strip()
 
     # Fast path: single lookup through `company_strategy_state` when no historical cutoff/mode filter
-    if sid and not cutoff and not mode:
+    if sid and not cutoff and not mode and not exclude_controls:
         st_row = conn.execute(
             f"SELECT {_SELECT_COLS} "
             "FROM company_strategy_state s "
@@ -163,6 +163,26 @@ def current_analyses(
     return _filter_only(rows, only)
 
 
+
+def ever_current_analyses(
+    conn: sqlite3.Connection,
+    cutoff: Optional[str] = None,
+    exclude_controls: bool = False,
+) -> List[sqlite3.Row]:
+    """Every finished analysis that was the current one of its `(cik, strategy_id)` on some date up to `cutoff`.
+
+    The current analysis only changes on an analysis cutoff, so this is the union of `current_analyses` at
+    each of them. A re-run on the same cutoff replaces the earlier run and is the only one included."""
+    where = "a.stage = 'done'" + (" AND a.cutoff <= ?" if cutoff else "")
+    dates = [r[0] for r in conn.execute(
+        f"SELECT DISTINCT a.cutoff FROM analysis a WHERE {where} ORDER BY a.cutoff", ((cutoff,) if cutoff else ())
+    ).fetchall() if r[0]]
+    by_id: Dict[int, sqlite3.Row] = {}
+    for d in dates:
+        for r in current_analyses(conn, cutoff=d, exclude_controls=exclude_controls):
+            by_id.setdefault(int(r["id"]), r)
+    return sorted(by_id.values(), key=lambda r: (str(r["cutoff"]), int(r["id"])))
+
 def _filter_only(rows: List[sqlite3.Row], only: Optional[Sequence[str]]) -> List[sqlite3.Row]:
     if not only:
         return rows
@@ -236,6 +256,7 @@ def in_progress_analyses(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         "LEFT JOIN company c ON c.cik = a.cik "
         "LEFT JOIN fast_run f ON f.id = a.fast_run_id "
         "WHERE a.stage != 'done' "
+        "AND NOT EXISTS (SELECT 1 FROM result s WHERE s.analysis_id = a.id AND s.name = 'superseded') "
         "AND COALESCE(f.is_control, 0) = 0 "
         "AND instr(COALESCE(f.run_dir, ''), 'control_') = 0 "
         "AND NOT EXISTS ("
@@ -262,7 +283,7 @@ def in_progress_analyses(conn: sqlite3.Connection) -> List[Dict[str, Any]]:
         fail = conn.execute("SELECT content FROM result WHERE analysis_id=? AND name='failure'", (d["id"],)).fetchone()
         d["failure"] = json.loads(fail["content"]) if fail else None
         d["running"] = d["failure"] is None and (
-            d["cik"] in running["ciks"] or running["all"] or key[1] in running["strategies"]
+            key in running["pairs"] or running["all"] or key[1] in running["strategies"]
         )
         out.append(d)
     return out
@@ -279,7 +300,7 @@ def _running_deep_scopes(conn: sqlite3.Connection) -> Dict[str, Any]:
         "SELECT action, cik, strategy_id FROM background_task WHERE status = 'running'"
     ).fetchall()
     return {
-        "ciks": {r["cik"] for r in rows if r["action"] in _DEEP_PAIR_ACTIONS and r["cik"]},
+        "pairs": {(r["cik"], _norm_strategy(r["strategy_id"])) for r in rows if r["action"] in _DEEP_PAIR_ACTIONS and r["cik"]},
         "strategies": {_norm_strategy(r["strategy_id"]) for r in rows if r["action"] == "fast_run" and r["strategy_id"]},
         "all": any(r["action"] == "deep_resume" for r in rows),
     }
@@ -288,6 +309,37 @@ def _running_deep_scopes(conn: sqlite3.Connection) -> Dict[str, Any]:
 def resolvable_without_llm_types() -> List[str]:
     from src.monitoring.config import load as monitoring_cfg
     return list(monitoring_cfg()["triggers"]["resolvable_without_llm"])
+
+
+def pending_llm_triggers_map(conn: sqlite3.Connection) -> Dict[str, List[Dict[str, Any]]]:
+    """Batch loader of all open LLM-requiring DEEP triggers grouped by CIK (one query)."""
+    numeric = set(resolvable_without_llm_types())
+    rows = conn.execute(
+        "SELECT cik, UPPER(COALESCE(strategy_id, '')) AS strategy_id, "
+        "id, event_type, event_date, title, detail, url, payload_json "
+        "FROM monitoring_event "
+        "WHERE recommends_deep = 1 AND status IN ('unread', 'read') "
+        "ORDER BY event_date DESC, id DESC"
+    ).fetchall()
+    by_cik: Dict[str, List[Dict[str, Any]]] = {}
+    for r in rows:
+        if r["event_type"] not in numeric:
+            by_cik.setdefault(str(r["cik"]), []).append(dict(r))
+    return by_cik
+
+
+def has_pending_llm_trigger(
+    triggers_by_cik: Dict[str, List[Dict[str, Any]]],
+    cik: str,
+    strategy_id: Optional[str] = None,
+) -> bool:
+    from src.monitoring.triggers import event_applies
+
+    sid = _norm_strategy(strategy_id)
+    for ev in triggers_by_cik.get(str(cik), ()):
+        if not sid or event_applies(ev, sid):
+            return True
+    return False
 
 
 def pending_llm_triggers(
@@ -299,13 +351,14 @@ def pending_llm_triggers(
     numeric = set(resolvable_without_llm_types())
     sid = _norm_strategy(strategy_id)
     if sid:
+        from src.monitoring.triggers import pair_event_params, pair_event_sql
+
         rows = conn.execute(
             "SELECT id, event_type, event_date, title, detail, url "
-            "FROM monitoring_event "
-            "WHERE cik = ? AND (UPPER(strategy_id) = ? OR strategy_id = '') "
+            f"FROM monitoring_event WHERE cik = ? AND {pair_event_sql()} "
             "AND recommends_deep = 1 AND status IN ('unread', 'read') "
             "ORDER BY event_date DESC, id DESC",
-            (cik, sid),
+            (cik, *pair_event_params(sid)),
         ).fetchall()
     else:
         rows = conn.execute(

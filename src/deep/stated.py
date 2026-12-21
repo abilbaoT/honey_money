@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.deep.capital import raw_facts
 from src.deep.config import load
-from src.deep.read import reading_version
+from src.deep.read import number_in, reading_version
 from src.deep.signals import Signal, _d, quarters, ttm
 from src.financials.facts import CompanyFacts
 
@@ -64,16 +64,22 @@ def period_end(cal: Dict[int, str], fy: int, q: int) -> Optional[str]:
 
 
 def actual(cf: CompanyFacts, metric: str, end: str, q: int) -> Optional[float]:
+    """Reported value of a guided period; EPS on the share basis after every known split (see guidance_check)."""
+    from src.deep.signals import eps_on_latest_basis
+
     concept = "revenue" if metric == "revenue" else "eps_diluted"
     if q == 0:
         for e, f in cf.annual.get(concept, {}).items():
             if abs((_d(e) - _d(end)).days) <= 20:
-                return f.val
+                return f.val if concept == "revenue" else eps_on_latest_basis(cf, f.val, f.filed)
         if concept == "revenue":
             t = ttm(quarters(cf, "revenue"))
             return t[1] if t and abs((_d(t[0]) - _d(end)).days) <= 20 else None
         return None
-    return next((v for e, v in quarters(cf, concept) if abs((_d(e) - _d(end)).days) <= 20), None)
+    q_pt = next((f for f in cf.quarters.get(concept, []) if f.val is not None and abs((_d(f.end) - _d(end)).days) <= 20), None)
+    if q_pt is None:
+        return None
+    return q_pt.val if concept == "revenue" else eps_on_latest_basis(cf, q_pt.val, q_pt.filed)
 
 
 def guidance_check(conn, doc_ids: List[str], cf: CompanyFacts, cik: str, cutoff: str,
@@ -83,6 +89,8 @@ def guidance_check(conn, doc_ids: List[str], cf: CompanyFacts, cik: str, cutoff:
     cal = fiscal_years(cik, cutoff)
     latest: Dict[tuple, Dict[str, Any]] = {}
     for d in data(conn, doc_ids, "guidance", profile=profile):
+        if d["filed_at"] > cutoff:
+            continue
         f = d["fields"]
         try:
             key = (f["metric"], int(f["fiscal_year"]), int(f.get("fiscal_quarter") or 0))
@@ -91,20 +99,43 @@ def guidance_check(conn, doc_ids: List[str], cf: CompanyFacts, cik: str, cutoff:
             continue
         if key[0] not in ("revenue", "eps_gaap"):
             continue
+        reported = (low, high)
+        factor: Optional[float] = 1.0
+        limitation: Optional[str] = None
+        if key[0] == "eps_gaap":
+            # EPS guidance keeps its figure and basis; it is normalised once to the basis after later splits.
+            # If the issuer has multiple share classes with conflicting splits, abstain instead of transferring a factor.
+            from src.financials.facts import conflicting_class_splits, split_factor_after
+            evs = getattr(cf, "split_events", None) or []
+            if conflicting_class_splits(evs, d["filed_at"], "9999-12-31", cover_classes=getattr(cf, "cover_classes", None)):
+                factor = None
+                limitation = (
+                    "clases de acciones con factores de split distintos tras la guía: "
+                    "no se compara el BPA consolidado sin clase explícita"
+                )
+            else:
+                factor = split_factor_after(evs, d["filed_at"], "9999-12-31")
+                low, high = low / factor, high / factor
         end = period_end(cal, key[1], key[2])
         if not end or d["filed_at"] > end:
             continue                                          # guidance given after the period closed
-        a = actual(cf, key[0], end, key[2])
+        a = None if limitation else actual(cf, key[0], end, key[2])
         if a and not 0.5 <= a / ((low + high) / 2 or 1) <= 2:
             continue                                          # mislabelled period (a quarter read as the year)
         if key not in latest or d["filed_at"] >= latest[key]["issued"]:
             latest[key] = {"metric": key[0], "fiscal_year": key[1], "fiscal_quarter": key[2], "end": end,
-                           "low": min(low, high), "high": max(low, high), "issued": d["filed_at"], "url": d["url"], "quote": d["quote"]}
+                           "low": min(low, high), "high": max(low, high), "issued": d["filed_at"], "url": d["url"], "quote": d["quote"],
+                           "reported_low": min(reported), "reported_high": max(reported), "split_factor": factor,
+                           "limitation": limitation}
     out = []
     for g in sorted(latest.values(), key=lambda g: (g["end"], g["metric"])):
-        a = actual(cf, g["metric"], g["end"], g["fiscal_quarter"])
-        g["actual"] = a
-        g["result"] = None if a is None else "por debajo" if a < g["low"] else "por encima" if a > g["high"] else "dentro"
+        if g.get("limitation"):
+            g["actual"] = None
+            g["result"] = None
+        else:
+            a = actual(cf, g["metric"], g["end"], g["fiscal_quarter"])
+            g["actual"] = a
+            g["result"] = None if a is None else "por debajo" if a < g["low"] else "por encima" if a > g["high"] else "dentro"
         out.append(g)
     return out
 
@@ -157,14 +188,48 @@ def adjusted_signal(conn, doc_ids: List[str],
 # ---------------------------------------------------------------------------
 
 def tax_rate(cf: CompanyFacts) -> float:
-    lo, hi = load()["valuation"]["tax_rate_bounds"]
+    v = load()["valuation"]
+    lo, hi = v["tax_rate_bounds"]
     tax, pre = ttm(quarters(cf, "income_tax_expense")), ttm(quarters(cf, "pretax_income"))
-    rate = tax[1] / pre[1] if tax and pre and pre[1] > 0 else 0.21
+    rate = tax[1] / pre[1] if tax and pre and pre[1] > 0 else float(v["fallback_tax_rate"])
     return min(hi, max(lo, rate))
 
 
 NON_CASH = re.compile(r"(?i)impair|deterior|write.?(down|off)|non.?cash|amortiz|depreci|stock.?based|acciones")
 GAIN = re.compile(r"(?i)refund|gain|benefit|reimburs|recover|devoluci|reembols|ganancia|beneficio|recuper")
+# Cash actually paid or received in the period, in the original English of the filing or in a translation.
+_PAID = re.compile(r"(?i)\b(?:paid|pays?|payments?|cash outflows?|disbursed|settled in cash|remitted|pag(?:o|ó|ado|ada|amos|aron)|desembols\w*|abon(?:o|ó|ado))\b")
+_RECEIVED = re.compile(r"(?i)\b(?:received|collected|cash inflows?|proceeds|cobr(?:o|ó|ado|ada|amos)|recibi(?:do|da|mos|eron))\b")
+_NO_CASH = re.compile(r"(?i)\b(?:reversal|reversed|revers\w*|provision\w*|provisi[oó]n\w*|accru\w*|devengo|reserve[sd]?|dotaci[oó]n)\b")
+_TAX_ITEM = re.compile(r"(?i)\b(?:tax(?:es)?|impuestos?|icms|difal|vat|iva|withholding|retenci[oó]n)\b")
+_AMOUNT = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s*(mil millones|millones|million|billion|thousand|miles|mil)?\b", re.I)
+_AMOUNT_SCALE = {"thousand": 1e3, "miles": 1e3, "mil": 1e3, "million": 1e6, "millones": 1e6, "billion": 1e9, "mil millones": 1e9}
+
+
+def cash_evidence(amount: float, quote: str, fields: Dict[str, Any], gain: bool) -> Dict[str, Any]:
+    """The part of a one-off proven to have been paid (or, for a gain, received) in cash in its period.
+
+    An explicit `cash_paid_usd` written in the quote counts; otherwise the quote must say the money was paid
+    (received) and give the amount next to it, or name the one-off amount itself together with that verb.
+    A provision, its reversal or an accrual is not a payment. A partial payment is prorated."""
+    explicit = fields.get("cash_paid_usd")
+    if isinstance(explicit, (int, float)) and number_in(float(explicit), quote, "usd"):
+        paid = min(abs(float(explicit)), abs(amount))
+        return {"cash": paid, "share": paid / abs(amount) if amount else 0.0, "basis": "cash_paid_usd"}
+    verb = (_RECEIVED if gain else _PAID).search(quote or "")
+    if not verb:
+        why = "provisión, reversión o devengo sin pago" if _NO_CASH.search(quote or "") else "la cita no acredita un pago"
+        return {"cash": 0.0, "share": 0.0, "basis": why}
+    tail = quote[verb.end():verb.end() + 120]
+    m = _AMOUNT.search(tail)
+    if m:
+        paid = float(m.group(1).replace(",", "")) * _AMOUNT_SCALE.get((m.group(2) or "").lower(), 1.0)
+        if paid > 0:
+            paid = min(paid, abs(amount))
+            return {"cash": paid, "share": paid / abs(amount) if amount else 0.0, "basis": "importe pagado en la cita"}
+    if number_in(abs(amount), quote, "usd") and not _NO_CASH.search(quote[:verb.start()][-40:]):
+        return {"cash": abs(amount), "share": 1.0, "basis": "pago del importe citado"}
+    return {"cash": 0.0, "share": 0.0, "basis": "pago sin importe comprobable"}
 
 
 def scaled(amount: float, period_revenue: Optional[float]) -> float:
@@ -230,15 +295,19 @@ def one_offs(conn, doc_ids: List[str], cf: CompanyFacts, ttm_end: str,
         base = sum(v for e, v in rev.items() if 0 <= (_d(end) - _d(e)).days < 30 * months) or None
         if amount is None and f.get("margin_points") is not None:
             amount = float(f["margin_points"]) * base if base else None
-        elif amount is not None:
+        elif amount is not None and not number_in(amount, d["quote"] or "", "usd"):
             amount = scaled(float(amount), base)
         if amount is None:
             continue
-        sign = -1.0 if GAIN.search(str(f.get("concept", ""))) else 1.0
+        gain = bool(GAIN.search(str(f.get("concept", ""))))
+        sign = -1.0 if gain else 1.0
         signed_amt = sign * abs(float(amount))
+        ce = cash_evidence(abs(float(amount)), d["quote"] or "", f, gain)
         candidates.append({
             "concept": f.get("concept"), "amount": signed_amt, "months": months, "end": end,
-            "quote": d["quote"], "url": d["url"], "form": d["form"],
+            "quote": d["quote"], "url": d["url"], "form": d["form"], "datum": d["id"],
+            "cash": sign * ce["cash"], "cash_basis": ce["basis"],
+            "tax_item": bool(_TAX_ITEM.search(f"{f.get('concept', '')} {d['quote'] or ''}")),
             "_key": str(f.get("concept", "")).strip().lower(),
             "_tokens": _concept_tokens(f.get("concept", "")),
         })
@@ -268,9 +337,20 @@ def one_offs(conn, doc_ids: List[str], cf: CompanyFacts, ttm_end: str,
                     break
         if not subsumed:
             kept.append(cand)
-    items = [{k: v for k, v in it.items() if not k.startswith("_")} for it in kept]
-    return {"items": items, "pre_tax": sum(i["amount"] for i in items), "after_tax": sum(i["amount"] for i in items) * (1 - rate),
-            "tax_rate": rate}
+    items, sensitivity = [], []
+    for it in kept:
+        row = {k: v for k, v in it.items() if not k.startswith("_")}
+        # A tax item is already a tax: it gets no further tax shield.
+        row["after_tax"] = row["cash"] * (1.0 if row["tax_item"] else 1 - rate)
+        if row["cash"]:
+            items.append(row)
+        else:
+            row["after_tax_if_paid"] = row["amount"] * (1.0 if row["tax_item"] else 1 - rate)
+            sensitivity.append(row)
+    return {"items": items, "pre_tax": sum(i["cash"] for i in items), "after_tax": sum(i["after_tax"] for i in items),
+            "tax_rate": rate, "sensitivity": sensitivity,
+            "sensitivity_after_tax": sum(i["after_tax_if_paid"] for i in sensitivity),
+            "rule": "solo el pago no recurrente comprobado en caja del periodo; sin evidencia, ajuste cero y sensibilidad aparte"}
 
 
 def organic(conn, doc_ids: List[str], cf: CompanyFacts,

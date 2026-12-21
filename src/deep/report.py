@@ -8,24 +8,35 @@ without touching the analysis):
 - data/deep/<FAST run>/<TICKER>.html and index.html: self-contained HTML built from the same data.
 """
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from src import i18n
 from src.deep import fmt as F
 from src.deep import write as W
 from src.deep.argue import fmt
 from src.deep.config import default_profile, load, strategy_profile
 from src.deep.read import reading_version
 from src.deep.signals import evaluate_strengths, risk_level
+from src.labels import thesis_state_word
 from src.screening.config.settings import settings
 
 ICON = {"red": "🔴", "amber": "🟠", "green": "🟢", None: "⚪"}
 SCEN = {"price": "Lo que descuenta el precio", "bear": "Bajista", "base": "Normal", "bull": "Alcista"}
-RESOLUTION = {"bajista": "al escenario bajista", "riesgo": "riesgo que vigilar", "respondida": "respondida"}
+RESOLUTION = {
+    "bear": "al escenario bajista",
+    "risk": "riesgo que vigilar",
+    "rebutted": "respondida",
+    "bajista": "al escenario bajista",
+    "riesgo": "riesgo que vigilar",
+    "respondida": "respondida",
+}
 MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
 VAR = {"revenue_growth": "crecimiento años 1-5", "year1_growth": "crecimiento año 1",
        "half_life_years": "vida media de la frenada", "fcf_margin": "margen del año 5",
+       "margin_terminal": "margen terminal (año 10)",
        "discount_rate": "tasa de descuento", "terminal_growth": "crecimiento terminal"}
 _MS_STATUS = {"PENDING": "pendiente", "MET": "cumplido", "MISSED": "vencido"}
 _DATA_LABELS = {
@@ -70,6 +81,159 @@ def _pts(v: Optional[float], sign: bool = False) -> str:
     return "sin dato" if v is None else F.pts(v, 1, sign)
 
 
+def load_risk_and_selection(
+    conn: sqlite3.Connection,
+    aid: int,
+    strategy_id: Optional[str],
+    fast_run_id: Optional[int],
+    cik: str,
+) -> tuple[str, Optional[float]]:
+    """Lightweight equivalent of `_load`'s `risk_level` and `sel.quality` (2 queries instead of 13)."""
+    prof = strategy_profile(strategy_id) if strategy_id else default_profile()
+    sig = {
+        s["name"]: s
+        for s in conn.execute("SELECT name, color FROM signal WHERE analysis_id=?", (aid,)).fetchall()
+    }
+    chk_rows = _checklist({"sig": sig, "profile": prof}, prof)
+    reds = sum(1 for _, s in chk_rows if s and s["color"] == "red")
+    rlvl = risk_level(reds, prof, chk_rows) or "bajo"
+    sel_row = (
+        conn.execute(
+            "SELECT quality FROM deep_selection WHERE fast_run_id=? AND cik=?",
+            (fast_run_id, cik),
+        ).fetchone()
+        if fast_run_id is not None
+        else None
+    )
+    fast_q = float(sel_row["quality"]) if (sel_row is not None and sel_row["quality"] is not None) else None
+    return rlvl, fast_q
+
+
+def _load_batch(
+    conn: sqlite3.Connection,
+    aids: List[int],
+) -> Dict[int, Dict[str, Any]]:
+    """Batch version of `_load` for the `/deep` index: 11 `IN (...)` queries total instead of 13*N."""
+    uniq = sorted({int(aid) for aid in aids})
+    if not uniq:
+        return {}
+    marks = ",".join("?" for _ in uniq)
+    t_ids = tuple(uniq)
+
+    a_map = {
+        int(r["id"]): r
+        for r in conn.execute(
+            f"SELECT a.id, a.cik, a.fast_run_id, a.cutoff, a.stage, a.mode, a.facts_as_of, "
+            f"a.deep_config_version, a.inputs_key, a.code_commit, a.price, a.created_at, a.updated_at, "
+            f"c.ticker, c.name, c.industry, c.sic, a.strategy_id "
+            f"FROM analysis a JOIN company c ON c.cik=a.cik WHERE a.id IN ({marks})",
+            t_ids,
+        ).fetchall()
+    }
+    args_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM argument WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        args_by.setdefault(int(r["analysis_id"]), {})[r["kind"]] = r
+    res_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM result WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        res_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = json.loads(r["content"])
+    rules_by: Dict[int, List[Any]] = {}
+    for r in conn.execute(
+        f"SELECT r.*, (SELECT status FROM rule_check k WHERE k.rule_id=r.id ORDER BY k.cutoff DESC, k.checked_at DESC LIMIT 1) status "
+        f"FROM rule r WHERE r.analysis_id IN ({marks}) ORDER BY r.analysis_id, r.id",
+        t_ids,
+    ).fetchall():
+        rules_by.setdefault(int(r["analysis_id"]), []).append(r)
+    proj_by: Dict[int, Dict[str, List[Any]]] = {}
+    for r in conn.execute(
+        f"SELECT * FROM projection WHERE analysis_id IN ({marks}) ORDER BY analysis_id, scenario, year",
+        t_ids,
+    ).fetchall():
+        proj_by.setdefault(int(r["analysis_id"]), {}).setdefault(r["scenario"], []).append(r)
+    sig_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM signal WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        sig_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = r
+    scen_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM scenario WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        scen_by.setdefault(int(r["analysis_id"]), {})[r["name"]] = r
+    assum_by: Dict[int, Dict[tuple, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM assumption WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        assum_by.setdefault(int(r["analysis_id"]), {})[(r["scenario"], r["variable"])] = r
+    narr_by: Dict[int, Dict[str, Any]] = {}
+    for r in conn.execute(f"SELECT * FROM narrative WHERE analysis_id IN ({marks})", t_ids).fetchall():
+        narr_by.setdefault(int(r["analysis_id"]), {})[r["part"]] = r
+    rev_by: Dict[int, Any] = {}
+    for r in conn.execute(
+        f"SELECT * FROM review WHERE analysis_id IN ({marks}) ORDER BY id DESC",
+        t_ids,
+    ).fetchall():
+        rev_by.setdefault(int(r["analysis_id"]), r)
+
+    fr_ids = sorted({int(a["fast_run_id"]) for a in a_map.values() if a["fast_run_id"] is not None})
+    sel_by: Dict[tuple, Any] = {}
+    if fr_ids:
+        fmarks = ",".join("?" for _ in fr_ids)
+        for r in conn.execute(f"SELECT * FROM deep_selection WHERE fast_run_id IN ({fmarks})", tuple(fr_ids)).fetchall():
+            sel_by[(int(r["fast_run_id"]), str(r["cik"]))] = r
+
+    # Precompute rank per fast_run_id in one query instead of per analysis
+    rank_by_fr: Dict[int, List[tuple]] = {}
+    if fr_ids:
+        fmarks = ",".join("?" for _ in fr_ids)
+        for r in conn.execute(
+            f"SELECT a.fast_run_id, a.id, a.cik, r.content FROM analysis a "
+            f"JOIN result r ON r.analysis_id=a.id AND r.name='numbers' "
+            f"WHERE a.fast_run_id IN ({fmarks}) AND a.stage='done'",
+            tuple(fr_ids),
+        ).fetchall():
+            rank_by_fr.setdefault(int(r["fast_run_id"]), []).append(r)
+
+    out: Dict[int, Dict[str, Any]] = {}
+    for aid, a in a_map.items():
+        prof = strategy_profile(a["strategy_id"]) if a["strategy_id"] else default_profile()
+        args = args_by.get(aid) or {}
+        frid = int(a["fast_run_id"]) if a["fast_run_id"] is not None else None
+        # Compute rank within cohort matching W.rank(conn, a) -> (Optional[int], int)
+        rk_rows = rank_by_fr.get(frid) or [] if frid is not None else []
+        best: Dict[str, float] = {}
+        for rr in rk_rows:
+            wr = json.loads(rr["content"]).get("weighted_return")
+            if wr is not None and (rr["cik"] != a["cik"] or rr["id"] == a["id"]):
+                best[rr["cik"]] = wr
+        own_wr = best.get(a["cik"])
+        rk = (None, len(best)) if own_wr is None else (1 + sum(v > own_wr for v in best.values()), len(best))
+
+        d = {
+            "a": a,
+            "profile": prof,
+            "args": args,
+            "res": res_by.get(aid) or {},
+            "rules": rules_by.get(aid) or [],
+            "proj": proj_by.get(aid) or {},
+            "sel": sel_by.get((frid, str(a["cik"]))) if frid is not None else None,
+            "sig": sig_by.get(aid) or {},
+            "the": json.loads(args["thesis"]["content"]) if "thesis" in args else {},
+            "anti": json.loads(args["antithesis"]["content"]) if "antithesis" in args else {},
+            "news": json.loads(args["news"]["content"]) if "news" in args and args["news"]["valid"] else {},
+            "scen": scen_by.get(aid) or {},
+            "assum": assum_by.get(aid) or {},
+            "data": [],
+            "narrative": narr_by.get(aid) or {},
+            "review": rev_by.get(aid),
+            "rank": rk,
+        }
+        chk_rows = _checklist(d, prof)
+        tests_cfg = (prof.get("checklist") or {}).get("tests") or {}
+        d["reds"] = sum(1 for _, s in chk_rows if s and s["color"] == "red")
+        d["critical_reds"] = sum(1 for n, s in chk_rows if s and s["color"] == "red" and (tests_cfg.get(n) or {}).get("severity", "critical") == "critical")
+        d["critical_ambers"] = sum(1 for n, s in chk_rows if s and s["color"] == "amber" and (tests_cfg.get(n) or {}).get("severity", "critical") == "critical")
+        d["warning_reds"] = sum(1 for n, s in chk_rows if s and s["color"] == "red" and (tests_cfg.get(n) or {}).get("severity") == "warning")
+        d["warning_ambers"] = sum(1 for n, s in chk_rows if s and s["color"] == "amber" and (tests_cfg.get(n) or {}).get("severity") == "warning")
+        d["risk_level"] = risk_level(d["reds"], prof, chk_rows)
+        d["strengths"] = evaluate_strengths(d["sig"], prof)
+        out[aid] = d
+    return out
+
+
 def _load(conn: sqlite3.Connection, aid: int, profile: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     a = conn.execute(
         "SELECT a.id, a.cik, a.fast_run_id, a.cutoff, a.stage, a.mode, a.facts_as_of, "
@@ -83,7 +247,7 @@ def _load(conn: sqlite3.Connection, aid: int, profile: Optional[Dict[str, Any]] 
     prof = profile or (strategy_profile(a["strategy_id"]) if a["strategy_id"] else default_profile())
     args = {r["kind"]: r for r in conn.execute("SELECT * FROM argument WHERE analysis_id=?", (aid,))}
     res = {r["name"]: json.loads(r["content"]) for r in conn.execute("SELECT * FROM result WHERE analysis_id=?", (aid,))}
-    rules = conn.execute("SELECT r.*, (SELECT status FROM rule_check k WHERE k.rule_id=r.id ORDER BY checked_at DESC LIMIT 1) status "
+    rules = conn.execute("SELECT r.*, (SELECT status FROM rule_check k WHERE k.rule_id=r.id ORDER BY k.cutoff DESC, k.checked_at DESC LIMIT 1) status "
                          "FROM rule r WHERE analysis_id=? ORDER BY id", (aid,)).fetchall()
     proj: Dict[str, List[sqlite3.Row]] = {}
     for r in conn.execute("SELECT * FROM projection WHERE analysis_id=? ORDER BY scenario, year", (aid,)):
@@ -94,16 +258,17 @@ def _load(conn: sqlite3.Connection, aid: int, profile: Optional[Dict[str, Any]] 
         "sig": {s["name"]: s for s in conn.execute("SELECT * FROM signal WHERE analysis_id=?", (aid,))},
         "the": json.loads(args["thesis"]["content"]) if "thesis" in args else {},
         "anti": json.loads(args["antithesis"]["content"]) if "antithesis" in args else {},
-        "news": json.loads(args["news"]["content"]) if "news" in args else {},
+        "news": json.loads(args["news"]["content"]) if "news" in args and args["news"]["valid"] else {},
         "scen": {s["name"]: s for s in conn.execute("SELECT * FROM scenario WHERE analysis_id=?", (aid,))},
         "assum": {(r["scenario"], r["variable"]): r for r in conn.execute("SELECT * FROM assumption WHERE analysis_id=?", (aid,))},
-        "data": conn.execute("SELECT x.*, d.form, d.section, d.filed_at, d.url FROM datum x JOIN document d ON d.id=x.document_id "
-                             "WHERE x.verified=1 AND x.questionnaire_version=? AND d.cik=? AND d.filed_at<=? ORDER BY x.kind, d.filed_at",
-                             (reading_version(prof), a["cik"], a["cutoff"])).fetchall(),
+        "data": _analysis_data(conn, a, prof, res.get("evidence")),
         "narrative": {r["part"]: r for r in conn.execute("SELECT * FROM narrative WHERE analysis_id=?", (aid,))},
         "review": conn.execute("SELECT * FROM review WHERE analysis_id=? ORDER BY id DESC LIMIT 1", (aid,)).fetchone(),
         "rank": W.rank(conn, a),
     }
+    d["unconfirmed"] = _unconfirmed(conn, d)
+    from src.deep import permission as P
+    d["permission"] = P.evaluate(conn, aid)
     chk_rows = _checklist(d, prof)
     tests_cfg = (prof.get("checklist") or {}).get("tests") or {}
     d["reds"] = sum(1 for _, s in chk_rows if s and s["color"] == "red")
@@ -122,18 +287,30 @@ def _has_severity_tiers(profile: Optional[Dict[str, Any]]) -> bool:
 
 
 def _risk_detail(d: Dict[str, Any], profile: Optional[Dict[str, Any]] = None) -> str:
+    from src import i18n
+
     prof = profile or d.get("profile") or default_profile()
     tests_cfg = (prof.get("checklist") or {}).get("tests") or {}
+    is_en = i18n.active_lang() == "en"
     if _has_severity_tiers(prof):
         n_crit = sum(1 for t in tests_cfg.values() if t.get("severity", "critical") == "critical")
         cr, ca = d.get("critical_reds", 0), d.get("critical_ambers", 0)
         wr = d.get("warning_reds", 0)
-        parts = [f"{cr} críticas rojas de {n_crit}"]
-        if ca:
-            parts.append(f"{ca} críticas ámbar")
-        if wr:
-            parts.append(f"{wr} avisos rojos")
+        if is_en:
+            parts = [f"{cr} critical red of {n_crit}"]
+            if ca:
+                parts.append(f"{ca} critical amber")
+            if wr:
+                parts.append(f"{wr} warning red")
+        else:
+            parts = [f"{cr} críticas rojas de {n_crit}"]
+            if ca:
+                parts.append(f"{ca} críticas ámbar")
+            if wr:
+                parts.append(f"{wr} avisos rojos")
         return ", ".join(parts)
+    if is_en:
+        return f"{d['reds']} red signals of {len(tests_cfg)}"
     return f"{d['reds']} señales rojas de {len(tests_cfg)}"
 
 
@@ -189,8 +366,9 @@ def _eval_color(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile: Di
         pen = [p.get("name") or p.get("id") for p in (fast_rec.penalties if fast_rec else [])]
         return "amber" if pen else "green"
     if rule == "verdict_or_market_test":
+        from src.contracts import normalize_slowdown_verdict
         the = d["the"]
-        verdict = (the.get("verdict") or {}).get("answer")
+        verdict = normalize_slowdown_verdict((the.get("verdict") or {}).get("answer"))
         color = load()["thesis"]["verdicts"].get(verdict)
         if color is not None:
             return color
@@ -253,7 +431,10 @@ def _scenario_table(d) -> List[str]:
         return []
     rows0 = proj.get("base") or []
     span = f"{_month(rows0[0]['period_end'])} a {_month(rows0[4]['period_end'])}" if len(rows0) >= 5 else "años 1-5"
-    L = [f"| Escenario | Prob. | Crecimiento anual compuesto ({span}) | Ingresos del año 5 | Margen FCF−SBC año 5 | "
+    L = ([i18n.choose("*Rangos diagnósticos: no valorable por este método. Sin techo, sin precio sin crecimiento y sin permiso.*",
+                      "*Diagnostic ranges: not valuable by this method. No ceiling, no no-growth price and no permission.*"), ""]
+         if num.get("valuation_status") == "diagnostic" else [])
+    L += [f"| Escenario | Prob. | Crecimiento anual compuesto ({span}) | Ingresos del año 5 | Margen FCF−SBC año 5 | "
          f"Valor por acción (tasa ±1) | Frente al precio | BPA año 1 | PER hoy / que justifica el valor | Rentabilidad anual implícita |",
          "|---|---|---|---|---|---|---|---|---|---|"]
     by = num.get("reverse_by_rate") or {}
@@ -265,7 +446,9 @@ def _scenario_table(d) -> List[str]:
     for k in ("bear", "base", "bull"):
         if k not in sc:
             continue
-        x, s = sc[k], d["scen"][k]
+        x = sc[k]
+        # A sheet not valuable by this method keeps its ranges only as a diagnostic (no scenario rows, no ceiling).
+        s = d["scen"].get(k) or {"value_low": x["range"]["low"], "value_mid": x["range"]["mid"], "value_high": x["range"]["high"]}
         r = proj.get(k) or []
         rev5 = F.usd(r[4]["revenue"]) if len(r) >= 5 else "?"
         eps1 = F.price(r[0]["eps"], 2) if r and r[0]["eps"] is not None else "sin dato"
@@ -425,35 +608,58 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
                 lines += [f"**Diagnóstico del frenazo: {v.get('answer')}.** {v.get('why', '')}{_ev(v.get('evidence', []))}", ""]
 
         elif blk == "checklist":
+            from src import i18n
+            from src.labels import risk_level_label
             chk = _checklist(d, profile)
             tiered = _has_severity_tiers(profile)
-            danger_title = framing.get("danger_title", "Riesgo principal")
+            is_en = i18n.active_lang() == "en"
+            danger_title = i18n.pick(framing, "danger_title", default=i18n.choose("Riesgo principal", "Main risk"))
+            r_lvl = risk_level_label(d["risk_level"])
             if tiered:
-                c_reds = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity", "critical") == "critical"]
-                c_ambs = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "amber" and tests_cfg[n].get("severity", "critical") == "critical"]
-                w_reds = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity") == "warning"]
-                short_parts.append(
-                    f"{danger_title} {d['risk_level']} ({_risk_detail(d, profile)})"
-                    + (f" — críticas rojas: {', '.join(c_reds)}" if c_reds else "")
-                    + (f", críticas ámbar: {', '.join(c_ambs)}" if c_ambs else "")
-                    + (f"; avisos: {', '.join(w_reds)}" if w_reds else "")
-                )
+                c_reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity", "critical") == "critical"]
+                c_ambs = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "amber" and tests_cfg[n].get("severity", "critical") == "critical"]
+                w_reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red" and tests_cfg[n].get("severity") == "warning"]
+                if is_en:
+                    short_parts.append(
+                        f"{danger_title} {r_lvl} ({_risk_detail(d, profile)})"
+                        + (f" — critical red: {', '.join(c_reds)}" if c_reds else "")
+                        + (f", critical amber: {', '.join(c_ambs)}" if c_ambs else "")
+                        + (f"; warnings: {', '.join(w_reds)}" if w_reds else "")
+                    )
+                else:
+                    short_parts.append(
+                        f"{danger_title} {r_lvl} ({_risk_detail(d, profile)})"
+                        + (f" — críticas rojas: {', '.join(c_reds)}" if c_reds else "")
+                        + (f", críticas ámbar: {', '.join(c_ambs)}" if c_ambs else "")
+                        + (f"; avisos: {', '.join(w_reds)}" if w_reds else "")
+                    )
             else:
-                reds = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "red"]
-                ambers = [tests_cfg[n].get("label", n) for n, s in chk if s and s["color"] == "amber"]
-                short_parts.append(
-                    f"{danger_title} {d['risk_level']}: {len(reds)} rojas de {len(tests_cfg)}"
-                    + (f" ({', '.join(reds)})" if reds else "")
-                    + (f", ámbar: {', '.join(ambers)}" if ambers else "")
-                )
-            lines += [f"**Lista de comprobación ({framing.get('danger_name', 'peligro')})**", ""]
+                reds = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "red"]
+                ambers = [i18n.pick(tests_cfg[n], "label", default=n) for n, s in chk if s and s["color"] == "amber"]
+                if is_en:
+                    short_parts.append(
+                        f"{danger_title} {r_lvl}: {len(reds)} red of {len(tests_cfg)}"
+                        + (f" ({', '.join(reds)})" if reds else "")
+                        + (f", amber: {', '.join(ambers)}" if ambers else "")
+                    )
+                else:
+                    short_parts.append(
+                        f"{danger_title} {r_lvl}: {len(reds)} rojas de {len(tests_cfg)}"
+                        + (f" ({', '.join(reds)})" if reds else "")
+                        + (f", ámbar: {', '.join(ambers)}" if ambers else "")
+                    )
+            danger_name = i18n.pick(framing, "danger_name", default=i18n.choose("peligro", "risk"))
+            lines += [f"**{i18n.choose('Lista de comprobación', 'Checklist')} ({danger_name})**", ""]
             for name, s in chk:
-                lbl = tests_cfg[name].get("label", name)
+                lbl = i18n.pick(tests_cfg[name], "label", default=name)
                 sev = tests_cfg[name].get("severity")
-                tag = "[crítica] " if (tiered and sev != "warning") else ("[aviso] " if tiered else "")
+                tag = (i18n.choose("[crítica] ", "[critical] ") if (tiered and sev != "warning") else (i18n.choose("[aviso] ", "[warning] ") if tiered else ""))
+                as_of_lbl = i18n.choose("dato a", "as of")
+                no_data_lbl = i18n.choose("sin dato", "no data")
+                rule_lbl = i18n.choose("regla", "rule")
                 lines.append(f"- {ICON[s['color'] if s else None]} {tag}{lbl}: "
-                             + (f"{fmt(s['name'], s['value'])} — {s['detail']}" + (f" (dato a {s['as_of']})" if s["as_of"] else "") if s else "sin dato")
-                             + f" · regla: {W.rule_text(tests_cfg[name])}")
+                             + (f"{fmt(s['name'], s['value'])} — {s['detail']}" + (f" ({as_of_lbl} {s['as_of']})" if s["as_of"] else "") if s else no_data_lbl)
+                             + f" · {rule_lbl}: {W.rule_text(tests_cfg[name])}")
 
         elif blk == "moat_disruption":
             moat = the.get("moat") or {}
@@ -589,18 +795,19 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
             tri = d["res"].get("growth_triangulation")
             if tri:
                 bu = tri.get("bottom_up") or {}
-                td = tri.get("top_down") or {}
+                cal = tri.get("calibrated_model")
                 h = tri.get("historical") or {}
                 disc = tri.get("discrepancy_pts")
                 hi_d = tri.get("high_discrepancy")
                 d_lbl = "discrepancia alta" if hi_d else "acuerdo razonable"
+                w2_5y = cal.get("cagr_5y_p50") if cal else None
                 short_parts.append(
                     f"contraste de crecimiento (3 vías): abajo arriba 2a {_pct(bu.get('cagr_2y'))}, "
-                    f"curva S sectorial 5a {_pct(td.get('cagr_5y_base'))}, análogos 5a {_pct(h.get('cagr_5y_p50'))} "
+                    f"modelo calibrado 5a {_pct(w2_5y)}, análogos 5a {_pct(h.get('cagr_5y_p50'))} "
                     f"(discrepancia {F.pts(disc, 1)} — {d_lbl})"
                 )
                 lines += [
-                    "", "**Contraste del crecimiento por 3 vías independientes (ciegas)**", "",
+                    "", "**Contraste del crecimiento por 3 vías independientes**", "",
                     "| Vía | Horizonte | Estimación central | Banda / referencia | Nota |",
                     "|---|---|---|---|---|",
                 ]
@@ -609,17 +816,35 @@ def _eval_question(q_spec: Dict[str, Any], d: Dict[str, Any], fast_rec, profile:
                 bu_band = f"{_pct(bu_rng.get('low'))} a {_pct(bu_rng.get('high'))}" if bu_rng else "—"
                 bu_note = f"A1 {_pct(bu.get('y1'))}, A2 {_pct(bu.get('y2'))}" + (f"; confianza {bu_llm.get('confidence')}" if bu_llm.get("confidence") else "")
                 lines.append(f"| 1. Abajo arriba (ritmo, segmentos, cartera, guía) | Años 1–2 | {_pct(bu.get('cagr_2y'))} | {bu_band} | {bu_note} |")
-                td_py = td.get("python") or {}
-                td_c = td.get("curves") or {}
-                if td_py:
-                    td_band = (f"{_pct(td_c['bear']['cagr_5y'])} a {_pct(td_c['bull']['cagr_5y'])}" if ("bear" in td_c and "bull" in td_c) else "—")
-                    td_note = f"{td_py['sector_label']}: cuota hoy {F.pct(td_py['company_share'], 2)}, sector {F.pct(td_py['sector_growth_used'])}"
-                    lines.append(f"| 2. Arriba abajo + Curva S (sector cotizado SEC) | 5 años | {_pct(td.get('cagr_5y_base'))} | {td_band} | {td_note} |")
+                if cal:
+                    c_band = f"P25 {_pct(cal.get('cagr_5y_p25'))} a P75 {_pct(cal.get('cagr_5y_p75'))}"
+                    crv_c = " → ".join(F.pct(g, 1) for g in (cal.get("path_a1_a5") or []))
+                    hl_s = f", half-life {F.num(cal['half_life_years'], 1)} a" if cal.get("half_life_years") else ""
+                    c_note = (
+                        f"{cal.get('archetype_label', cal.get('archetype'))} ({cal.get('size_bucket', '?')}): "
+                        f"2a {_pct(cal.get('cagr_2y'))}{hl_s}; A1→A5: {crv_c or '—'}"
+                    )
+                    lines.append(f"| 2. Modelo general calibrado (PIB + pares + reinversión) | 2a / 5a | {_pct(cal.get('cagr_5y_p50'))} | {c_band} | {c_note} |")
+                    if cal.get("margin_5y_p50") is not None:
+                        m_band = f"P25 {_pct(cal.get('margin_5y_p25'))} a P75 {_pct(cal.get('margin_5y_p75'))}"
+                        m_bits = [f"hoy {_pct(cal.get('fcf_sbc_margin_now'))}"]
+                        if cal.get("maintenance_fcf_sbc_margin") is not None:
+                            m_bits.append(f"mantenimiento {_pct(cal.get('maintenance_fcf_sbc_margin'))}")
+                        if cal.get("margin_terminal") is not None:
+                            m_bits.append(f"terminal A10 {_pct(cal.get('margin_terminal'))}")
+                        lines.append(f"| 2b. Margen FCF−SBC calibrado (arquetipo + mantenimiento) | Año 5 / A10 | {_pct(cal.get('margin_5y_p50'))} | {m_band} | {' · '.join(m_bits)} |")
                 if h:
                     h_band = f"P25 {_pct(h.get('cagr_5y_p25'))} a P75 {_pct(h.get('cagr_5y_p75'))}"
                     crv = " → ".join(F.pct(g, 1) for g in (h.get("curve5") or []))
                     lines.append(f"| 3. Histórica (análogos sector + fase, Python) | 5 años | {_pct(h.get('cagr_5y_p50'))} | {h_band} | curva A1→A5: {crv or '—'} |")
-                lines.append(f"\n**Discrepancia entre vías:** {F.pts(disc, 1)} ({'⚠️ discrepancia alta ≥ 8 pts: mayor incertidumbre' if hi_d else 'acuerdo razonable < 8 pts'}).")
+                if "discrepancy_2y_pts" in tri or "discrepancy_5y_pts" in tri:
+                    lines.append(
+                        f"\n**Discrepancia por horizonte:** 2 años {F.pts(tri.get('discrepancy_2y_pts'), 1)} · "
+                        f"5 años {F.pts(tri.get('discrepancy_5y_pts'), 1)} "
+                        f"(máxima {F.pts(disc, 1)} — {'⚠️ discrepancia alta ≥ 8 pts: mayor incertidumbre' if hi_d else 'acuerdo razonable < 8 pts'})."
+                    )
+                else:
+                    lines.append(f"\n**Discrepancia entre vías:** {F.pts(disc, 1)} ({'⚠️ discrepancia alta ≥ 8 pts: mayor incertidumbre' if hi_d else 'acuerdo razonable < 8 pts'}).")
                 for sym in tri.get("symptoms") or []:
                     lines.append(f"- **Síntoma de posible ruptura ({sym['direction']}):** {sym['text']}")
                 gs = (the or {}).get("growth_synthesis") or {}
@@ -815,7 +1040,8 @@ def extra_detail_lines(q_spec: Dict[str, Any], d: Dict[str, Any], include_scenar
                 out.append(f"- **{t.get('theme')}** ({t.get('tone')}): {t.get('text', '')} — {heads}")
         elif blk == "antithesis" and anti:
             case_key = framing.get("danger_case_key", "value_trap_case")
-            case_lbl = framing.get("danger_case_label", "El caso del peligro principal")
+            from src import i18n
+            case_lbl = i18n.pick(framing, "danger_case_label", default=i18n.choose("El caso del peligro principal", "The main danger case"))
             vt = anti.get(case_key) or anti.get("value_trap_case") or {}
             out += ["", "**Antítesis (pre-mortem)**", "", anti.get("premortem", ""),
                     f"\n**{case_lbl}:** {vt.get('argument', '')}{_ev(vt.get('evidence', []))}\n"]
@@ -871,8 +1097,72 @@ def answers(d, fast, profile: Optional[Dict[str, Any]] = None):
     return [_eval_question(q, d, frec, prof, rate) for q in prof["questions"]]
 
 
+def _analysis_data(conn, a, profile, evidence):
+    if a["mode"] == "mechanical":
+        return []
+    sql = ("SELECT x.*, d.form, d.section, d.filed_at, d.url FROM datum x JOIN document d ON d.id=x.document_id "
+           "WHERE x.verified=1 AND d.cik=? AND d.filed_at<=? ")
+    if evidence is not None:
+        clause = "AND x.id IN (SELECT value FROM json_each(?))"
+        arg = json.dumps(evidence["data"])
+    else:
+        clause = "AND x.questionnaire_version=?"
+        with i18n.language_context("es"):
+            # Historic analyses predate per-analysis evidence IDs and used questionnaire 2.
+            arg = "2" + reading_version(profile).lstrip("0123456789")
+    return conn.execute(sql + clause + " ORDER BY x.kind, d.filed_at", (a["cik"], a["cutoff"], arg)).fetchall()
+
+
+def _unconfirmed(conn, d):
+    """Recheck citations at display time without rewriting past analyses: every F/D identifier of the
+    thesis, antithesis, smell test, assumptions, rules and narrative, also those written only in prose.
+    A sheet with an evidence inventory also rejects references outside the evidence of its own run."""
+    from src.deep import trace as T
+
+    a = d["a"]
+    try:
+        aid = int(a["id"])
+    except (KeyError, IndexError, TypeError):
+        aid = None
+    trees = [d.get("the") or {}, d.get("anti") or {}, {k: (r["template"] or "") for k, r in d["narrative"].items()}]
+    if aid is not None:
+        src = T._sources(conn, aid)
+        trees += [src.get(k) for k in ("smell_test", "assumptions", "rules", "result.growth_triangulation") if src.get(k)]
+    refs = {r for tree in trees for r in T.refs_in(tree) if r[0] in "FD"}
+    evidence = (d.get("res") or {}).get("evidence")
+    pending = []
+    for ref in sorted(refs):
+        if T.check_document_ref(conn, a, ref, evidence):
+            pending.append(ref)
+    return sorted(pending)
+
+
 def _invalid(d) -> List[str]:
     out = []
+    perm = d.get("permission") or {}
+    if perm.get("blocks_entry"):
+        from src.deep import permission as P
+        causes = " · ".join(perm.get("causes") or [])
+        out.append(i18n.choose(f"> ⛔ Sin permiso de nueva entrada ni ampliación ({P.label(perm['status'])}). {causes} {perm.get('retry') or ''}".rstrip(),
+                               f"> ⛔ No permission for new entries or add-ons ({P.label(perm['status'])}). {causes} {perm.get('retry') or ''}".rstrip()))
+    if d.get("unconfirmed"):
+        refs = ", ".join(d["unconfirmed"])
+        out.append(i18n.choose(f"Revisar las citas {refs}. La comprobación actual no confirma el dato o su fuente.",
+                               f"Review citations {refs}. The current check cannot confirm the data or its source."))
+    evidence = d["res"].get("evidence")
+    if evidence is not None and not evidence["facts"] and not evidence["data"]:
+        out.append(i18n.choose(
+            "Sin evidencia documental verificada. Las señales numéricas no permiten confirmar la tesis cualitativa.",
+            "No verified document evidence. Numerical signals alone cannot confirm the qualitative thesis."))
+    elif evidence is not None and evidence.get("missing"):
+        missing = ", ".join(evidence["missing"])
+        out.append(i18n.choose(f"Lectura incompleta. Falta evidencia de {missing}.",
+                               f"Incomplete reading. Missing evidence from {missing}."))
+    elif evidence is None and d["a"]["mode"] == "llm" and d.get("the") and not any(
+        re.fullmatch(r"[FD]\d+", e) for obj in (d["the"], d["anti"]) for e in _all_ev(obj)
+    ):
+        out.append(i18n.choose("La tesis y la antítesis guardadas no citan hechos ni datos documentales.",
+                               "The saved thesis and counterargument cite no document facts or data."))
     for k, label in (("thesis", "tesis"), ("antithesis", "antítesis")):
         if k in d["args"] and not d["args"][k]["valid"]:
             out.append(f"> ⚠️ La {label} no pasó el validador: {'; '.join(json.loads(d['args'][k]['errors']))}")
@@ -881,12 +1171,18 @@ def _invalid(d) -> List[str]:
     return out
 
 
-def _cite(conn: sqlite3.Connection):
+def cited_row(conn, analysis, ref):
+    table = "fact" if ref[0] == "F" else "datum"
+    return conn.execute(
+        f"SELECT x.*, d.form, d.section, d.filed_at, d.url FROM {table} x JOIN document d ON d.id=x.document_id "
+        "WHERE x.id=? AND x.verified=1 AND d.cik=? AND d.filed_at<=?",
+        (int(ref[1:]), analysis["cik"], analysis["cutoff"])).fetchone()
+
+
+def _cite(conn: sqlite3.Connection, analysis):
     """{F<n>} or {D<n>} → a link to its document."""
     def one(k: str) -> str:
-        table = "fact" if k[0] == "F" else "datum"
-        r = conn.execute(f"SELECT d.form, d.filed_at, d.url FROM {table} x JOIN document d ON d.id=x.document_id WHERE x.id=?",
-                         (int(k[1:]),)).fetchone()
+        r = cited_row(conn, analysis, k)
         return f"([{r['form']}, {_month(r['filed_at'])}]({r['url']}))" if r else f"[{k}?]"
     return one
 
@@ -897,11 +1193,10 @@ def texts(conn: sqlite3.Connection, d, fast) -> Dict[str, str]:
     if not d["narrative"]:
         return {}
     vals = W.values(conn, d, fast_record(d, fast), profile=d.get("profile"))
-    cite = _cite(conn)
+    cite = _cite(conn, d["a"])
     out = {part: W.fill(r["template"], vals, cite) for part, r in d["narrative"].items()}
     for part, text in out.items():
         conn.execute("UPDATE narrative SET text=? WHERE analysis_id=? AND part=?", (text, d["a"]["id"], part))
-    conn.commit()
     return out
 
 
@@ -920,7 +1215,7 @@ def _intro_of(d, text: Dict[str, str]) -> str:
 def _tracking_lines(d) -> List[str]:
     rev = d.get("review")
     if not rev:
-        return ["", "## Seguimiento", "", "Sin revisiones todavía (`federales deep check`)."]
+        return ["", "## Seguimiento", "", "Sin revisiones todavía (`honey_money deep check`)."]
     pd = json.loads(rev["path_detail"]) if rev["path_detail"] else {}
     sc = pd.get("strategy_check") or {}
     mode_txt = ("revisión por empresa y precio (informes nuevos)" if sc.get("review_mode") == "empresa_y_precio"
@@ -936,7 +1231,7 @@ def _tracking_lines(d) -> List[str]:
         crit_txt = f" · nuevas críticas en rojo: **{', '.join(sc['new_critical_reds'])}**"
     L = [
         "", "## Seguimiento", "",
-        f"Última revisión ({rev['cutoff']}" + (f", {mode_txt}" if mode_txt else "") + f"): estado **{rev['thesis_state']}** · "
+        f"Última revisión ({rev['cutoff']}" + (f", {mode_txt}" if mode_txt else "") + f"): estado **{thesis_state_word(rev['thesis_state'])}** · "
         f"alerta **nivel {rev['alert_level']} ({rev['alert_label']})** (causa: {rev['alert_cause']}).  ",
         f"Precio {F.price(rev['price'])} (a {rev['price_as_of'] or rev['cutoff']}) · "
         f"rentabilidad implícita recalculada **{F.pct(rev['implied_return']) if rev['implied_return'] is not None else 'sin dato'}** · "
@@ -972,8 +1267,9 @@ def summary(d, fast, detail_link: str, text: Dict[str, str]) -> str:
          f"Corte {a['cutoff']} · {fast.strategy_id} {fast.strategy_version} · "
          f"{fast_rank_caption(sel)} · precio {F.price(a['price'])}\n",
          f"**Tesis:** {_headline_of(d, text)}  ",
-         f"**{framing.get('danger_title', 'Riesgo principal')}: {d['risk_level']}** ({_risk_detail(d, prof)})."
+         f"**{i18n.pick(framing, 'danger_title', default=i18n.choose('Riesgo principal', 'Main risk'))}: {d['risk_level']}** ({_risk_detail(d, prof)})."
          + (f"{extra_hdr}\n" if extra_hdr else "\n")]
+    L += _invalid(d)
     ans = answers(d, fast, prof)
     for pos, (q, (color, short, _)) in enumerate(zip(qs, ans), start=1):
         if pos == 1:
@@ -999,7 +1295,7 @@ def detail(conn, d, fast, text: Dict[str, str]) -> str:
          f"Análisis {a['id']} · configuración {a['deep_config_version']} · código {str(a['code_commit'])[:8]} · huella de entradas {a['inputs_key']}\n"]
     L += _invalid(d)
     L += [f"**Tesis:** {_headline_of(d, text)}  ",
-          f"**{framing.get('danger_title', 'Riesgo principal')}: {d['risk_level']}** ({_risk_detail(d, prof)})."
+          f"**{i18n.pick(framing, 'danger_title', default=i18n.choose('Riesgo principal', 'Main risk'))}: {d['risk_level']}** ({_risk_detail(d, prof)})."
           + (f"  \n{st_line}\n" if st_line else "\n")]
     intro = _intro_of(d, text)
     for pos, (q, (color, short, lines)) in enumerate(zip(qs, answers(d, fast, prof)), start=1):
@@ -1012,17 +1308,19 @@ def detail(conn, d, fast, text: Dict[str, str]) -> str:
     offs = d["res"].get("one_offs") or {}
     if offs.get("items"):
         L += ["", "## Extraordinarios quitados del margen de partida", ""]
-        L += [f"- {i['concept']}: {F.usd(i['amount'], 0, True)} al margen ({i['months']} meses a {i['end']}, "
+        L += [f"- {i['concept']}: {F.usd(i.get('cash', i['amount']), 0, True)} pagados en caja al margen ({i['months']} meses a {i['end']}, "
               f"[{i['form']}]({i['url']})) — «{i['quote']}»"
               for i in offs["items"]]
+    if offs.get("sensitivity"):
+        L += ["", "## Extraordinarios sin pago en caja comprobado (sensibilidad, ajuste cero)", ""]
+        L += [f"- {i['concept']}: {F.usd(i['amount'], 0, True)} ({i['cash_basis']}; [{i['form']}]({i['url']})) — «{i['quote']}»"
+              for i in offs["sensitivity"]]
     L.append("\n## Evidencia citada\n")
     narr = " ".join(r["template"] or "" for r in d["narrative"].values())
     cited = {e for blob in (the, anti) for e in _all_ev(blob)} | {m.group(1) for m in W.MARKER.finditer(narr) if m.group(1)[0] in "FD" and "." not in m.group(1)}
     for e in sorted(cited, key=lambda x: (x[0], int(x[1:]) if x[1:].isdigit() else 0)):
         if e[0] in "FD" and e[1:].isdigit():
-            table = "fact" if e[0] == "F" else "datum"
-            f = conn.execute(f"SELECT f.*, d.form, d.section, d.filed_at, d.url FROM {table} f JOIN document d ON d.id=f.document_id "
-                             "WHERE f.id=?", (int(e[1:]),)).fetchone()
+            f = cited_row(conn, a, e)
             if f:
                 what = f["statement"] if e[0] == "F" else f"{f['kind']}: {_fields(f)}"
                 L.append(f"- **{e}** [{f['form']} {f['section']}, {f['filed_at']}]({f['url']}): {what} — «{f['quote']}»")

@@ -7,16 +7,143 @@ overrides through `apply()`, so the rest of the code keeps reading its config as
 """
 import copy
 import json
+import math
 import re
 import sqlite3
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from src import i18n
 from src.db import db_path
-from src.labels import VALID_STRATEGIES, STRATEGY_SPECS
+from src.paths import config_dir
+from src.strategy_registry import all_strategies, valid_strategy_ids
 
-STRATEGY_LABELS_DEFAULT = {s["strategy_id"]: s["default_label"] for s in STRATEGY_SPECS}
+
+def _strategy_weight_meta() -> tuple[str, str]:
+    specs = all_strategies()
+    names = [s.display_name for s in specs]
+    if not names:
+        return (
+            i18n.choose("Reparto base entre estrategias", "Base allocation across strategies"),
+            i18n.choose("Porcentajes objetivo por estrategia (deben sumar 100 %).", "Target percentages per strategy (must sum to 100%)."),
+        )
+    joined_slash = " / ".join(names)
+    conj = i18n.choose(" y ", " and ")
+    joined_comma = ", ".join(names[:-1]) + f"{conj}{names[-1]}" if len(names) > 1 else names[0]
+    return (
+        i18n.choose(
+            f"Reparto base entre estrategias ({joined_slash})",
+            f"Base allocation across strategies ({joined_slash})",
+        ),
+        i18n.choose(
+            f"Porcentajes objetivo entre {joined_comma} (deben sumar 100 %).",
+            f"Target percentages across {joined_comma} (must sum to 100%).",
+        ),
+    )
+
+
+def no_llm_blind_spots(lang: Optional[str] = None) -> List[str]:
+    if i18n.active_lang(lang) == "en":
+        return [
+            "Concentration in a single product, customer or patent, and their expiration dates.",
+            "Dependence on regulation or public funding (healthcare, education…), direct/MLM selling, fads and temporary demand spikes.",
+            "What changed in the 10-K risk factors: text change share is measured, not what it says.",
+            "What 8-K filings disclose: executive turnover, litigation, deals or restructurings.",
+            "One-off expenses or income (starting margin is not adjusted) and whether management delivers on prior guidance.",
+            "Competitive moat, thesis/antithesis reasoning, and news sentiment.",
+        ]
+    return list(NO_LLM_BLIND_SPOTS)
+
+
+_EN_SETTING_META: Dict[str, Dict[str, Any]] = {
+    "cash_eur": {
+        "group": "Your portfolio",
+        "label": "Available cash (€)",
+        "help": "Cash available to invest. Counted in total capital: position weights and concentration are measured on stocks + cash.",
+    },
+    "deep_llm_mode": {
+        "group": "DEEP analysis",
+        "label": "Default analysis mode",
+        "help": "Choose whether new runs use your LLM coding assistant or run in mechanical mode (Python only, P25/P50/P75 base-rate scenarios, low reliability).",
+        "choices": {
+            "skill": "With LLM, answered by your coding assistant (request queue)",
+            "none": "Mechanical (no LLM): base-rate scenarios in Python (low reliability)",
+        },
+    },
+    "deep_agent": {
+        "group": "DEEP analysis",
+        "label": "LLM assistant answering requests",
+        "help": "Uses your own subscription, never a paid API: the app launches it automatically when DEEP, Macro or Technical requests LLM input (config/llm_agent.json).",
+    },
+    "allocation.base_weights": {
+        "group": "Strategy allocation",
+    },
+    "new_money.default_target_position_weight": {
+        "group": "Weights & concentration",
+        "label": "Target weight per company",
+        "help": "Default position size used by the New Money Assistant unless overridden for a specific company.",
+    },
+    "risk.position_weight_amber": {
+        "group": "Weights & concentration",
+        "label": "Company weight alert (amber)",
+    },
+    "risk.position_weight_red": {
+        "group": "Weights & concentration",
+        "label": "Company weight alert (red)",
+    },
+    "risk.sector_weight_alert": {
+        "group": "Weights & concentration",
+        "label": "Sector weight alert",
+    },
+    "planning.default_tranches_pct": {
+        "group": "Entry tranches",
+        "label": "Tranches in normal market",
+        "help": "Enter two or three positive percentages adding up to 100%.",
+    },
+    "macro_auto_prudent_tranches": {
+        "group": "Entry tranches",
+        "label": "Switch to prudent tranches on Macro alert",
+        "help": "Macro never changes your settings: it only selects which of your two tranche splits applies.",
+        "choices": {"on": "Yes, automatically", "off": "No, always use standard tranches"},
+    },
+    "planning.stressed_tranches_pct": {
+        "group": "Entry tranches",
+        "label": "Tranches under market stress",
+        "help": "Enter three positive percentages adding up to 100% for prudent entries.",
+    },
+    "dividends.default_withholding_rate": {
+        "group": "Dividends & trades",
+        "label": "Dividend withholding tax",
+    },
+    "trades.default_commission_eur": {
+        "group": "Dividends & trades",
+        "label": "Default commission per trade (€)",
+        "help": "Applied automatically when recording buys or sells (converted using the trade's EUR/USD rate).",
+    },
+    "trades.price_tolerance_pct": {
+        "group": "Dividends & trades",
+        "label": "Warn if trade price deviates from close by more than",
+        "help": "When logging a buy or sell, the price is checked against that day's close and asks for confirmation if farther away.",
+    },
+    "triggers.market_relative.drawdown_since_deep_pct": {
+        "group": "«Review DEEP» alerts",
+        "label": "Lagging S&P 500 since last DEEP",
+    },
+    "triggers.market_relative.drawdown_30d_pct": {
+        "group": "«Review DEEP» alerts",
+        "label": "Lagging S&P 500 over 30 days",
+    },
+    "triggers.freshness.portfolio_max_days": {
+        "group": "«Review DEEP» alerts",
+        "label": "Analysis freshness in Portfolio (days)",
+    },
+    "triggers.freshness.watchlist_max_days": {
+        "group": "«Review DEEP» alerts",
+        "label": "Analysis freshness in Watchlist (days)",
+    },
+}
 
 LLM_MODES = {
     "skill": "Con LLM, respondido por el asistente de código (cola de peticiones)",
@@ -24,8 +151,12 @@ LLM_MODES = {
 }
 
 # The assistants of the user's subscription that can answer the DEEP queue (config/llm_agent.json).
-_AGENT_CFG = json.loads((Path(__file__).resolve().parents[1] / "config" / "llm_agent.json").read_text(encoding="utf-8"))
+_AGENT_CFG = json.loads((config_dir() / "llm_agent.json").read_text(encoding="utf-8"))
 LLM_AGENTS = {k: v["label"] for k, v in _AGENT_CFG["agents"].items()}
+_EN_SETTING_META["deep_agent"]["choices"] = {
+    k: v.get("label_en") or re.sub(r"\(suscripción de ([^)]+)\)", r"(\1 subscription)", v["label"])
+    for k, v in _AGENT_CFG["agents"].items()
+}
 
 # What only the reading of the documents by an LLM finds: shown wherever the mode without LLM is
 # chosen or its basic sheet is read. (Form 4 insider trades and how much of the 10-K risk text
@@ -40,8 +171,11 @@ NO_LLM_BLIND_SPOTS = [
 ]
 
 # key -> where its default lives (config file and dotted path; None = no default in config/), how it
-# is shown and its limits. kind: money (€), pct (fraction shown as %), days, choice, tranches (3 pct).
+# is shown and its limits. kind: money (€), pct (fraction shown as %), days, choice, tranches.
 SETTINGS: List[Dict[str, Any]] = [
+    {"key": "ui_language", "group": "Interfaz", "label": "Idioma de la aplicación", "kind": "choice",
+     "choices": i18n.LANGUAGE_CHOICES, "default": i18n.DEFAULT_LANG,
+     "help": "Cambia el idioma de los menús, etiquetas y formato numérico. Las fichas ya guardadas en la base de datos conservan el idioma en que se generaron."},
     {"key": "cash_eur", "group": "Tu cartera", "label": "Liquidez disponible (€)", "kind": "money",
      "default": 0.0, "min": 0.0, "max": 1e9,
      "help": "Efectivo que tienes para invertir. Cuenta en el capital total: los pesos y la concentración se miden sobre acciones + liquidez."},
@@ -65,19 +199,19 @@ SETTINGS: List[Dict[str, Any]] = [
      "label": "Aviso de peso por sector", "kind": "pct", "min": 0.05, "max": 1.0, "help": ""},
     {"key": "planning.default_tranches_pct", "file": "technical", "group": "Tramos de entrada",
      "label": "Tramos en mercado normal", "kind": "tranches",
-     "help": "Reparto de una compra en tres tramos. Deben sumar 100 %."},
+     "help": "Indica dos o tres porcentajes positivos que sumen 100 %."},
     {"key": "macro_auto_prudent_tranches", "group": "Tramos de entrada",
-     "label": "Pasar a los tramos prudentes con aviso Macro «Tensión» o «Pánico»", "kind": "choice",
+     "label": "Pasar a los tramos prudentes con aviso Macro", "kind": "choice",
      "choices": {"on": "Sí, automáticamente", "off": "No, usar siempre los tramos habituales"}, "default": "on",
      "help": "Macro nunca cambia tus ajustes: solo elige cuál de tus dos repartos de tramos se usa."},
     {"key": "planning.stressed_tranches_pct", "file": "technical", "group": "Tramos de entrada",
      "label": "Tramos con tensión en el mercado", "kind": "tranches",
-     "help": "Se usan cuando el aviso Macro está en «Tensión» o «Pánico»."},
+     "help": "Indica tres porcentajes positivos que sumen 100 % para las entradas prudentes."},
     {"key": "dividends.default_withholding_rate", "file": "portfolio", "group": "Dividendos y operaciones",
      "label": "Retención de dividendos", "kind": "pct", "min": 0.0, "max": 0.50, "help": ""},
-    {"key": "trades.default_commission_usd", "file": "portfolio", "group": "Dividendos y operaciones",
-     "label": "Comisión por defecto por operación ($)", "kind": "money", "min": 0.0, "max": 500.0,
-     "help": "Se aplica automáticamente al registrar compras o ventas."},
+    {"key": "trades.default_commission_eur", "file": "portfolio", "group": "Dividendos y operaciones",
+     "label": "Comisión por defecto por operación (€)", "kind": "money", "min": 0.0, "max": 500.0,
+     "help": "Se aplica automáticamente al registrar compras o ventas (convertida al tipo de cambio EUR/USD de la fecha)."},
     {"key": "trades.price_tolerance_pct", "file": "portfolio", "group": "Dividendos y operaciones",
      "label": "Aviso si el precio de una operación se aparta del cierre más de", "kind": "pct",
      "min": 0.01, "max": 0.50,
@@ -98,12 +232,39 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_STORED_CACHE: Optional[tuple] = None
+# A page reads the settings thousands of times (every translated label asks for the language): the file is
+# checked again at most every _RECHECK_S seconds. Saving here clears the cache at once.
+_RECHECK_S = 0.5
+_LAST_CHECK: Optional[tuple] = None   # (path, monotonic time of the last file check)
+
+
+def _db_file_sig(p: Path) -> tuple:
+    st = p.stat()
+    wal = Path(f"{p}-wal")
+    if wal.is_file():
+        wst = wal.stat()
+        return (str(p), st.st_mtime_ns, st.st_size, wst.st_mtime_ns, wst.st_size)
+    return (str(p), st.st_mtime_ns, st.st_size, 0, 0)
+
+
 def stored() -> Dict[str, Any]:
     """Saved overrides {key: value}; empty when the database or the table does not exist yet.
-    Opens the database read-only so reading a config never creates or migrates it."""
+    Opens the database read-only so reading a config never creates or migrates it.
+    Memoized by `(path, mtime, size, wal_mtime, wal_size)` to avoid opening dozens of connections per request."""
+    global _STORED_CACHE, _LAST_CHECK
     p = db_path()
+    now = time.monotonic()
+    if (_STORED_CACHE is not None and _LAST_CHECK is not None and _LAST_CHECK[0] == str(p)
+            and now - _LAST_CHECK[1] < _RECHECK_S):
+        return dict(_STORED_CACHE[1])
     if not p.is_file():
+        _STORED_CACHE = None
         return {}
+    sig = _db_file_sig(p)
+    _LAST_CHECK = (str(p), now)
+    if _STORED_CACHE is not None and _STORED_CACHE[0] == sig:
+        return dict(_STORED_CACHE[1])
     try:
         conn = sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True, timeout=30)
         try:
@@ -112,7 +273,37 @@ def stored() -> Dict[str, Any]:
             conn.close()
     except sqlite3.Error:
         return {}
-    return {k: json.loads(v) for k, v in rows if k in _BY_KEY}
+    raw_map = {k: json.loads(v) for k, v in rows}
+    data = {k: v for k, v in raw_map.items() if k in _BY_KEY}
+    legacy = raw_map.get(LEGACY_COMMISSION_USD) if "trades.default_commission_eur" not in raw_map else None
+    _STORED_CACHE = (sig, data, legacy)
+    return dict(data)
+
+
+LEGACY_COMMISSION_USD = "trades.default_commission_usd"
+
+
+def confirm_commission_eur(conn: sqlite3.Connection, amount_eur: float) -> None:
+    """The user confirms the default commission in EUR: it replaces the USD amount of an earlier version
+    (also when the confirmed amount is zero, the default)."""
+    val = validate("trades.default_commission_eur", amount_eur)
+    conn.execute("DELETE FROM user_setting WHERE key=?", (LEGACY_COMMISSION_USD,))
+    save(conn, {"trades.default_commission_eur": val})
+
+
+def legacy_commission_usd() -> Optional[float]:
+    """A default commission saved in USD by an earlier version and not yet confirmed in EUR: it keeps its
+    currency (never copied as the same number of euros) until the user confirms the EUR preference."""
+    stored()
+    raw = _STORED_CACHE[2] if _STORED_CACHE is not None else None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return val if math.isfinite(val) and val > 0 else None
+
+
+i18n.register_persisted_lang_provider(lambda: stored().get("ui_language"))
 
 
 def value(key: str) -> Any:
@@ -137,29 +328,40 @@ def apply(file: str, cfg: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def validate(key: str, raw: Any) -> Any:
-    """Parses one value as typed in the form (percentages in %, Spanish decimal comma accepted)."""
+    """Parses one value as typed in the form (percentages in %, separators of either language)."""
     spec = _BY_KEY[key]
     kind = spec["kind"]
     if kind == "choice":
         if raw not in spec["choices"]:
-            raise ValueError(f"{spec['label']}: opción no válida.")
+            raise ValueError(i18n.choose(f"{_label(spec)}: opción no válida.", f"{_label(spec)}: invalid option."))
         return raw
     if kind == "strategy_weights":
+        active_specs = all_strategies()
+        active_ids = [s.strategy_id for s in active_specs]
+        labels_by_id = {s.strategy_id: s.display_name for s in active_specs}
+        lbl_txt, _ = _strategy_weight_meta()
         if isinstance(raw, dict):
-            vals = [float(raw[k]) for k in VALID_STRATEGIES]
+            vals = [float(raw.get(k, 0.0)) for k in active_ids]
         else:
             parts = [p for p in str(raw).replace(";", "/").split("/") if p.strip()]
             vals = [_number(p, spec) / 100.0 for p in parts]
-        n = len(VALID_STRATEGIES)
-        if len(vals) != n or any(v < 0 for v in vals) or abs(sum(vals) - 1.0) > 0.001:
-            raise ValueError(f"{spec['label']}: escribe {n} porcentajes que sumen 100, uno por estrategia "
-                             "en este orden: " + " / ".join(STRATEGY_LABELS_DEFAULT[k] for k in VALID_STRATEGIES) + ".")
-        return {k: round(v, 4) for k, v in zip(VALID_STRATEGIES, vals)}
+        n = len(active_ids)
+        if (len(vals) != n or not all(math.isfinite(v) and v >= 0 for v in vals)
+                or abs(sum(vals) - 1.0) > 0.001):
+            order = " / ".join(labels_by_id[k] for k in active_ids)
+            raise ValueError(i18n.choose(
+                f"{lbl_txt}: escribe {n} porcentajes que sumen 100, uno por estrategia en este orden: {order}.",
+                f"{lbl_txt}: enter {n} percentages adding up to 100, one per strategy in this order: {order}.",
+            ))
+        return {k: round(v, 4) for k, v in zip(active_ids, vals)}
     if kind == "tranches":
         parts = [p for p in str(raw).replace(";", "/").split("/") if p.strip()]
         vals = [_number(p, spec) / 100.0 for p in parts]
-        if len(vals) != 3 or any(v <= 0 for v in vals) or abs(sum(vals) - 1.0) > 0.001:
-            raise ValueError(f"{spec['label']}: escribe tres porcentajes positivos que sumen 100 (p. ej. 40 / 30 / 30).")
+        # Keep existing three-part custom splits valid alongside the two-part normal plan.
+        counts = (2, 3) if key == "planning.default_tranches_pct" else (3,)
+        if len(vals) not in counts or not all(v > 0 for v in vals) or abs(sum(vals) - 1.0) > 0.001:
+            meta = _EN_SETTING_META[key] if i18n.active_lang() == "en" else spec
+            raise ValueError(f"{meta['label']}: {meta['help']}")
         return [round(v, 4) for v in vals]
     num = _number(raw, spec)
     if kind == "pct":
@@ -170,7 +372,8 @@ def validate(key: str, raw: Any) -> Any:
         lo, hi = spec["min"], spec["max"]
         if kind == "pct":
             lo, hi = lo * 100, hi * 100
-        raise ValueError(f"{spec['label']}: debe estar entre {lo:g} y {hi:g}.")
+        raise ValueError(i18n.choose(f"{_label(spec)}: debe estar entre {lo:g} y {hi:g}.",
+                                     f"{_label(spec)}: must be between {lo:g} and {hi:g}."))
     return round(num, 6) if kind == "pct" else num
 
 
@@ -204,16 +407,38 @@ def reset(conn: sqlite3.Connection) -> None:
 def rows() -> List[Dict[str, Any]]:
     """Every setting with its current value and default, for the Ajustes page."""
     saved = stored()
+    is_en = i18n.active_lang() == "en"
     out = []
     for spec in SETTINGS:
-        default = _default(spec)
-        out.append({**spec, "value": saved.get(spec["key"], default), "default": default,
-                    "overridden": spec["key"] in saved})
+        row_spec = dict(spec)
+        default = _default(row_spec)
+        val = saved.get(row_spec["key"], default)
+        if row_spec["key"] == "ui_language":
+            row_spec["group"] = i18n.t("settings.ui_language.group", default=row_spec["group"])
+            row_spec["label"] = i18n.t("settings.ui_language.label", default=row_spec["label"])
+            row_spec["help"] = i18n.t("settings.ui_language.help", default=row_spec["help"])
+        elif is_en and row_spec["key"] in _EN_SETTING_META:
+            meta = _EN_SETTING_META[row_spec["key"]]
+            for fld in ("group", "label", "help", "choices"):
+                if fld in meta:
+                    row_spec[fld] = meta[fld]
+        if row_spec["kind"] == "strategy_weights":
+            row_spec["label"], row_spec["help"] = _strategy_weight_meta()
+            active_ids = list(valid_strategy_ids())
+            if isinstance(default, dict):
+                default = {k: float(default.get(k, 0.0)) for k in active_ids}
+            if isinstance(val, dict):
+                val = {k: float(val.get(k, 0.0)) for k in active_ids}
+        out.append({**row_spec, "value": val, "default": default,
+                    "overridden": row_spec["key"] in saved})
     return out
 
 
 def clear_caches() -> None:
     """Config loaders cache their file; drop those caches so a saved setting applies at once."""
+    global _STORED_CACHE, _LAST_CHECK
+    _STORED_CACHE = None
+    _LAST_CHECK = None
     from src.macro import config as mac
     from src.monitoring import config as mon
     from src.portfolio import config as pf
@@ -252,11 +477,75 @@ def _get_path(cfg: Dict[str, Any], key: str) -> Any:
     return node
 
 
-def _number(raw: Any, spec: Dict[str, Any]) -> float:
-    s = str(raw).strip().replace("%", "").replace("€", "").replace(" ", "")
-    if re.fullmatch(r"-?\d{1,3}(\.\d{3})+(,\d+)?", s):     # Spanish thousands: 10.000,50
-        s = s.replace(".", "")
+def _label(spec: Dict[str, Any]) -> str:
+    if spec["kind"] == "strategy_weights":
+        return _strategy_weight_meta()[0]
+    if i18n.active_lang() == "en":
+        return (_EN_SETTING_META.get(spec["key"]) or {}).get("label") or spec["label"]
+    return spec["label"]
+
+
+def parse_amount(raw: Any, label: str) -> float:
+    """A trade or dividend amount typed in either language. Both separators: the last one is the decimal
+    mark (1.234,56 or 1,234.56). A single separator followed by exactly three digits (1.234, 1,234) could be
+    a thousands group or a decimal: refused with both readings instead of guessing."""
+    s = str(raw).strip().replace("€", "").replace("$", "").replace(" ", "").replace("\u00a0", "")
+    bad = ValueError(i18n.choose(f"{label}: «{raw}» no es un número.", f"{label}: «{raw}» is not a number."))
+    if not re.fullmatch(r"[-+]?\d[\d.,]*", s):
+        raise bad
+    if "," in s and "." in s:
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        s = s.replace("." if dec == "," else ",", "").replace(dec, ".")
+    elif "," in s or "." in s:
+        sep = "," if "," in s else "."
+        if s.count(sep) > 1:
+            if not re.fullmatch(rf"[-+]?\d{{1,3}}(\{sep}\d{{3}})+", s):
+                raise bad
+            s = s.replace(sep, "")
+        elif re.fullmatch(rf"[-+]?[1-9]\d{{0,2}}\{sep}\d{{3}}", s):
+            whole, frac = s.lstrip("+-").split(sep)
+            raise ValueError(i18n.choose(
+                f"{label}: «{raw}» es ambiguo: puede ser {whole}{frac} o {whole}{sep}{frac} con decimales. "
+                f"Escribe {whole}{frac} si son miles o {whole}{sep}{frac}0 si son decimales.",
+                f"{label}: «{raw}» is ambiguous: it may be {whole}{frac} or {whole}{sep}{frac} with decimals. "
+                f"Type {whole}{frac} for thousands or {whole}{sep}{frac}0 for decimals.",
+            ))
+        else:
+            s = s.replace(sep, ".")
     try:
-        return float(s.replace(",", "."))
+        num = float(s)
     except ValueError:
-        raise ValueError(f"{spec['label']}: «{raw}» no es un número.") from None
+        raise bad from None
+    if not math.isfinite(num):
+        raise bad
+    return num
+
+
+def _number(raw: Any, spec: Dict[str, Any]) -> float:
+    """A finite number typed in either language: with both separators the last one is the decimal mark;
+    with only one, a single group of three digits after it is a thousands separator only in the
+    convention of the active language (ES `1.250` = 1250, EN `1,250` = 1250; otherwise a decimal)."""
+    s = str(raw).strip().replace("%", "").replace("€", "").replace("$", "").replace(" ", "").replace(" ", "")
+    bad = ValueError(i18n.choose(f"{_label(spec)}: «{raw}» no es un número.", f"{_label(spec)}: «{raw}» is not a number."))
+    if not re.fullmatch(r"[-+]?\d[\d.,]*", s):
+        raise bad
+    if "," in s and "." in s:
+        dec = "," if s.rfind(",") > s.rfind(".") else "."
+        s = s.replace("." if dec == "," else ",", "").replace(dec, ".")
+    elif "," in s or "." in s:
+        sep = "," if "," in s else "."
+        grouped = re.fullmatch(rf"[-+]?\d{{1,3}}(\{sep}\d{{3}})+", s)
+        thousands = "," if i18n.active_lang() == "en" else "."
+        if grouped and (s.count(sep) > 1 or sep == thousands):
+            s = s.replace(sep, "")
+        elif s.count(sep) > 1:
+            raise bad
+        else:
+            s = s.replace(sep, ".")
+    try:
+        num = float(s)
+    except ValueError:
+        raise bad from None
+    if not math.isfinite(num):
+        raise bad
+    return num

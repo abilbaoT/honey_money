@@ -202,10 +202,37 @@ def _normalize_frame(sub: Optional[pd.DataFrame]) -> Optional[pd.DataFrame]:
         index=pd.to_datetime(df.index).tz_localize(None).normalize(),
     )
     out = out[out["Close"].notna()]
+    unclosed = _unclosed_session()
+    if unclosed is not None:
+        # Yahoo serves the session in progress as a bar of today: it is not a close, and once cached it would be
+        # taken as the close of the day (the cache marks the day as fetched and the day's snapshot is frozen).
+        out = out[out.index < unclosed]
     if out.empty:
         return None
     out = out[~out.index.duplicated(keep="last")].sort_index()
     return out
+
+
+def _now_new_york() -> pd.Timestamp:
+    return pd.Timestamp.now(tz="America/New_York")
+
+
+def _unclosed_session() -> Optional[pd.Timestamp]:
+    """Today's date (New York) while its session has not closed yet; None after the close."""
+    from src.fetch.sessions import close_time
+
+    now = _now_new_york()
+    if now >= close_time(now.date()):
+        return None
+    return pd.Timestamp(now.date())
+
+
+def closed_cutoff(cutoff: str) -> str:
+    """Upper bound for daily bars, including data read from a warm cache."""
+    pending = _unclosed_session()
+    if pending is None:
+        return cutoff
+    return min(cutoff, (pending - pd.Timedelta(days=1)).date().isoformat())
 
 
 def _download_chunks(
@@ -389,8 +416,9 @@ def _massive_api_key() -> str:
         return key
     try:
         from dotenv import load_dotenv
+        from src.paths import env_file
 
-        env_path = Path(__file__).resolve().parents[2] / ".env"
+        env_path = env_file()
         if env_path.is_file():
             load_dotenv(env_path, override=False)
             key = os.getenv("MASSIVE_API_KEY", "").strip()
@@ -1088,22 +1116,22 @@ def run(cutoff: str, refresh: bool = False) -> Path:
             (
                 "shares_outstanding",
                 shares_val,
-                "POINT_IN_TIME_VERIFIED" if shares_val is not None else "MISSING",
+                "NOT_POINT_IN_TIME_VERIFIED" if shares_val is not None else "MISSING",
                 "SHARES",
                 shares_eff or "",
                 "SEC_EDGAR",
                 f"SEC_COMPANYFACTS_ZIP_FILED_LE_{DATA_CUTOFF.replace('-', '_')}",
-                shares_val is not None,
+                False,
             ),
             (
                 "market_cap",
                 mcap_val,
-                "POINT_IN_TIME_VERIFIED" if mcap_val is not None else "NOT_POINT_IN_TIME_VERIFIED",
+                "NOT_POINT_IN_TIME_VERIFIED" if mcap_val is not None else "MISSING",
                 "USD",
                 mcap_eff,
-                "DERIVED_FROM_POINT_IN_TIME_INPUTS",
-                "PRICE_X_POINT_IN_TIME_SHARES",
-                mcap_val is not None,
+                "HISTORICAL_UNADJUSTED",
+                "PRICE_X_HISTORICAL_SHARES",
+                False,
             ),
         ]
 

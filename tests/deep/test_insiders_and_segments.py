@@ -57,6 +57,17 @@ def test_segment_growth_within_one_report():
     assert rows["Ugg Brand"]["prior"] is None
 
 
+def test_partial_form4_and_passive_filings_are_not_open_market_activity(monkeypatch):
+    from src.deep import insiders
+
+    rows = [{"filingDate": "2026-01-02", "form": f} for f in ("4", "SC 13D", "SCHEDULE 13D/A", "SC 13G")]
+    rows.append({"filingDate": "2026-01-03", "form": "SC 13D"})
+    monkeypatch.setattr(insiders, "filings", lambda *a, **k: rows)
+    monkeypatch.setattr(insiders, "_form4_raw", lambda *a: None)
+    signals = {s.name: s.value for s in insiders.signals("1", "2026-01-02", False)}
+    assert signals == {"insider_net_open_market": None, "activist_13d": 2}
+
+
 def test_news_after_the_cutoff_and_repeated_headlines_are_dropped(tmp_path, monkeypatch):
     import json
     from datetime import date, datetime

@@ -1,99 +1,54 @@
-# Cómo diseñar una nueva estrategia en Honey Money
+# Laboratorio y creación de estrategias
 
-Uno de los motivos originales de este proyecto fue ofrecer libertad para investigar y poner a prueba criterios propios de selección de empresas, sin quedar atado a una única fórmula cerrada.
+Uno de los pilares de **Honey Money** es darte libertad para investigar, construir y poner a prueba tus propios criterios de inversión fundamental, sin quedar atado a una única fórmula cerrada.
 
-Conforme Honey Money ha crecido (con datos XBRL profundos, análisis DEEP en diez preguntas, seguimiento automático y simulación histórica sin sesgo de supervivencia), **crear una estrategia completa desde cero también se ha vuelto más exigente**. Aun así, la arquitectura sigue separando **qué criterio aplicas** (en configuración) de **cómo se calcula** (en Python).
+En el **Laboratorio (`/lab`)** puedes diseñar, probar y activar una estrategia sin editar Python. El borrador se mantiene separado de las estrategias activas hasta que lo publiques en tu instalación.
 
-Esta guía explica qué piezas tendrías que tocar según lo ambiciosa que sea tu nueva estrategia.
-
----
-
-## El camino rápido vs. el camino completo
-
-Antes de empezar, hazte una pregunta sencilla: **¿las variables que necesita tu estrategia ya existen en Honey Money?**
-
-- **Si ya existen** (ventas, crecimiento, márgenes, ROIC, ROIIC, caja de mantenimiento, deuda, dilución, recompras, valoración frente a caja o valor sin crecimiento, etc.): **en principio basta con crear dos ficheros `.json`** —uno para FAST y otro para DEEP— copiando y adaptando la estrategia que más se parezca a tu idea.
-- **Si necesitas métricas nuevas** que hoy no se descargan ni se calculan: entonces sí hace falta ampliar primero la extracción de datos y el motor de cálculo en Python antes de configurar los JSON.
+![Laboratorio de estrategias en Honey Money](images/demo_lab.png)
 
 ---
 
-## Paso a paso para diseñar tu estrategia
+## El Laboratorio de estrategias (`/lab`) en 5 pestañas
 
-### 1. Define la idea y el punto de partida (antes de tocar ficheros)
+Dentro del menú **Análisis → Laboratorio** encontrarás un flujo guiado pensado para diseñar con rigor sin abrumarte con JSONs:
 
-Pon por escrito en un párrafo:
-- **Qué tipo de empresa buscas** (tamaño, madurez, crecimiento, rentabilidad, sectores incluidos o excluidos).
-- **Cuál es el peligro principal** de esa filosofía (por ejemplo: en *Value* es la trampa de valor; en *Compounders*, que se agote la reinversión; en *Small Caps*, el crecimiento frágil o la dilución).
-- **Qué tendría que pasar para salir de la posición** (criterios claros de salida).
+1. **Mis estrategias:** lista tus borradores y las estrategias activas. Puedes **clonar** *Value Investing*, *Compounders* o *Small Caps* como punto de partida, o empezar un borrador desde cero.
+2. **Puntuación y filtro.** Define tamaño, mandato y sectores FF12. Elige métricas y pesos por pilar. Puedes autocalibrar las curvas P10–P98 con el universo local. Al cambiar de pestaña o pulsar «Probar hoy» se guardan las ediciones. Si se produce un error, revisa el formulario antes de recargar.
+3. **DEEP y salidas:** configuras la tasa de descuento exigida, el enfoque de crecimiento (`largo plazo` o `corto plazo / tendencia`), los criterios de salida por deterioro y los umbrales de salida técnica por sobreextensión. También incluye un visor/editor JSON avanzado por si prefieres ajustar detalles directamente.
+4. **Probar hoy (evaluación en vivo):** ejecuta tu borrador contra el universo actual (reutilizando la caché SEC local y extrayendo automáticamente desde `companyfacts.zip` cualquier métrica nueva que hayas elegido) con un **inspector por empresa** para ver qué compañías pasan, qué nota saca cada pilar y por qué se descartan las demás. Aplica los mismos pasos que FAST, incluidos el bloqueo por dificultad financiera y las penalizaciones contables cuando la instantánea documental de ese corte está en disco. Solo falta el contraste con el 10-K, que FAST hace con las candidatas automáticas.
+5. **Histórico (2012–2026):** el modo **rápido** simula la entrada solo con FAST sobre cotizadas con informes anuales. El **completo** añade cortes trimestrales y una variante con DEEP mecánico en la entrada. Ambos aplican las reglas de salida de tu borrador, igual que el seguimiento de la app: deterioro, caída de calidad, regla ágil de Small Caps y salida por sobreextensión en uno o dos escalones. El modo completo aplica también el veto de entrada por alertas letales si lo activas. El coste por operación es el de la estrategia de la que clonaste el borrador en el estudio histórico (15 pb en Value y Compounders, 40 pb en Small Caps). Ambos comparan la liquidez en `BIL` y en `SPY`. Las curvas del borrador están expuestas a sesgo de supervivencia. Si faltan precios diarios en la caché, se descargan solo los que faltan.
 
-Reúne también 5–10 ejemplos históricos reales de empresas que *habrían parecido buenas* en su momento (mezclando aciertos claros y fracasos reales) para contrastar después tu criterio sin autoengaño.
+La tabla de referencia muestra la política aprobada de cada estrategia en el estudio guardado, con su propio umbral de entrada y DEEP mecánico. Una diferencia frente a ella mezcla reglas, umbral y modo: para comparar un cambio, prueba antes el clon sin tocar y después cambia una sola regla.
 
----
-
-### 2. Revisa si faltan datos en la descarga y el mapeo de etiquetas
-
-Si tu estrategia necesita un dato contable de la SEC que ninguna de las tres estrategias actuales utiliza:
-1. Comprueba primero qué métricas ya ofrece el catálogo del proyecto (`src/financials/metrics.py`).
-2. Si el dato no está mapeado, hay que indicar qué etiquetas contables de la SEC lo representan (en `config/financial_data.json`) y, si es un ratio nuevo, calcularlo en Python devolviendo siempre su fecha y motivo cuando falte.
-3. Si dependes de una fuente o indicador que hoy no forma parte de FAST (por ejemplo, una señal puramente técnica de precios como una ruptura de máximos), habría que añadir primero ese dato a la descarga de mercado.
-
-> **Consejo práctico:** antes de exigir una métrica nueva, comprueba cuántas empresas la reportan realmente. Una regla demasiado exótica puede descartar media bolsa solo por falta de dato.
+Cuando el resultado te convence, el botón **Activar en la app** guarda la estrategia en `data/custom_strategies/` y su perfil en `data/custom_deep_strategies/`, la registra en SQLite y la habilita de inmediato en todas las pantallas. No se puede activar un borrador cuyo identificador, clave o alias coincida con una estrategia instalada. Si vuelves a activarlo con reglas distintas, se publica con una versión nueva, para que cada corte FAST diga con qué reglas se hizo.
 
 ---
 
-### 3. Define el filtro inicial (higiene, sector y mandato)
+## Buenas prácticas para evitar estrategias «demasiado bonitas en papel»
 
-En el primer fichero JSON, el de la búsqueda inicial `FAST` (`config/strategies/mi_estrategia.json`), defines qué empresas pueden pasar el primer filtro:
-- **Higiene y universo:** capitalización mínima/máxima, liquidez mínima y qué **sectores o códigos SIC** quieres excluir o incluir explícitamente (por ejemplo, dejar fuera financieras, REIT o biotecnológicas en pérdidas, o justo enfocarte en un sector concreto).
-- **Mandato económico:** las condiciones mínimas que reflejan tu filosofía (crecimiento mínimo, caja positiva, límite de deuda o dilución, etc.).
+El simulador histórico es una herramienta muy potente, pero también es fácil engañarse a uno mismo si se abusa de él:
 
----
-
-### 4. Define el método de puntuación (*score* de FAST)
-
-Una vez que una empresa supera el filtro inicial, FAST le pone una nota combinada de 0 a 100. En nuestras estrategias esa nota combina dos bloques:
-- **Calidad:** dividida en pilares con pesos que suman 100 % (rentabilidad del capital, estabilidad, ventaja competitiva, balance, trato al accionista...) más penalizaciones multiplicativas si aparecen problemas graves (apalancamiento extremo, dilución repetida, alertas contables).
-- **Precio / Valoración:** cómo mides si la empresa está barata o cara respecto a su caja, su beneficio normalizado o su crecimiento implícito.
-- **Combinación y puertas:** cuánto pesa la calidad frente al precio (por ejemplo, `65/35` en Value o `85/15` en Compounders) y a partir de qué nota pasa automáticamente o manualmente a DEEP.
+- **Empieza con una tesis económica, no buscando correlaciones al azar.** Escribe en un párrafo qué tipo de empresa buscas, cuál es su peligro principal y qué tendría que ocurrir para salir.
+- **Vigila el sobreajuste (*overfitting*).** Si pruebas decenas de combinaciones de pesos y umbrales sobre el periodo 2012–2026 hasta maximizar el resultado pasado, parte de esa mejora será ruido histórico. Prefiere reglas sencillas, pocos parámetros y umbrales que funcionen razonablemente bien en un rango amplio (no solo en un punto exacto).
+- **Revisa el tiempo en liquidez y la concentración.** Una estrategia con 95 de corte puede sacar una cifra brillante con 3 operaciones en 14 años y dejar el dinero parado el 85 % del tiempo.
+- **Revisa el efecto de las empresas desaparecidas.** El modo completo separa las hipótesis de retorno del `0 %`, `−50 %` y `−100 %` de la curva observada. Son pruebas de estrés, no precios recuperados. Persiste sesgo de supervivencia. El modo rápido usa solo informes anuales y no puede confirmar dos trimestres adyacentes. El histórico no reproduce el contraste documental del 10-K. Compara el borrador con el clon intacto antes de interpretar una diferencia de rentabilidad.
+- **Pruébala primero en modo mecánico** sobre unas pocas candidatas reales antes de pasar a la lectura documental con LLM.
 
 ---
 
-### 5. Define el análisis profundo (DEEP): preguntas y cálculos
+## ¿Y si necesito una métrica que no existe en el catálogo?
 
-En el segundo fichero JSON (`config/deep_strategies/mi_estrategia.json`) defines qué se investiga cuando una candidata supera FAST:
-- **Las preguntas de DEEP:** qué aspectos cualitativos y cuantitativos debe responder la ficha (por defecto 10 preguntas adaptadas al riesgo propio de tu estrategia).
-- **Señales críticas y fortalezas:** qué indicadores deterministas avisan de peligro rojo/ámbar y qué rasgos refuerzan la tesis.
-- **Tasa exigida y valoración:** qué rentabilidad anual mínima exiges (`9 %`, `10 %`, `11 %`...) y qué métricas protagonizan la decisión (por ejemplo, margen de seguridad frente al valor sin crecimiento o asimetría alcista/bajista).
-- **Motor de cálculo para DEEP:** si las señales o métricas que necesita tu perfil ya existen, solo las referencias en el JSON; si necesitas un cálculo específico nuevo (como un indicador propio de economía unitaria o un tipo distinto de DCF inverso), se programa en Python para mantener el principio de que **los números siempre los calcula Python y el LLM solo interpreta documentos**.
+El catálogo ya cubre 155 variables contables y de mercado (`src/financials/metrics.py`). Solo si necesitas un concepto XBRL de la SEC que ninguna métrica actual extrae:
 
-Puedes probar la estrategia primero en **modo mecánico (sin LLM)** sobre una o dos empresas candidatas para validar que todo el flujo numérico encaja antes de pasar a la lectura documental.
+1. Añade la etiqueta o patrón en `config/financial_data.json`.
+2. Registra el cálculo determinista en `src/financials/metrics.py` devolviendo siempre su fecha y motivo cuando falte.
+3. Registra la métrica con su unidad, sentido y familia. Comprueba su cobertura tanto en el inspector de hoy como en el histórico antes de usarla como regla.
 
 ---
 
-### 6. Comprueba los resultados con el laboratorio histórico (`src/study`)
+## Plantillas de referencia
 
-Antes de confiar tu dinero a una estrategia nueva, Honey Money incluye un laboratorio de estudios históricos (`src/study/`, accesible con `honey_money study`) diseñado para investigar sin mirar al futuro:
-- Permite estudiar qué variables separan de verdad a las buenas empresas de las malas en cohortes pasadas (incluyendo empresas que dejaron de cotizar).
-- Permite simular la cartera semana a semana frente a un índice de referencia (como el S&P 500 o Russell 2000) con comisiones realistas, comprobando rentabilidad, caídas máximas, rotación y sensibilidad a cambios en los umbrales.
+Las tres estrategias incluidas en Honey Money sirven como plantillas completas listas para clonar en `/lab` o revisar en el repositorio:
 
-Este paso es el que evita diseñar estrategias «demasiado bonitas en papel» que luego fallan en la realidad o dejan la cartera vacía casi todo el año.
-
----
-
-### 7. Define los criterios de salida e incorpórala a la aplicación
-
-Si tras validar en `src/study` decides usar tu estrategia en la app web del día a día, queda un último paso clave:
-1. **Definir los criterios de salida** en la configuración de la estrategia:
-   - *Por deterioro del negocio* (caída de calidad, pérdida del mandato o invalidación de tesis con doble confirmación).
-   - *Por valoración extrema / sobreextensión* (si quieres una salida por nota combinada como en Value, o en dos escalones apoyada en Análisis técnico como en Compounders y Small Caps).
-2. **Registrarla en la aplicación** para que aparezca en los selectores de FAST, Macro, Cartera, Watchlist, Seguimiento y en el reparto de capital de *Dinero nuevo* (`src/strategy.py`, `src/labels.py`, `config/portfolio.json` y `config/macro.json`).
-
----
-
-## Referencias útiles si te animas a dar el paso
-
-- Las tres estrategias ya construidas sirven como plantillas reales completas:
-  - [`config/strategies/`](https://github.com/abilbao1/honey_money/tree/main/config/strategies) y [`config/deep_strategies/`](https://github.com/abilbao1/honey_money/tree/main/config/deep_strategies)
-  - [Diseño de Value Investing](https://github.com/abilbao1/honey_money/blob/main/docs/strategies/value_investing.md)
-  - [Diseño de Compounders](https://github.com/abilbao1/honey_money/blob/main/docs/strategies/mid_large_compounder.md)
-  - [Diseño de Small Caps](https://github.com/abilbao1/honey_money/blob/main/docs/strategies/small_cap_asymmetry.md)
+- [`config/strategies/`](https://github.com/abilbaoT/honey_money/tree/main/config/strategies) y [`config/deep_strategies/`](https://github.com/abilbaoT/honey_money/tree/main/config/deep_strategies)
+- [Las tres estrategias y su calibración histórica](usuario/estrategias.md)

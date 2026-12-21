@@ -130,23 +130,124 @@ def calendar_year_returns(nav: np.ndarray, fridays: List[str]) -> Dict[str, Opti
     return out
 
 
-def rolling_beat_stats(nav: np.ndarray, bench: np.ndarray, window_weeks: int) -> Dict[str, Optional[float]]:
-    """Share of rolling `window_weeks` windows beating `bench` and median annualized excess."""
-    n = len(nav)
-    if n <= window_weeks:
-        return {"windows": 0, "beat_rate": None, "median_excess_cagr": None, "min_excess_cagr": None}
-    s_ret = nav[window_weeks:] / nav[:-window_weeks]
-    b_ret = bench[window_weeks:] / bench[:-window_weeks]
-    ok = np.isfinite(s_ret) & np.isfinite(b_ret) & (s_ret > 0) & (b_ret > 0)
-    if not ok.any():
-        return {"windows": 0, "beat_rate": None, "median_excess_cagr": None, "min_excess_cagr": None}
-    yrs = window_weeks / 52.0
-    ex_cagr = np.power(s_ret[ok], 1.0 / yrs) - np.power(b_ret[ok], 1.0 / yrs)
+def rolling_beat_stats(nav: np.ndarray, bench: np.ndarray, window_weeks: int) -> Dict[str, Any]:
+    """Share of rolling `window_weeks` windows beating `bench` and median/min annualized excess.
+
+    Filters invalid endpoints and interior anomalies before dividing (using `np.divide(..., where=valid)`
+    without suppressing warnings):
+    - Accredited total loss from a positive base (`s0 > 0, s1 == 0`) represents -100% (`s_ret = 0.0`,
+      annualized return -100%) and is INCLUDED (never silently dropped).
+    - Zero initial base (`s0 == 0`) has no calculable relative return and is excluded (`zero_initial_base`,
+      or `recovery_from_zero` when `s1 > 0`).
+    - Unverified recovery from zero inside a window (`nav[k] == 0 -> nav[k+1] > 0`) is excluded
+      (`recovery_from_zero`).
+    - Missing/non-finite/negative NAV or invalid benchmark (`<= 0` start or non-finite/negative) are
+      excluded by cause.
+    """
+    nav_a = np.asarray(nav, dtype=float)
+    bench_a = np.asarray(bench, dtype=float)
+    n = len(nav_a)
+    if window_weeks <= 0 or n <= window_weeks or len(bench_a) != n:
+        return {
+            "windows": 0,
+            "considered": 0,
+            "excluded": 0,
+            "total_loss_windows": 0,
+            "exclusion_causes": {"series_too_short": 1} if n <= window_weeks else {"length_mismatch": 1},
+            "beat_rate": None,
+            "median_excess_cagr": None,
+            "min_excess_cagr": None,
+        }
+
+    w = int(window_weeks)
+    considered = n - w
+    s0, s1 = nav_a[:-w], nav_a[w:]
+    b0, b1 = bench_a[:-w], bench_a[w:]
+
+    # Endpoint validity masks
+    bad_nav_ep = (~np.isfinite(s0)) | (~np.isfinite(s1)) | (s0 < 0.0) | (s1 < 0.0)
+    bad_bench_ep = (~np.isfinite(b0)) | (~np.isfinite(b1)) | (b0 <= 0.0) | (b1 < 0.0)
+    zero_base = (~bad_nav_ep) & (s0 == 0.0)
+    rec_ep = zero_base & (s1 > 0.0)
+    zero_stayed = zero_base & (s1 == 0.0)
+
+    # Interior gap / invalid point detection in O(n) via prefix sums
+    pt_bad_nav = ((~np.isfinite(nav_a)) | (nav_a < 0.0)).astype(np.int64)
+    cs_bad_nav = np.concatenate(([0], np.cumsum(pt_bad_nav)))
+    interior_bad_nav = (cs_bad_nav[w + 1:] - cs_bad_nav[:-w - 1]) > 0
+
+    pt_bad_bench = ((~np.isfinite(bench_a)) | (bench_a < 0.0)).astype(np.int64)
+    cs_bad_bench = np.concatenate(([0], np.cumsum(pt_bad_bench)))
+    interior_bad_bench = (cs_bad_bench[w + 1:] - cs_bad_bench[:-w - 1]) > 0
+
+    # Interior unverified recovery from zero (0 -> >0)
+    step_rec = ((nav_a[:-1] == 0.0) & np.isfinite(nav_a[1:]) & (nav_a[1:] > 0.0)).astype(np.int64)
+    cs_rec = np.concatenate(([0], np.cumsum(step_rec)))
+    interior_rec = (cs_rec[w:] - cs_rec[:-w]) > 0
+
+    # Priority classification for mutually exclusive exclusion counts
+    exc_nav = bad_nav_ep | interior_bad_nav
+    exc_bench = (~exc_nav) & (bad_bench_ep | interior_bad_bench)
+    exc_rec = (~exc_nav) & (~exc_bench) & (rec_ep | interior_rec)
+    exc_zero = (~exc_nav) & (~exc_bench) & (~exc_rec) & zero_stayed
+
+    valid = (~exc_nav) & (~exc_bench) & (~exc_rec) & (~exc_zero)
+    causes: Dict[str, int] = {}
+    for key, mask in (
+        ("nonfinite_or_negative_nav", exc_nav),
+        ("invalid_benchmark", exc_bench),
+        ("recovery_from_zero", exc_rec),
+        ("zero_initial_base", exc_zero),
+    ):
+        cnt = int(mask.sum())
+        if cnt:
+            causes[key] = cnt
+
+    valid_n = int(valid.sum())
+    excluded_n = considered - valid_n
+    if valid_n == 0:
+        return {
+            "windows": 0,
+            "considered": considered,
+            "excluded": excluded_n,
+            "total_loss_windows": 0,
+            "exclusion_causes": causes,
+            "beat_rate": None,
+            "median_excess_cagr": None,
+            "min_excess_cagr": None,
+        }
+
+    s_ret = np.full(considered, np.nan, dtype=float)
+    b_ret = np.full(considered, np.nan, dtype=float)
+    np.divide(s1, s0, out=s_ret, where=valid)
+    np.divide(b1, b0, out=b_ret, where=valid)
+
+    s_ok = s_ret[valid]
+    b_ok = b_ret[valid]
+    yrs = w / 52.0
+    # s_ok >= 0 and b_ok >= 0 (finite): 0.0 ** (1/yrs) == 0.0 corresponds to -100% annualized return.
+    s_pow = np.zeros_like(s_ok)
+    b_pow = np.zeros_like(b_ok)
+    pos_s = s_ok > 0.0
+    pos_b = b_ok > 0.0
+    if pos_s.any():
+        s_pow[pos_s] = np.power(s_ok[pos_s], 1.0 / yrs)
+    if pos_b.any():
+        b_pow[pos_b] = np.power(b_ok[pos_b], 1.0 / yrs)
+    ex_cagr = s_pow - b_pow
+
+    beat = float(np.mean(s_ok > b_ok))
+    med = float(np.median(ex_cagr))
+    mn = float(np.min(ex_cagr))
     return {
-        "windows": int(ok.sum()),
-        "beat_rate": float(np.mean(s_ret[ok] > b_ret[ok])),
-        "median_excess_cagr": float(np.median(ex_cagr)),
-        "min_excess_cagr": float(np.min(ex_cagr)),
+        "windows": valid_n,
+        "considered": considered,
+        "excluded": excluded_n,
+        "total_loss_windows": int((valid & (s1 == 0.0)).sum()),
+        "exclusion_causes": causes,
+        "beat_rate": beat if math.isfinite(beat) else None,
+        "median_excess_cagr": med if math.isfinite(med) else None,
+        "min_excess_cagr": mn if math.isfinite(mn) else None,
     }
 
 
@@ -160,12 +261,21 @@ def equity_metrics(
     stress_years: List[int],
 ) -> Dict[str, Any]:
     """Complete risk/return/consistency metrics for a weekly equity curve."""
+    nav_a = np.asarray(nav, dtype=float)
+    rf_a = np.asarray(rf_adj, dtype=float)
     yrs = _years_span(fridays[0], fridays[-1])
-    total_ret = float(nav[-1] / nav[0] - 1.0) if nav[0] > 0 else 0.0
-    cagr = float((nav[-1] / nav[0]) ** (1.0 / yrs) - 1.0) if nav[0] > 0 and nav[-1] > 0 else -1.0
-    rw = np.where(nav[:-1] > 0, nav[1:] / np.where(nav[:-1] > 0, nav[:-1], 1.0) - 1.0, 0.0)
-    rfw = np.where(np.isfinite(rf_adj[1:]) & np.isfinite(rf_adj[:-1]) & (rf_adj[:-1] > 0),
-                   rf_adj[1:] / rf_adj[:-1] - 1.0, 0.0)
+    total_ret = float(nav_a[-1] / nav_a[0] - 1.0) if (math.isfinite(nav_a[0]) and nav_a[0] > 0 and math.isfinite(nav_a[-1])) else 0.0
+    cagr = float((nav_a[-1] / nav_a[0]) ** (1.0 / yrs) - 1.0) if (math.isfinite(nav_a[0]) and nav_a[0] > 0 and math.isfinite(nav_a[-1]) and nav_a[-1] > 0) else -1.0
+
+    rw_mask = np.isfinite(nav_a[:-1]) & (nav_a[:-1] > 0.0) & np.isfinite(nav_a[1:]) & (nav_a[1:] >= 0.0)
+    rw = np.zeros(max(0, len(nav_a) - 1), dtype=float)
+    if rw_mask.any():
+        np.divide(nav_a[1:] - nav_a[:-1], nav_a[:-1], out=rw, where=rw_mask)
+
+    rf_mask = np.isfinite(rf_a[:-1]) & (rf_a[:-1] > 0.0) & np.isfinite(rf_a[1:]) & (rf_a[1:] >= 0.0)
+    rfw = np.zeros(max(0, len(rf_a) - 1), dtype=float)
+    if rf_mask.any():
+        np.divide(rf_a[1:] - rf_a[:-1], rf_a[:-1], out=rfw, where=rf_mask)
     ex = rw - rfw
     vol = float(np.std(rw, ddof=1) * math.sqrt(52.0)) if len(rw) > 1 else 0.0
     ex_std = float(np.std(ex, ddof=1)) if len(ex) > 1 else 0.0
@@ -265,9 +375,15 @@ def simulate_portfolio(
     sma_weeks: Optional[int] = None,
     val_basis: str = "all",
     entry_veto_any_red: Optional[List[str]] = None,
+    deterioration_persist_filings: int = 1,
+    quality_drop_from_entry: Optional[float] = None,
+    extra_deterioration_fn: Optional[Callable[[int, int, Dict[str, Any]], Optional[str]]] = None,
+    step1_sma_weeks: Optional[int] = None,
+    overextension_exit_split: Optional[Tuple[float, float]] = None,
 ) -> Dict[str, Any]:
     """Run one weekly realistic portfolio simulation (10 % per slot, max 10 positions, top 3/week)."""
     from src.deep import signals as S
+    from src.monitoring.holding import HoldingState, transition
 
     cfg = dataset["cfg"]
     fridays = dataset["study_fridays"]
@@ -286,6 +402,9 @@ def simulate_portfolio(
     v_ov_mat = sdata["valuation_profitable"] if (val_basis == "profitable" and "valuation_profitable" in sdata) else v_mat
     c_mat = sdata["combined"]
     flags = sdata["flags"]
+    filings = sdata.get("filings", {})
+    mode = {"fast_quality": "quality_or_mandate", "fast_quality_only": "quality_only",
+            "fast_mandate_only": "mandate_only"}.get(exit_mode)
     candidates = sdata["candidates"]
     eff_sma = int(sma_weeks) if sma_weeks is not None else int(cfg["exit"].get("sma_weeks", 40))
     persist_q = int(exit_mode.rsplit("_", 1)[1]) if exit_mode.startswith("deep_persist_") else 0
@@ -306,32 +425,10 @@ def simulate_portfolio(
             delist_w.setdefault(int(drec["entry_week"]), []).append(drec)
 
     if deep_fn is None and (deep_entry or exit_mode.startswith("deep")):
-        prof = dataset["profiles"][skey]
-        sid = strat["strategy_id"]
-        sh_mat = sdata["shares"]
-        nd_mat = sdata["net_debt"]
-        bm_list = sdata["business_model"]
-        de = dataset["deep_eval"]
-        ind_cache: Dict[int, Dict[str, Dict[str, Any]]] = {}
+        evaluate = W.deep_for_week(dataset)
 
-        def _eval_deep(comp_i: int, w: int) -> Dict[str, Any]:
-            ir = ind_cache.get(w)
-            if ir is None:
-                ir = W.industry_rows_for_week(dataset, skey, w)
-                if len(ind_cache) >= 16:
-                    ind_cache.pop(next(iter(ind_cache)))
-                ind_cache[w] = ir
-            tk = tickers[comp_i]
-            tr_p = float(px_weekly[tk]["traded"][sma_off + w])
-            sh_v = float(sh_mat[comp_i, w]) if math.isfinite(sh_mat[comp_i, w]) else None
-            nd_v = float(nd_mat[comp_i, w]) if math.isfinite(nd_mat[comp_i, w]) else None
-            return de.evaluate(
-                strategy_id=sid, profile=prof, cik=ciks[comp_i], ticker=tk, cutoff=fridays[w],
-                price=tr_p if math.isfinite(tr_p) else None, shares=sh_v, net_debt=nd_v,
-                business_model=bm_list[comp_i], industry_rows=ir,
-            )
-
-        deep_fn = _eval_deep
+        def deep_fn(comp_i: int, w: int) -> Dict[str, Any]:
+            return evaluate(skey, comp_i, w)
 
     # Pre-fetch price arrays only as needed
     def _px(comp_i: int) -> Dict[str, np.ndarray]:
@@ -414,21 +511,63 @@ def simulate_portfolio(
                                 reason = f"deterioro_deep_1rx{persist_q}q"
                         else:
                             pos["red_streak"] = 0
-            elif exit_mode == "fast_quality":
-                if (not passed) or (not math.isfinite(qs)) or (qs < qmin):
-                    reason = "deterioro_calidad"
+            elif mode:
+                unavailable = bool(fl & 32) or (not (fl & 3) and not math.isfinite(qs))
+                row = dict(filings.get((ci, w), {}), data_cutoff=fri, passed_filter=passed,
+                           failure_type="DATA_QUALITY" if unavailable else "", quality=qs)
+                state = transition(pos.get("holding", HoldingState()), row, mode=mode, minimum=qmin,
+                                   required=deterioration_persist_filings, entry_date=pos["entry_date"],
+                                   entry_quality=pos.get("entry_quality"), drop=quality_drop_from_entry)
+                pos["holding"] = state
+                if state.sharp_drop:
+                    reason = f"caida_calidad_{quality_drop_from_entry:g}"
+                elif state.streak >= deterioration_persist_filings and not unavailable:
+                    reason = ("deterioro_calidad" if deterioration_persist_filings == 1
+                              else f"deterioro_calidad_{deterioration_persist_filings}t")
+                if reason is None and new_filing and extra_deterioration_fn is not None:
+                    reason = extra_deterioration_fn(ci, w, pos)
             else:  # "fast_combined"
-                if (not passed) or (not math.isfinite(cs)) or (cs < fast_exit_th):
+                if not (fl & 32) and ((not passed and (fl & 1 or math.isfinite(qs)))
+                                     or (math.isfinite(cs) and cs < fast_exit_th)):
                     reason = "deterioro_fast"
 
-            # Rule 2: overextended price ("two keys": valuation < threshold AND close < SMA)
+            # Rule 2: overextended price ("two keys": valuation < threshold AND close < SMA,
+            # or valuation-only exit when eff_sma == 0; supports 2-step weekly exit)
             if reason is None and val_expensive_below > 0 and math.isfinite(vs_ov) and vs_ov < val_expensive_below:
-                cl_w = float(arr["close"][sma_off + w])
-                smas_map = arr.get("smas")
-                sm_arr = smas_map[eff_sma] if (smas_map and eff_sma in smas_map) else arr["sma"]
-                sm_w = float(sm_arr[sma_off + w])
-                if math.isfinite(cl_w) and math.isfinite(sm_w) and cl_w < sm_w:
-                    reason = f"dos_llaves_precio_{eff_sma}s"
+                if eff_sma <= 0:
+                    reason = "sobreextension_valoracion"
+                else:
+                    cl_w = float(arr["close"][sma_off + w])
+                    smas_map = arr.get("smas")
+                    sm_arr = smas_map[eff_sma] if (smas_map and eff_sma in smas_map) else arr["sma"]
+                    sm_w = float(sm_arr[sma_off + w])
+                    if math.isfinite(cl_w) and math.isfinite(sm_w) and cl_w < sm_w:
+                        if step1_sma_weeks:
+                            reason = f"dos_llaves_2esc_{int(step1_sma_weeks)}s_{eff_sma}s"
+                        else:
+                            reason = f"dos_llaves_precio_{eff_sma}s"
+                    elif (
+                        step1_sma_weeks
+                        and overextension_exit_split
+                        and not pos.get("ov_step1_done")
+                        and smas_map
+                        and int(step1_sma_weeks) in smas_map
+                    ):
+                        sm1_w = float(smas_map[int(step1_sma_weeks)][sma_off + w])
+                        frac1 = float(overextension_exit_split[0])
+                        if math.isfinite(cl_w) and math.isfinite(sm1_w) and cl_w < sm1_w and 0.0 < frac1 < 1.0:
+                            sell_u = pos["units"] * frac1
+                            gross_p = sell_u * pos["last_adj"]
+                            proc_p = gross_p * (1.0 - cost)
+                            pos["units"] -= sell_u
+                            pos["partial_gross"] = pos.get("partial_gross", 0.0) + gross_p
+                            pos["partial_proceeds"] = pos.get("partial_proceeds", 0.0) + proc_p
+                            pos["ov_step1_done"] = True
+                            cash_units += proc_p / cp
+                            sell_vol += gross_p
+                            n_trims += 1
+                            k_s1 = f"sobreext_esc1_{int(step1_sma_weeks)}s"
+                            exit_reasons[k_s1] = exit_reasons.get(k_s1, 0) + 1
 
             if reason is not None:
                 v_rec = vs_ov if reason.startswith("dos_llaves") else vs
@@ -477,8 +616,12 @@ def simulate_portfolio(
             n_sells += 1
             cooldown_until[ci] = w + cooldown_w
             exit_reasons[reason] = exit_reasons.get(reason, 0) + 1
-            gross_ret = exit_adj / pos["entry_adj"] - 1.0
-            net_ret = (1.0 + gross_ret) * (1.0 - cost) * (1.0 - cost) - 1.0
+            if pos.get("partial_gross", 0.0) > 0.0 and pos.get("invested", 0.0) > 0.0 and pos.get("entry_alloc", 0.0) > 0.0:
+                gross_ret = (pos["partial_gross"] + gross_val) / pos["invested"] - 1.0
+                net_ret = (pos["partial_proceeds"] + proceeds) / pos["entry_alloc"] - 1.0
+            else:
+                gross_ret = exit_adj / pos["entry_adj"] - 1.0
+                net_ret = (1.0 + gross_ret) * (1.0 - cost) * (1.0 - cost) - 1.0
             trades.append({
                 "ticker": tickers[ci],
                 "cik": ciks[ci],
@@ -584,7 +727,9 @@ def simulate_portfolio(
                         dr = deep_fn(ci, w)
                         dr_reds = int(dr["critical_reds"])
                         dr_str = int(dr["strengths_met"])
-                        if not S.passes_no_llm(dr, deep_rules, veto_any_red=entry_veto_any_red):
+                        if "no_facts" in dr.get("missing_tests", ()) or not S.passes_no_llm(
+                            dr, deep_rules, veto_any_red=entry_veto_any_red
+                        ):
                             n_deep_entry_rejected += 1
                             continue
                     alloc = min(nav_now * pos_size, cash_val)
@@ -595,6 +740,11 @@ def simulate_portfolio(
                     entered += 1
                     positions[("L", ci)] = {
                         "units": invested / adj_w,
+                        "entry_alloc": alloc,
+                        "invested": invested,
+                        "partial_gross": 0.0,
+                        "partial_proceeds": 0.0,
+                        "ov_step1_done": False,
                         "entry_adj": adj_w,
                         "last_adj": adj_w,
                         "missing_streak": 0,
@@ -644,8 +794,13 @@ def simulate_portfolio(
             continue
         ci = pkey[1]
         exit_adj = pos["last_adj"]
-        gross_ret = exit_adj / pos["entry_adj"] - 1.0
-        net_ret = (1.0 + gross_ret) * (1.0 - cost) - 1.0
+        if pos.get("partial_gross", 0.0) > 0.0 and pos.get("invested", 0.0) > 0.0 and pos.get("entry_alloc", 0.0) > 0.0:
+            rem_val = pos["units"] * exit_adj
+            gross_ret = (pos["partial_gross"] + rem_val) / pos["invested"] - 1.0
+            net_ret = (pos["partial_proceeds"] + rem_val) / pos["entry_alloc"] - 1.0
+        else:
+            gross_ret = exit_adj / pos["entry_adj"] - 1.0
+            net_ret = (1.0 + gross_ret) * (1.0 - cost) - 1.0
         exit_reasons["abierta_al_cierre"] = exit_reasons.get("abierta_al_cierre", 0) + 1
         trades.append({
             "ticker": tickers[ci], "cik": ciks[ci], "name": names[ci],
@@ -1080,6 +1235,106 @@ def _downsample_series(values: np.ndarray, ndigits: int = 4) -> List[float]:
     return [round(float(x), ndigits) for x in values]
 
 
+def _parse_split(raw: Any) -> Optional[Tuple[float, float]]:
+    if isinstance(raw, (list, tuple)) and len(raw) == 2:
+        a, b = float(raw[0]), float(raw[1])
+        if 0.0 < a < 1.0 and 0.0 < b < 1.0:
+            return (a, b)
+    return None
+
+
+def _make_agile_deterioration_fn(
+    ds: Dict[str, Any],
+    timelines: Dict[int, Tuple[List[str], List[Dict[str, Any]]]],
+    skey: str,
+) -> Callable[[int, int, Dict[str, Any]], Optional[str]]:
+    """Small-cap 1Q agile deterioration guard (reads thresholds from strategy config `exit_monitoring`)."""
+    from src.study import exit_study as ES
+
+    strat = ds["strategies"][skey]
+    ag = (strat.get("exit_monitoring") or {}).get("agile_deterioration") or {}
+    dem_cfg = ag.get("demand_break") or {}
+    mar_cfg = ag.get("margin_cash_break") or {}
+    srv_cfg = ag.get("survival_guard") or {}
+
+    pace_max = float(dem_cfg.get("pace_2q_yoy_below", 0.06))
+    peer_gap = float(dem_cfg.get("vs_peer_g1_below", -0.07))
+    decel_max = float(dem_cfg.get("decel_vs_g3_below", -0.14))
+    def_spread = float(dem_cfg.get("deferred_rev_spread_below", -0.08))
+
+    gm_drop = float(mar_cfg.get("gross_margin_drop_from_entry", -0.025))
+    gm_3y = float(mar_cfg.get("gross_margin_vs_3y_below", -0.025))
+    pre_rnd_drop = float(mar_cfg.get("pre_rnd_om_drop_from_entry", -0.05))
+    maint_drop = float(mar_cfg.get("maint_fcf_drop_from_entry", -0.05))
+    roic_drop = float(mar_cfg.get("roic_drop_from_entry", -0.06))
+    wc_bloat = float(mar_cfg.get("wc_bloat_above", 0.12))
+
+    runway_min = float(srv_cfg.get("cash_runway_months_below", 18.0))
+    dil_max = float(srv_cfg.get("dilution_yoy_above", 0.08))
+    nd_ebit_max = float(srv_cfg.get("net_debt_to_ebit_above", 5.0))
+
+    fridays = ds["study_fridays"]
+    sdata = ds["scored"]["strategies"][skey]
+    q_mat = sdata["quality"]
+    c_mat = sdata["combined"]
+    flags = sdata["flags"]
+    qmin = float(strat["selection"]["min_quality"])
+
+    def _check(ci: int, w: int, pos: Dict[str, Any]) -> Optional[str]:
+        if "entry_rec" not in pos:
+            pos["entry_rec"] = ES._lookup_rec(timelines, ci, pos["entry_date"])
+        cur_rec = ES._lookup_rec(timelines, ci, fridays[w])
+        if cur_rec is None:
+            return None
+        fl = int(flags[ci, w])
+        passed = bool(fl & 2)
+        qs = _safe_float(q_mat[ci, w])
+        cs = _safe_float(c_mat[ci, w])
+        st = ES.compute_filing_state(
+            pos["entry_rec"], cur_rec, pos.get("entry_quality"), qs, passed, cs, qmin, "iv_11"
+        )
+        # 1. Survival guard (runway / dilution / leverage)
+        runway = st.get("cash_runway_months")
+        dil = st.get("dilution_yoy")
+        nd_e = st.get("net_debt_to_ebit")
+        if (
+            (runway is not None and runway < runway_min)
+            or (dil is not None and dil >= dil_max)
+            or (nd_e is not None and nd_e >= nd_ebit_max)
+        ):
+            return "sc_fatal_survival"
+        # 2. Cross-confirmed demand break + margin/cash/working-capital break
+        p2q = st.get("recent_2q_yoy")
+        vpeer = st.get("rev_vs_peer_g1")
+        decel = st.get("decel_vs_g3")
+        drev = st.get("deferred_rev_spread")
+        dem = (
+            (p2q is not None and p2q <= pace_max)
+            or (vpeer is not None and vpeer <= peer_gap)
+            or (decel is not None and decel <= decel_max)
+            or (drev is not None and drev <= def_spread)
+        )
+        if not dem:
+            return None
+        d_gm = st.get("delta_gm_entry")
+        gm3 = st.get("gm_vs_3y")
+        d_pre = st.get("delta_pre_rnd_om_entry")
+        d_mf = st.get("delta_maint_fcf_entry")
+        d_ro = st.get("delta_roic_entry")
+        wcb = st.get("wc_bloat")
+        mar = (
+            (d_gm is not None and d_gm <= gm_drop)
+            or (gm3 is not None and gm3 <= gm_3y)
+            or (d_pre is not None and d_pre <= pre_rnd_drop)
+            or (d_mf is not None and d_mf <= maint_drop)
+            or (d_ro is not None and d_ro <= roic_drop)
+            or (wcb is not None and wcb >= wc_bloat)
+        )
+        return "sc_xconf_early" if mar else None
+
+    return _check
+
+
 def run(
     cfg: Dict[str, Any],
     start: Optional[str] = None,
@@ -1117,6 +1372,18 @@ def run(
     nav_store: Dict[Tuple[str, int, str, str], np.ndarray] = {}  # (skey, th, esc_id, mode) -> nav
     rec_nav_store: Dict[Tuple[str, int, str], np.ndarray] = {}   # (skey, th, mode) -> exit_policy nav
 
+    # Load point-in-time filing timelines only when at least one strategy uses agile deterioration
+    needs_agile = any(
+        bool((sm.get("exit_policy") or {}).get("agile_deterioration"))
+        or any(bool(m.get("agile_deterioration")) for m in (sm.get("exit_matrix") or []))
+        for sm in cfg["strategies"]
+    )
+    agile_timelines: Optional[Dict[int, Tuple[List[str], List[Dict[str, Any]]]]] = None
+    if needs_agile:
+        from src.study import exit_study as ES, growth_study
+        growth_study.build_panel(rebuild=rebuild, workers=workers, online=not offline)
+        agile_timelines = ES.load_or_build_timelines(ds, rebuild=rebuild, workers=workers)
+
     try:
         for sm in cfg["strategies"]:
             skey = sm["key"]
@@ -1138,6 +1405,8 @@ def run(
 
             # Per-strategy summary & matrix by threshold and escalón
             th_blocks: Dict[str, Any] = {}
+            policy_by_threshold = {}
+            approved_policy_blk: Optional[Dict[str, Any]] = None
             for th in thresholds:
                 esc_blocks: Dict[str, Any] = {}
                 for esc in ESCALONES:
@@ -1320,16 +1589,144 @@ def run(
                 if ep:
                     ep_mode = str(ep.get("exit_mode", "fast_combined"))
                     ep_de = bool(ep.get("deep_entry", True))
+                    ep_persist = int(ep.get("deterioration_persist_filings", 1))
+                    ep_qdrop = float(ep["quality_drop_from_entry"]) if ep.get("quality_drop_from_entry") is not None else None
+                    ep_step1 = int(ep["step1_sma_weeks"]) if ep.get("step1_sma_weeks") else None
+                    ep_split = _parse_split(ep.get("overextension_exit_split"))
+                    ep_agile_fn = (
+                        _make_agile_deterioration_fn(ds, agile_timelines, skey)
+                        if (ep.get("agile_deterioration") and agile_timelines is not None)
+                        else None
+                    )
                     sa1_ep = simulate_portfolio(
                         ds, skey, th, ep_de, ep_mode, rf_adj, s_val_main, cost_bps,
                         sma_weeks=s_sma_w, val_basis=s_val_basis, entry_veto_any_red=s_veto if ep_de else None,
+                        deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
+                        extra_deterioration_fn=ep_agile_fn,
+                        step1_sma_weeks=ep_step1, overextension_exit_split=ep_split,
                     )
                     sa2_ep = simulate_portfolio(
                         ds, skey, th, ep_de, ep_mode, spy_adj, s_val_main, cost_bps,
                         sma_weeks=s_sma_w, val_basis=s_val_basis, entry_veto_any_red=s_veto if ep_de else None,
+                        deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
+                        extra_deterioration_fn=ep_agile_fn,
+                        step1_sma_weeks=ep_step1, overextension_exit_split=ep_split,
                     )
                     rec_nav_store[(skey, th, "a1")] = sa1_ep["nav"]
                     rec_nav_store[(skey, th, "a2")] = sa2_ep["nav"]
+                    auto = strat["selection"]["auto_threshold"]
+                    policy_by_threshold[str(th)] = {
+                        "threshold": th, "automatic_threshold": auto,
+                        "a1": equity_metrics(sa1_ep["nav"], fridays, bench_adj, rf_adj, b_keys, roll_yrs, stress_yrs),
+                        "a2": equity_metrics(sa2_ep["nav"], fridays, bench_adj, rf_adj, b_keys, roll_yrs, stress_yrs),
+                        "ops": sa1_ep["ops"], "mean_positions": float(np.mean(sa1_ep["npos"])),
+                        "mean_exposure": float(1 - np.mean(sa1_ep["cash_weight"])),
+                        "cash_only_weeks": int(np.count_nonzero(sa1_ep["npos"] == 0)),
+                        "manual_entries": [t for t in sa1_ep["trades"] if t["entry_combined"] < auto],
+                        "trades": sa1_ep["trades"],
+                        "a1_nav": sa1_ep["nav"].tolist(), "a2_nav": sa2_ep["nav"].tolist(),
+                    }
+                    if ep_mode == "fast_combined" and s_val_main > 0:
+                        differences = []
+                        for name, cash, reference in (("a1", rf_adj, sa1_ep), ("a2", spy_adj, sa2_ep)):
+                            plain = simulate_portfolio(ds, skey, th, ep_de, ep_mode, cash, 0, cost_bps,
+                                                       entry_veto_any_red=s_veto if ep_de else None)
+                            if (plain["trades"] != reference["trades"] or plain["ops"] != reference["ops"]
+                                    or not np.array_equal(plain["nav"], reference["nav"])):
+                                differences.append(name)
+                        policy_by_threshold[str(th)]["two_key_differences"] = differences
+
+                    if th == int(ep.get("threshold", thresholds[0])):
+                        m_ep_a1 = policy_by_threshold[str(th)]["a1"]
+                        m_ep_a2 = policy_by_threshold[str(th)]["a2"]
+                        dd_ep_a1 = drawdown_stats(sa1_ep["nav"], fridays)["series"]
+                        dd_ep_a2 = drawdown_stats(sa2_ep["nav"], fridays)["series"]
+                        pme_ep = _pme_block(sa1_ep["trades"], bench_adj, b_keys, top_k=top_k)
+                        fixed_ep = fixed_horizon_control(sa1_ep["trades"], ds, b_keys, horizons, cost_bps)
+                        del_prim_ep = _dedupe_delisted(sdata["delisted_primary"], th, require_deep=ep_de)
+                        del_qonly_ep = _dedupe_delisted_quality(sdata["delisted_quality_only"], th, require_deep=ep_de)
+                        stress_ep: Dict[str, Any] = {}
+                        cost_r = cost_bps / 10000.0
+                        for sr in stress_rets:
+                            sk_lbl = f"{int(round(sr * 100))}%"
+                            st_ep_a1 = simulate_portfolio(
+                                ds, skey, th, ep_de, ep_mode, rf_adj, s_val_main, cost_bps,
+                                delisted_inject=del_prim_ep, delisted_stress_return=sr,
+                                sma_weeks=s_sma_w, val_basis=s_val_basis,
+                                entry_veto_any_red=s_veto if ep_de else None,
+                                deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
+                                extra_deterioration_fn=ep_agile_fn,
+                                step1_sma_weeks=ep_step1, overextension_exit_split=ep_split,
+                            )
+                            st_ep_a2 = simulate_portfolio(
+                                ds, skey, th, ep_de, ep_mode, spy_adj, s_val_main, cost_bps,
+                                delisted_inject=del_prim_ep, delisted_stress_return=sr,
+                                sma_weeks=s_sma_w, val_basis=s_val_basis,
+                                entry_veto_any_red=s_veto if ep_de else None,
+                                deterioration_persist_filings=ep_persist, quality_drop_from_entry=ep_qdrop,
+                                extra_deterioration_fn=ep_agile_fn,
+                                step1_sma_weeks=ep_step1, overextension_exit_split=ep_split,
+                            )
+                            ma1_se = equity_metrics(st_ep_a1["nav"], fridays, bench_adj, rf_adj, b_keys, [], [])
+                            ma2_se = equity_metrics(st_ep_a2["nav"], fridays, bench_adj, rf_adj, b_keys, [], [])
+                            del_tr_ep = [
+                                {
+                                    "ticker": f"CIK{d['cik']}", "cik": d["cik"], "name": d["name"], "delisted": True,
+                                    "entry_week": int(d["entry_week"]), "entry_date": d["entry_date"],
+                                    "exit_week": int(d["exit_week"]), "exit_date": d["exit_date"],
+                                    "hold_weeks": max(1, int(d["exit_week"]) - int(d["entry_week"])),
+                                    "net_return": (1.0 + sr) * (1.0 - cost_r) ** 2 - 1.0 if sr > -1.0 else -1.0,
+                                    "open": False,
+                                }
+                                for d in del_prim_ep
+                            ]
+                            pme_se = _pme_block(sa1_ep["trades"] + del_tr_ep, bench_adj, b_keys, top_k=top_k)
+                            stress_ep[sk_lbl] = {
+                                "stress_return": sr,
+                                "a1_cagr": ma1_se["cagr"],
+                                "a1_alpha": ma1_se["alpha"],
+                                "a1_max_drawdown": ma1_se["max_drawdown"],
+                                "a1_delisted_entered": st_ep_a1["ops"]["delisted_entered"],
+                                "a2_cagr": ma2_se["cagr"],
+                                "a2_alpha": ma2_se["alpha"],
+                                "b_n_trades": pme_se["n_trades"],
+                                "b_mean_return": pme_se.get("mean_return"),
+                                "b_median_return": pme_se.get("median_return"),
+                                "b_spy": (pme_se.get("benchmarks") or {}).get("SPY"),
+                                "b_primary": (pme_se.get("benchmarks") or {}).get(sm["primary_benchmark"]),
+                            }
+                        n_h_ep = sum(1 for d in del_prim_ep if d.get("last_healthy") is True)
+                        n_u_ep = sum(1 for d in del_prim_ep if d.get("last_healthy") is False)
+                        approved_policy_blk = {
+                            "id": "approved_policy",
+                            "label": f"Política aprobada (≥ {th})",
+                            "threshold": th,
+                            "a1": m_ep_a1,
+                            "a2": m_ep_a2,
+                            "alpha_12_18": _subperiod_alpha(sa1_ep["nav"], fridays, spy_adj, "2012-01-01", "2018-12-31"),
+                            "alpha_19_26": _subperiod_alpha(sa1_ep["nav"], fridays, spy_adj, "2019-01-01", fridays[-1]),
+                            "ops": sa1_ep["ops"],
+                            "pme": pme_ep,
+                            "fixed_horizons": fixed_ep,
+                            "survivorship": {
+                                "primary_count": len(del_prim_ep),
+                                "primary_healthy_proxy": n_h_ep,
+                                "primary_distressed_proxy": n_u_ep,
+                                "primary_unknown_proxy": len(del_prim_ep) - n_h_ep - n_u_ep,
+                                "quality_only_count": len(del_qonly_ep),
+                                "stress": stress_ep,
+                            },
+                            "series": {
+                                "a1_nav": _downsample_series(sa1_ep["nav"]),
+                                "a2_nav": _downsample_series(sa2_ep["nav"]),
+                                "a1_dd": _downsample_series(dd_ep_a1),
+                                "a2_dd": _downsample_series(dd_ep_a2),
+                                "cash_weight": _downsample_series(sa1_ep["cash_weight"], 3),
+                                "npos": [int(x) for x in sa1_ep["npos"]],
+                            },
+                            "trades_sample_top": sorted(sa1_ep["trades"], key=lambda t: -t["net_return"])[:10],
+                            "trades_sample_worst": sorted(sa1_ep["trades"], key=lambda t: t["net_return"])[:10],
+                        }
 
             # Detailed exit-rule comparison matrix (vProf + SMA 40/50/100s + persistence variants)
             exit_matrix_out: Dict[str, List[Dict[str, Any]]] = {}
@@ -1347,13 +1744,28 @@ def run(
                         sw_m = int(spec_m.get("sma_weeks", s_sma_w))
                         basis_m = str(spec_m.get("val_basis", s_val_basis))
                         veto_m = list(spec_m.get("entry_veto_any_red") or []) or None
+                        persist_m = int(spec_m.get("deterioration_persist_filings", 1))
+                        qdrop_m = float(spec_m["quality_drop_from_entry"]) if spec_m.get("quality_drop_from_entry") is not None else None
+                        step1_m = int(spec_m["step1_sma_weeks"]) if spec_m.get("step1_sma_weeks") else None
+                        split_m = _parse_split(spec_m.get("overextension_exit_split"))
+                        agile_m_fn = (
+                            _make_agile_deterioration_fn(ds, agile_timelines, skey)
+                            if (spec_m.get("agile_deterioration") and agile_timelines is not None)
+                            else None
+                        )
                         r1 = simulate_portfolio(
                             ds, skey, th, de_m, xm_m, rf_adj, vb_m, cost_bps,
                             sma_weeks=sw_m, val_basis=basis_m, entry_veto_any_red=veto_m if de_m else None,
+                            deterioration_persist_filings=persist_m, quality_drop_from_entry=qdrop_m,
+                            extra_deterioration_fn=agile_m_fn,
+                            step1_sma_weeks=step1_m, overextension_exit_split=split_m,
                         )
                         r2 = simulate_portfolio(
                             ds, skey, th, de_m, xm_m, spy_adj, vb_m, cost_bps,
                             sma_weeks=sw_m, val_basis=basis_m, entry_veto_any_red=veto_m if de_m else None,
+                            deterioration_persist_filings=persist_m, quality_drop_from_entry=qdrop_m,
+                            extra_deterioration_fn=agile_m_fn,
+                            step1_sma_weeks=step1_m, overextension_exit_split=split_m,
                         )
                         m1 = equity_metrics(r1["nav"], fridays, bench_adj, rf_adj, b_keys, [], stress_yrs)
                         m2 = equity_metrics(r2["nav"], fridays, bench_adj, rf_adj, ["SPY"], [], [])
@@ -1410,6 +1822,8 @@ def run(
                 "quality_exponent": strat["selection"]["quality_exponent"],
                 "benchmarks": b_keys,
                 "exit_policy": ep,
+                "approved_policy": approved_policy_blk,
+                "policy_by_threshold": policy_by_threshold,
                 "exit_matrix": exit_matrix_out,
                 "thresholds": th_blocks,
             }
@@ -1466,11 +1880,10 @@ def run(
         # Recommended operating-policy combined portfolios (per-strategy configured threshold + exit_policy)
         rec_combined: Dict[str, Any] = {}
         if all((sm["key"], int((sm.get("exit_policy") or {}).get("threshold", thresholds[0])), "a1") in rec_nav_store for sm in cfg["strategies"]):
-            for label_k, sm_th_override in (("policy_small85", 85), ("policy_small80", 80)):
-                th_map = {
-                    sm["key"]: (sm_th_override if (sm_th_override is not None and sm["key"] == "small") else int(sm["exit_policy"]["threshold"]))
-                    for sm in cfg["strategies"]
-                }
+            approved = {sm["key"]: int(sm["exit_policy"]["threshold"]) for sm in cfg["strategies"]}
+            automatic = {k: int(s["selection"]["auto_threshold"]) for k, s in ds["strategies"].items()}
+            for label_k, th_map in (("policy_small85", {**approved, "small": automatic["small"]}),
+                                    ("policy_small80", approved), ("automatic", automatic)):
                 if not all((k, v, "a1") in rec_nav_store for k, v in th_map.items()):
                     continue
                 rec_combined[label_k] = {"thresholds": th_map, "modes": {}}
@@ -1532,6 +1945,13 @@ def run(
                 "calibration_note": cfg["period"]["calibration_note"],
                 "counts": ds["counts"],
                 "cache_tag": ds["tag"],
+                "timeline_key": ds.get("timeline_key"),
+                "evidence": {
+                    "universe": "reconstructed", "documentary_10k_check": False,
+                    "delisting_returns": "stress assumptions, not observed returns",
+                    "filing_time": "SEC filing date where acceptance time is absent",
+                    "prices": "available histories; residual survivorship bias",
+                },
                 "parameters": {
                     "thresholds": thresholds,
                     "primary_threshold": cfg["entry"]["primary_threshold"],
@@ -1594,6 +2014,8 @@ def main(
     md_path = out / "report.md"
     html_path = out / "report.html"
     json_path.write_text(json.dumps(res, indent=1, ensure_ascii=False), encoding="utf-8")
+    for lang in ("es", "en"):
+        (out / f"guide.{lang}.md").write_text(compare_report.guide_table(res, lang), encoding="utf-8")
     compare_report.write_markdown(res, md_path)
     compare_report.write_html(res, html_path)
     return md_path, html_path, json_path

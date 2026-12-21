@@ -13,6 +13,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import sqlite3
@@ -22,10 +23,12 @@ import threading
 from typing import Any, Deque, Dict, List, Optional
 import uuid
 
+from src import i18n
 from src.db import connect, db_path
+from src.paths import app_home_dir
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = app_home_dir()
 
 
 class TaskConflictError(RuntimeError):
@@ -49,25 +52,39 @@ def _hhmmss(iso_ts: Optional[str]) -> str:
 
 
 def _pid_alive(pid: Optional[int]) -> bool:
+    """Whether `pid` is still a running task of ours. Tasks are Python processes: a PID the system has
+    since given to another program (frequent on Windows after a restart) is not a live task."""
     if not pid or pid <= 0:
         return False
+    if pid == os.getpid():
+        return True
     if os.name == "nt":
         try:
             res = subprocess.run(
-                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
                 capture_output=True,
                 text=True,
                 timeout=3,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            return str(pid) in (res.stdout or "")
         except Exception:
             return False
+        for line in (res.stdout or "").splitlines():
+            fields = [f.strip('"') for f in line.split('","')]
+            if len(fields) > 1 and fields[1].strip('"') == str(pid):
+                return fields[0].strip('"').lower().startswith("python")
+        return False
     try:
         os.kill(pid, 0)
-        return True
     except OSError:
         return False
+    cmdline = Path(f"/proc/{pid}/cmdline")
+    if cmdline.is_file():
+        try:
+            return b"python" in cmdline.read_bytes().lower()
+        except OSError:
+            return True
+    return True
 
 
 def _kill_process_tree(proc: subprocess.Popen) -> None:
@@ -130,6 +147,7 @@ class Job:
     logs: Deque[str] = field(default_factory=lambda: deque(maxlen=400))
     _proc: Optional[subprocess.Popen] = field(default=None, repr=False)
     _pre_queue_reqs: set = field(default_factory=set, repr=False)
+    _worker_pid: Optional[int] = field(default=None, repr=False)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -262,7 +280,10 @@ class JobManager:
             ).fetchone()
             existing_lbl = active["label"] if active else label
             raise TaskConflictError(
-                f"Ya hay una tarea en curso ({existing_lbl}). Espera a que termine o cancélala en el Centro de tareas."
+                i18n.choose(
+                    f"Ya hay una tarea en curso ({existing_lbl}). Espera a que termine o cancélala en el Centro de tareas.",
+                    f"A task is already running ({existing_lbl}). Wait for it to finish or cancel it in the Task center.",
+                )
             ) from None
         finally:
             conn.close()
@@ -307,9 +328,17 @@ class JobManager:
             from src.deep import llm as _deep_llm
             qd = _deep_llm.queue_dir()
             drop_set = None
-            if drop_new_requests and qd.is_dir():
-                cur_reqs = {p.name for p in qd.glob("*.request.json")}
-                drop_set = cur_reqs - set(job._pre_queue_reqs or set())
+            if drop_new_requests and job._worker_pid and qd.is_dir():
+                drop_set = set()
+                for path in qd.glob("*.request.json"):
+                    if path.name in job._pre_queue_reqs:
+                        continue
+                    try:
+                        item = json.loads(path.read_text(encoding="utf-8"))
+                        if isinstance(item, dict) and item.get("pid") == job._worker_pid:
+                            drop_set.add(path.name)
+                    except (OSError, ValueError):
+                        continue
             conn = connect()
             try:
                 _deep_llm.prune_orphan_queue_files(conn, drop_request_names=drop_set)
@@ -338,6 +367,7 @@ class JobManager:
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env["HONEY_MONEY_LANG"] = i18n.active_lang()
         code = "import sys; from src.cli import main; raise SystemExit(main(sys.argv[1:]))"
         cmd = [sys.executable, "-c", code, *cli_args]
         popen_kwargs: Dict[str, Any] = {
@@ -358,6 +388,10 @@ class JobManager:
             proc = subprocess.Popen(cmd, **popen_kwargs)
             with self._lock:
                 job._proc = proc
+                job._worker_pid = proc.pid
+                cancelled = job.status == "cancelled"
+            if cancelled:
+                _kill_process_tree(proc)
             self._persist_job(job, pid=proc.pid)
 
             assert proc.stdout is not None
@@ -464,8 +498,12 @@ class JobManager:
         try:
             conn = connect()
             try:
+                # Running tasks are always listed, however old, so they can be seen and cancelled.
                 rows = conn.execute(
-                    "SELECT * FROM background_task ORDER BY started_at DESC LIMIT ?",
+                    "SELECT * FROM background_task WHERE status = 'running' "
+                    "UNION ALL SELECT * FROM (SELECT * FROM background_task WHERE status != 'running' "
+                    "ORDER BY started_at DESC LIMIT ?) "
+                    "ORDER BY started_at DESC",
                     (limit,),
                 ).fetchall()
                 out_rows = []
@@ -510,7 +548,8 @@ class JobManager:
             if d["id"] not in seen:
                 out.append(d)
                 seen.add(d["id"])
-        return out[:25]
+        running = [j for j in out if j["status"] == "running"]
+        return running + [j for j in out if j["status"] != "running"][: max(0, 25 - len(running))]
 
     def get_job(self, job_id: str) -> Optional[Dict[str, Any]]:
         self._cleanup_orphans_once()

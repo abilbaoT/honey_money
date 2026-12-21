@@ -12,7 +12,6 @@ import sqlite3
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.deep import signals
 
 OPS = {"<": operator.lt, "<=": operator.le, ">": operator.gt, ">=": operator.ge}
 SCENARIOS = ("bear", "base", "bull")
@@ -27,7 +26,10 @@ def evaluate(rule: Dict[str, Any], points: List[Tuple[str, float]]) -> Tuple[str
 
 
 def record(conn: sqlite3.Connection, rule_id: int, cutoff: str, status: str, last) -> None:
-    conn.execute("INSERT OR REPLACE INTO rule_check (rule_id, checked_at, cutoff, status, last_values) VALUES (?,?,?,?,?)",
+    """Stores the check of a rule at `cutoff`: one row per cutoff, so repeating an update with the same
+    data adds nothing and the history keeps one result per date."""
+    conn.execute("DELETE FROM rule_check WHERE rule_id=? AND cutoff=?", (rule_id, cutoff))
+    conn.execute("INSERT INTO rule_check (rule_id, checked_at, cutoff, status, last_values) VALUES (?,?,?,?,?)",
                  (rule_id, datetime.now(timezone.utc).isoformat(timespec="microseconds"), cutoff, status, json.dumps(last)))
 
 
@@ -39,30 +41,3 @@ def heading(statuses: Dict[str, List[str]]) -> Optional[str]:
     top = [k for k, v in share.items() if v == best]
     return top[0] if best > 0 and len(top) == 1 else None
 
-
-def current_analyses(conn: sqlite3.Connection) -> List[sqlite3.Row]:
-    """The current analysis of each (company, strategy) under the single prevalence rule."""
-    from src.deep.current import current_analyses as _current_analyses
-    return _current_analyses(conn)
-
-
-def check(conn: sqlite3.Connection, cutoff: str) -> List[Dict[str, Any]]:
-    """Recomputes the rules of every current analysis with the facts filed up to `cutoff`."""
-    from src.financials import store
-
-    out = []
-    for a in current_analyses(conn):
-        cf = store.load(a["cik"], cutoff)
-        ser = signals.series(cf) if cf else {}
-        rows, by_scenario = [], {k: [] for k in SCENARIOS}
-        for r in conn.execute("SELECT * FROM rule WHERE analysis_id=? ORDER BY id", (a["id"],)):
-            status, last = evaluate(dict(r), ser.get(r["metric"], []))
-            record(conn, r["id"], cutoff, status, last)
-            if r["kind"] in by_scenario:
-                by_scenario[r["kind"]].append(status)
-            rows.append({"kind": r["kind"], "rule": f"{r['metric']} {r['operator']} {r['threshold']:g} ({r['periods']} periodos)",
-                         "status": status, "last": last, "description": r["description"]})
-        out.append({"ticker": a["ticker"], "analysis_id": a["id"], "rules": rows, "heading": heading(by_scenario),
-                    "signposts": {k: f"{sum(s == 'TRIGGERED' for s in v)}/{len(v)}" for k, v in by_scenario.items() if v}})
-    conn.commit()
-    return out

@@ -1321,8 +1321,160 @@ SCHEMA_16 = """
 ALTER TABLE portfolio_trade ADD COLUMN cash_delta_eur REAL NOT NULL DEFAULT 0;
 """
 
+SCHEMA_17 = """
+-- v17: dynamic strategy registry synced from config/strategies/*.json (+ config/deep_strategies/*.json)
+--      so any new strategy appears automatically across the app and historical records keep display names.
+CREATE TABLE IF NOT EXISTS strategy_registry (
+    strategy_id TEXT PRIMARY KEY CHECK (TRIM(strategy_id) != '' AND UPPER(strategy_id) NOT IN ('EXTERNAL', 'UNASSIGNED')),
+    cli_key TEXT NOT NULL,
+    display_name TEXT NOT NULL,
+    config_file TEXT NOT NULL DEFAULT '',
+    fast_version TEXT NOT NULL DEFAULT '',
+    deep_version TEXT NOT NULL DEFAULT '',
+    has_deep_profile INTEGER NOT NULL DEFAULT 0 CHECK (has_deep_profile IN (0, 1)),
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+    benchmark TEXT NOT NULL DEFAULT 'SPY',
+    color TEXT NOT NULL DEFAULT '',
+    macro_profile TEXT NOT NULL DEFAULT 'neutral',
+    sort_order INTEGER NOT NULL DEFAULT 100,
+    synced_at TEXT NOT NULL
+);
+"""
+
+SCHEMA_18 = """
+-- 18: Language-neutral canonical internal codes across persisted SQLite state columns
+--     (idempotent migration from legacy Spanish values to canonical English tokens).
+UPDATE fact
+SET type = CASE lower(trim(type))
+    WHEN 'hecho' THEN 'fact'
+    WHEN 'declaracion' THEN 'statement'
+    WHEN 'declaración' THEN 'statement'
+    WHEN 'inferencia' THEN 'inference'
+    ELSE type
+END
+WHERE lower(trim(COALESCE(type, ''))) IN ('hecho', 'declaracion', 'declaración', 'inferencia');
+
+UPDATE fact
+SET topic = CASE lower(trim(topic))
+    WHEN 'negocio' THEN 'business'
+    WHEN 'competencia' THEN 'competition'
+    WHEN 'clientes' THEN 'customers'
+    WHEN 'riesgo' THEN 'risk'
+    WHEN 'resultados' THEN 'results'
+    WHEN 'guia' THEN 'guidance'
+    WHEN 'guía' THEN 'guidance'
+    WHEN 'inversion' THEN 'investment'
+    WHEN 'inversión' THEN 'investment'
+    WHEN 'evento' THEN 'event'
+    WHEN 'otro' THEN 'other'
+    ELSE topic
+END
+WHERE lower(trim(COALESCE(topic, ''))) IN (
+    'negocio', 'competencia', 'clientes', 'riesgo', 'resultados',
+    'guia', 'guía', 'inversion', 'inversión', 'evento', 'otro'
+);
+
+UPDATE review
+SET thesis_state = CASE lower(trim(thesis_state))
+    WHEN 'intacta' THEN 'intact'
+    WHEN 'reforzada' THEN 'strengthened'
+    WHEN 'debilitada' THEN 'weakened'
+    WHEN 'rota' THEN 'broken'
+    ELSE thesis_state
+END
+WHERE lower(trim(COALESCE(thesis_state, ''))) IN ('intacta', 'reforzada', 'debilitada', 'rota');
+
+UPDATE review
+SET alert_cause = CASE lower(trim(alert_cause))
+    WHEN 'ninguna' THEN 'none'
+    WHEN 'precio' THEN 'price'
+    WHEN 'tesis' THEN 'thesis'
+    WHEN 'ambos' THEN 'both'
+    WHEN 'ambas' THEN 'both'
+    ELSE alert_cause
+END
+WHERE lower(trim(COALESCE(alert_cause, ''))) IN ('ninguna', 'precio', 'tesis', 'ambos', 'ambas');
+
+UPDATE technical_plan
+SET thesis_state = CASE lower(trim(thesis_state))
+    WHEN 'intacta' THEN 'intact'
+    WHEN 'reforzada' THEN 'strengthened'
+    WHEN 'debilitada' THEN 'weakened'
+    WHEN 'rota' THEN 'broken'
+    ELSE thesis_state
+END
+WHERE lower(trim(COALESCE(thesis_state, ''))) IN ('intacta', 'reforzada', 'debilitada', 'rota');
+
+UPDATE tracking_snapshot
+SET thesis_state = CASE lower(trim(thesis_state))
+    WHEN 'intacta' THEN 'intact'
+    WHEN 'reforzada' THEN 'strengthened'
+    WHEN 'debilitada' THEN 'weakened'
+    WHEN 'rota' THEN 'broken'
+    ELSE thesis_state
+END
+WHERE lower(trim(COALESCE(thesis_state, ''))) IN ('intacta', 'reforzada', 'debilitada', 'rota');
+
+UPDATE journal_trade_snapshot
+SET thesis_state_at_entry = CASE lower(trim(thesis_state_at_entry))
+    WHEN 'intacta' THEN 'intact'
+    WHEN 'reforzada' THEN 'strengthened'
+    WHEN 'debilitada' THEN 'weakened'
+    WHEN 'rota' THEN 'broken'
+    ELSE thesis_state_at_entry
+END
+WHERE lower(trim(COALESCE(thesis_state_at_entry, ''))) IN ('intacta', 'reforzada', 'debilitada', 'rota');
+"""
+
+SCHEMA_19 = """
+-- Membership of each common share class at the date of the SEC snapshot.
+CREATE TABLE security_symbol (
+    as_of TEXT NOT NULL, cik TEXT NOT NULL, symbol TEXT NOT NULL,
+    PRIMARY KEY (as_of, cik, symbol)
+) WITHOUT ROWID;
+CREATE INDEX symbol_owner ON security_symbol(symbol, as_of, cik);
+CREATE INDEX issuer_classes ON security_symbol(cik, as_of, symbol);
+"""
+
+SCHEMA_20 = """
+-- What each reading attempt received and what survived verification, and the context of every
+-- citation (heading and excerpt of its chunk) so it can be shown after the text cache is pruned.
+ALTER TABLE reading ADD COLUMN content_key TEXT;      -- key of the first prompt for this chunk
+ALTER TABLE reading ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reading ADD COLUMN outcome TEXT;          -- facts | empty | confirmed_empty | unsupported
+ALTER TABLE reading ADD COLUMN received INTEGER;      -- facts + data in the answer
+ALTER TABLE reading ADD COLUMN confirmed INTEGER;     -- facts + data verified against the chunk
+ALTER TABLE reading ADD COLUMN empty_reason TEXT;
+ALTER TABLE fact ADD COLUMN heading TEXT;
+ALTER TABLE fact ADD COLUMN excerpt TEXT;
+ALTER TABLE datum ADD COLUMN heading TEXT;
+ALTER TABLE datum ADD COLUMN excerpt TEXT;
+"""
+
+SCHEMA_21 = """
+ALTER TABLE fast_company_result ADD COLUMN publication_json TEXT;
+"""
+
+SCHEMA_22 = """
+ALTER TABLE fast_run ADD COLUMN exclusions_json TEXT NOT NULL DEFAULT '[]';
+"""
+
+SCHEMA_23 = """
+-- A Macro reading whose decisive series could not be proven current is stored but marked incomplete:
+-- automatic changes keep the last complete one. A confirmed dividend records the cash it added (once).
+ALTER TABLE macro_snapshot ADD COLUMN complete INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE portfolio_dividend ADD COLUMN cash_delta_eur REAL NOT NULL DEFAULT 0;
+"""
+
+SCHEMA_24 = """
+-- Nullable for historical trades and non-form callers. A retry of the same form is not a second fill.
+ALTER TABLE portfolio_trade ADD COLUMN submission_id TEXT;
+CREATE UNIQUE INDEX trade_submission ON portfolio_trade(submission_id) WHERE submission_id IS NOT NULL;
+"""
+
 MIGRATIONS = [SCHEMA, SCHEMA_2, SCHEMA_3, SCHEMA_4, SCHEMA_5, SCHEMA_6, SCHEMA_7, SCHEMA_8, SCHEMA_9, SCHEMA_10,
-              SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16]     # applied in order; an applied migration is never edited
+              SCHEMA_11, SCHEMA_12, SCHEMA_13, SCHEMA_14, SCHEMA_15, SCHEMA_16, SCHEMA_17, SCHEMA_18, SCHEMA_19,
+              SCHEMA_20, SCHEMA_21, SCHEMA_22, SCHEMA_23, SCHEMA_24]     # applied in order; an applied migration is never edited
 
 
 def db_path() -> Path:
@@ -1373,30 +1525,103 @@ def resolve_path(stored: Optional[str]) -> Path:
     return p
 
 
+class SchemaError(sqlite3.DatabaseError):
+    """The database cannot be brought to this version of the schema (newer file or failed migration)."""
+
+
+def _pre_migration_copy(conn: sqlite3.Connection, version: int) -> Optional[Path]:
+    """Consistent copy of an existing database before its schema changes, next to the file itself."""
+    row = conn.execute("PRAGMA database_list").fetchone()
+    if not row or not row[2]:
+        return None
+    src = Path(row[2])
+    dest = src.with_name(f"{src.stem}.pre_migration_v{version}.bak")
+    if dest.exists():
+        return dest
+    target = sqlite3.connect(dest)
+    try:
+        conn.backup(target)
+    finally:
+        target.close()
+    return dest
+
+
 def migrate(conn: sqlite3.Connection) -> int:
-    """Applies the migrations not applied yet (`PRAGMA user_version` counts them); returns the version."""
+    """Applies the migrations not applied yet (`PRAGMA user_version` counts them); returns the version.
+
+    A database that already holds data is copied first (`<name>.pre_migration_v<N>.bak`). A failed
+    migration is rolled back and reported with its number; a file from a newer version is refused."""
     version = conn.execute("PRAGMA user_version").fetchone()[0]
+    if version > len(MIGRATIONS):
+        raise SchemaError(
+            f"The database uses schema {version}, newer than this version of Honey Money ({len(MIGRATIONS)}). "
+            "Update the application before opening it."
+        )
     if version < len(MIGRATIONS):
+        if version > 0:
+            _pre_migration_copy(conn, version)
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
             for n, script in enumerate(MIGRATIONS[version:], start=version + 1):
-                conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
+                try:
+                    conn.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
+                except sqlite3.Error as exc:
+                    if conn.in_transaction:
+                        conn.rollback()
+                    raise SchemaError(f"Migration {n} failed and was rolled back (schema stays at {n - 1}): {exc}") from exc
         finally:
             conn.execute("PRAGMA foreign_keys = ON")
         fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
         if fk_errors:
             raise sqlite3.IntegrityError(f"Foreign key violations after migration: {[tuple(r) for r in fk_errors[:5]]}")
+        try:
+            from src.strategy_registry import sync_strategy_registry
+            sync_strategy_registry(conn, commit=True)
+        except Exception:
+            pass
     return len(MIGRATIONS)
+
+
+_MIGRATED_DBS: Dict[str, tuple] = {}
+
+
+def reset_migration_cache() -> None:
+    """Clear the per-process migration cache (e.g. after restoring a SQLite backup)."""
+    _MIGRATED_DBS.clear()
+
+
+def _db_identity(p: Path) -> Optional[tuple]:
+    try:
+        st = p.stat()
+        return (st.st_ino, st.st_ctime_ns, st.st_size > 0)
+    except OSError:
+        return None
 
 
 def connect(path: Optional[Path] = None) -> sqlite3.Connection:
     p = Path(path or db_path())
     p.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(p, timeout=120)      # another federales process may be writing
+    key = str(p.resolve())
+    ident = _db_identity(p)
+    already_migrated = bool(ident and ident[2] and _MIGRATED_DBS.get(key) == ident)
+
+    conn = sqlite3.connect(p, timeout=120)      # another honey_money process may be writing
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
-    migrate(conn)
+    if not already_migrated:
+        try:
+            # A second process can open a fresh database between two migration scripts.
+            # Serialize the complete sequence, including the first switch to WAL.
+            from src.paths import exclusive_access
+            with exclusive_access(p.with_name(p.name + ".migration.lock")):
+                conn.execute("PRAGMA journal_mode = WAL")
+                migrate(conn)
+        except BaseException:
+            conn.close()
+            raise
+        new_ident = _db_identity(p)
+        if new_ident and new_ident[2]:
+            _MIGRATED_DBS[key] = new_ident
     return conn
 
 

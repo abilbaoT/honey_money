@@ -88,3 +88,35 @@ def test_own_capex_lines_of_one_report_are_added_and_accruals_left_out():
     ytd = [x for x in f.periods["capex"] if x.end == "2026-09-30"]
     assert ytd and ytd[0].val == pytest.approx(6.5e9) and ytd[0].how == "parts"
     assert "IncurredButNotYetPaid" not in ytd[0].tag
+
+
+def _registry(tmp_path, monkeypatch, cik, events):
+    import json
+    from src.financials import splits
+
+    path = tmp_path / "splits.json"
+    path.write_text(json.dumps({"version": 1, "complete": True, "by_cik": {cik: {
+        "ticker": "", "ipo_date": None, "discrepancies": [],
+        "events": [dict(e, event_type="split", source="yahoo+xbrl") for e in events]}}}), encoding="utf-8")
+    monkeypatch.setenv("FEDERALES_SPLITS_PATH", str(path))
+    splits.clear_cache()
+
+
+def test_cover_shares_follow_a_split_after_the_report(tmp_path, monkeypatch):
+    # SENEA at 2026-12-08: cover of the 10-Q filed 2026-11-04 (6.0 M class A + 0.8 M class B), 5:1 split effective
+    # 2026-11-17, price already post-split. Before the fix the capitalization was a fifth of the real one.
+    _registry(tmp_path, monkeypatch, "0000000001", [{"effective_date": "2026-11-17", "ratio": 5.0}])
+    data = {"facts": {"us-gaap": {"Assets": {"units": {"USD": [
+        {"end": "2026-09-27", "val": 1e9, "form": "10-Q", "filed": "2026-11-04", "accn": "a1"}]}}}}}
+    supp = {"filings": [{"accn": "a1", "form": "10-Q", "filed": "2026-11-04", "standard": [], "custom": [], "cover": [
+        {"member": "us-gaap:CommonClassAMember", "shares": 6.0e6, "date": "2026-10-31", "symbol": "SENEA"},
+        {"member": "us-gaap:CommonClassBMember", "shares": 0.8e6, "date": "2026-10-31", "symbol": "SENEB"}]}]}
+    after = extract(merge(data, supp), "2026-12-08", "0000000001")
+    c = Company(after, {"price": 36.64, "class_prices": {"SENEB": 36.42}, "classes_included": ["SENEA"]}, "SENEA", "2026-12-08")
+    assert c.get("market_cap").value == pytest.approx(30.0e6 * 36.64 + 4.0e6 * 36.42)
+    assert [x["shares_raw"] for x in after.cover_classes] == [6.0e6, 0.8e6]
+    # the day before the split the cover is already in the basis of the cutoff
+    before = extract(merge(data, supp), "2026-11-16", "0000000001")
+    assert [x["shares"] for x in before.cover_classes] == [6.0e6, 0.8e6]
+    from src.financials import splits
+    splits.clear_cache()

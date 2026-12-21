@@ -283,7 +283,7 @@ def test_new_money_assistant_edge_cases_multistrategy_and_stressed_macro(tmp_pat
         "technical_contract": {"vix": 25.0, "vix_state": "cautela", "vix_backwardation": False, "spy_above_sma200": True, "spy_drawdown_52w": -0.11, "credit_state": "normal", "hy_sharp_widening": True, "alert_level": 2, "alert_label": "Tensión", "stressed_tranches": True},
     }
 
-    # Case 1: Empty portfolio + stressed macro -> 25/37.5/37.5 tranches, ordered by expected return, ANF excluded above ceiling
+    # Case 1: Empty portfolio + stressed macro -> 34/33/33 tranches, ordered by expected return, ANF excluded above ceiling
     pf0 = metrics.evaluate_portfolio(conn, mkt, fx, mkt["SPY"], "2026-06-01")
     wl0 = metrics.evaluate_watchlist(conn, mkt, fx, "2026-06-01")
     res0 = allocator.evaluate_new_money(conn, 2000.0, "EUR", pf0, wl0, mkt, stressed_macro, as_of="2026-06-01")
@@ -291,13 +291,13 @@ def test_new_money_assistant_edge_cases_multistrategy_and_stressed_macro(tmp_pat
     assert res0["portfolio_context"]["is_empty"] is True
     assert res0["macro"]["is_stressed"] is True
     assert "porcentaje óptimo de liquidez" in res0["macro"]["cash_honesty_note"]
-    assert res0["macro"]["tranche_scheme_pct"] == [0.25, 0.375, 0.375]
+    assert res0["macro"]["tranche_scheme_pct"] == [0.34, 0.33, 0.33]
     assert len(res0["eligible"]) == 3  # DECK (2 strats) + FHI
     # Ordered strictly by expected annual return descending
     rets = [e["expected_return"] for e in res0["eligible"]]
     assert rets == sorted(rets, reverse=True)
-    # Stressed tranche 1 = 25% of 2,000 EUR = 500 EUR
-    assert res0["eligible"][0]["immediate_tranche_eur"] == pytest.approx(500.0, abs=1.0)
+    # Stressed tranche 1 = 34% of 2,000 EUR = 680 EUR
+    assert res0["eligible"][0]["immediate_tranche_eur"] == pytest.approx(680.0, abs=1.0)
     # ANF excluded cleanly for being above ceiling
     assert any(ex["ticker"] == "ANF" and "encima del techo" in ex["reason"] for ex in res0["excluded"])
 
@@ -361,3 +361,110 @@ def test_entry_snapshot_undoes_a_split_between_deep_and_the_purchase(tmp_path, m
                                      strategy_id="VALUE_INVESTING", fx_eurusd=1.10)["snapshot"]["expected_return_at_entry"]
     assert plain is not None
     assert after_split == pytest.approx(plain, abs=1e-6)
+
+
+def test_watchlist_live_cutoff_ceiling_and_missing_plan(tmp_path):
+    conn = connect(tmp_path / "wl.db")
+    _seed_companies(conn)
+    cik, sid = "0000910521", "VALUE_INVESTING"
+    aid = _seed_deep(conn, cutoff="2026-05-01")
+    _seed_tech_plan(conn, cik, "DECK", sid, aid, cutoff="2026-06-02")
+    store.add_to_watchlist(conn, "DECK", sid, target_price=150)
+    market = {"DECK": _mk_df([("2026-06-01", 90, 90, 0, 0)])}
+    fx = _fx_df([("2026-06-01", 1.1)])
+    cut = "2026-06-01"
+    pf = metrics.evaluate_portfolio(conn, market, fx, None, cut)
+    wl = metrics.evaluate_watchlist(conn, market, fx, cut)
+    item = wl["active"][0]
+    assert item["effective_ceiling"] == 115 and item["tech_status"] is None
+    assert not allocator.recompute_live_technical_plan(conn, cik, sid, cut, 90)["available"]
+    res = allocator.evaluate_new_money(conn, 1000, "EUR", pf, wl, market, {}, as_of=cut)
+    assert res["eligible"][0]["immediate_tranche_eur"] == 0
+    conn.execute("UPDATE watchlist_item SET target_price=85")
+    assert metrics.evaluate_watchlist(conn, market, fx, cut)["active"][0]["zone"] == "above_ceiling"
+    _seed_deep(conn, cutoff="2026-06-03", base_low=80)
+    assert not allocator.recompute_live_technical_plan(conn, cik, sid, "2026-06-04", 90)["available"]
+    assert allocator.recompute_live_technical_plan(conn, cik, sid, "2026-06-02", 90)["analysis_id"] == aid
+    from src.technical.bridge import list_deep_targets
+
+    conn.execute("UPDATE fast_run SET is_control=1 WHERE data_cutoff='2026-06-03'")
+    assert [row["id"] for row in list_deep_targets(conn, "2026-06-04")] == [aid]
+
+
+def test_new_money_uses_the_available_support_tranche_not_the_filled_initial(tmp_path):
+    conn = connect(tmp_path / "pf.db")
+    _seed_companies(conn)
+    sid = "VALUE_INVESTING"
+    aid = _seed_deep(conn, cutoff="2026-05-01")
+    _seed_tech_plan(conn, "0000910521", "DECK", sid, aid, price=100)
+    for symbol, shares, px, strategy in [("DECK", 10, 90, sid), ("MSFT", 20, 400, "UNASSIGNED")]:
+        store.record_trade(conn, symbol, "BUY", "2026-05-15", shares=shares, price_usd=px,
+                           strategy_id=strategy, fx_eurusd=1.1, target_weight=0.25)
+    cut = "2026-06-01"
+    mkt = {t: _mk_df([(cut, p, p, 0, 0)]) for t,p in [("DECK", 90), ("MSFT", 400)]}
+    fx = _fx_df([(cut, 1.1)])
+    pf = metrics.evaluate_portfolio(conn, mkt, fx, None, cut)
+    opt = allocator.evaluate_new_money(conn, 5000, "EUR", pf, {}, mkt, {}, as_of=cut)["eligible"][0]
+    assert opt["readiness"] == "ready"
+    assert 0 < opt["immediate_tranche_eur"] <= opt["max_fit_target_eur"]
+
+
+def test_live_expiry_uses_current_capacity_event_and_thesis(tmp_path):
+    from src.monitoring.triggers import _check_technical_entry_levels
+    conn = connect(tmp_path / "live.db")
+    _seed_companies(conn)
+    cik, sid = "0000910521", "MID_LARGE_COMPOUNDER"
+    aid = _seed_deep(conn, strategy_id=sid, cutoff="2026-05-01")
+    _seed_tech_plan(conn, cik, "DECK", sid, aid, price=95)
+    store.record_trade(conn, "DECK", "BUY", "2026-06-01", shares=10, price_usd=95,
+                       strategy_id=sid, fx_eurusd=1.1, target_weight=0.25)
+
+    def plan(day, fill=0.5):
+        return allocator.recompute_live_technical_plan(conn, cik, sid, day, 100, fill * .25, .25, {})["plan"]
+
+    def alerts(day, fill=0.5):
+        return _check_technical_entry_levels(conn, cik, "DECK", sid, aid, 100, day, position_pct=fill)
+
+    cut = "2026-06-29"
+    assert plan("2026-06-28")["plan_status"] == "MONITOR_ONLY"
+    assert plan(cut)["plan_status"] == "ENTER_PARTIAL"
+    assert alerts(cut)[0]["payload"]["allocation_pct_of_target"] == .5
+    assert alerts(cut, 1) == [] and alerts("2026-07-14") == []
+    conn.execute("INSERT INTO calendar_event(cik,ticker,event_type,event_date,title,dedup_key,updated_at) "
+                 "VALUES ('0000910521','DECK','earnings','2026-07-01','Results','release','2026-06-25')")
+    assert plan(cut)["plan_status"] == "PAUSE_FOR_EVENT" and alerts(cut) == []
+    conn.execute("INSERT INTO monitoring_event (cik,strategy_id,ticker,event_type,severity,source,event_date,"
+                 "detected_at,dedup_key,title,detail,recommends_deep,status) VALUES "
+                 "(?,?,'DECK','sec_8k_leadership','trigger','sec','2026-06-30','2026-06-30','x','CEO','8-K',1,'unread')",
+                 (cik,sid))
+    assert plan(cut)["plan_status"] == "PAUSE_FOR_EVENT"
+    assert plan("2026-07-02")["plan_status"] == "REQUIRE_FUNDAMENTAL_REVIEW"
+    assert alerts("2026-07-02") == []
+
+
+def test_new_money_never_takes_the_last_trade_price_as_a_market_price(tmp_path):
+    conn = connect(tmp_path / "stale.db")
+    _seed_companies(conn)
+    sid = "VALUE_INVESTING"
+    aid = _seed_deep(conn, cutoff="2026-05-01")
+    _seed_tech_plan(conn, "0000910521", "DECK", sid, aid, price=100)
+    store.record_trade(conn, "DECK", "BUY", "2026-05-15", shares=10, price_usd=90, strategy_id=sid, fx_eurusd=1.1)
+    cut = "2026-06-01"
+    pf = metrics.evaluate_portfolio(conn, {}, _fx_df([(cut, 1.1)]), None, cut)
+    assert pf["open_positions"][0]["price_usd"] == 90 and pf["open_positions"][0]["price_date"] is None
+    res = allocator.evaluate_new_money(conn, 1000, "EUR", pf, {}, {}, {}, as_of=cut)
+    assert not res["eligible"]
+    assert "Sin precio de mercado reciente" in res["excluded"][0]["reason"]
+
+
+def test_post_sale_outcome_and_milestones_follow_the_language():
+    from src.i18n import language_context
+
+    lessons = {"timely_excess_max": -0.05, "timely_return_max": -0.10, "early_excess_min": 0.10,
+               "early_return_min": 0.10, "early_return_no_benchmark_min": 0.20}
+    ready = {"ready": True, "stock_return": 0.30, "excess_vs_spy": 0.20}
+    with language_context("en"):
+        assert journal._classify_exit_outcome(ready, {"ready": False}, ready, lessons)["label"] == "Early exit (6 mo)"
+        assert journal._classify_exit_outcome({}, {}, {}, lessons)["label"] == "No post-sale data yet"
+    with language_context("es"):
+        assert journal._classify_exit_outcome(ready, {"ready": False}, ready, lessons)["label"] == "Salida prematura (6 m)"

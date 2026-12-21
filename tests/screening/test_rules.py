@@ -58,6 +58,18 @@ def test_if_then_else_and_profiles():
     assert not rules.evaluate(by, Stub(rnd=-1), "BIOTECH").passed
 
 
+def test_a_branch_chosen_because_a_value_is_missing_says_so_first():
+    """The first reason of an exclusion must be true: a missing operating income that the rule treats as a loss is
+    reported as missing, not as a loss."""
+    tree = {"id": "s", "if": r("ebit", "GT", 0, if_missing="fail", reason="EBIT <= 0"),
+            "then": r("lev", "LTE", 4), "else": r("net_debt", "LTE", 0, reason="Net debt > 0 (EBIT <= 0)")}
+    missing = rules.evaluate(tree, Stub(net_debt=5), "DEFAULT")
+    assert missing.status == rules.FAIL
+    assert missing.failed[0].startswith("EBIT <= 0 (ebit: ") and len(missing.failed) == 2
+    loss = rules.evaluate(tree, Stub(ebit=-1, net_debt=5), "DEFAULT")
+    assert loss.failed == ["Net debt > 0 (EBIT <= 0)"]
+
+
 def test_not_applicable_metric_counts_as_missing():
     v = Value(None, NOT_APPLICABLE, note="EBITDA <= 0")
     assert rules.evaluate(r("nd", "LTE", 3), Stub(nd=v), "DEFAULT").status == rules.INSUFFICIENT

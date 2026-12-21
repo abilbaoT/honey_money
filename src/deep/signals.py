@@ -86,8 +86,27 @@ def ttm(points: List[Tuple[str, float]], start: int = 0) -> Optional[Tuple[str, 
     return window[0][0], sum(v for _, v in window)
 
 
+def ttm_at(points: List[Tuple[str, float]], end: Optional[str], tol: int = 20) -> Optional[Tuple[str, float]]:
+    """Twelve months of a series ending on `end` (± `tol` days): two series are only combined in a ratio
+    when both cover the same period. None when the series has no window ending there (absent, not zero)."""
+    if not end:
+        return None
+    for i, (e, _) in enumerate(points):
+        if abs((_d(e) - _d(end)).days) <= tol:
+            return ttm(points, i)
+    return None
+
+
 def ttm_series(points: List[Tuple[str, float]], n: int = 16) -> List[Tuple[str, float]]:
     return [t for t in (ttm(points, i) for i in range(n)) if t]
+
+
+def eps_on_latest_basis(cf: CompanyFacts, value: float, filed: Optional[str], *, symbol: Optional[str] = None) -> float:
+    """A per-share figure presented on `filed` brought once to the share basis after every split or reverse
+    split known to the extraction. A figure restated after a split was filed after it and is not adjusted again."""
+    from src.financials.facts import split_factor_after
+
+    return value / split_factor_after(getattr(cf, "split_events", None) or [], filed or "", "9999-12-31", symbol=symbol)
 
 
 def forward_book(cf: CompanyFacts) -> Tuple[List[Tuple[str, float]], str]:
@@ -116,11 +135,13 @@ def series(cf: CompanyFacts) -> Dict[str, List[Tuple[str, float]]]:
     op = quarters(cf, "operating_income")
     cost = quarters(cf, "cost_of_revenue")
     book, _ = forward_book(cf)
-    ocf, capex, sbc = quarters(cf, "operating_cash_flow"), dict(quarters(cf, "capex")), dict(quarters(cf, "stock_based_compensation"))
-    fcf_sbc = [(e, v - capex.get(e, 0.0) - sbc.get(e, 0.0)) for e, v in ocf if e in capex]
+    from src.deep import numbers as N   # one definition of FCF − SBC: the DCF starting point is measured the same way
+
+    fcf_sbc = N._fcf_sbc(cf)
     rev_ttm_pts = ttm_series(rev)
     rev_ttm, fcf_ttm = dict(rev_ttm_pts), ttm_series(fcf_sbc)
-    eps_fy = sorted(((e, f.val) for e, f in cf.annual.get("eps_diluted", {}).items() if f.val is not None), reverse=True)
+    eps_fy = sorted(((e, eps_on_latest_basis(cf, f.val, f.filed)) for e, f in cf.annual.get("eps_diluted", {}).items()
+                     if f.val is not None), reverse=True)
     return {
         "revenue": rev,
         "revenue_ttm": rev_ttm_pts,
@@ -142,7 +163,8 @@ def series(cf: CompanyFacts) -> Dict[str, List[Tuple[str, float]]]:
 # ---------------------------------------------------------------------------
 
 def _ttm_ratio(num, den, start=0):
-    a, b = ttm(num, start), ttm(den, start)
+    b = ttm(den, start)
+    a = ttm_at(num, b[0]) if b else None
     return a[1] / b[1] if a and b and b[1] else None
 
 
@@ -254,12 +276,18 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
                               f"(rango {min(gm_ann):.1%}–{max(gm_ann):.1%}, mediana {statistics.median(gm_ann):.1%})"))
 
     # Round 7 E3: maintenance FCF margin (capex capped at D&A) + expansion reinvestment metrics
-    ocf_t = ttm(quarters(cf, "operating_cash_flow"), 0)
-    capex_t = ttm(quarters(cf, "capex"), 0)
-    da_t = ttm(quarters(cf, "depreciation_and_amortization"), 0)
-    sbc_t = ttm(quarters(cf, "stock_based_compensation"), 0)
-    rnd_t = ttm(quarters(cf, "research_and_development"), 0)
+    # Every flow is taken over the same twelve months as revenue: a series that stopped earlier is absent.
     rev_t = ttm(rev, 0)
+    rev_end = rev_t[0] if rev_t else None
+    ocf_t = ttm_at(quarters(cf, "operating_cash_flow"), rev_end)
+    capex_t = ttm_at(quarters(cf, "capex"), rev_end)
+    da_t = ttm_at(quarters(cf, "depreciation_and_amortization"), rev_end)
+    sbc_t = ttm_at(quarters(cf, "stock_based_compensation"), rev_end)
+    rnd_t = ttm_at(quarters(cf, "research_and_development"), rev_end)
+    sbc_all = quarters(cf, "stock_based_compensation")
+    sbc_note = ""
+    if sbc_t is None and sbc_all:
+        sbc_note = f"; remuneración en acciones no publicada para estos 12 meses (último dato {sbc_all[0][0]}), no se resta"
     maint_fcf_now: Optional[float] = None
     maint_m_now: Optional[float] = None
     if ocf_t and capex_t and rev_t and rev_t[1] > 0:
@@ -270,7 +298,7 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
         da_note = f", amortización {da_t[1] / 1e6:,.0f} M$" if da_t else ", sin amortización separada"
         out.append(Signal("maintenance_fcf_margin_ttm", maint_m_now, rev_t[0],
                           f"(flujo operativo − capex limitado a la amortización − SBC) / ingresos, 12 meses "
-                          f"(capex {capex_t[1] / 1e6:,.0f} M${da_note})"))
+                          f"(capex {capex_t[1] / 1e6:,.0f} M${da_note}{sbc_note})"))
         if da_t:
             growth_cap = max(0.0, capex_t[1] - da_t[1])
             out.append(Signal("growth_capex_to_revenue", growth_cap / rev_t[1], rev_t[0],
@@ -303,8 +331,9 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
     if fm:
         past_fm = []
         for k in (1, 2, 3):
-            rk, ok, ck = ttm(rev, 4 * k), ttm(ocf_q, 4 * k), ttm(capex_q, 4 * k)
-            sk = ttm(sbc_q, 4 * k)
+            rk = ttm(rev, 4 * k)
+            end_k = rk[0] if rk else None
+            ok, ck, sk = ttm_at(ocf_q, end_k), ttm_at(capex_q, end_k), ttm_at(sbc_q, end_k)
             if rk and rk[1] > 0 and ok and ck:
                 past_fm.append((ok[1] - ck[1] - (sk[1] if sk else 0.0)) / rk[1])
         if past_fm:
@@ -313,8 +342,9 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
     if maint_m_now is not None:
         past_mm = []
         for k in (1, 2, 3):
-            rk, ok, ck, dk = ttm(rev, 4 * k), ttm(ocf_q, 4 * k), ttm(capex_q, 4 * k), ttm(da_q, 4 * k)
-            sk = ttm(sbc_q, 4 * k)
+            rk = ttm(rev, 4 * k)
+            end_k = rk[0] if rk else None
+            ok, ck, dk, sk = (ttm_at(ocf_q, end_k), ttm_at(capex_q, end_k), ttm_at(da_q, end_k), ttm_at(sbc_q, end_k))
             if rk and rk[1] > 0 and ok and ck:
                 mc_k = min(ck[1], dk[1]) if dk else ck[1]
                 past_mm.append((ok[1] - mc_k - (sk[1] if sk else 0.0)) / rk[1])
@@ -324,7 +354,7 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
             rel_s = f" ({diff_m / pm:+.0%} relativo)" if pm > 0 else ""
             out.append(Signal("maintenance_fcf_margin_vs_3y", diff_m, as_of_rev,
                               f"margen de caja de mantenimiento − SBC ({maint_m_now:.1%}) menos su media de {len(past_mm)} años ({pm:.1%}){rel_s}"))
-    if fcf_now_val is not None:
+    if fcf_now_val is not None and sbc_t is not None:
         if fcf_now_val > 0:
             out.append(Signal("sbc_to_fcf_ttm", sbc_now_val / fcf_now_val, as_of_rev,
                               f"remuneración en acciones ({sbc_now_val / 1e6:,.0f} M$) sobre FCF ({fcf_now_val / 1e6:,.0f} M$)"))
@@ -351,12 +381,12 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
             if eq_k is not None:
                 ic_k = eq_k + debt_k - cash_k
                 if ic_k > 0:
-                    nopat_k = oi_k[1] * 0.79
+                    nopat_k = oi_k[1] * (1 - float(load()["valuation"]["fallback_tax_rate"]))
                     roics.append((k, nopat_k / ic_k))
                     nopat_ic[k] = (nopat_k, ic_k)
     if roics and roics[0][0] == 0:
         out.append(Signal("roic_ttm", roics[0][1], as_of_rev,
-                          "ROIC estimado de 12 meses (NOPAT al 21 % fiscal / capital invertido)"))
+                          f"ROIC estimado de 12 meses (NOPAT al {load()['valuation']['fallback_tax_rate']:.0%} fiscal / capital invertido)"))
     if 0 in nopat_ic and 12 in nopat_ic:
         dnopat = nopat_ic[0][0] - nopat_ic[12][0]
         dic = nopat_ic[0][1] - nopat_ic[12][1]
@@ -384,7 +414,8 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
         if fcf_now_val is not None:
             if fcf_now_val > 0:
                 out.append(Signal("net_debt_to_fcf", nd0 / fcf_now_val, nd_as_of,
-                                  f"deuda neta ({nd0 / 1e6:,.0f} M$) / FCF de 12 meses ({fcf_now_val / 1e6:,.0f} M$)"))
+                                  f"deuda neta ({nd0 / 1e6:,.0f} M$: deuda financiera sin arrendamientos − caja, sin inversiones a corto) "
+                                  f"/ FCF de 12 meses ({fcf_now_val / 1e6:,.0f} M$)"))
             elif nd0 > 0:
                 out.append(Signal("net_debt_to_fcf", 99.0, nd_as_of,
                                   f"deuda neta positiva ({nd0 / 1e6:,.0f} M$) con FCF negativo o nulo ({fcf_now_val / 1e6:,.0f} M$)"))
@@ -404,15 +435,16 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
                                   f"caja neta ({-nd0 / 1e6:,.0f} M$)"))
         # Debt-funded shareholder payout (dividends + buybacks vs FCF over 3y when carrying net debt, or uncovered dividend)
         div_q, bb_q = quarters(cf, "dividends_paid"), quarters(cf, "share_repurchases")
-        div0_t = ttm(div_q, 0)
+        div0_t = ttm_at(div_q, ocf_t[0] if ocf_t else None)
         div0 = abs(div0_t[1]) if div0_t else 0.0
         div_fcf = (div0 / fcf_now_val) if (div0 > 0 and fcf_now_val and fcf_now_val > 0) else (
             9.9 if (div0 > 0 and fcf_now_val is not None and fcf_now_val <= 0) else 0.0
         )
         tot_pay, tot_fcf = 0.0, 0.0
         for k in (0, 4, 8):
-            ok, ck = ttm(ocf_q, k), ttm(capex_q, k)
-            dk, bk = ttm(div_q, k), ttm(bb_q, k)
+            ok = ttm(ocf_q, k)
+            end_k = ok[0] if ok else None
+            ck, dk, bk = ttm_at(capex_q, end_k), ttm_at(div_q, end_k), ttm_at(bb_q, end_k)
             if ok and ck:
                 tot_fcf += (ok[1] - ck[1])
                 tot_pay += (abs(dk[1]) if dk else 0.0) + (abs(bk[1]) if bk else 0.0)
@@ -424,7 +456,7 @@ def company_signals(cf: CompanyFacts, business_model: Optional[str] = None) -> L
                               + (" con caja neta" if nd0 <= 0 else f" con deuda neta ({nd0 / 1e6:,.0f} M$)")))
 
     oi0_t = ttm(oi_q, 0)
-    ie0_t = ttm(quarters(cf, "interest_expense"), 0)
+    ie0_t = ttm_at(quarters(cf, "interest_expense"), oi0_t[0] if oi0_t else None)
     if oi0_t and ie0_t and abs(ie0_t[1]) > 0:
         out.append(Signal("interest_coverage", oi0_t[1] / abs(ie0_t[1]), oi0_t[0],
                           f"beneficio operativo ({oi0_t[1] / 1e6:,.0f} M$) / gasto por intereses ({abs(ie0_t[1]) / 1e6:,.0f} M$)"))
@@ -475,7 +507,8 @@ def industry_row(t: Dict[str, Any], cf: CompanyFacts) -> Dict[str, Any]:
     rev = quarters(cf, "revenue")
     rt = ttm_series(rev, 6)
     out: Dict[str, Any] = {"revenue_ttm_yoy": None, "revenue_ttm": None, "revenue_ttm_prior": None,
-                           "book": None, "book_prior": None, "inventory": None, "inventory_prior": None}
+                           "book": None, "book_prior": None, "inventory": None, "inventory_prior": None,
+                           "as_of": rt[0][0] if rt else None}
     if len(rt) >= 5:
         prior = _year_before(rt, rt[0][0])
         if prior and prior > 0:
@@ -492,21 +525,29 @@ def industry_row(t: Dict[str, Any], cf: CompanyFacts) -> Dict[str, Any]:
     return out
 
 
-def industry_signals(own: Dict[str, Any], peers: List[Dict[str, Any]], industry: str) -> List[Signal]:
+def industry_signals(own: Dict[str, Any], peers: List[Dict[str, Any]], industry: str,
+                     sample_as_of: Optional[str] = None) -> List[Signal]:
+    """The company against the median of its industry. The date of the signal is that of the company's own
+    figure; the detail gives the date of the peer sample (the FAST cutoff it was drawn from) and the range
+    of the peers' own figures, which are compared as each was last reported at that cutoff."""
     cfg = load()["signals"]
     out: List[Signal] = []
+    own_as_of = own.get("as_of")
+    ends = sorted(p["as_of"] for p in peers if p.get("as_of"))
+    sample = (f" · dato propio a {own_as_of or 'sin fecha'}; muestra de pares al corte {sample_as_of or 'del análisis'}"
+              + (f" (cifras de {ends[0]} a {ends[-1]})" if ends else ""))
     growth = [p["revenue_ttm_yoy"] for p in peers if p["revenue_ttm_yoy"] is not None]
     if len(growth) >= cfg["industry_min_companies"] and own.get("revenue_ttm_yoy") is not None:
         med = statistics.median(growth)
-        out.append(Signal("revenue_growth_vs_industry", own["revenue_ttm_yoy"] - med, None,
-                          f"frente a la mediana de {industry} ({med:.1%}, {len(growth)} empresas)"))
+        out.append(Signal("revenue_growth_vs_industry", own["revenue_ttm_yoy"] - med, own_as_of,
+                          f"frente a la mediana de {industry} ({med:.1%}, {len(growth)} empresas){sample}"))
     for key, label in (("gross_margin", "margen bruto"), ("operating_margin", "margen operativo"),
                        ("fcf_margin", "margen FCF − remuneración en acciones")):
         xs = [p[key] for p in peers if p.get(key) is not None]
         if len(xs) >= cfg["industry_min_companies"] and own.get(key) is not None:
             med = statistics.median(xs)
-            out.append(Signal(f"{key}_vs_industry", own[key] - med, None,
-                              f"{label} de 12 meses {own[key]:.1%} frente a la mediana de {industry} ({med:.1%}, {len(xs)} empresas)"))
+            out.append(Signal(f"{key}_vs_industry", own[key] - med, own_as_of,
+                              f"{label} de 12 meses {own[key]:.1%} frente a la mediana de {industry} ({med:.1%}, {len(xs)} empresas){sample}"))
     for key, label in (("book", "cartera (RPO o ingresos diferidos)"), ("inventory", "inventario")):
         both = [p for p in peers if p[key] and p[key + "_prior"] and p["revenue_ttm"] and p["revenue_ttm_prior"]]
         if len(both) >= cfg["industry_min_companies"]:
@@ -560,7 +601,7 @@ def succession_event(text: str) -> Optional[Dict[str, Any]]:
     body = " ".join(_sentences(text))
     orderly = bool(re.search(cfg["orderly_pattern"], body, re.I))
     abrupt = bool(re.search(cfg["abrupt_pattern"], body, re.I))
-    kind = "mixta" if orderly == abrupt else "ordenada" if orderly else "brusca"
+    kind = "mixed" if orderly == abrupt else "orderly" if orderly else "abrupt"
     return {"roles": sorted(roles), "kind": kind}
 
 
@@ -569,7 +610,7 @@ def leadership_auditor(events: List[Dict[str, Any]]) -> Signal:
     (the 8-Ks about the same role within group_days are one succession, with its worst kind) and each
     change of auditor (8-K 4.01); one more if both the CEO and the CFO changed. Other 5.02 do not count."""
     cfg = load()["signals"]["succession"]
-    pts, rank = cfg["points"], {"ordenada": 0, "mixta": 1, "brusca": 2}
+    pts, rank = cfg["points"], {"orderly": 0, "mixed": 1, "abrupt": 2}
     auditor = [e for e in events if "4.01" in e["items"]]
     found = []
     for e in sorted((e for e in events if "5.02" in e["items"]), key=lambda e: e["filed_at"]):
@@ -589,7 +630,8 @@ def leadership_auditor(events: List[Dict[str, Any]]) -> Signal:
     value = sum(pts[g["kind"]] for g in groups) + pts["auditor"] * len(auditor)
     both = {r for g in groups for r in g["roles"]} >= {"CEO", "CFO"}
     value += pts["ceo_and_cfo"] if both else 0
-    parts = [f"{'/'.join(g['roles'])} {g['kind']} ({', '.join(g['dates'])}): {pts[g['kind']]}" for g in groups]
+    from src.labels import succession_kind_label
+    parts = [f"{'/'.join(g['roles'])} {succession_kind_label(g['kind'])} ({', '.join(g['dates'])}): {pts[g['kind']]}" for g in groups]
     parts += [f"cambio de auditor ({e['filed_at']}): {pts['auditor']}" for e in auditor]
     if both:
         parts.append(f"CEO y CFO en el mismo año: +{pts['ceo_and_cfo']}")
@@ -720,7 +762,8 @@ def evaluate_strengths(sig_map: Dict[str, Any], profile: Optional[Dict[str, Any]
     out = []
     for sp in specs:
         met = all(_cond_ok(c, vals) for c in (sp.get("conditions") or []))
-        out.append({"id": sp["id"], "label": sp["label"], "met": met, "detail": sp.get("detail", "")})
+        from src import i18n
+        out.append({"id": sp["id"], "label": i18n.pick(sp, "label"), "met": met, "detail": sp.get("detail", "")})
     return out
 
 
@@ -738,6 +781,7 @@ def structural_slowdown(signals: List[Signal]) -> Optional[Signal]:
 
     p = deep_cfg()["signals"]["structural_slowdown"]
     by = {s.name: s.value for s in signals}
+    by_date = {s.name: s.as_of for s in signals if s.as_of}
     acc, ttm, cagr = by.get("revenue_yoy_acceleration"), by.get("revenue_ttm_yoy"), by.get("revenue_cagr_3y")
     vs_ind, book = by.get("revenue_growth_vs_industry"), by.get("forward_book_vs_revenue")
     if ttm is None and acc is None:
@@ -756,21 +800,30 @@ def structural_slowdown(signals: List[Signal]) -> Optional[Signal]:
         v = 0.0
     if v == 2.0 and acc is not None and acc > 0:
         v, why = 1.0, why + ["pero el último trimestre vuelve a acelerar"]
-    return Signal("structural_slowdown", v, None, "; ".join(why) or "sin frenazo")
+    src_dates = sorted({
+        by_date[k][:10]
+        for k in ("revenue_yoy_acceleration", "revenue_ttm_yoy", "revenue_cagr_3y", "revenue_growth_vs_industry", "forward_book_vs_revenue")
+        if k in by_date
+    })
+    as_of = src_dates[-1] if src_dates else None
+    span = f" (fuentes {src_dates[0]}..{src_dates[-1]})" if len(src_dates) >= 2 else ""
+    return Signal("structural_slowdown", v, as_of, ("; ".join(why) or "sin frenazo") + span)
 
 
 def expectations_percentile(signals: List[Signal], growth_dist: Optional[Dict[str, Any]]) -> Optional[Signal]:
     """Percentile of the growth the price discounts (reverse DCF; the maintenance-capex variant when there is one)
     among the later growth of comparable companies (base rates of the company's size and growth)."""
-    by = {s.name: s.value for s in signals}
-    g = by.get("reverse_dcf_maintenance_growth")
-    g = g if g is not None else by.get("reverse_dcf_growth")
+    by = {s.name: s for s in signals}
+    src = by.get("reverse_dcf_maintenance_growth")
+    if src is None or src.value is None:
+        src = by.get("reverse_dcf_growth")
+    g = src.value if src is not None else None
     if g is None or not growth_dist or not growth_dist.get("values"):
         return None
     vals = growth_dist["values"]
     import bisect
     pct = bisect.bisect_left(vals, g) / len(vals)
-    return Signal("expectations_percentile", pct, None,
+    return Signal("expectations_percentile", pct, src.as_of if src else None,
                   f"el precio descuenta un crecimiento de {g:.1%} anual a 5 años, más que el {pct:.0%} de las empresas "
                   f"comparables en la historia ({growth_dist.get('bucket', '')})")
 
@@ -915,9 +968,10 @@ def entry_veto_hits(
     veto_names = set(chk.get("entry_veto_any_red") or [])
     if not veto_names:
         return []
+    from src import i18n
     tests = chk.get("tests") or {}
     return [
-        {"test": t, "label": (tests.get(t) or {}).get("label", t), "detail": sig.detail}
+        {"test": t, "label": i18n.pick(tests.get(t) or {}, "label", default=t), "detail": sig.detail}
         for t, sig in checklist_rows
         if t in veto_names and sig is not None and sig.color == "red"
     ]

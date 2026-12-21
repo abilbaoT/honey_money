@@ -122,7 +122,12 @@ def synthetic_company(i, names, rnd):
         vals["pre_rnd_maintenance_fcf_ttm"] = vals["market_cap"] * rnd.uniform(-0.02, 0.12) if rnd.random() < 0.9 else None
     vals["revenue_ttm"] = 10 ** rnd.uniform(6, 10)
     vals["cash_burning"] = rnd.random() < (0.8 if (vals.get("ebitda_ttm") or 0) <= 0 else 0.1)
-    if vals["cash_burning"]:
+    if "fcf_ttm" in names:                     # the sign follows the cash burn, as in the catalog
+        sign = -1.0 if vals["cash_burning"] else 1.0
+        vals["fcf_ttm"] = sign * rnd.uniform(0.01, 0.5) if rnd.random() < 0.9 else None
+    if vals.get("fcf_ttm", 0.0) is None:       # the runway needs the cash flow
+        vals["cash_runway_months"] = Value(None, NOT_COMPUTABLE, note="fewer than 3 quarters with cash flow and capex")
+    elif vals["cash_burning"]:
         vals["cash_runway_months"] = rnd.uniform(3, 70)
     vals["asset_turnover"] = rnd.uniform(0.2, 3)
     vals["capex_to_revenue"] = rnd.uniform(0, 0.25)
@@ -272,6 +277,30 @@ def test_selection_combines_quality_and_price_as_the_strategy_says():
     assert not inc["selected"] and inc["gate"] == "blocked"
 
 
+@pytest.mark.parametrize("strategy", ["value-investing", "mid-large", "small"])
+def test_vprof_compares_only_with_a_positive_ttm_operating_margin(strategy):
+    """vProf: percentile of the valuation among the companies whose TTM operating margin is above zero (the
+    definition of the study that set the overextension exits); missing or zero margin is not a peer."""
+    from src.scoring import valuation
+    val = load(strategy)["valuation"]
+    assert val["profitable_peer_metric"] == "operating_margin_ttm"
+    assert specs(load(strategy))["valuation:profitable"] == {"metric": "operating_margin_ttm"}
+    simple = {"yields": {"y": {"metric": "fcf_to_ev", "weight": 1.0}}}
+    rows = []
+    for i in range(20):    # yields 1..20; even ones profitable, odd ones in losses, zero or without margin
+        margin = 0.1 if i % 2 == 0 else (-0.1, 0.0, None)[i % 3]
+        rows.append({"ticker": f"T{i:02d}", "inputs": {"yield:y": (float(i + 1), OK, ""),
+                                                        "valuation:profitable": (margin, OK, "")}})
+    out = valuation.score(rows, simple, {})["companies"]
+    profitable = sorted(out[f"T{i:02d}"]["score"] for i in range(0, 20, 2))
+    assert len(profitable) == 10
+    for r in rows:
+        assert out[r["ticker"]]["profitable_score"] == round(quality.percentile(out[r["ticker"]]["score"], profitable), 2)
+    assert out["T18"]["profitable_score"] == 95.0 and out["T19"]["profitable_score"] == 100.0  # 19 > every peer
+    rows[0]["inputs"]["valuation:profitable"] = (None, NOT_COMPUTABLE, "")   # 9 peers: too few, no vProf
+    assert all(v["profitable_score"] is None for v in valuation.score(rows, simple, {})["companies"].values())
+
+
 def test_auto_safety_cap_keeps_overflow_manually_eligible():
     cos = [_c("A", 96, 96), _c("B", 94, 94), _c("C", 92, 92), _c("D", 85, 85)]
     out = selection.select(cos, SEL)  # max_auto_companies = 2
@@ -286,6 +315,41 @@ def test_a_company_held_back_by_its_10k_leaves_its_place_to_the_next():
     out = selection.select(cos, SEL, held={"A": "10-K contrast: revenue differs from the 10-K (to review)"})
     assert {t for t, d in out.items() if d["selected"]} == {"B", "C"}
     assert out["A"]["gate"] == "blocked" and "revenue differs" in out["A"]["reason"] and out["A"]["rank"] is None
+
+
+@pytest.mark.parametrize("strategy", ["value-investing", "mid-large", "small"])
+def test_each_production_gate_at_its_exact_thresholds(strategy):
+    """Every gate of production: the threshold itself passes, a hundredth below does not (combined and quality)."""
+    sel = load(strategy)["selection"]
+    a, qmin, auto, manual = sel["quality_exponent"], sel["min_quality"], sel["auto_threshold"], sel["manual_threshold"]
+
+    def valuation_for(q, target):          # the valuation that gives exactly `target` with quality q
+        return (target / q ** a) ** (1.0 / (1.0 - a))
+
+    q = 95.0
+    cos = [_c("AUTO_EQ", q, valuation_for(q, auto)), _c("AUTO_BELOW", q, valuation_for(q, auto - 0.01)),
+           _c("MAN_EQ", q, valuation_for(q, manual)), _c("MAN_BELOW", q, valuation_for(q, manual - 0.01)),
+           _c("QMIN_EQ", qmin, 100.0), _c("QMIN_BELOW", qmin - 0.01, 100.0), _c("V_ZERO", 99.0, 0.0),
+           _c("Q_NONE", None, 90.0), _c("V_NONE", 90.0, None)]
+    out = selection.select(cos, sel)
+    assert [out[t]["combined"] for t in ("AUTO_EQ", "AUTO_BELOW", "MAN_EQ", "MAN_BELOW")] == [
+        auto, round(auto - 0.01, 2), manual, round(manual - 0.01, 2)]
+    assert (out["AUTO_EQ"]["gate"], out["AUTO_BELOW"]["gate"]) == ("auto", "manual")
+    assert (out["MAN_EQ"]["gate"], out["MAN_BELOW"]["gate"]) == ("manual", "blocked")
+    assert out["QMIN_EQ"]["rank"] is not None and out["QMIN_BELOW"]["rank"] is None
+    assert f"quality {qmin - 0.01:g} < {qmin:g}" in out["QMIN_BELOW"]["reason"]
+    assert out["V_ZERO"]["combined"] == 0.0 and out["V_ZERO"]["gate"] == "blocked"
+    assert out["Q_NONE"]["gate"] == out["V_NONE"]["gate"] == "blocked"
+    assert "no valuation score" in out["V_NONE"]["reason"]
+
+
+def test_a_tie_at_the_last_automatic_place_is_broken_by_ticker_and_the_next_stays_manual():
+    sel = dict(SEL, max_auto_companies=3)
+    cos = [_c("ZZZ", 95, 95), _c("BBB", 93, 93), _c("CCC", 93, 93), _c("AAA", 93, 93), _c("DDD", 91, 91)]
+    out = selection.select(cos, sel)
+    assert [t for t in sorted(out, key=lambda t: out[t]["rank"]) if out[t]["gate"] == "auto"] == ["ZZZ", "AAA", "BBB"]
+    assert out["CCC"]["gate"] == "manual" and out["CCC"]["rank"] == 4 and "capped at top 3" in out["CCC"]["reason"]
+    assert out["DDD"]["gate"] == "manual" and out["DDD"]["rank"] == 5
 
 
 def test_integrity_signals_respect_the_lookback():
@@ -313,7 +377,7 @@ def _leaves(node, path=()):
     elif isinstance(node, dict):
         for k, v in node.items():
             if k in ("description", "id", "reason", "strategy_id", "strategy_version", "schema_version", "metric",
-                     "series", "base", "signal"):
+                     "series", "base", "signal", "profitable_peer_metric"):
                 continue
             yield from _leaves(v, path + (k,))
     elif isinstance(node, list) and node and all(isinstance(x, str) for x in node):
@@ -400,9 +464,11 @@ def test_every_filter_parameter_has_an_effect(name):
     for idx, sic_code in enumerate(exc_sics):
         base[idx * 7 + 1]["sic"] = sic_code
         base[idx * 7 + 1]["foreign"] = False
-    for idx, cik_code in enumerate(strat["hygiene"].get("exclude_ciks") or {}):
-        base[idx * 7 + 2]["cik"] = cik_code
-        base[idx * 7 + 2]["foreign"] = False
+    filt = {"hygiene": strat["hygiene"], "mandate": strat["mandate"], "inputs": {}, "recency": {},
+            "business_model": strat["quality"]["business_model"]}
+    passing = [r for r in base if decide(Stub(r["vals"], foreign=r["foreign"], cik=r.get("cik")), r["sic"], filt)["passed"]]
+    for idx, cik_code in enumerate(strat["hygiene"].get("exclude_ciks") or {}):   # a company that would pass
+        base[idx * 7 + 2] = dict(copy.deepcopy(passing[idx]), cik=cik_code)
     ref = _filter_run(strat, base)
     assert not _without_effect(strat, ("hygiene", "mandate"), lambda s: _filter_run(s, base), ref)
 
@@ -431,7 +497,10 @@ def test_bias_report_summarizes_selected_vs_universe():
         {"ticker": "A", "quality": {"score": 88.0}, "valuation": {"score": 95.0, "yields": {"no_growth_value": {"value": 1.0}, "operating_income": {"value": 0.12}, "gross_profit": {"value": 0.40}}}, "selection": {"selected": True}},
         {"ticker": "B", "quality": {"score": 82.0}, "valuation": {"score": 25.0, "yields": {"no_growth_value": {"value": 0.22}, "operating_income": {"value": 0.03}, "gross_profit": {"value": 0.10}}}, "selection": {"selected": False}},
     ]
+    recs[1]["selection"]["gate"] = "manual"
     rep = bias.compute(uni, recs, strat)
+    assert rep["manual"]["count"] == 1
+    assert rep["manual"]["quality_median"] == 82.0
     assert rep["selected"]["count"] == 1 and rep["universe"]["count"] == 2
     assert rep["selected"]["yields_median"]["no_growth_value"] == pytest.approx(1.0)
     assert rep["selected"]["dividend_payers_share"] == 1.0 and rep["universe"]["dividend_payers_share"] == 0.5

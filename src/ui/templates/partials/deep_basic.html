@@ -2,51 +2,71 @@
 <div class="card mb-3">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div class="d-flex flex-wrap align-items-center gap-2">
-      <h3 class="card-title m-0">Análisis DEEP mecánico (sin LLM)</h3>
-      <span class="fed-pill fed-pill-amber">Mecánico · fiabilidad baja</span>
+      <h3 class="card-title m-0">{{ _('Análisis DEEP mecánico (sin LLM)', 'Mechanical DEEP analysis (no LLM)') }}</h3>
+      <span class="fed-pill fed-pill-amber">{{ _('Mecánico · fiabilidad baja', 'Mechanical · low reliability') }}</span>
     </div>
-    <span class="text-secondary small">Corte {{ b.cutoff }}{% if b.facts_as_of %} · datos al {{ b.facts_as_of }}{% endif %} · análisis #{{ b.analysis_id }}</span>
+    <span class="text-secondary small">{{ _('Corte', 'Cutoff') }} {{ b.cutoff }}{% if b.facts_as_of %} · {{ _('datos al', 'data as of') }} {{ b.facts_as_of }}{% endif %} · {{ _('análisis', 'analysis') }} #{{ b.analysis_id }}</span>
   </div>
   <div class="card-body">
     <div class="alert alert-warning py-2 px-3 small mb-3">
-      Calculado 100 % en Python con datos SEC/XBRL y <strong>escenarios mecánicos por tasas base (P25/P50/P75) + probabilidades Opción A</strong>.
-      Marcado como <strong>fiabilidad baja</strong> porque no lee documentos ni elabora tesis propia.
-      Para el análisis completo, activa el modo con LLM en <a href="/settings">Ajustes</a> y pulsa «Revisar DEEP».
-      <details class="mt-1"><summary>Riesgos que el modo mecánico no puede ver</summary>
-        <ul class="mb-0 ps-3">{% for r in no_llm_blind_spots %}<li>{{ r }}</li>{% endfor %}</ul>
-      </details>
+      {% if current_lang() == 'en' %}
+        Python computes the signals from SEC/XBRL data.
+        Marked as <strong>low reliability</strong> because it does not read filings or build a qualitative thesis.
+        For the full analysis, enable LLM mode in <a href="/settings">Settings</a> and click “Review DEEP”.
+        <details class="mt-1"><summary>Risks that mechanical mode cannot see</summary>
+          <ul class="mb-0 ps-3">{% for r in no_llm_blind_spots %}<li>{{ r }}</li>{% endfor %}</ul>
+        </details>
+      {% else %}
+        Python calcula las señales con datos SEC/XBRL.
+        Marcado como <strong>fiabilidad baja</strong> porque no lee documentos ni elabora tesis propia.
+        Para el análisis completo, activa el modo con LLM en <a href="/settings">Ajustes</a> y pulsa «Revisar DEEP».
+        <details class="mt-1"><summary>Riesgos que el modo mecánico no puede ver</summary>
+          <ul class="mb-0 ps-3">{% for r in no_llm_blind_spots %}<li>{{ r }}</li>{% endfor %}</ul>
+        </details>
+      {% endif %}
     </div>
     {% set sup = (deep.superseded_llm if deep is defined and deep else None) or b.get('superseded_llm') %}
     {% if sup %}
       <div class="alert alert-info py-2 px-3 small mb-3">
-        <strong>Sustituye al análisis con LLM #{{ sup.analysis_id }} ({{ sup.cutoff }}) por nuevos resultados</strong>
-        (datos al {{ sup.facts_as_of or sup.cutoff }} → {{ b.facts_as_of or b.cutoff }}).
-        El análisis con LLM anterior se conserva en el selector de versiones; activa el modo con LLM para actualizar la tesis.
+        {% if current_lang() == 'en' %}
+          <strong>Supersedes LLM analysis #{{ sup.analysis_id }} ({{ sup.cutoff }}) due to new results</strong>
+          (data as of {{ sup.facts_as_of or sup.cutoff }} → {{ b.facts_as_of or b.cutoff }}).
+          The previous LLM analysis is preserved in the version selector; enable LLM mode to update the thesis.
+        {% else %}
+          <strong>Sustituye al análisis con LLM #{{ sup.analysis_id }} ({{ sup.cutoff }}) por nuevos resultados</strong>
+          (datos al {{ sup.facts_as_of or sup.cutoff }} → {{ b.facts_as_of or b.cutoff }}).
+          El análisis con LLM anterior se conserva en el selector de versiones; activa el modo con LLM para actualizar la tesis.
+        {% endif %}
       </div>
     {% endif %}
     {% if b.changes %}
       <div class="alert alert-secondary py-2 px-3 small mb-3">
-        <strong>Cambios mecánicos frente al análisis del {{ b.changes.since }}:</strong>
+        <strong>{{ _('Cambios mecánicos frente al análisis del', 'Mechanical changes vs. analysis of') }} {{ b.changes.since }}:</strong>
         {% if b.changes.lines %}
           <ul class="mb-0 ps-3">{% for l in b.changes.lines %}<li>{{ l }}</li>{% endfor %}</ul>
-        {% else %} ninguno en peligros, fortalezas ni cifras.{% endif %}
+        {% else %} {{ _('ninguno en peligros, fortalezas ni cifras.', 'none in risks, strengths, or figures.') }}{% endif %}
       </div>
     {% endif %}
     <div class="d-flex flex-wrap gap-2 mb-3">
-      <span class="fed-pill fed-pill-{{ b.risk_color or 'none' }}">Riesgo: {{ b.risk_level }} ({{ b.reds }} en rojo de {{ b.tests_total }})</span>
+      <span class="fed-pill fed-pill-{{ b.risk_color or 'none' }}">{% if current_lang() == 'en' %}Risk: {{ b.risk_level|risk_level }} ({{ b.reds }} red of {{ b.tests_total }}){% else %}Riesgo: {{ b.risk_level|risk_level }} ({{ b.reds }} en rojo de {{ b.tests_total }}){% endif %}</span>
       {% if b.entry_veto_hits %}
-        <span class="fed-pill fed-pill-red">Veto de entrada activo ({{ b.entry_veto_hits|length }})</span>
+        <span class="fed-pill fed-pill-red">{{ _('Veto de entrada activo', 'Entry veto active') }} ({{ b.entry_veto_hits|length }})</span>
       {% elif b.entry_blocked %}
-        <span class="fed-pill fed-pill-red">Bloqueo mecánico de entrada (≥ 2 críticas rojas)</span>
+        <span class="fed-pill fed-pill-red">{{ _('Bloqueo mecánico de entrada (≥ 2 críticas rojas)', 'Mechanical entry block (≥ 2 critical red flags)') }}</span>
       {% endif %}
       {% if b.strengths %}
-        <span class="fed-pill fed-pill-none">Fortalezas: {{ b.strengths_met }}/{{ b.strengths|length }}</span>
+        <span class="fed-pill fed-pill-none">{{ _('Fortalezas:', 'Strengths:') }} {{ b.strengths_met }}/{{ b.strengths|length }}</span>
       {% endif %}
     </div>
     {% if b.entry_veto_hits %}
       <div class="alert alert-danger py-2 px-3 small mb-3">
-        <strong>Veto estricto de entrada de la estrategia:</strong> no cumple el criterio de entrada por
-        {% for vh in b.entry_veto_hits %}<strong>{{ vh.label }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.
+        {% if current_lang() == 'en' %}
+          <strong>Strict strategy entry veto:</strong> does not meet entry criteria due to
+          {% for vh in b.entry_veto_hits %}<strong>{{ vh.label }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.
+        {% else %}
+          <strong>Veto estricto de entrada de la estrategia:</strong> no cumple el criterio de entrada por
+          {% for vh in b.entry_veto_hits %}<strong>{{ vh.label }}</strong>{% if not loop.last %}, {% endif %}{% endfor %}.
+        {% endif %}
       </div>
     {% endif %}
 
@@ -54,33 +74,29 @@
     {% if mv %}
     <div class="border rounded p-3 mb-3">
       <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
-        <div class="fw-bold small">Escenarios mecánicos por tasas base (P25 / P50 / P75 · fiabilidad baja)</div>
-        <span class="text-secondary small">{{ mv.base_rate_bucket or 'comparables' }} ({{ mv.base_rate_n or 0 }} casos)</span>
+        <div class="fw-bold small">{{ _('Modelo calibrado', 'Calibrated model') if mv.source == 'growth_model' else _('Tasas base históricas', 'Historical base rates') }} · P25 / P50 / P75 · {{ _('fiabilidad baja', 'low reliability') }}</div>
+        <span class="text-secondary small">{{ mv.base_rate_bucket or '' }}{% if mv.source == 'base_rates' and mv.base_rate_n %} ({{ mv.base_rate_n }} {{ _('casos', 'cases') }}){% endif %}</span>
       </div>
       <div class="row g-3 mb-2">
-        <div class="col-6 col-md-4">
-          <div class="subheader">Techo mecánico aceptable</div>
+        <div class="col-6">
+          <div class="subheader">{{ _('Techo mecánico aceptable', 'Acceptable mechanical ceiling') }}</div>
           <div class="h3 mb-0 num text-danger">{{ mv.max_acceptable_price|usd(2) }}</div>
-          <div class="small text-secondary num">Valor ponderado: {{ mv.weighted_value|usd(2) }}</div>
+          <div class="small text-secondary num">{{ _('Valor ponderado:', 'Weighted value:') }} {{ mv.weighted_value|usd(2) }}</div>
         </div>
-        <div class="col-6 col-md-4">
-          <div class="subheader">Rent. esperada ponderada</div>
+        <div class="col-6">
+          <div class="subheader">{{ _('Rent. esperada ponderada', 'Weighted expected return') }}</div>
           <div class="h3 mb-0 num">{{ mv.weighted_return|pct(1) }}</div>
-          <div class="small text-secondary">Al precio del corte ({{ b.price|usd(2) }})</div>
-        </div>
-        <div class="col-12 col-md-4">
-          <div class="subheader">Probabilidades (Opción A)</div>
-          <div class="small text-secondary">{{ mv.probability_basis or '—' }}</div>
+          <div class="small text-secondary">{{ _('Al precio del corte', 'At cutoff price') }} ({{ b.price|usd(2) }})</div>
         </div>
       </div>
       {% if mv.scenarios %}
       <div class="table-responsive">
         <table class="table table-sm mb-0 small">
           <thead>
-            <tr><th>Escenario</th><th class="text-end">Prob.</th><th class="text-end">Crec. 5a</th><th class="text-end">Margen FCF−SBC</th><th class="text-end">Rango valor</th><th class="text-end">Rent. impl.</th></tr>
+            <tr><th>{{ _('Escenario', 'Scenario') }}</th><th class="text-end">{{ _('Prob.', 'Prob.') }}</th><th class="text-end">{{ _('Crec. 5a', '5y Growth') }}</th><th class="text-end">{{ _('Margen FCF−SBC', 'FCF−SBC Margin') }}</th><th class="text-end">{{ _('Rango valor', 'Value range') }}</th><th class="text-end">{{ _('Rent. impl.', 'Impl. return') }}</th></tr>
           </thead>
           <tbody>
-            {% for key, lbl in (('bear', 'Bajista (P25)'), ('base', 'Normal (P50)'), ('bull', 'Alcista (P75)')) %}
+            {% for key, lbl in (('bear', _('Bajista (P25)', 'Bear (P25)')), ('base', _('Normal (P50)', 'Base (P50)')), ('bull', _('Alcista (P75)', 'Bull (P75)'))) %}
               {% if key in mv.scenarios %}
               {% set sc = mv.scenarios[key] %}
               <tr>
@@ -101,41 +117,36 @@
     {% endif %}
 
     <div class="row g-3 mb-2">
-      <div class="col-12 col-md-6">
-        <div class="subheader">Valor sin crecimiento</div>
+      <div class="col-12">
+        <div class="subheader">{{ _('Valor sin crecimiento', 'No-growth value') }}</div>
         {% if b.no_growth_value_per_share is not none %}
           <div class="h3 mb-0 num">{{ b.no_growth_value_per_share|usd(2) }}</div>
-          <div class="small text-secondary num">Frente a {{ b.price|usd(2) }} en la fecha del análisis · margen de seguridad {{ b.no_growth_margin_of_safety|pct(0, true) }}</div>
+          {% if current_lang() == 'en' %}
+            <div class="small text-secondary num">vs. {{ b.price|usd(2) }} on analysis date · margin of safety {{ b.no_growth_margin_of_safety|pct(0, true) }}</div>
+          {% else %}
+            <div class="small text-secondary num">Frente a {{ b.price|usd(2) }} en la fecha del análisis · margen de seguridad {{ b.no_growth_margin_of_safety|pct(0, true) }}</div>
+          {% endif %}
         {% else %}
-          <div class="small text-secondary">No se puede calcular con los datos disponibles.</div>
-        {% endif %}
-      </div>
-      <div class="col-12 col-md-6">
-        <div class="subheader">Qué crecimiento descuenta el precio</div>
-        {% if b.reverse_dcf_growth is not none %}
-          <div class="h3 mb-0 num">{{ b.reverse_dcf_growth|pct(1) }} anual</div>
-          <div class="small text-secondary">Crecimiento de ingresos a 5 años que justifica el precio{% if b.get('revenue_growth_ttm') is not none %}; hoy crece un <span class="num">{{ b.get('revenue_growth_ttm')|pct(1) }}</span>{% endif %}.</div>
-        {% else %}
-          <div class="small text-secondary">No se puede calcular con los datos disponibles.</div>
+          <div class="small text-secondary">{{ _('No se puede calcular con los datos disponibles.', 'Cannot be calculated with available data.') }}</div>
         {% endif %}
       </div>
     </div>
     <div class="row g-3">
       <div class="col-12 col-lg-6">
-        <div class="subheader mb-1">Peligros detectados</div>
+        <div class="subheader mb-1">{{ _('Peligros detectados', 'Detected risks') }}</div>
         {% if b.dangers %}
           <ul class="list-unstyled small mb-0">
             {% for d in b.dangers %}
-              <li class="mb-1"><span class="fed-pill fed-pill-{{ d.color }} me-1">{{ 'Rojo' if d.color == 'red' else 'Ámbar' }}</span>{{ d.label }}</li>
+              <li class="mb-1"><span class="fed-pill fed-pill-{{ d.color }} me-1">{{ _('Rojo', 'Red') if d.color == 'red' else _('Ámbar', 'Amber') }}</span>{{ d.label }}</li>
             {% endfor %}
           </ul>
         {% else %}
-          <div class="small text-secondary">Ninguno en rojo ni en ámbar.</div>
+          <div class="small text-secondary">{{ _('Ninguno en rojo ni en ámbar.', 'None in red or amber.') }}</div>
         {% endif %}
-        {% if b.tests_missing %}<div class="small text-secondary mt-1">{{ b.tests_missing }} comprobaciones sin datos suficientes.</div>{% endif %}
+        {% if b.tests_missing %}<div class="small text-secondary mt-1">{{ b.tests_missing }} {{ _('comprobaciones sin datos suficientes.', 'checks without sufficient data.') }}</div>{% endif %}
       </div>
       <div class="col-12 col-lg-6">
-        <div class="subheader mb-1">Fortalezas de la estrategia</div>
+        <div class="subheader mb-1">{{ _('Fortalezas de la estrategia', 'Strategy strengths') }}</div>
         <ul class="list-unstyled small mb-0">
           {% for s in b.strengths %}
             <li class="mb-1">{{ '✔' if s.met else '·' }} <span class="{{ '' if s.met else 'text-secondary' }}">{{ s.label }}</span></li>
@@ -148,22 +159,22 @@
 
 {% if deep is defined and deep and deep.reviews %}
 <div class="card mb-3">
-  <div class="card-header"><h3 class="card-title">Historial de seguimiento</h3></div>
+  <div class="card-header"><h3 class="card-title">{{ _('Historial de seguimiento', 'Tracking history') }}</h3></div>
   <div class="card-body">
     <div class="d-flex flex-column gap-3">
       {% for rv in deep.reviews %}
       <div class="border rounded p-3">
         <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
           <div class="d-flex flex-wrap gap-2">
-            <span class="fed-pill fed-pill-{{ rv.state_color }}">Estado: {{ rv.thesis_state }}</span>
-            <span class="fed-pill fed-pill-{{ rv.alert_color }}">Nivel {{ rv.alert_level }} · {{ rv.alert_label }} ({{ rv.alert_cause }})</span>
+            <span class="fed-pill fed-pill-{{ rv.state_color }}">{{ _('Estado:', 'State:') }} {{ rv.thesis_state|thesis_state_label }}</span>
+            <span class="fed-pill fed-pill-{{ rv.alert_color }}">{{ _('Nivel', 'Level') }} {{ rv.alert_level }} · {{ rv.alert_label }} ({{ rv.alert_cause }})</span>
             <span class="fed-pill {% if rv.mode == 'mechanical' %}fed-pill-amber{% else %}fed-pill-blue{% endif %}">{{ rv.mode_label }}</span>
             {% if rv.needs_llm_review %}
-              <span class="fed-pill fed-pill-red">Revisión pendiente: necesita LLM</span>
+              <span class="fed-pill fed-pill-red">{{ _('Revisión pendiente: necesita LLM', 'Review pending: requires LLM') }}</span>
             {% endif %}
           </div>
           <div class="text-secondary small num">
-            Corte {{ rv.cutoff }} · Precio {{ rv.price|usd(2) }} · Rent. implícita {{ rv.implied_return|pct(1) }}
+            {{ _('Corte', 'Cutoff') }} {{ rv.cutoff }} · {{ _('Precio', 'Price') }} {{ rv.price|usd(2) }} · {{ _('Rent. implícita', 'Impl. return') }} {{ rv.implied_return|pct(1) }}
           </div>
         </div>
         {% if rv.text_html %}<div class="small mt-1">{{ rv.text_html|safe }}</div>{% endif %}

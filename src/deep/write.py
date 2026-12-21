@@ -19,10 +19,12 @@ MONTHS_ES = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubr
 ALLOWED = [
     r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b",                                  # ISO dates
     rf"\b\d{{1,2}} de (?:{MONTHS_ES})(?: de (?:19|20)\d{{2}})?",           # 29 de enero (de 2027)
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+(?:19|20)\d{2})?\b",
     r"\b(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)-(?:19|20)\d{2}\b",
     r"\bFY ?(?:19|20)\d{2}\b", r"\b(?:19|20)\d{2}\b",                     # years
-    r"\b(?:10-K|10-Q|8-K|13D|13G|1A|Form 4|S-1|20-F)\b",                  # documents
+    r"\b(?:10-K|10-Q|8-K|13D|13G|Item\s+1A|1A|Form 4|S-1|20-F)\b",        # documents
     r"\bT[1-4]\b", r"\bQ[1-4]\b",                                         # quarters
+    r"\bYear\s+[1-5]\b", r"\bY[1-5]\b",                                   # forecast year labels
     r"\b[A-Z][A-Za-z]{0,3}\d{1,4}[A-Za-z]?\b",                            # product/model codes (H200, GB300, A100, RTX50)
 ]
 DIGIT = re.compile(r"\d")
@@ -153,8 +155,10 @@ def values(conn: sqlite3.Connection, d: Dict[str, Any], fast_rec,
     put("R:weighted_return", F.pct(num.get("weighted_return")))
     tri = d["res"].get("growth_triangulation") or {}
     if tri:
+        cal = tri.get("calibrated_model") or {}
         put("R:growth_bu_2y", F.pct((tri.get("bottom_up") or {}).get("cagr_2y")))
-        put("R:growth_td_5y", F.pct((tri.get("top_down") or {}).get("cagr_5y_base")))
+        put("R:growth_model_2y", F.pct(cal.get("cagr_2y")) if cal else None)
+        put("R:growth_model_5y", F.pct(cal.get("cagr_5y_p50")) if cal else None)
         put("R:growth_hist_5y", F.pct((tri.get("historical") or {}).get("cagr_5y_p50")))
         put("R:growth_discrepancy", F.pts(tri.get("discrepancy_pts"), 1))
     comp = num.get("comparison") or {}
@@ -290,21 +294,21 @@ def readable(label: str) -> str:
 
 def segments(d) -> List[Dict[str, Any]]:
     """Segments, products, channels and regions of at least writing.min_segment_share of total revenue."""
+    from src.contracts import parse_segment_detail
+
     min_share = load()["writing"]["min_segment_share"]
-    rx = re.compile(r"ingresos de \d+ meses ([\d.,]+) M\$ \((\d+)\s?% (?:de los ingresos totales|del total del eje)(?:, parte de ([^)]+))?\)")
     out = []
     for name, s in sorted(d["sig"].items()):
         if not name.startswith("segment:"):
             continue
-        m = rx.search(s["detail"] or "")
-        if not m or int(m.group(2)) / 100 < min_share:
+        parsed = parse_segment_detail(s["detail"])
+        if not parsed or parsed["share"] < min_share:
             continue
         _, axis, label = name.split(":", 2)
-        rev_m = float(re.sub(r"[.,]", "", m.group(1)))
         out.append({"axis": {"StatementBusinessSegments": "segmento", "ProductOrService": "producto",
                              "ContractWithCustomerSalesChannel": "canal", "StatementGeographical": "región"}.get(axis, axis),
-                    "name": readable(label), "share": int(m.group(2)) / 100, "revenue": rev_m * 1e6,
-                    "growth": s["value"], "as_of": s["as_of"], "parent": m.group(3)})
+                    "name": readable(label), "share": parsed["share"], "revenue": parsed["rev_m"] * 1e6,
+                    "growth": s["value"], "as_of": s["as_of"], "parent": parsed["parent"]})
     return out
 
 
@@ -392,7 +396,7 @@ def package(d, vals: Dict[str, str], answers: List[Tuple[Optional[str], str, Lis
         if "growth_triangulation" in blocks and d["res"].get("growth_triangulation"):
             tri = d["res"]["growth_triangulation"]
             L.append(f"- contraste 3 vías crecimiento: abajo arriba 2a {{R:growth_bu_2y}} = {vals.get('R:growth_bu_2y', 'sin dato')}, "
-                     f"curva S sectorial 5a {{R:growth_td_5y}} = {vals.get('R:growth_td_5y', 'sin dato')}, "
+                     f"modelo calibrado 5a {{R:growth_model_5y}} = {vals.get('R:growth_model_5y', 'sin dato')}, "
                      f"análogos históricos 5a {{R:growth_hist_5y}} = {vals.get('R:growth_hist_5y', 'sin dato')}; "
                      f"discrepancia {{R:growth_discrepancy}} = {vals.get('R:growth_discrepancy', '?')} "
                      f"({'ALTA' if tri.get('high_discrepancy') else 'acuerdo'})")
@@ -519,8 +523,9 @@ def check(answer: Dict[str, Any], vals: Dict[str, str], cites: set, colors: Dict
         stray = stray_numbers(text)
         if stray:
             errors.append(f"{part}: cifras escritas a mano fuera de un marcador: {', '.join(stray[:6])}")
+        from src import i18n
         low = text.lower()
-        for w in cfg["forbidden_words"]:
+        for w in i18n.pick_list(cfg, "forbidden_words"):
             if re.search(rf"\b{re.escape(w)}\b", low):
                 errors.append(f"{part}: no se usa la palabra «{w}»")
         kind = part if part in ("headline", "intro") else "question"
@@ -533,22 +538,33 @@ def check(answer: Dict[str, Any], vals: Dict[str, str], cites: set, colors: Dict
         errors.append("headline: la cabecera es la tesis en una frase, no el diagnóstico del frenazo")
     slow_pos = next((i for i, q in enumerate(q_specs, start=1) if q.get("slowdown_question")), None)
     if slow_pos and slow_pos >= 2:
+        from src.contracts import normalize_slowdown_verdict
+        from src.labels import slowdown_verdict_label
+
         qs_text = str((qs.get(str(slow_pos)) or {}).get("text") or "").lower()
         if slowdown and verdict:
-            if verdict.lower() not in qs_text:
-                errors.append(f"q{slow_pos}: hay señal de frenazo; incluye el diagnóstico ({verdict}) en la pregunta {slow_pos}")
+            v_norm = normalize_slowdown_verdict(verdict) or verdict.lower()
+            v_lbl = slowdown_verdict_label(v_norm).lower()
+            if v_norm not in qs_text and v_lbl not in qs_text and verdict.lower() not in qs_text:
+                errors.append(f"q{slow_pos}: hay señal de frenazo; incluye el diagnóstico ({v_lbl}) en la pregunta {slow_pos}")
         elif not slowdown and "diagnóstico del frenazo" in qs_text:
             errors.append(f"q{slow_pos}: no hay señal de frenazo; no menciones «diagnóstico del frenazo»")
+    from src.contracts import normalize_tone
+
     for i in range(2, n_qs + 1):
         q = qs.get(str(i)) or {}
         colored = q_specs[i - 1].get("colored", True)
         color = colors.get(i) if colored else None
         key = color if color in ("red", "amber", "green") else "none"
-        if q.get("tone") not in cfg["tones"][key]:
+        tone_norm = normalize_tone(q.get("tone"))
+        if tone_norm not in cfg["tones"][key]:
             errors.append(f"q{i}.tone: con el color {ICON[color]} de Python el tono debe ser uno de {cfg['tones'][key]}")
+        else:
+            q["tone"] = tone_norm
         if color == "red":
+            from src import i18n
             low = str(q.get("text", "")).lower()
-            for ph in cfg["reassuring_phrases"]:
+            for ph in i18n.pick_list(cfg, "reassuring_phrases"):
                 if ph in low:
                     errors.append(f"q{i}: la pregunta está en rojo y el texto dice «{ph}»")
     return errors
@@ -578,8 +594,10 @@ def store(conn: sqlite3.Connection, aid: int, answer: Dict[str, Any], key: str, 
     prof = _resolve_profile(None, profile)
     n_qs = len(prof["questions"])
     qs = answer.get("questions") or {}
+    from src.contracts import normalize_tone
+
     parts = [("headline", answer.get("headline"), None), ("intro", answer.get("intro"), None)]
-    parts += [(f"q{i}", (qs.get(str(i)) or {}).get("text"), (qs.get(str(i)) or {}).get("tone")) for i in range(2, n_qs + 1)]
+    parts += [(f"q{i}", (qs.get(str(i)) or {}).get("text"), normalize_tone((qs.get(str(i)) or {}).get("tone"))) for i in range(2, n_qs + 1)]
     conn.execute("DELETE FROM narrative WHERE analysis_id=?", (aid,))
     for part, text, tone in parts:
         upsert(conn, "narrative", {"analysis_id": aid, "part": part, "template": text or "", "text": None, "tone": tone,
@@ -599,6 +617,6 @@ def write(conn: sqlite3.Connection, aid: int, d, vals: Dict[str, str], answers, 
     key, answer, errors = ask_valid(conn, f"write:{d['a']['ticker']}", user,
                                     lambda a: check(a, vals, cites, colors, slowdown=slow, verdict=verdict, profile=prof),
                                     "write_system.md")
-    if answer is not None:
+    if answer is not None and not errors:
         store(conn, aid, answer, key, not errors, profile=prof)
     return answer, errors

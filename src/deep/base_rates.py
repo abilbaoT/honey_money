@@ -32,8 +32,16 @@ REVENUE = None
 PCTS = (0.10, 0.25, 0.50, 0.75, 0.90, 0.97)
 
 
+def _fiscal_key(end: str) -> str:
+    """One key per fiscal year (src.deep.growth_model.fiscal_year_of): a 52/53-week year ending on 1 January
+    2022 and the next one ending on 31 December 2022 are two years, not one."""
+    from src.deep.growth_model import fiscal_year_of
+
+    return str(fiscal_year_of(end))
+
+
 def _yearly(facts: Dict[str, Any], tags: List[str], cutoff: str) -> Dict[str, float]:
-    """{fiscal year end: value} of yearly 10-K flows; with several tags in a year, the largest."""
+    """{fiscal year: value} of yearly 10-K flows; with several tags in a year, the largest."""
     out: Dict[str, Tuple[str, float]] = {}
     for tag in tags:
         for f in facts.get(tag, {}).get("units", {}).get("USD", []):
@@ -41,7 +49,7 @@ def _yearly(facts: Dict[str, Any], tags: List[str], cutoff: str) -> Dict[str, fl
                 continue
             if not 350 <= (date.fromisoformat(f["end"]) - date.fromisoformat(f["start"])).days <= 380:
                 continue
-            key = f["end"][:7]
+            key = _fiscal_key(f["end"])
             prev = out.get(key)
             if prev is None or f["filed"] > prev[0] or (f["filed"] == prev[0] and f["val"] > prev[1]):
                 out[key] = (f["filed"], f["val"])
@@ -72,7 +80,7 @@ def company_rows(args) -> List[Dict[str, Any]]:
     ocf = _yearly(facts, ["NetCashProvidedByUsedInOperatingActivities"], cutoff)
     capex = _yearly(facts, ["PaymentsToAcquirePropertyPlantAndEquipment"], cutoff)
     sbc = _yearly(facts, ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"], cutoff)
-    years = {int(k[:4]): (k, v) for k, v in rev.items()}
+    years = {int(k): (k, v) for k, v in rev.items()}
     last = max(years)
 
     def margin(y: int) -> Optional[float]:
@@ -305,7 +313,7 @@ def _pit_company_chunk(args) -> Dict[str, List[Dict[str, Any]]]:
                 if f.get("form") not in ("10-K", "10-K/A") or not filed or filed > max_cut or not f.get("start"):
                     continue
                 if 350 <= (date.fromisoformat(f["end"][:10]) - date.fromisoformat(f["start"][:10])).days <= 380:
-                    items.append((filed, f["end"][:7], float(f["val"])))
+                    items.append((filed, _fiscal_key(f["end"]), float(f["val"])))
         if len(items) < 2:
             continue
         items.sort(key=lambda x: (x[0], x[2]))
@@ -321,7 +329,7 @@ def _pit_company_chunk(args) -> Dict[str, List[Dict[str, Any]]]:
                 idx += 1
             if len(cur) < 2:
                 continue
-            years = {int(k[:4]): v for k, (_, v) in cur.items()}
+            years = {int(k): v for k, (_, v) in cur.items()}
             last = max(years)
             cut_year = int(cut[:4])
             rows_c = out[cut]

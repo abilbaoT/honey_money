@@ -15,7 +15,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-CONFIG_FILE = Path(__file__).resolve().parents[2] / "config" / "distress.json"
+from src.paths import config_dir
+
+CONFIG_FILE = config_dir() / "distress.json"
 BLOCKED, CLEAR, NO_EVIDENCE = "BLOCKED", "CLEAR", "NO_EVIDENCE"
 
 

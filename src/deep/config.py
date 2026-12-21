@@ -4,10 +4,13 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Set
 
+from src.paths import config_dir, user_deep_strategies_dir
+
 ROOT = Path(__file__).resolve().parents[2]
-CONFIG_FILE = ROOT / "config" / "deep.json"
-STRATEGIES_DIR = ROOT / "config" / "deep_strategies"
-PROMPTS_DIR = ROOT / "config" / "deep_prompts"
+CONFIG_DIR = config_dir()
+CONFIG_FILE = CONFIG_DIR / "deep.json"
+STRATEGIES_DIR = CONFIG_DIR / "deep_strategies"
+PROMPTS_DIR = CONFIG_DIR / "deep_prompts"
 
 
 @lru_cache(maxsize=1)
@@ -18,16 +21,37 @@ def load() -> Dict[str, Any]:
 @lru_cache(maxsize=1)
 def _profiles_index() -> Dict[str, tuple[Path, Dict[str, Any]]]:
     out: Dict[str, tuple[Path, Dict[str, Any]]] = {}
-    for p in sorted(STRATEGIES_DIR.glob("*.json")):
-        data = json.loads(p.read_text(encoding="utf-8"))
-        sid = data.get("strategy_id")
-        if sid:
-            out[sid] = (p, data)
+    dirs = [STRATEGIES_DIR]
+    udir = user_deep_strategies_dir()
+    if udir != config_dir() / "deep_strategies" and udir != STRATEGIES_DIR and udir.is_dir():
+        dirs.append(udir)
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for p in sorted(d.glob("*.json")):
+            data = json.loads(p.read_text(encoding="utf-8"))
+            sid = data.get("strategy_id")
+            if sid:
+                if sid in out:
+                    raise ValueError(f"Duplicate DEEP profile: {sid}")
+                out[sid] = (p, data)
     return out
 
 
 def all_profiles() -> Dict[str, Dict[str, Any]]:
     return {sid: data for sid, (_, data) in _profiles_index().items()}
+
+
+def clear_cache() -> None:
+    load.cache_clear()
+    _profiles_index.cache_clear()
+
+
+try:
+    from src.strategy_registry import register_cache_clear as _reg_clear
+    _reg_clear(clear_cache)
+except Exception:
+    pass
 
 
 def strategy_profile(strategy_id: str) -> Dict[str, Any]:
@@ -73,5 +97,7 @@ def profile_signals(profile: Dict[str, Any]) -> Set[str]:
 
 
 def prompt(name: str) -> str:
-    """Common prompt template; strategy-specific wording comes from the profile's `framing`."""
-    return (PROMPTS_DIR / name).read_text(encoding="utf-8")
+    """Common prompt template in the active language; strategy-specific wording comes from `framing`."""
+    from src import i18n
+
+    return i18n.render_prompt(PROMPTS_DIR, name)

@@ -1,6 +1,6 @@
 """Read the result of one FAST run as DEEP's input.
 
-Opens <run_dir>/company_scores.json (written by `federales score`) and returns, per company that
+Opens <run_dir>/company_scores.json (written by `honey_money score`) and returns, per company that
 survived the filter, its two scores (quality with its pillars and penalties, and valuation), its
 classification and its DEEP selection exactly as FAST wrote them. Nothing is recalculated, defaulted or
 repaired; only runs written before the gate existed get it from the single gate rule (src/scoring/selection.py).
@@ -73,7 +73,7 @@ class FastRun:
         self.run_dir = candidate
         path = self.run_dir / "company_scores.json"
         if not path.is_file():
-            raise FileNotFoundError(f"{path} not found; run `federales score` first")
+            raise FileNotFoundError(f"{path} not found; run `honey_money score` first")
         payload = json.loads(path.read_text(encoding="utf-8"))
         self.data_cutoff: str = payload["data_cutoff"]
         self.strategy_id: str = payload["strategy_id"]

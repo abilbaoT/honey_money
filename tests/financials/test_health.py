@@ -81,24 +81,33 @@ def test_a_review_stores_pending_proposals_and_deletes_the_reviewed_cases(tmp_pa
     assert health.report(conn, rep["run_dir"])["categories_before"] == {"price": 1}
 
 
-def test_accepting_a_proposal_writes_the_tag_and_raises_the_version(tmp_path):
-    conn = _db()
+def test_local_tags_survive_reinstall_without_changing_bundled_catalog(tmp_path, monkeypatch):
+    from src.financials import config
+    from src.screening.config.settings import settings
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
     cfg = tmp_path / "financial_data.json"
-    cfg.write_text(json.dumps({"version": "6", "concepts": {"capex": {"kind": "flow", "us-gaap": ["PaymentsToAcquirePropertyPlantAndEquipment"]}}}),
-                   encoding="utf-8")
+    cfg.write_bytes(config.CONFIG_FILE.read_bytes())
+    original = cfg.read_bytes()
+    monkeypatch.setattr(config, "CONFIG_FILE", cfg)
+    conn = sqlite3.connect(tmp_path / "federales.db")
+    migrate(conn)
     for i, (typ, tag) in enumerate([("custom_pattern", "custom:CapitalExpendituresOfFPL"), ("add_tag", "us-gaap:PaymentsForCapitalImprovements"),
                                     ("leave_out", "")], start=1):
         conn.execute("INSERT INTO data_quality_proposal (id, ticker, cik, type, concept, tag, status) VALUES (?, 'NEE', ?, ?, 'capex', ?, 'pending')",
                      (i, str(i), typ, tag))
-    assert "own tag" in health.decide(conn, 1, accept=True, path=cfg)
-    assert "added to capex" in health.decide(conn, 2, accept=True, path=cfg)
-    assert health.decide(conn, 3, accept=False, path=cfg) == "rejected"
-    data = json.loads(cfg.read_text(encoding="utf-8"))
-    assert data["version"] == "8" and data["concepts"]["capex"]["custom_patterns"] == ["^CapitalExpendituresOfFPL$"]
-    assert "PaymentsForCapitalImprovements" in data["concepts"]["capex"]["us-gaap"]
+    assert "own tag" in health.decide(conn, 1, accept=True)
+    assert "added to capex" in health.decide(conn, 2, accept=True, override={"tag": "us-gaap:LocalCapex"})
+    assert health.decide(conn, 3, accept=False) == "rejected"
+    assert cfg.read_bytes() == original
+    cfg.write_bytes(original)
+    config.load_config.cache_clear()
+    capex = config.load_config().concepts["capex"]
+    assert capex.custom_patterns.count("^CapitalExpendituresOfFPL$") == 1
+    assert capex.tags["us-gaap"].count("LocalCapex") == 1
+    config.load_config.cache_clear()
     assert health.proposals(conn) == []
     with pytest.raises(ValueError, match="already"):
-        health.decide(conn, 1, accept=False, path=cfg)
+        health.decide(conn, 1, accept=False)
 
 
 def test_a_review_may_only_cite_the_evidence_of_its_case():
@@ -108,3 +117,20 @@ def test_a_review_may_only_cite_the_evidence_of_its_case():
                      {"ticker": "ZZZ", "category": "capex"}]}
     assert health.validate_review(ok, allowed) == []
     assert len(health.validate_review(bad, allowed)) == 2
+
+
+def test_a_tag_without_its_taxonomy_is_refused_and_a_repeated_tag_changes_nothing(tmp_path):
+    # Settings let the user edit the tag before accepting. "PaymentsForCapitalImprovements" without "us-gaap:" was
+    # written under a key the extraction never reads, the version went up and the proposal showed as accepted.
+    conn = _db()
+    from src.financials.config import catalog
+    original = catalog(conn)
+    for i in (1, 2):
+        conn.execute("INSERT INTO data_quality_proposal (id, ticker, cik, type, concept, tag, status) VALUES (?, 'NEE', ?, 'add_tag', 'capex', ?, 'pending')",
+                     (i, str(i), "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"))
+    with pytest.raises(ValueError, match="taxonomy"):
+        health.decide(conn, 1, accept=True, override={"tag": "PaymentsForCapitalImprovements"})
+    assert catalog(conn) == original
+    assert [p["id"] for p in health.proposals(conn)] == [1, 2]          # still pending
+    assert "no change" in health.decide(conn, 2, accept=True)  # already in the catalog
+    assert catalog(conn) == original  # no needless re-extraction of every company

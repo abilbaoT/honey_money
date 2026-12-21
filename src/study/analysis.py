@@ -131,12 +131,14 @@ def variable_table(df: pd.DataFrame, cfg: Dict[str, Any], y: pd.Series, fade: pd
     roic_terc = np.minimum(2, np.floor(S.percentile_within(df["roic_latest"].astype(float).values, df["t0"].values) * 3))
     strata_roic = df["t0"].astype(str).values + "|" + roic_terc.astype(str)
     rows = []
+    train = df["t0"].isin(coh["train"])
     for v, meta in items.items():
         if f"pct:{v}" not in df:
             continue
         x = df[f"pct:{v}"].values.astype(float)
         yl = y.values
         row: Dict[str, Any] = {"variable": v, "group": meta["group"], "label": meta["label"],
+                               "train_coverage": float(df.loc[train, v].notna().mean()),
                                "hypothesis": meta.get("hypothesis", ""), "coverage": float(np.mean(~np.isnan(df[v].astype(float).values)))}
 
         def auc_on(m, strata):
@@ -218,9 +220,9 @@ def equal_weight_scores(df: pd.DataFrame, y: pd.Series, table: pd.DataFrame, cfg
                         rho: pd.DataFrame) -> List[Dict[str, Any]]:
     """Average of the oriented percentiles of the k best variables on train (skipping redundant ones)."""
     coh, an = cfg["cohorts"], cfg["analysis"]
-    ok = table[(table["coverage"] >= an["min_coverage"]) & table["auc_train"].notna()].copy()
+    ok = table[(table["train_coverage"] >= an["min_coverage"]) & table["auc_train"].notna()].copy()
     ok["train_strength"] = (ok["auc_train"] - 0.5).abs()
-    ok = ok.sort_values("train_strength", ascending=False)
+    ok = ok.sort_values(["train_strength", "variable"], ascending=[False, True])
     picked: List[Tuple[str, int]] = []
     for r in ok.itertuples(index=False):
         if any(abs(rho.loc[r.variable, p] if r.variable in rho.index and p in rho.columns else 0.0) >= an["redundancy_rho"]
@@ -378,21 +380,32 @@ def _examples(gr: pd.DataFrame, y: pd.Series, score: np.ndarray, cfg: Dict[str, 
 
 
 def run(cfg: Dict[str, Any], panel: pd.DataFrame, out) -> Dict[str, Any]:
+    from src.study.panel import _add_years
+
     info = json.loads((out / "panel_info.json").read_text(encoding="utf-8"))
     variables = [v for v in cfg["variables"]["items"] if v in panel.columns]
     lab = cfg["outcomes"]["labels"]
     h = cfg["cohorts"]["primary_horizon_years"]
+    cohorts = cfg["cohorts"]
+    train = [t for t in cohorts["train"] if _add_years(t, h) <= min(cohorts["test"])]
+    if not train:
+        raise ValueError("No training cohort has a published outcome before the first test date")
+    cfg = {**cfg, "cohorts": {**cohorts, "train": train}}
     prim = cfg["outcomes"]["primary_label"]
     gr = add_percentiles(growers(panel, cfg), variables)
     y = label(gr, h, lab[prim])
     fade = label(gr, h, lab["fade"])
     table = variable_table(gr, cfg, y, fade)
     an = cfg["analysis"]
-    good = table[table["coverage"] >= an["min_coverage"]]
-    top = list(good["variable"].head(15))
-    rho = redundancy(gr, top)
-    steps = forward_selection(gr, y, list(good["variable"]), cfg)
-    ew = equal_weight_scores(gr, y, table, cfg, redundancy(gr, list(good["variable"])))
+    good = table[table["train_coverage"] >= an["min_coverage"]]
+    training = gr[gr["t0"].isin(train)]
+    top = good.assign(strength=(good["auc_train"] - 0.5).abs()).sort_values(
+        ["strength", "variable"], ascending=[False, True]
+    )["variable"].head(15).tolist()
+    rho = redundancy(training, top)
+    candidates = sorted(good["variable"])
+    steps = forward_selection(gr, y, candidates, cfg)
+    ew = equal_weight_scores(gr, y, table, cfg, redundancy(training, candidates))
     # Sensitivity
     sens: Dict[str, Dict[str, Optional[float]]] = {}
     alts = {f"{k} {h}a": label(gr, h, spec) for k, spec in lab.items() if k not in ("fade",)}

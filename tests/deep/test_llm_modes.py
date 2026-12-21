@@ -149,6 +149,9 @@ def test_mode_switch_pauses_in_progress_llm_analysis_and_resume_does_not_downgra
     # Existing finished LLM analysis + unfinished LLM analysis started in reading stage
     _insert_analysis(conn, "0000000002", rid, "MID_LARGE_COMPOUNDER", "2026-11-22", "2026-09-30", "llm", stage="done", key="done1")
     _insert_analysis(conn, "0000000002", rid, "MID_LARGE_COMPOUNDER", "2026-12-05", "2026-09-30", "llm", stage="reading", key="wip1")
+    record_event(conn, {"cik": "0000000002", "strategy_id": "MID_LARGE_COMPOUNDER", "ticker": "DECK",
+                        "event_type": "sec_8k_critical", "severity": "trigger", "source": "sec", "event_date": "2026-12-04",
+                        "dedup_key": "critical", "title": "Relevo CEO", "recommends_deep": True})
 
     # Switch to mechanical mode
     user_settings.save(conn, {"deep_llm_mode": "none"})
@@ -163,7 +166,21 @@ def test_mode_switch_pauses_in_progress_llm_analysis_and_resume_does_not_downgra
     assert res == {"DECK": "paused-needs-llm"}
     conn2 = db.connect(path)
     assert conn2.execute("SELECT COUNT(*) FROM analysis WHERE mode='mechanical'").fetchone()[0] == 0
+    user_settings.save(conn2, {"deep_llm_mode": "skill"})
+    assert not current.in_progress_analyses(conn2)[0]["paused_needs_llm"]
+    assert current.current_analysis(conn2, "0000000002", "MID_LARGE_COMPOUNDER")["inputs_key"] == "done1"
+    assert len(current.pending_llm_triggers(conn2, "0000000002", "MID_LARGE_COMPOUNDER")) == 1
     conn2.close()
+
+
+def test_facts_as_of_ignores_later_results_and_publications(tmp_path):
+    conn = db.connect(tmp_path / "facts.db")
+    for key, period, filed in [("a", "2025-12-31", "2026-02-01"), ("b", "2026-03-31", "2026-05-01"),
+                               ("c", "2026-06-30", "2026-04-01")]:
+        conn.execute("INSERT INTO document(id,cik,form,filed_at,period_end) VALUES (?, '1', '10-Q', ?, ?)",
+                     (key, filed, period))
+    assert deep_run._facts_as_of(conn, None, ["a", "b", "c"], "2026-04-01") == "2025-12-31"
+    assert deep_run._facts_as_of(conn, None, ["a", "b", "c"], "2026-05-01") == "2026-03-31"
 
 
 def test_inputs_key_ignores_non_economic_sections_and_prompts_in_mechanical_mode(tmp_path, monkeypatch):

@@ -43,6 +43,7 @@ class Outcome:
     missing: List[str] = field(default_factory=list)       # rules without data
     branches: List[str] = field(default_factory=list)      # ids of the "any" children that passed
     soft: List[List[Any]] = field(default_factory=list)    # [rule id, factor, reason] of the transition zones
+    assumed: List[str] = field(default_factory=list)       # rules decided by "if_missing" (the value is missing)
 
     @property
     def passed(self) -> bool:
@@ -122,13 +123,17 @@ def evaluate(node: Dict[str, Any], company, profile: str) -> Outcome:
         if inner.status == INSUFFICIENT:
             return inner
         if inner.passed:
-            return Outcome(FAIL, failed=[node.get("reason", f"NOT {node.get('id', '')}")])
-        return Outcome(PASS)
+            return Outcome(FAIL, failed=[node.get("reason", f"NOT {node.get('id', '')}")], assumed=inner.assumed)
+        return Outcome(PASS, assumed=inner.assumed)
     if kind == "if":
         cond = evaluate(node["if"], company, profile)
         if cond.status == INSUFFICIENT:
             return cond
-        return evaluate(node["then"] if cond.passed else node["else"], company, profile)
+        out = evaluate(node["then"] if cond.passed else node["else"], company, profile)
+        if out.status == FAIL and cond.assumed:
+            # the branch was chosen because a value is missing: that comes first, so no reason claims a value
+            out.failed = cond.assumed + out.failed
+        return out
     if kind == "by_profile":
         table = {k: child for key, child in node["by_profile"].items() for k in key.split(",")}
         branch = table.get(profile, table["DEFAULT"])
@@ -139,14 +144,16 @@ def evaluate(node: Dict[str, Any], company, profile: str) -> Outcome:
         missing = [r for c in children for r in c.missing]
         branches = [b for c in children for b in c.branches]
         status = FAIL if failed else INSUFFICIENT if missing else PASS
-        return Outcome(status, failed, missing, branches, [x for c in children for x in c.soft])
+        return Outcome(status, failed, missing, branches, [x for c in children for x in c.soft],
+                       [a for c in children for a in c.assumed])
     ok = [(child, c) for child, c in zip(node[kind], children) if c.passed]
     if ok:
         best = min(ok, key=lambda oc: _product(oc[1].soft) * -1)   # the branch that passes with the least penalty
-        return Outcome(PASS, branches=[best[0].get("id", "")] + best[1].branches, soft=best[1].soft)
+        return Outcome(PASS, branches=[best[0].get("id", "")] + best[1].branches, soft=best[1].soft,
+                       assumed=best[1].assumed)
     if any(c.status == INSUFFICIENT for c in children):
         return Outcome(INSUFFICIENT, missing=[r for c in children for r in c.missing])
-    return Outcome(FAIL, failed=[r for c in children for r in c.failed])
+    return Outcome(FAIL, failed=[r for c in children for r in c.failed], assumed=[a for c in children for a in c.assumed])
 
 
 def _atomic(node: Dict[str, Any], company) -> Outcome:
@@ -156,10 +163,11 @@ def _atomic(node: Dict[str, Any], company) -> Outcome:
         how = node.get("if_missing", "insufficient")
         if node.get("if_non_positive") == "fail" and v.status == NOT_COMPUTABLE and v.note.startswith(NON_POSITIVE):
             how = "fail"
+        why = f"{reason} ({node['metric']}: {v.status})"
         if how == "pass":
-            return Outcome(PASS)
+            return Outcome(PASS, assumed=[why])
         if how == "fail":
-            return Outcome(FAIL, failed=[f"{reason} ({node['metric']}: {v.status})"])
+            return Outcome(FAIL, failed=[why], assumed=[why])
         return Outcome(INSUFFICIENT, missing=[f"{node['metric']} missing ({v.status}: {v.note})"[:240]])
     if OPS[node["op"]](v.value, node["value"]):
         return Outcome(PASS)

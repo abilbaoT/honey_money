@@ -123,7 +123,7 @@ def test_config_retention_and_codex_effort():
     assert int(mcfg["triggers"]["freshness"]["retention_days"]) == 45
 
     acfg = deep_agent.load()
-    assert int(acfg["max_rounds"]) == 10
+    assert int(acfg["max_rounds"]) >= 15  # a full DEEP with validation retries needs about 12 rounds
     assert int(acfg["max_zero_retries"]) == 2
     codex_args = acfg["agents"]["codex"]["args"]
     assert any("model_reasoning_effort" in str(a) and "medium" in str(a) for a in codex_args)
@@ -203,6 +203,26 @@ def test_annual_capex_proration_fallback_and_quarterly_untouched():
     assert not deep_numbers.has_starting_point(cf_stale)
 
 
+def test_cancel_only_prunes_new_requests_from_the_cancelled_worker(tmp_path, monkeypatch):
+    import json
+    from src import db
+    from src.ui import jobs
+    from src.deep import llm
+
+    path = tmp_path / "isolated.db"
+    db.connect(path).close()
+    monkeypatch.setattr(jobs, "db_path", lambda: path)
+    monkeypatch.setattr(jobs, "connect", lambda: db.connect(path))
+    monkeypatch.setattr(llm, "queue_dir", lambda: tmp_path)
+    job = jobs.Job("1", "deep", "A", "A", "deep", _worker_pid=123, _pre_queue_reqs={"old.request.json"})
+    for key, pid in (("old", 123), ("own", 123), ("other", 456)):
+        (tmp_path / f"{key}.request.json").write_text(json.dumps({"pid": pid}))
+        (tmp_path / f"{key}.response.json").write_text("{}")
+    jobs.JobManager()._cleanup_queue_files(job, drop_new_requests=True)
+    assert {p.name for p in tmp_path.glob("*.json")} == {
+        f"{key}.{kind}.json" for key in ("old", "other") for kind in ("request", "response")}
+
+
 def test_prune_orphan_queue_files_and_agent_retry(tmp_path: Path, monkeypatch):
     q = tmp_path / "deep" / "queue"
     q.mkdir(parents=True)
@@ -240,11 +260,13 @@ def test_prune_orphan_queue_files_and_agent_retry(tmp_path: Path, monkeypatch):
 
     def fake_step():
         calls["steps"] += 1
+        deep_llm.requested.get().update(fake_unanswered())
 
     def fake_unanswered():
         return ["x"] if pending_left["open"] else []
 
-    def fake_answer_queue(echo):
+    def fake_answer_queue(echo, *, requests):
+        assert requests == {"x"}
         calls["answer_queue"] += 1
         n = next(answers_seq, 0)
         if n > 0:
@@ -276,6 +298,20 @@ def test_heartbeat_and_shutdown_endpoints(tmp_path: Path, monkeypatch):
     assert fired.wait(timeout=2.0)
 
 
+def test_settings_form_accepts_unchanged_tranches_when_saving_cash(tmp_path, monkeypatch):
+    from src.ui.data import load_user_settings_view
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(user_settings, "db_path", lambda: tmp_path / "federales.db")
+    client = TestClient(create_app())
+    groups = load_user_settings_view()["groups"]
+    form = {row["key"]: row["shown"] for rows in groups.values() for row in rows}
+    form["cash_eur"] = "123"
+    response = client.post("/settings/user", data=form, follow_redirects=False)
+    assert response.status_code == 303 and "err=" not in response.headers["location"]
+    assert user_settings.stored() == {"cash_eur": 123.0}
+
+
 def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch):
     from src.portfolio.config import load as portfolio_config
 
@@ -286,7 +322,7 @@ def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch
     live_path = tmp_path / "federales.db"
     c_live = db.connect(live_path)
     c_live.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000001', 'OLD', 'Old Co', '3140', 'NoDur')")
-    user_settings.save(c_live, {"trades.default_commission_usd": 1.25})
+    user_settings.save(c_live, {"trades.default_commission_eur": 1.25})
     c_live.commit()
     c_live.close()
 
@@ -317,10 +353,10 @@ def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch
     good_bak = tmp_path / "good_backup.db"
     c_bak = db.connect(good_bak)
     c_bak.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000002', 'REST', 'Restored Co', '3140', 'NoDur')")
-    user_settings.save(c_bak, {"trades.default_commission_usd": 2.50})
+    user_settings.save(c_bak, {"trades.default_commission_eur": 2.50})
     c_bak.commit()
     c_bak.close()
-    assert portfolio_config()["trades"]["default_commission_usd"] == 1.25
+    assert portfolio_config()["trades"]["default_commission_eur"] == 1.25
 
     r_ok = client.post(
         "/settings/restore",
@@ -328,7 +364,7 @@ def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch
         follow_redirects=False,
     )
     assert r_ok.status_code == 303 and "msg=" in r_ok.headers["location"]
-    assert portfolio_config()["trades"]["default_commission_usd"] == 2.50
+    assert portfolio_config()["trades"]["default_commission_eur"] == 2.50
     baks = list(tmp_path.glob("*.pre_restore_*.bak"))
     assert len(baks) == 1
 
@@ -336,6 +372,182 @@ def test_settings_restore_validation_and_backup_copy(tmp_path: Path, monkeypatch
     tickers = {r[0] for r in c_after.execute("SELECT ticker FROM company").fetchall()}
     c_after.close()
     assert "REST" in tickers and "OLD" not in tickers
+
+
+def test_restore_upgrades_old_backups_and_never_replaces_the_live_db_with_one_it_cannot_open(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(user_settings, "db_path", lambda: tmp_path / "federales.db")
+
+    live_path = tmp_path / "federales.db"
+    c_live = db.connect(live_path)
+    c_live.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000001', 'LIVE', 'Live', '', '')")
+    c_live.commit()
+    c_live.close()
+    client = TestClient(create_app())
+
+    def live_tickers():
+        c = sqlite3.connect(live_path)
+        try:
+            return {r[0] for r in c.execute("SELECT ticker FROM company")}
+        finally:
+            c.close()
+
+    def post(path: Path):
+        return client.post(
+            "/settings/restore",
+            files={"backup_file": ("copy.db", path.read_bytes(), "application/octet-stream")},
+            follow_redirects=False,
+        ).headers["location"]
+
+    # While a task is running nothing is restored.
+    import os
+
+    busy = sqlite3.connect(live_path)
+    busy.execute(
+        "INSERT INTO background_task (id, action, scope_key, label, status, pid, started_at) "
+        "VALUES ('busy', 'update_full', 'global:update', 'Update', 'running', ?, '2026-12-17T10:00:00+00:00')",
+        (os.getpid(),),
+    )
+    busy.commit()
+    any_copy = tmp_path / "any.db"
+    db.connect(any_copy).close()
+    assert "err=" in post(any_copy) and live_tickers() == {"LIVE"}
+    busy.execute("DELETE FROM background_task WHERE id = 'busy'")
+    busy.commit()
+    busy.close()
+
+    # A backup written by a newer version is refused before touching anything.
+    newer = tmp_path / "newer.db"
+    db.connect(newer).close()
+    raw = sqlite3.connect(newer)
+    raw.execute(f"PRAGMA user_version = {len(db.MIGRATIONS) + 1}")
+    raw.commit()
+    raw.close()
+    assert "err=" in post(newer) and live_tickers() == {"LIVE"}
+
+    # A backup whose upgrade fails leaves the live database as it was (and no restore copy is made).
+    def failing_migrate(conn):
+        raise db.SchemaError("Migration 13 failed and was rolled back")
+
+    good = tmp_path / "good.db"
+    c_good = db.connect(good)
+    c_good.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000002', 'BAK', 'Bak', '', '')")
+    c_good.commit()
+    c_good.close()
+    monkeypatch.setattr("src.db.migrate", failing_migrate)
+    assert "err=" in post(good) and live_tickers() == {"LIVE"}
+    assert not list(tmp_path.glob("*.pre_restore_*.bak"))
+    monkeypatch.undo()
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(user_settings, "db_path", lambda: tmp_path / "federales.db")
+
+    # A schema-10 backup (an older installation) is upgraded and restored with its rows.
+    old = tmp_path / "old.db"
+    raw = sqlite3.connect(old)
+    for n, script in enumerate(db.MIGRATIONS[:10], start=1):
+        raw.executescript(f"BEGIN;\n{script}\nPRAGMA user_version = {n};\nCOMMIT;")
+    raw.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000000003', 'OLDV', 'Old', '', '')")
+    raw.commit()
+    raw.close()
+    location = post(old)
+    assert "msg=" in location, location
+    assert live_tickers() == {"OLDV"}
+    c_after = db.connect(live_path)
+    try:
+        assert c_after.execute("PRAGMA user_version").fetchone()[0] == len(db.MIGRATIONS)
+    finally:
+        c_after.close()
+    safety = list(tmp_path.glob("*.pre_restore_*.bak"))
+    assert len(safety) == 1
+    c_safe = sqlite3.connect(safety[0])
+    try:
+        assert {r[0] for r in c_safe.execute("SELECT ticker FROM company")} == {"LIVE"}
+    finally:
+        c_safe.close()
+
+
+def test_task_center_releases_reused_pids_and_always_lists_running_tasks(tmp_path: Path, monkeypatch):
+    import os
+    import subprocess
+    import sys
+    from src.ui import jobs
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    conn = db.connect(tmp_path / "federales.db")
+    other = subprocess.Popen(
+        ["cmd", "/c", "ping -n 30 127.0.0.1 >NUL"] if os.name == "nt" else ["sleep", "30"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        assert jobs._pid_alive(os.getpid()) is True            # this Python process
+        assert jobs._pid_alive(other.pid) is False             # alive, but not one of our tasks
+        conn.execute(
+            "INSERT INTO background_task (id, action, scope_key, label, status, pid, started_at) "
+            "VALUES ('reused', 'update_full', 'global:update', 'Update', 'running', ?, '2026-01-01T00:00:00+00:00')",
+            (other.pid,),
+        )
+        conn.execute(
+            "INSERT INTO background_task (id, action, scope_key, label, status, pid, started_at) "
+            "VALUES ('oldlive', 'macro', 'action:macro', 'Macro', 'running', ?, '2025-01-01T00:00:00+00:00')",
+            (os.getpid(),),
+        )
+        for i in range(30):                                     # newer finished tasks fill the page
+            conn.execute(
+                "INSERT INTO background_task (id, action, scope_key, label, status, started_at) "
+                "VALUES (?, 'fast_run', 'action:fast', 'FAST', 'done', ?)",
+                (f"d{i}", f"2026-12-{i % 28 + 1:02d}T10:00:00+00:00"),
+            )
+        conn.commit()
+        jm = jobs.JobManager()
+        assert jm.running_count() == 1
+        status = conn.execute("SELECT status FROM background_task WHERE id = 'reused'").fetchone()[0]
+        assert status == "error"
+        listed = jm.list_jobs()
+        assert len(listed) == 25 and any(j["id"] == "oldlive" for j in listed)
+        assert "action:macro" in jm.active_scopes()
+    finally:
+        other.kill()
+        conn.close()
+
+
+def test_a_former_ticker_on_the_users_records_still_opens_the_company(tmp_path: Path, monkeypatch):
+    from src.portfolio import market
+
+    monkeypatch.setattr(market, "_latest_universe_index", lambda: ({}, {}))
+    conn = db.connect(tmp_path / "federales.db")
+    try:
+        st.ensure_company(conn, "0000910521", "DECK", "Deckers")
+        conn.execute(
+            "INSERT INTO portfolio_position (cik, ticker, strategy_id, status, opened_at) "
+            "VALUES ('0000910521', 'DECK', 'EXTERNAL', 'open', '2026-11-01')"
+        )
+        st.ensure_company(conn, "0000910521", "DCKX", "Deckers")       # the issuer changes symbol
+        conn.commit()
+        assert market.resolve_us_company(conn, "DECK")["cik"] == "0000910521"
+        assert market.resolve_us_company(conn, "dckx")["ticker"] == "DCKX"
+        with pytest.raises(ValueError):
+            market.resolve_us_company(conn, "ZZZZ")
+    finally:
+        conn.close()
+
+
+def test_technical_chart_reads_the_cache_the_engine_writes(tmp_path: Path, monkeypatch):
+    custom = tmp_path / "elsewhere"
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(settings, "CACHE_DIR", custom)
+    from src.technical.fetch import cache_dir
+
+    rows = ["datetime,open,high,low,close,volume"] + [
+        f"2026-11-{d:02d},10,11,9,10.5,1000" for d in range(2, 28)
+    ]
+    (cache_dir() / "BRK-B_daily.csv").write_text("\n".join(rows), encoding="utf-8")
+    from src.ui.data import load_technical_chart_data
+
+    chart = load_technical_chart_data("BRK.B", cutoff="2026-12-01")
+    assert len(chart["candles"]) == 26 and chart["sma20"]
+    assert load_technical_chart_data("NOPE")["candles"] == []
 
 
 def test_watchlist_duplicate_guard_above_max_price_and_two_stage_tasks(tmp_path: Path, monkeypatch):
@@ -533,17 +745,20 @@ def test_weekly_review_dismiss_deep_read_news_filter_and_liquidity(tmp_path: Pat
     assert r_buy_liq.status_code == 303 and "err=" not in r_buy_liq.headers["location"]
     assert user_settings.value("cash_eur") == pytest.approx(4000.0)
 
-    # 7. Vista 360º Seguimiento has 3 unified blocks (no bear/base/bull noise), Diario keeps graphic timeline
+    # 7. Vista 360º Seguimiento has 3 unified blocks (no bear/base/bull noise), Summary keeps graphic timeline & no Notes UI
     seg_html = client.get("/company/AAPL?strategy=VALUE_INVESTING&tab=seguimiento").text
     assert "Criterios de salida de" in seg_html
     assert "Reglas de invalidación" in seg_html
     assert "Semáforo de hitos de confirmación" in seg_html
     assert "Línea temporal de cambios" not in seg_html
 
-    dia_html = client.get("/company/AAPL?strategy=VALUE_INVESTING&tab=diario").text
-    assert "hm-timeline" in dia_html
-    assert "Línea temporal completa" in dia_html
-    assert "Añadir nota</h3>" in dia_html
+    res_html = client.get("/company/AAPL?strategy=VALUE_INVESTING&tab=resumen").text
+    assert "hm-timeline" in res_html
+    assert "Línea temporal completa" in res_html
+    assert "Añadir nota</h3>" not in res_html
+    # Technical tab appears before Tracking tab, and Journal tab is removed
+    assert res_html.index("tab=tecnico") < res_html.index("tab=seguimiento")
+    assert "tab=diario" not in res_html
 
     # 8. Diario global search placeholder, tabs (Noticias/Calendario/Diario) & Macro LLM-only button
     n_html = client.get("/journal").text
@@ -606,3 +821,105 @@ def test_weekly_review_dismiss_deep_read_news_filter_and_liquidity(tmp_path: Pat
         e["ticker"] == "AAPL" and e["strategy_id"] == "VALUE_INVESTING"
         for e in wl_v["eligible_options"]
     )
+
+
+def test_portable_restore_preview_rollback_and_old_copies(tmp_path, monkeypatch):
+    import io
+    import zipfile
+    from src.screening.config.settings import settings
+    from src.ui.app import create_app
+    from fastapi.testclient import TestClient
+    from src import db
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    client = TestClient(create_app())
+    db.connect().close()
+    draft = tmp_path / "lab/sample.json"
+    draft.parent.mkdir(exist_ok=True)
+    draft.write_text('{"slug":"sample","strategy":{},"deep_profile":{}}', encoding="utf-8")
+    (draft.parent / "secret.log").write_text("private", encoding="utf-8")
+    response = client.get("/settings/portable")
+    assert response.status_code == 200
+    files = {"backup_file": ("backup.zip", response.content)}
+    info = client.post("/settings/preview", files=files).json()
+    assert "lab/sample.json" in info["files"] and "lab/secret.log" not in info["files"]
+    draft.write_text('{"slug":"sample","strategy":{},"deep_profile":{},"local":true}', encoding="utf-8")
+    conn = db.connect()
+    conn.execute("INSERT INTO company(cik,ticker) VALUES ('0000000001','LIVE')")
+    conn.commit()
+    conn.close()
+    from src import recovery
+    with monkeypatch.context() as mp:
+        def fail(*args):
+            raise OSError("disk unavailable")
+        mp.setattr(recovery, "_install_database", fail)
+        assert "err=" in client.post("/settings/restore", files=files, follow_redirects=False).headers["location"]
+    assert "local" in draft.read_text()
+    conn = db.connect()
+    assert conn.execute("SELECT ticker FROM company").fetchone()[0] == "LIVE"
+    conn.close()
+    assert "msg=" in client.post("/settings/restore", files=files, follow_redirects=False).headers["location"]
+    assert "local" not in draft.read_text()
+    assert (draft.parent / "secret.log").exists()
+    previous = next(tmp_path.glob("*.pre_restore_*.zip"))
+    assert previous.name in client.get("/settings").text
+    client.post("/settings/delete-backup", data={"name": previous.name})
+    assert not previous.exists()
+    client.post("/settings/delete-backup", data={"name": "federales.db"})
+    assert db.db_path().exists()
+
+    for name in ("../escape.json", "C:/bad.json", "lab/SAMPLE.json", "lab/aux.json", "lab/linked.json"):
+        stream = io.BytesIO(response.content)
+        with zipfile.ZipFile(stream, "a") as z:
+            entry = zipfile.ZipInfo(name)
+            if "linked" in name:
+                entry.external_attr = 0o120777 << 16
+            z.writestr(entry, "{}")
+        assert client.post("/settings/preview", files={"backup_file": ("bad.zip", stream.getvalue())}).status_code == 400
+
+
+def test_class_rename_and_reused_symbol_are_not_interchangeable(tmp_path, monkeypatch):
+    from src.portfolio import market
+    from src.screening.config.settings import settings
+    import json
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    u = tmp_path / "universe"
+    u.mkdir()
+    with db.connect(tmp_path / "federales.db") as conn:
+        for i, groups in enumerate((("OLD", "A B", "REUSE"), ("NEW", "A B", "THIRD", "REUSE")), 1):
+            issuers = [{"cik": str(j).zfill(10), "symbol": syms.split()[0], "classes_included": syms.split()}
+                       for j, syms in enumerate(groups, 1)]
+            (u / f"universe_snapshot_2026-01-0{i}.json").write_text(json.dumps({"canonical_issuers": issuers}))
+        st.ensure_company(conn, "0000000002", "A", "Dual class")
+        assert market.resolve_us_company(conn, "B")["ticker"] == "B"
+        assert conn.execute("SELECT ticker FROM company WHERE cik='0000000002'").fetchone()[0] == "A"
+        market.sync_symbols(conn, "2026-01-02")
+        assert market.quote_symbol(conn, "0000000001", "OLD", "2026-01-01") == "OLD"
+        assert market.quote_symbol(conn, "0000000001", "OLD", "2026-01-02") == "NEW"
+        assert market.quote_symbol(conn, "0000000002", "B", "2026-01-02") == "B"
+        assert market.quote_symbol(conn, "0000000002", "OTHER", "2026-01-02") is None
+        assert market.quote_symbol(conn, "0000000003", "REUSE", "2026-01-02") is None
+        with pytest.raises(ValueError):
+            market.resolve_us_company(conn, "REUSE")
+        monkeypatch.setattr(market, "_latest_universe_index", lambda: ({}, {}))
+        assert market.resolve_us_company(conn, "B")["ticker"] == "B"
+        assert market.resolve_us_company(conn, "2")["ticker"] == "A"
+    conn.close()
+
+
+def test_restore_refuses_missing_history_and_broken_quality_rules(tmp_path, monkeypatch):
+    from src import recovery
+    from src.screening.config.settings import settings
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    for sql in ("DROP TABLE journal_note",
+                "INSERT INTO data_quality_proposal(ticker,cik,type,concept,tag,status) "
+                "VALUES ('X','1','add_tag','missing','us-gaap:Unknown','accepted')"):
+        path = tmp_path / ("lost.db" if sql.startswith("DROP") else "quality.db")
+        conn = db.connect(path)
+        conn.execute(sql)
+        conn.commit()
+        conn.close()
+        with pytest.raises(ValueError):
+            recovery.preview(path.read_bytes())

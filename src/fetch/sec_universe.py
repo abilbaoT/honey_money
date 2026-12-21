@@ -1,6 +1,6 @@
 """Universe and sector (SIC) codes from SEC EDGAR.
 
-`federales fetch universe` downloads the SEC list of listed securities
+`honey_money fetch universe` downloads the SEC list of listed securities
 (company_tickers_exchange.json) and writes, for the given date:
 
 - data/universe/universe_snapshot_<date>.json: one row per issuer (CIK) listed on the
@@ -20,12 +20,12 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from src.fetch.sec_http import fetch_sec_bytes
+from src.paths import config_dir
 from src.screening.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-UNIVERSE_CONFIG = REPO_ROOT / "config" / "universe.json"
+UNIVERSE_CONFIG = config_dir() / "universe.json"
 
 
 def universe_dir() -> Path:
@@ -167,7 +167,7 @@ def load_universe(data_cutoff: str, allow_earlier: bool = False) -> List[dict]:
         day = latest_universe_date(day) or day
     path = universe_dir() / f"universe_snapshot_{day}.json"
     if not path.is_file():
-        raise FileNotFoundError(f"No universe for {data_cutoff[:10]} ({path}); run `federales fetch universe` that day.")
+        raise FileNotFoundError(f"No universe for {data_cutoff[:10]} ({path}); run `honey_money fetch universe` that day.")
     logger.info(f"Loading US universe from {path}")
     snap = json.loads(path.read_text(encoding="utf-8"))
     codes = load_sic_codes()

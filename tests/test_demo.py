@@ -16,6 +16,38 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_simultaneous_first_open_migrates_once(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from src.db import MIGRATIONS
+
+    ready = Barrier(4)
+
+    def open_new(_):
+        ready.wait(timeout=10)
+        conn = connect(tmp_path / "new.db")
+        try:
+            return conn.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            conn.close()
+
+    with ThreadPoolExecutor(max_workers=4) as threads:
+        assert list(threads.map(open_new, range(4))) == [len(MIGRATIONS)] * 4
+
+
+def test_demo_will_not_replace_an_existing_database(tmp_path):
+    import pytest
+    path = tmp_path / "federales.db"
+    with connect(path) as conn:
+        conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('0000320193', 'REAL', 'Previous')")
+    conn.close()
+    with pytest.raises(FileExistsError):
+        seed_demo_data(tmp_path)
+    with connect(path) as conn:
+        assert conn.execute("SELECT ticker FROM company").fetchone()[0] == "REAL"
+    conn.close()
+
+
 def test_demo_seed_integrity_speed_and_all_routes(tmp_path: Path, monkeypatch):
     # Ensure no API keys or network are needed
     for env_key in ("SEC_USER_AGENT", "FINNHUB_API_KEY", "TWELVE_DATA_API_KEY", "MASSIVE_API_KEY"):
@@ -23,7 +55,9 @@ def test_demo_seed_integrity_speed_and_all_routes(tmp_path: Path, monkeypatch):
 
     demo_dir = tmp_path / "demo_run"
     t0 = time.monotonic()
-    info = seed_demo_data(demo_dir, cutoff="2026-12-08")
+    # The demo is dated like `honey_money demo` (today): News and Calendar filter by the real date, so a fixed
+    # cutoff made this test fail once its news were older than the display window
+    info = seed_demo_data(demo_dir)
     elapsed = time.monotonic() - t0
 
     assert elapsed < 15.0, f"Demo seeding took too long: {elapsed:.2f}s"
@@ -77,7 +111,7 @@ def test_demo_seed_integrity_speed_and_all_routes(tmp_path: Path, monkeypatch):
         ("/company/ALDR?tab=seguimiento", ["MODO DEMO", "Margen bruto"]),
         ("/company/ALDR?tab=tecnico", ["MODO DEMO", "ALDR"]),
         ("/company/ALDR?tab=novedades", ["MODO DEMO", "Alder Precision"]),
-        ("/company/ALDR?tab=diario", ["MODO DEMO", "consumibles"]),
+        ("/company/ALDR?tab=resumen", ["MODO DEMO", "Línea temporal completa"]),
         ("/company/KSTR?tab=seguimiento", ["MODO DEMO", "inventarios"]),
     ]
 

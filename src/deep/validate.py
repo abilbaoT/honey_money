@@ -15,23 +15,163 @@ from dataclasses import replace
 from datetime import date, timedelta
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
+from src.contracts import (
+    OBJECTION_RESOLUTIONS,
+    match_allowed_enum,
+    normalize_moat_strength,
+    normalize_moat_type,
+    normalize_resolution,
+    normalize_slowdown_verdict,
+)
 from src.deep import numbers as N, valuation as V
 from src.deep.config import load
 
-PCT = re.compile(r"(-?\d+(?:[.,]\d+)?)\s?%")
-NUM = re.compile(r"-?\d+(?:[.,]\d+)?")
+PCT = re.compile(r"([+-]?\d+(?:[.,]\d+)?)\s?%")
+NUM = re.compile(r"[+-]?\d+(?:[.,]\d+)?")
 TEXT_KEYS = ("summary", "headline", "explanation", "why", "text", "narrative", "argument", "objection", "response", "plan",
-             "premortem", "belief", "claim", "vector", "connection", "description", "evidence_of_hikes", "assessment")
+             "premortem", "belief", "claim", "vector", "connection", "description", "evidence_of_hikes", "assessment",
+             "rationale")
+_NEG_CUE = re.compile(
+    r"\b(?:cay[oó]|ca[ií]da|descendi[oó]|descenso|baj[oó]|bajada|disminuy[oó]|disminuci[oó]n|retrocedi[oó]|retroceso|"
+    r"contracci[oó]n|contrajo|reducci[oó]n|redujo|recorte|recort[oó]|p[eé]rdida|negativ[oa]s?|declin\w*|fell|drop\w*|"
+    r"decreas\w*|down|contract\w*|shrank|shrunk|lower|minus|negative|compresi[oó]n|compression)\b",
+    re.I,
+)
+_POS_CUE = re.compile(
+    r"\b(?:creci[oó]|crecimiento|subi[oó]|subida|aument[oó]|aumento|avanz[oó]|avance|expansi[oó]n|expandi[oó]|gan[oó]|"
+    r"positiv[oa]s?|grew|growth|rose|risen|increas\w*|up|expand\w*|higher|plus|positive)\b",
+    re.I,
+)
+_CLAUSE_BREAK = re.compile(r"[.;\n]|\b(?:pero|aunque|mientras|frente\s+a|vs\.?|versus|but|while|whereas|compared\s+to)\b", re.I)
+_USD_AMT = re.compile(
+    r"(?:\$\s*(-?\d[\d,]*(?:[.,]\d+)?)\s*(billions?|millions?|thousands?|mil\s+millones|millones?|bn|b|m|k)\b"
+    r"|(-?\d[\d,]*(?:[.,]\d+)?)\s*(M\$|B\$|MM\$|millones?\s+de\s+d[oó]lares|mil\s+millones?\s+de\s+d[oó]lares|billions?\s+of\s+dollars|millions?\s+of\s+dollars)\b)",
+    re.I,
+)
+_USD_SCALE = {
+    "k": 1e3, "thousand": 1e3, "thousands": 1e3,
+    "m": 1e6, "million": 1e6, "millions": 1e6, "millon": 1e6, "millón": 1e6, "millones": 1e6,
+    "m$": 1e6, "mm$": 1e6, "millones de dólares": 1e6, "millones de dolares": 1e6, "millions of dollars": 1e6,
+    "b": 1e9, "bn": 1e9, "billion": 1e9, "billions": 1e9, "b$": 1e9,
+    "mil millones": 1e9, "mil millones de dólares": 1e9, "mil millones de dolares": 1e9, "billions of dollars": 1e9,
+}
+_YEAR_RE = re.compile(r"\b(?:FY\s*)?(20\d{2})\b", re.I)
 
 
 def _num(s: str) -> float:
-    return float(s.replace(",", "."))
+    t = s.strip()
+    if "," in t and "." in t:
+        if t.rfind(",") > t.rfind("."):
+            t = t.replace(".", "").replace(",", ".")
+        else:
+            t = t.replace(",", "")
+    elif "," in t:
+        parts = t.split(",")
+        if len(parts) == 2 and len(parts[1]) == 3 and parts[0].lstrip("+-").isdigit():
+            t = "".join(parts)
+        else:
+            t = t.replace(",", ".")
+    return float(t)
+
+
+def _context_sign(text: str, start: int, end: int, raw: str) -> int:
+    """Return -1, +1, or 0 for a percentage match based on explicit sign or immediate directional wording."""
+    if raw.startswith("-"):
+        return -1
+    if raw.startswith("+"):
+        return 1
+    win = text[max(0, start - 60):start]
+    breaks = list(_CLAUSE_BREAK.finditer(win))
+    if breaks:
+        win = win[breaks[-1].end():]
+    neg = list(_NEG_CUE.finditer(win))
+    pos = list(_POS_CUE.finditer(win))
+    if not neg and not pos:
+        return 0
+    neg_pos = neg[-1].end() if neg else -1
+    pos_pos = pos[-1].end() if pos else -1
+    return -1 if neg_pos > pos_pos else 1
+
+
+def _parse_usd_number(num_s: str, is_spanish_unit: bool) -> float:
+    t = num_s.strip()
+    if is_spanish_unit and "," not in t and re.match(r"^[+-]?\d{1,3}(?:\.\d{3})+$", t):
+        t = t.replace(".", "")
+    return _num(t)
+
+
+def _quote_table_numbers(quote: str) -> List[float]:
+    """Raw numeric tokens from a literal quote, excluding bare 4-digit calendar years (1900-2099)."""
+    if not quote:
+        return []
+    out: List[float] = []
+    for m in re.finditer(r"(?<![A-Za-z0-9.,])([+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[+-]?\d+(?:\.\d+)?)(?![A-Za-z0-9.,])", quote):
+        tok = m.group(1)
+        # Skip bare 4-digit years without comma (e.g. 2025) unless immediately preceded by '$'.
+        prefix = quote[max(0, m.start() - 2):m.start()]
+        if re.fullmatch(r"(?:19|20)\d{2}", tok) and "$" not in prefix:
+            continue
+        try:
+            out.append(abs(float(tok.replace(",", ""))))
+        except ValueError:
+            continue
+    return out
+
+
+def _extract_usd_amounts(text: str) -> List[float]:
+    out: List[float] = []
+    if not text:
+        return out
+    for m in _USD_AMT.finditer(text):
+        num_s = m.group(1) or m.group(3)
+        unit_raw = (m.group(2) or m.group(4) or "").strip().lower()
+        unit_s = re.sub(r"\s+", " ", unit_raw).replace("ó", "o")
+        scale = _USD_SCALE.get(unit_s)
+        if not num_s or not scale:
+            continue
+        is_es = any(k in unit_s for k in ("millon", "m$", "b$", "mm$", "dolar"))
+        try:
+            out.append(_parse_usd_number(num_s, is_es) * scale)
+        except ValueError:
+            continue
+    return out
+
+
+def _quote_year_pcts(quote: str) -> Dict[int, List[float]]:
+    """Extract {year: [pct_values]} when a quote explicitly lays out multi-year columns or year-labeled pairs."""
+    if not quote:
+        return {}
+    by_year: Dict[int, List[float]] = {}
+    # 1. Inline pairs like "2024: 18.5%, 2025: 6.2%" or "2025 (41.0%) vs 2024 (45.0%)"
+    for m in re.finditer(r"\b(?:FY\s*)?(20\d{2})\s*[:(]\s*([+-]?\d+(?:[.,]\d+)?)\s*%", quote, re.I):
+        by_year.setdefault(int(m.group(1)), []).append(_num(m.group(2)))
+    # 2. Multi-line (or flattened single-line) table header with >= 2 years followed by matching count of percentages
+    lines = [ln.strip() for ln in quote.splitlines() if ln.strip()]
+    for i, ln in enumerate(lines):
+        yrs = [int(y) for y in _YEAR_RE.findall(ln)]
+        if len(yrs) >= 2 and len(set(yrs)) == len(yrs):
+            # Check following lines first, then same line after the last year token
+            matched = False
+            for nxt in lines[i + 1:i + 4]:
+                pcts = [_num(m.group(1)) for m in PCT.finditer(nxt)]
+                if len(pcts) == len(yrs):
+                    for y, pv in zip(yrs, pcts):
+                        by_year.setdefault(y, []).append(pv)
+                    matched = True
+            if not matched:
+                last_y_m = list(_YEAR_RE.finditer(ln))[-1]
+                tail_pcts = [_num(m.group(1)) for m in PCT.finditer(ln[last_y_m.end():])]
+                if len(tail_pcts) == len(yrs):
+                    for y, pv in zip(yrs, tail_pcts):
+                        by_year.setdefault(y, []).append(pv)
+    return by_year if len(by_year) >= 2 else {}
 
 
 def _claims(node: Any, path: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
     """Every object that carries (or should carry) evidence."""
     if isinstance(node, dict):
-        if "evidence" in node:
+        if ("evidence" in node or path in ("scenarios.bear", "scenarios.base", "scenarios.bull")
+                or (path and any(node.get(k) for k in TEXT_KEYS if k != "description"))):
             yield path, node
         for k, v in node.items():
             yield from _claims(v, f"{path}.{k}" if path else k)
@@ -43,28 +183,68 @@ def _claims(node: Any, path: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
 class Pack:
     """The evidence a thesis may cite: facts and read data {F<n>|D<n>: (statement, quote)}, signals
     {S:<name>: value} and news headlines {N<n>} (only in market_view; they carry no numbers).
-    `sources` ({F<n>: document text}) lets a number of the reader's statement count only if the
-    document itself has it; without it, only the numbers of the literal quote count. `details`
+    Only the literal quote can substantiate a percentage. `details`
     ({S:<name>: text written by Python}) adds the numbers of a signal's detail (e.g. the industry median)."""
 
     def __init__(self, facts: Dict[str, Tuple[str, str]], signals: Dict[str, Optional[float]],
-                 sources: Optional[Dict[str, str]] = None, details: Optional[Dict[str, str]] = None,
+                 details: Optional[Dict[str, str]] = None,
                  news: Optional[set] = None):
         self.news = news or set()
         self.facts = facts
         self.signals = signals
-        self.sources = sources or {}
         self.details = details or {}
 
     def numbers_of(self, ref: str) -> List[float]:
+        return [v for v, _ in self.signed_numbers_of(ref)]
+
+    def signed_numbers_of(self, ref: str) -> List[Tuple[float, int]]:
         if ref in self.facts:
-            s, q = self.facts[ref]
-            nums = [_num(x) for x in NUM.findall(q)]
-            src = self.sources.get(ref, "")
-            nums += [_num(x) for x in NUM.findall(s) if src and re.search(rf"(?<![\d.,]){re.escape(x)}(?![\d])", src)]
-            return nums
+            _, q = self.facts[ref]
+            out: List[Tuple[float, int]] = []
+            for m in PCT.finditer(q):
+                v = _num(m.group(1))
+                out.append((v, _context_sign(q, m.start(), m.end(), m.group(1))))
+            for m in re.finditer(r"([+-]?\d+(?:[.,]\d+)?)\s*(?:basis points|bps)\b", q, re.I):
+                v = _num(m.group(1)) / 100
+                out.append((v, _context_sign(q, m.start(), m.end(), m.group(1))))
+            return out
         v = self.signals.get(ref)
-        return ([v * 100, v] if v is not None else []) + [_num(x) for x in NUM.findall(self.details.get(ref, ""))]
+        out = []
+        if isinstance(v, (int, float)):
+            sgn = -1 if v < -1e-9 else (1 if v > 1e-9 else 0)
+            out += [(v * 100, sgn), (v, sgn)]
+        det = self.details.get(ref, "")
+        for m in NUM.finditer(det):
+            try:
+                nv = _num(m.group(0))
+            except ValueError:
+                continue
+            out.append((nv, _context_sign(det, m.start(), m.end(), m.group(0))))
+        return out
+
+    def usd_amounts_of(self, ref: str) -> List[float]:
+        if ref in self.facts:
+            stmt, q = self.facts[ref]
+            out = _extract_usd_amounts(q)
+            # Financial table rows often put "(In millions)" in the header and bare numbers in the row quote.
+            # Admit a statement's scaled USD amount ONLY if its unscaled mantissa literally appears in `quote`.
+            stmt_usds = _extract_usd_amounts(stmt)
+            if stmt_usds:
+                q_nums = _quote_table_numbers(q)
+                for amt in stmt_usds:
+                    a = abs(amt)
+                    if any(
+                        abs(qn - a / scale) <= max(0.05, 0.01 * (a / scale))
+                        for scale in (1.0, 1e3, 1e6, 1e9)
+                        for qn in q_nums
+                    ):
+                        out.append(amt)
+            return out
+        out = _extract_usd_amounts(self.details.get(ref, ""))
+        v = self.signals.get(ref)
+        if isinstance(v, (int, float)) and abs(v) >= 1e5:
+            out.append(float(v))
+        return out
 
 
 def _strings(node: Any, path: str = "") -> Iterator[Tuple[str, str]]:
@@ -79,8 +259,10 @@ def _strings(node: Any, path: str = "") -> Iterator[Tuple[str, str]]:
 
 
 def check_forbidden(content: Any) -> List[str]:
-    """Advice words (writing.forbidden_words) in any text of an LLM answer."""
-    words = load()["writing"]["forbidden_words"]
+    """Advice words (writing.forbidden_words / forbidden_words_en) in any text of an LLM answer."""
+    from src import i18n
+
+    words = i18n.pick_list(load()["writing"], "forbidden_words")
     errors = []
     for path, text in _strings(content):
         low = text.lower()
@@ -94,29 +276,109 @@ def _pct_ok(p: float, allowed: List[float]) -> bool:
     return any(abs(p - abs(a)) <= 1.0 or (a and abs(p / abs(a) - 1) <= 0.02) for a in allowed)
 
 
-def check_claims(content: Dict[str, Any], pack: Pack) -> List[str]:
+def _pct_matches_signed(p: float, claim_sign: int, allowed: List[Tuple[float, int]]) -> Tuple[bool, bool]:
+    """Return (magnitude_ok, sign_ok). Rejects clear sign inversion when both claim and evidence carry direction."""
+    ap = abs(p)
+    matches = [(a, s) for a, s in allowed if abs(ap - abs(a)) <= 1.0 or (a and abs(ap / abs(a) - 1) <= 0.02)]
+    if not matches:
+        return False, True
+    if claim_sign == 0:
+        return True, True
+    # Pass if any matching evidence number is neutral/unsigned OR matches the claim's direction.
+    if any(s == 0 or s == claim_sign for _, s in matches):
+        return True, True
+    return True, False
+
+
+def _usd_ok(amount: float, allowed: List[float]) -> bool:
+    aa = abs(amount)
+    return any(abs(aa - abs(b)) <= max(1e6, 0.03 * abs(b)) for b in allowed)
+
+
+def check_claims(
+    content: Dict[str, Any],
+    pack: Pack,
+    *,
+    extra_allowed_signed: Optional[List[Tuple[float, int]]] = None,
+    extra_allowed_usd: Optional[List[float]] = None,
+) -> List[str]:
     errors = []
     for path, claim in _claims(content):
         ev = claim.get("evidence") or []
-        if not ev:
+        if not isinstance(ev, list) or not ev or not all(isinstance(e, str) for e in ev):
             errors.append(f"{path}: afirmación sin evidencia")
             continue
         news_ok = path.startswith("market_view")
         unknown = [e for e in ev if e not in pack.facts and e not in pack.signals and not (news_ok and e in pack.news)]
         if unknown:
             errors.append(f"{path}: cita evidencia que no existe o no es válida: {', '.join(map(str, unknown))}")
-        allowed = [n for e in ev for n in pack.numbers_of(e)]
+        allowed_signed = [pair for e in ev for pair in pack.signed_numbers_of(e)]
+        allowed_usd = [u for e in ev for u in pack.usd_amounts_of(e)]
+        if extra_allowed_signed:
+            allowed_signed += extra_allowed_signed
+        if extra_allowed_usd:
+            allowed_usd += extra_allowed_usd
+        year_maps = [_quote_year_pcts(pack.facts[e][1]) for e in ev if e in pack.facts]
+        year_maps = [ym for ym in year_maps if ym]
         is_milestone = path.startswith("milestones[")
         if is_milestone and isinstance(claim.get("threshold"), (int, float)):
             thr = float(claim["threshold"])
-            allowed += [thr, thr * 100]
+            sgn = -1 if thr < -1e-9 else (1 if thr > 1e-9 else 0)
+            allowed_signed += [(thr, sgn), (thr * 100, sgn)]
         for key in TEXT_KEYS:
             if is_milestone and key == "description":
                 continue
-            for m in PCT.finditer(str(claim.get(key, ""))):
+            txt = str(claim.get(key, ""))
+            if not txt:
+                continue
+            for m in PCT.finditer(txt):
                 p = _num(m.group(1))
-                if not _pct_ok(p, allowed):
+                c_sign = _context_sign(txt, m.start(), m.end(), m.group(1))
+                mag_ok, sign_ok = _pct_matches_signed(p, c_sign, allowed_signed)
+                if not mag_ok:
                     errors.append(f"{path}.{key}: la cifra {m.group(0)} no cuadra con la evidencia citada")
+                elif not sign_ok:
+                    errors.append(f"{path}.{key}: la cifra {m.group(0)} invierte el signo de la evidencia citada")
+                elif year_maps:
+                    # Check if claim names a single year in the same clause and grabs a value from another year column
+                    clause = txt[max(0, m.start() - 60):min(len(txt), m.end() + 40)]
+                    yrs_in_clause = sorted({int(y) for y in _YEAR_RE.findall(clause)})
+                    if len(yrs_in_clause) == 1:
+                        target_y = yrs_in_clause[0]
+                        ap = abs(p)
+                        # Only flag if all cited evidence with multi-year tables has target_y, none puts p in target_y,
+                        # and at least one puts p in another year (and no non-table ref backs p).
+                        non_table_allowed = [
+                            pair for e in ev
+                            if e not in pack.facts or not _quote_year_pcts(pack.facts[e][1])
+                            for pair in pack.signed_numbers_of(e)
+                        ]
+                        backed_elsewhere = _pct_matches_signed(p, c_sign, non_table_allowed)[0]
+                        if not backed_elsewhere and all(target_y in ym for ym in year_maps):
+                            in_target = any(
+                                any(abs(ap - abs(v)) <= 0.5 for v in ym[target_y])
+                                for ym in year_maps
+                            )
+                            other_y = next(
+                                (y for ym in year_maps for y, vals in ym.items()
+                                 if y != target_y and any(abs(ap - abs(v)) <= 0.5 for v in vals)),
+                                None,
+                            )
+                            if not in_target and other_y is not None:
+                                errors.append(
+                                    f"{path}.{key}: la cifra {m.group(0)} corresponde a {other_y}, no a {target_y}"
+                                )
+            # Check explicit scaled currency amounts when cited evidence has no matching amount
+            claim_usds = _extract_usd_amounts(txt)
+            if claim_usds:
+                # Only enforce when the claim cites document facts/data or USD-carrying signals (not pure news/ratio claims)
+                has_doc_or_usd = any(e in pack.facts for e in ev) or bool(allowed_usd)
+                if has_doc_or_usd:
+                    for amt in claim_usds:
+                        if not _usd_ok(amt, allowed_usd):
+                            errors.append(
+                                f"{path}.{key}: el importe {amt / 1e6:,.1f} M$ no está respaldado por la evidencia citada"
+                            )
     return errors
 
 
@@ -351,19 +613,31 @@ def check_thesis(t: Dict[str, Any], pack: Pack, flagged: List[str], available: D
             errors.append(f"signal_explanations: falta explicar la señal {s}")
     th = cfg["thesis"]
     verdict = t.get("verdict") or {}
-    ans = verdict.get("answer")
+    ans_raw = verdict.get("answer")
+    ans = normalize_slowdown_verdict(ans_raw) if ans_raw is not None else None
     if has_slowdown:
         if ans not in th["verdicts"]:
             errors.append(f"verdict.answer: debe ser uno de {list(th['verdicts'])}")
-    elif ans is not None and ans not in th["verdicts"]:
-        errors.append(f"verdict.answer: debe ser null o uno de {list(th['verdicts'])}")
+        else:
+            verdict["answer"] = ans
+    elif ans_raw is not None:
+        if ans not in th["verdicts"]:
+            errors.append(f"verdict.answer: debe ser null o uno de {list(th['verdicts'])}")
+        else:
+            verdict["answer"] = ans
     if not str(verdict.get("headline") or "").strip():
         errors.append("verdict.headline: falta la tesis en una frase")
     moat = t.get("moat") or {}
-    if moat.get("type") not in th["moat_types"]:
+    m_type = normalize_moat_type(moat.get("type"))
+    if m_type not in th["moat_types"]:
         errors.append(f"moat.type: debe ser uno de {th['moat_types']}")
-    if moat.get("strength") not in th["moat_strengths"]:
+    else:
+        moat["type"] = m_type
+    m_str = normalize_moat_strength(moat.get("strength"))
+    if m_str not in th["moat_strengths"]:
         errors.append(f"moat.strength: debe ser uno de {th['moat_strengths']}")
+    else:
+        moat["strength"] = m_str
     for spec in required_fields or []:
         key = spec["key"]
         obj = t.get(key) or {}
@@ -371,10 +645,12 @@ def check_thesis(t: Dict[str, Any], pack: Pack, flagged: List[str], available: D
             errors.append(f"{key}: falta el bloque obligatorio en esta estrategia")
             continue
         ef = spec.get("enum_field")
-        if ef and obj.get(ef) not in (spec.get("enum_values") or []):
-            errors.append(f"{key}.{ef}: debe ser uno de {spec.get('enum_values')}")
+        if ef:
+            matched_ef = match_allowed_enum(obj.get(ef), spec.get("enum_values") or [])
+            if matched_ef is None:
+                errors.append(f"{key}.{ef}: debe ser uno de {spec.get('enum_values')}")
         for sf, allowed_vals in (spec.get("subfields") or {}).items():
-            if obj.get(sf) not in allowed_vals:
+            if match_allowed_enum(obj.get(sf), allowed_vals) is None:
                 errors.append(f"{key}.{sf}: debe ser uno de {allowed_vals}")
         tf = spec.get("text_field")
         if tf and not str(obj.get(tf) or "").strip():
@@ -462,8 +738,12 @@ def check_antithesis(a: Dict[str, Any], thesis: Dict[str, Any], pack: Pack, avai
     p = pol or _default_policy()
     errors = check_claims(a, pack) + check_forbidden(a)
     for i, o in enumerate(a.get("objections", [])):
-        if o.get("material") and o.get("resolution") not in ("respondida", "riesgo", "bajista"):
-            errors.append(f"objections[{i}]: objeción material sin resolución válida")
+        if o.get("material"):
+            res_norm = normalize_resolution(o.get("resolution"))
+            if res_norm not in OBJECTION_RESOLUTIONS:
+                errors.append(f"objections[{i}]: objeción material sin resolución válida")
+            else:
+                o["resolution"] = res_norm
     if not a.get("objections"):
         errors.append("objections: el pre-mortem no plantea ninguna objeción")
     adj, bear = a.get("bear_adjustment") or {}, (thesis.get("scenarios") or {}).get("bear") or {}

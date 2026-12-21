@@ -125,7 +125,7 @@ def _implied(c: Company, share_of_growth: float) -> Optional[float]:
 
     oe, ev, mc = c.get("owner_earnings_ttm"), c.get("enterprise_value"), c.get("market_cap")
     g = c.value("revenue_per_share_cagr_3y_or_annual")
-    if not (oe.ok and ev.ok and mc.ok) or g is None:
+    if not (oe.ok and ev.ok and mc.ok) or ev.value <= 0 or g is None:
         return None
     p = IMPLIED
     return implied_return(oe.value, max(ev.value, p["ev_floor_to_market_cap"] * mc.value), share_of_growth * g,
@@ -150,7 +150,7 @@ def _implied_none(c: Company, rec: Dict) -> Optional[float]:
 @variable("sales_to_ev")
 def _sales_to_ev(c: Company, rec: Dict) -> Optional[float]:
     ev, mc, rev = c.get("enterprise_value"), c.get("market_cap"), c.value("revenue_ttm")
-    if not (ev.ok and mc.ok) or not rev:
+    if not (ev.ok and mc.ok) or ev.value <= 0 or not rev:
         return None
     return rev / max(ev.value, IMPLIED["ev_floor_to_market_cap"] * mc.value)
 
@@ -275,7 +275,7 @@ def _maintenance_fcf_margin_change_1y(c: Company, rec: Dict) -> Optional[float]:
 
 def _gp_yield(c: Company) -> Optional[float]:
     ev, mc, gp = c.get("enterprise_value"), c.get("market_cap"), c.value("gross_profit_ttm")
-    if not (ev.ok and mc.ok) or gp is None or gp <= 0:
+    if not (ev.ok and mc.ok) or ev.value <= 0 or gp is None or gp <= 0:
         return None
     return gp / max(ev.value, IMPLIED["ev_floor_to_market_cap"] * mc.value)
 

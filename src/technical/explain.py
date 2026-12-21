@@ -16,32 +16,36 @@ MONTHS_ES = "enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubr
 ALLOWED = [
     r"\b(?:19|20)\d{2}-\d{2}-\d{2}\b",
     rf"\b\d{{1,2}} de (?:{MONTHS_ES})(?: de (?:19|20)\d{{2}})?",
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+(?:19|20)\d{2})?\b",
     r"\b(?:19|20)\d{2}\b",
     r"\bS&P\s*500\b",
     r"\b(?:SMA|EMA)\s*(?:20|50|200)\b",
     r"\b(?:RSI|ATR|ADX)-?14\b",
-    r"\b(?:52\s*semanas|52s|2\s*años|3\s*años|3\s*meses|6\s*meses|12\s*meses|20\s*sesiones)\b",
-    r"\bnivel\s*[0-4]\b",
-    r"\balerta\s*[0-4]\b",
-    r"\btramo\s*[1-3]\b",
-    r"\bsoporte\s*[1-3]\b",
-    r"\bresistencia\s*[1-3]\b",
+    r"\b(?:52[-\s]*(?:semanas|weeks?)|52s|52w|2[-\s]*(?:años|years?)|3[-\s]*(?:años|years?)|(?:3|6|12)[-\s]*(?:meses|months?)|20[-\s]*(?:sesiones|sessions?))\b",
+    r"\b(?:nivel|level)\s*[0-4]\b",
+    r"\b(?:alerta|alert)\s*[0-4]\b",
+    r"\b(?:tramo|tranche)\s*[1-3]\b",
+    r"\b(?:soporte|support)\s*[1-3]\b",
+    r"\b(?:resistencia|resistance)\s*[1-3]\b",
 ]
 
 
 def _usd(v: Optional[float]) -> Optional[str]:
-    return f"{v:.2f}".replace(".", ",") + " $" if v is not None else None
+    from src import i18n
+
+    return i18n.fmt_price_usd(v, 2)
 
 
 def _pct(v: Optional[float], dec: int = 1, signed: bool = False) -> Optional[str]:
-    if v is None:
-        return None
-    fmt = f"{v * 100:+.{dec}f}" if signed else f"{v * 100:.{dec}f}"
-    return fmt.replace(".", ",") + " %"
+    from src import i18n
+
+    return i18n.fmt_pct(v, dec, signed)
 
 
 def _num(v: Optional[float], dec: int = 2) -> Optional[str]:
-    return f"{v:.{dec}f}".replace(".", ",") if v is not None else None
+    from src import i18n
+
+    return i18n.fmt_num(v, dec)
 
 
 def markers(profile: Dict[str, Any], plan: Dict[str, Any]) -> Dict[str, str]:
@@ -130,7 +134,9 @@ def _check_text(part: str, text: Any, vals: Dict[str, str], forbidden: List[str]
 
 def validate_explanation(answer: Dict[str, Any], vals: Dict[str, str],
                          cfg: Optional[Dict[str, Any]] = None) -> List[str]:
-    forbidden = (cfg or load())["explain"]["forbidden_words"]
+    from src import i18n
+
+    forbidden = i18n.pick_list((cfg or load())["explain"], "forbidden_words")
     if not isinstance(answer, dict):
         return ["la respuesta debe ser un objeto JSON"]
     errs: List[str] = []
