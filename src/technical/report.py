@@ -1,6 +1,9 @@
 """Plain-Spanish Markdown report for `federales technical` (strict non-advice wording)."""
 from typing import Any, Dict, List, Optional
 
+from src import i18n
+from src.labels import thesis_state_word
+
 STATUS_ES = {
     "ENTER_INITIAL": "Entrada inicial disponible (escalonada)",
     "ENTER_PARTIAL": "Tramo adicional disponible",
@@ -12,11 +15,29 @@ STATUS_ES = {
     "REQUIRE_FUNDAMENTAL_REVIEW": "A la espera de revisión DEEP",
 }
 
+STATUS_EN = {
+    "ENTER_INITIAL": "Initial entry available (staged)",
+    "ENTER_PARTIAL": "Additional tranche available",
+    "WAIT_FOR_PULLBACK": "Wait for pullback to support",
+    "WAIT_FOR_BREAKOUT": "Wait for breakout confirmation",
+    "MONITOR_ONLY": "Monitor only",
+    "NO_VALID_ENTRY": "No valid entry below valuation ceiling",
+    "PAUSE_FOR_EVENT": "Paused for upcoming event",
+    "REQUIRE_FUNDAMENTAL_REVIEW": "Pending DEEP review",
+}
+
 ALIGN_ES = {
     "BELOW_ATTRACTIVE_RANGE": "Por debajo del rango atractivo (descuento fuerte)",
     "IN_ATTRACTIVE_RANGE": "Dentro del rango atractivo",
     "ACCEPTABLE_WITH_CAUTION": "Bajo el máximo aceptable (margen moderado)",
     "ABOVE_MAX_ACCEPTABLE_PRICE": "Por encima del precio máximo aceptable",
+}
+
+ALIGN_EN = {
+    "BELOW_ATTRACTIVE_RANGE": "Below attractive range (deep discount)",
+    "IN_ATTRACTIVE_RANGE": "Within attractive range",
+    "ACCEPTABLE_WITH_CAUTION": "Below maximum acceptable price (moderate margin)",
+    "ABOVE_MAX_ACCEPTABLE_PRICE": "Above maximum acceptable price",
 }
 
 REGIME_ES = {
@@ -28,7 +49,19 @@ REGIME_ES = {
     "DOWNTREND": "Tendencia bajista",
     "STRONG_DOWNTREND": "Tendencia bajista fuerte",
     "HIGH_VOLATILITY_UNCLEAR": "Alta volatilidad sin dirección clara",
-    "INSUFFICIENT_DATA": "Datos insuficientes",
+    "INSUFFICIENT_DATA": "Sin confirmación semanal",
+}
+
+REGIME_EN = {
+    "STRONG_UPTREND": "Strong uptrend",
+    "UPTREND": "Uptrend",
+    "UPTREND_PULLBACK": "Pullback in uptrend",
+    "RANGE": "Sideways range",
+    "DOWNTREND_RALLY": "Rally in downtrend",
+    "DOWNTREND": "Downtrend",
+    "STRONG_DOWNTREND": "Strong downtrend",
+    "HIGH_VOLATILITY_UNCLEAR": "High volatility, unclear direction",
+    "INSUFFICIENT_DATA": "Insufficient data",
 }
 
 EXT_ES = {
@@ -39,6 +72,39 @@ EXT_ES = {
     "DEEPLY_OVERSOLD": "Sobreventa profunda",
     "INSUFFICIENT_DATA": "Sin dato",
 }
+
+EXT_EN = {
+    "HIGHLY_EXTENDED": "Highly extended upward",
+    "EXTENDED": "Extended upward",
+    "NORMAL": "Normal",
+    "OVERSOLD": "Oversold",
+    "DEEPLY_OVERSOLD": "Deeply oversold",
+    "INSUFFICIENT_DATA": "No data",
+}
+
+
+def status_label(code: Optional[str], lang: Optional[str] = None) -> str:
+    k = str(code or "")
+    table = STATUS_EN if i18n.active_lang(lang) == "en" else STATUS_ES
+    return table.get(k, k or "—")
+
+
+def align_label(code: Optional[str], lang: Optional[str] = None) -> str:
+    k = str(code or "")
+    table = ALIGN_EN if i18n.active_lang(lang) == "en" else ALIGN_ES
+    return table.get(k, k or "—")
+
+
+def regime_label(code: Optional[str], lang: Optional[str] = None) -> str:
+    k = str(code or "")
+    table = REGIME_EN if i18n.active_lang(lang) == "en" else REGIME_ES
+    return table.get(k, k or "—")
+
+
+def ext_label(code: Optional[str], lang: Optional[str] = None) -> str:
+    k = str(code or "")
+    table = EXT_EN if i18n.active_lang(lang) == "en" else EXT_ES
+    return table.get(k, k or "—")
 
 
 def _pct(v: Optional[float], dec: int = 1, signed: bool = False) -> str:
@@ -98,8 +164,9 @@ def render_markdown(profile: Dict[str, Any], plan: Dict[str, Any],
         f"| Rango atractivo (DEEP) | {_usd(align['attractive_range']['low'])} – {_usd(align['attractive_range']['high'])} | De bajista a 80 % del valor ponderado |",
         f"| Precio máximo aceptable | **{_usd(align['maximum_acceptable_price'])}** | Distancia actual: {_pct(align['distance_to_max_pct'], 1, True)} |",
         f"| Rango de valor normal (DEEP) | {_usd(align['fair_value_range']['low'])} – {_usd(align['fair_value_range']['high'])} | Valor ponderado: {_usd(fc.get('weighted_value'))} (rent. implícita {_pct(fc.get('weighted_return'), 1)}) |",
-        f"| Estado de la tesis (`deep check`) | **{fc['thesis_state']}** (alerta {fc['alert_level']}) | {fc.get('alert_label') or '—'} |",
+        f"| Estado de la tesis (`deep check`) | **{thesis_state_word(fc['thesis_state'])}** (alerta {fc['alert_level']}) | {fc.get('alert_label') or '—'} |",
         f"| Clima macro (`src/macro`) | VIX {_num(mc.get('vix'), 1)} ({mc.get('vix_state')}) | Crédito: {mc.get('credit_state')} · aviso Macro nivel {mc.get('alert_level') or 0} de 3 |",
+        f"| Límite vigente | {_usd(align.get('effective_ceiling', align['maximum_acceptable_price']))} | El menor entre el techo DEEP y el límite personal, si existe |",
         f"| Permisos de gestión | Promediar: `{'sí' if plan['allow_average_down'] else 'NO'}` | Piramidar: `{'sí' if plan['allow_pyramiding'] else 'NO'}` |",
         "",
         "## 2. Perfil técnico determinista",
@@ -153,20 +220,23 @@ def render_markdown(profile: Dict[str, Any], plan: Dict[str, Any],
             refs = ", ".join(f"{r['reference']} ({_usd(r['level'])})" for r in cf["references"])
             L.append(f"- Zona {_usd(cf['lower_bound'])}–{_usd(cf['upper_bound'])} coincide con {refs}.")
 
+    scheme = plan.get("tranche_scheme_pct") or ([0.34, 0.33, 0.33] if plan["stressed_regime"] else [0.50, 0.50])
+    scheme_lbl = " / ".join(f"{w * 100:.0f} %" for w in scheme)
     L += [
         "",
         "## 4. Plan escalonado de tramos y piramidación",
         "",
-        f"Reparto calculado en modo **{'convulso / prudente (25 % inicial)' if plan['stressed_regime'] else 'estándar (40 % inicial)'}** "
+        f"Reparto calculado en modo **{'prudente / riesgo elevado' if plan['stressed_regime'] else 'estándar'} ({scheme_lbl})** "
         f"(posición actual: {_pct(plan['current_position_pct'], 0)}, capacidad restante: {_pct(plan['remaining_capacity_pct'], 0)}).",
         "",
-        "| Tramo | Tipo | % posición objetivo | Zona | Estado | Condiciones |",
-        "|---|---|---:|---|---|---|",
+        "| Tramo | Tipo | % posición objetivo | Zona | Caducidad | Estado | Condiciones |",
+        "|---|---|---:|---|---|---|---|",
     ]
     for t in plan["tranches"]:
         ztxt = f"{_usd(t['zone']['lower_bound'])}–{_usd(t['zone']['upper_bound'])}" if t.get("zone") else "Precio actual / libre"
+        etxt = f"{t['expiry_date']} ({t['expiry_weeks']} sem)" if t.get("expiry_date") else "—"
         L.append(
-            f"| `{t['id']}` | `{t['type']}` | {_pct(t['allocation_pct_of_target'], 1)} | {ztxt} | **{t['status']}** | "
+            f"| `{t['id']}` | `{t['type']}` | {_pct(t['allocation_pct_of_target'], 1)} | {ztxt} | {etxt} | **{t['status']}** | "
             + "; ".join(t["conditions"]) + " |"
         )
 
@@ -210,11 +280,12 @@ def render_markdown(profile: Dict[str, Any], plan: Dict[str, Any],
             "### Referencias técnicas de salida y fin de tendencia (Opción 2)",
             "",
             f"- **Estado de tendencia:** **{te_st_es}** — {emp.get('guidance', '')}",
-            f"- **Nivel 1 — Soporte estructural cercano:** {_usd(emp.get('structural_support_level'))}"
-            + (f" *({emp['structural_support_source']})*" if emp.get("structural_support_source") else ""),
-            f"- **Nivel 2 — Media semanal de la estrategia (SMA {emp.get('strategy_sma_weeks', 40)}s):** "
-            f"{_usd(emp.get('strategy_sma_level'))} *(último cierre semanal: {_usd(emp.get('weekly_close'))})*",
+            f"- **Cierre semanal:** {_usd(emp.get('weekly_close'))} ({emp.get('price_date') or '—'})",
+            f"- **Soporte (contexto):** {_usd(emp.get('structural_support_level'))}",
         ]
+        for step in emp["exit_steps"]:
+            L.append(f"- **Escalón {step['step']}** ({_pct(step['share_pct'], 0)}): "
+                     f"{step['reference']} · {_usd(step['trigger_level'])} · {step['status']}")
         for sig in emp.get("signals") or []:
             L.append(f"  - Señal activa: {sig}")
 

@@ -60,7 +60,7 @@ def _by_ticker(df: pd.DataFrame, wanted: set, cutoff_date: str) -> Dict[str, dic
 
 
 class YFinanceProvider:
-    """Market data of the cutoff, from the snapshot written by `federales fetch market`."""
+    """Market data of the cutoff, from the snapshot written by `honey_money fetch market`."""
 
     def get_market_data(self, tickers: List[str], data_cutoff: Optional[str] = None) -> Dict[str, dict]:
         """
@@ -101,5 +101,5 @@ class YFinanceProvider:
                     logger.warning(f"Could not load frozen market snapshot from {p}: {e}")
 
         raise OfflineIsolationError(
-            f"Market data snapshot for {cutoff_date} missing or unreadable; run `federales fetch market --cutoff {cutoff_date}`."
+            f"Market data snapshot for {cutoff_date} missing or unreadable; run `honey_money fetch market --cutoff {cutoff_date}`."
         )

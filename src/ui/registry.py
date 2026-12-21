@@ -71,6 +71,17 @@ MODULES: Tuple[NavModule, ...] = (
         summary="Ranking de empresas analizadas, ficha de 10 preguntas antes de invertir, escenarios DCF, sensibilidad, evidencia citada y seguimiento.",
     ),
     NavModule(
+        slug="lab",
+        title="Laboratorio de estrategias",
+        short_title="Lab",
+        block="Análisis",
+        url="/lab",
+        icon="flask",
+        status="ready",
+        phase="v1.2",
+        summary="Crea, clona, calibra y valida estrategias fundamentales propias (FAST, DEEP y salidas) con evaluación en vivo y backtest histórico 2012–2026.",
+    ),
+    NavModule(
         slug="technical",
         title="Análisis técnico y entrada",
         short_title="Técnico",
@@ -147,16 +158,41 @@ BLOCK_ORDER: Tuple[str, ...] = (
     "Control",
 )
 
+_BLOCK_I18N_KEYS: Dict[str, str] = {
+    "General": "nav.blocks.general",
+    "Análisis": "nav.blocks.analysis",
+    "Seguimiento": "nav.blocks.tracking",
+    "Control": "nav.blocks.control",
+}
 
-def nav_blocks() -> List[Dict[str, object]]:
+
+def _localized_module(m: NavModule, lang: Optional[str] = None) -> NavModule:
+    from dataclasses import replace
+    from src import i18n
+
+    return replace(
+        m,
+        title=i18n.t(f"nav.{m.slug}.title", lang=lang, default=m.title),
+        short_title=i18n.t(f"nav.{m.slug}.short", lang=lang, default=m.short_title),
+        summary=i18n.t(f"nav.{m.slug}.summary", lang=lang, default=m.summary),
+    )
+
+
+def nav_blocks(lang: Optional[str] = None) -> List[Dict[str, object]]:
+    from src import i18n
+
     grouped: Dict[str, List[NavModule]] = {b: [] for b in BLOCK_ORDER}
     for m in MODULES:
-        grouped.setdefault(m.block, []).append(m)
-    return [{"name": b, "modules": grouped[b]} for b in BLOCK_ORDER if grouped.get(b)]
+        grouped.setdefault(m.block, []).append(_localized_module(m, lang=lang))
+    return [
+        {"name": i18n.t(_BLOCK_I18N_KEYS.get(b, b), lang=lang, default=b), "modules": grouped[b]}
+        for b in BLOCK_ORDER
+        if grouped.get(b)
+    ]
 
 
-def get_module(slug: str) -> Optional[NavModule]:
+def get_module(slug: str, lang: Optional[str] = None) -> Optional[NavModule]:
     for m in MODULES:
         if m.slug == slug:
-            return m
+            return _localized_module(m, lang=lang)
     return None

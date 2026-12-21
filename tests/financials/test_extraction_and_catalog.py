@@ -440,3 +440,30 @@ def test_calculated_shares_must_match_the_cover():
     f.add("EntityCommonStockSharesOutstanding", 400.0, "2026-04-15", form="10-K", unit="shares", tax="dei", filed="2026-04-20")
     v = _shares_ttm(f.company(cutoff="2026-05-01"))      # 180 calculated against 400 on the cover
     assert v.status == "IMPLAUSIBLE" and "cover shares" in v.note
+
+
+def test_eps_checks_bring_the_reported_eps_to_the_basis_of_the_cutoff(tmp_path, monkeypatch):
+    # The quarter's EPS (0.50) was reported before a 2:1 split effective 2026-11-20: the shares are already doubled
+    # (100 -> 200), so the reported EPS is 0.25 in the basis of the cutoff. The fallback is not rejected for that.
+    import json
+    from src.financials import splits
+
+    path = tmp_path / "splits.json"
+    path.write_text(json.dumps({"version": 1, "complete": True, "by_cik": {"0000000001": {
+        "ticker": "TST", "ipo_date": None, "discrepancies": [],
+        "events": [{"effective_date": "2026-11-20", "ratio": 2.0, "event_type": "split", "source": "yahoo"}]}}}),
+        encoding="utf-8")
+    monkeypatch.setenv("FEDERALES_SPLITS_PATH", str(path))
+    splits.clear_cache()
+    try:
+        c = _shares(Facts(), 100.0, 98.0, ni=50.0, eps=0.5).company({"price": 10.0}, cutoff="2026-12-01")
+        v = c.get("market_cap")
+        assert v.ok and v.value == pytest.approx(200.0 * 10.0) and "D1c" in v.note
+        # calculated shares (net income / diluted EPS of the year) follow the same split
+        from src.financials.metrics import _shares_ttm
+        f = Facts()
+        f.add("NetIncomeLoss", 1800.0, "2026-02-28", "2025-03-01", form="10-K")
+        f.add("EarningsPerShareDiluted", 10.0, "2026-02-28", "2025-03-01", form="10-K", unit="USD/shares")
+        assert _shares_ttm(f.company(cutoff="2026-12-01")).value == pytest.approx(360.0)
+    finally:
+        splits.clear_cache()

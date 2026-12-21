@@ -19,16 +19,43 @@ import logging
 import math
 import zipfile
 from datetime import date
+import hashlib
 from pathlib import Path
+from uuid import uuid4
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
+from src.paths import config_dir
 from src.screening.config.settings import settings
 
 logger = logging.getLogger(__name__)
 
-CONFIG_DIR = Path(__file__).resolve().parents[2] / "config" / "studies"
+CONFIG_DIR = config_dir() / "studies"
+
+
+def cache_key(inputs: Dict[str, Any], *sources: Path) -> str:
+    """Fingerprint the actual inputs, not the checkout path or the ZIP byte count."""
+    digest = hashlib.sha256(json.dumps(inputs, sort_keys=True, default=str).encode())
+    for path in sources:
+        digest.update(path.name.encode())
+        if not path.is_file():
+            digest.update(b"missing")
+        elif path.suffix == ".py":
+            digest.update(path.read_text(encoding="utf-8").encode())
+        else:
+            with path.open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.hexdigest()
+
+
+def save_parquet(df: pd.DataFrame, path: Path) -> None:
+    staging = path.with_name(f".{path.name}.{uuid4().hex}")
+    try:
+        df.to_parquet(staging, index=False)
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 def load_config(study: str) -> Dict[str, Any]:
@@ -90,16 +117,15 @@ def _scan_chunk(names: List[str]) -> List[Dict[str, Any]]:
     return out
 
 
-def scan(cfg: Dict[str, Any]) -> pd.DataFrame:
+def scan(cfg: Dict[str, Any], rebuild: bool = False) -> pd.DataFrame:
+    from src.financials.config import load_config as fin_config
     from src.screening.parallel import chunked, parallel_map
 
     zp = settings.FACTS_ZIP_PATH
-    fname = f"scan_{zp.stat().st_size}.parquet"
-    for cand in [out_dir(cfg) / fname, settings.CACHE_DIR / "study" / fname,
-                 *sorted((settings.DATA_DIR / "studies").glob(f"*/{fname}"))]:
-        if cand.is_file():
-            return pd.read_parquet(cand)
-    path = settings.CACHE_DIR / "study" / fname
+    key = cache_key({"revenue": fin_config().concepts["revenue"].tags}, zp, Path(__file__))
+    path = settings.CACHE_DIR / "study" / f"scan_{key}.parquet"
+    if path.is_file() and not rebuild:
+        return pd.read_parquet(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(zp) as z:
         names = [i.filename for i in z.infolist() if i.filename.startswith("CIK")]
@@ -108,27 +134,32 @@ def scan(cfg: Dict[str, Any]) -> pd.DataFrame:
     for res in parallel_map(_scan_chunk, chunked(names, max_chunk=200), initializer=_init, initargs=(str(zp),)):
         rows.extend(res)
     df = pd.DataFrame(rows)
-    df.to_parquet(path, index=False)
+    save_parquet(df, path)
     return df
 
 
 def float_at(floats: List[Tuple[str, str, float]], t0: str, max_age_days: int) -> Optional[Tuple[str, float]]:
     """(measurement date, public float) of the latest cover filed up to t0 and measured at most max_age_days before."""
-    ok = [(end, val) for end, filed, val in floats if filed and filed <= t0 and 0 <= _days(end, t0) <= max_age_days]
-    return max(ok) if ok else None
+    ok = [(end, filed, val) for end, filed, val in floats if filed and end <= filed <= t0 and 0 <= _days(end, t0) <= max_age_days]
+    if not ok:
+        return None
+    end, _, value = max(ok)
+    return end, value
 
 
 # ---------------------------------------------------------------------------
 # Market level (size threshold deflated by the SPY price, without dividends)
 # ---------------------------------------------------------------------------
 
-def spy_close(until: str) -> pd.Series:
+def spy_close(until: str, offline: bool = False) -> pd.Series:
     """Daily SPY close (split-adjusted, no dividends) from 2009, cached in data/cache/study/spy_close.csv."""
     p = settings.CACHE_DIR / "study" / "spy_close.csv"
     if p.is_file():
         s = pd.read_csv(p, index_col=0, parse_dates=True).iloc[:, 0]
-        if s.index.max().date().isoformat() >= until:
+        if not s.empty and s.index.max().date().isoformat() >= until:
             return s
+    if offline:
+        raise FileNotFoundError(f"Offline: SPY history through {until} is required in {p}")
     import yfinance as yf
 
     raw = yf.download("SPY", start="2009-01-01", auto_adjust=False, progress=False)["Close"]
@@ -149,12 +180,14 @@ def _scale_fn(spy: pd.Series, reference_date: str):
     """Fast SPY level(d) / level(reference_date) using bisect over sorted ISO date strings."""
     dates = spy.index.strftime("%Y-%m-%d").tolist()
     vals = spy.values.tolist()
-    ref_i = max(0, bisect.bisect_right(dates, reference_date) - 1)
+    ref_i = bisect.bisect_right(dates, reference_date) - 1
+    if ref_i < 0:
+        raise ValueError(f"SPY history starts after reference date {reference_date}")
     ref_val = float(vals[ref_i])
 
     def scale(d: str) -> float:
-        i = max(0, bisect.bisect_right(dates, d[:10]) - 1)
-        return float(vals[i]) / ref_val
+        i = bisect.bisect_right(dates, d[:10]) - 1
+        return float(vals[i]) / ref_val if i >= 0 else math.nan
 
     return scale
 
@@ -174,18 +207,19 @@ def _load(cik: str) -> Optional[Dict[str, Any]]:
     return merge(data, json.loads(supp.read_text(encoding="utf-8"))) if supp.is_file() else data
 
 
-def _company(data: Dict[str, Any], cik: str, cutoff: str, memo: Dict[str, Any]):
+def _company(data: Dict[str, Any], cik: str, cutoff: str, memo: dict[tuple[str, str], Any]):
     from src.financials.catalog import Company
     from src.financials.facts import extract
 
-    if cutoff not in memo:
-        memo[cutoff] = Company(extract(data, cutoff, cik), {}, "", cutoff)
-    return memo[cutoff]
+    key = (cik, cutoff)
+    if key not in memo:
+        memo[key] = Company(extract(data, cutoff, cik), {}, "", cutoff)
+    return memo[key]
 
 
 def _active(c, cutoff: str, max_days: int) -> bool:
     end = c.facts.latest_period_end
-    return bool(end) and _days(end, cutoff) <= max_days
+    return bool(end) and 0 <= _days(end, cutoff) <= max_days
 
 
 def _roic_recent(c) -> Optional[float]:
@@ -298,7 +332,7 @@ def _extract_one(t: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple[List[Dict[str,
     if data is None:
         return [], []
     pop = cfg["population"]
-    memo: Dict[str, Any] = {}
+    memo = {}
     light, full = [], []
     for t0 in cfg["cohorts"]["dates"]:
         c = _company(data, t["cik"], t0, memo)
@@ -308,8 +342,9 @@ def _extract_one(t: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple[List[Dict[str,
         if not rev:
             continue
         g3 = c.value("revenue_cagr_3y_or_annual")
-        light.append({"cik": t["cik"], "t0": t0, "revenue": rev, "rev_cagr_3y": g3})
         size = t["eligible"].get(t0)
+        if size is not None or rev >= pop["scan_min_revenue_usd"]:
+            light.append({"cik": t["cik"], "t0": t0, "revenue": rev, "rev_cagr_3y": g3})
         if size is None or c.facts.is_foreign or c.facts.standard != "us-gaap":
             continue
         min_rev = pop.get("min_revenue_usd", 0.0)
@@ -323,14 +358,17 @@ def _extract_one(t: Dict[str, Any], cfg: Dict[str, Any]) -> Tuple[List[Dict[str,
                "public_float": size[0], "size_threshold": size[1], "deflated_float": deflated,
                "log_public_float": math.log10(deflated) if deflated > 0 else None, "revenue": rev}
         px = t.get("prices", {}).get(t0)
+        row["entry_date"], row["entry_price"] = px or (None, None)
         if px:                                    # market data of the date: price yields and implied return
             from src.financials.catalog import Company
             c = Company(c.facts, {"price": px[1], "price_effective_at": px[0], "classes_included": [t["ticker"]]},
                         t["ticker"], t0)
             row["market_cap"], row["enterprise_value"] = c.value("market_cap"), c.value("enterprise_value")
+            if row["enterprise_value"] is not None and row["enterprise_value"] <= 0:
+                row["valuation_unavailable"] = "nonpositive_enterprise_value"
         row.update(_variables(c, cfg))
         for h in cfg["cohorts"]["horizons_years"]:
-            row.update(_outcome(data, t["cik"], memo[t0], t0, h, cfg, memo))
+            row.update(_outcome(data, t["cik"], memo[t["cik"], t0], t0, h, cfg, memo))
         full.append(row)
     return light, full
 
@@ -425,13 +463,17 @@ def add_returns(df: pd.DataFrame, px, cfg: Dict[str, Any]) -> pd.DataFrame:
     return df
 
 
-def price_history(cfg: Dict[str, Any], tickers):
+def price_history(cfg: Dict[str, Any], tickers, offline: bool = False):
     from src.study import prices
 
     sec = cfg.get("returns", {}).get("secondary_benchmark")
     extra = (sec,) if sec else ()
-    return prices.load(cfg["study_id"].lower(), tickers, until=cfg["population"]["reference_date"],
-                       extra_benchmarks=extra)
+    tickers = set(tickers)
+    history = prices.load(cfg["study_id"].lower(), tickers, until=cfg["population"]["reference_date"],
+                          extra_benchmarks=extra, offline=offline, reuse_caches=("strategy_comparison",))
+    if offline and (prices.BENCHMARK not in history.series or not tickers.intersection(history.series)):
+        raise FileNotFoundError("Missing offline benchmark or company prices; previous results preserved")
+    return history
 
 
 def universe_tickers() -> Dict[str, str]:
@@ -450,24 +492,45 @@ def universe_tickers() -> Dict[str, str]:
 # Build
 # ---------------------------------------------------------------------------
 
-def build(cfg: Dict[str, Any], rebuild: bool = False) -> pd.DataFrame:
+def _raw_cache_key(cfg: Dict[str, Any], offline: bool) -> str:
+    from src.financials.splits import registry_path
+    from src.screening.facts_cache import code_signature
+
+    zp = settings.FACTS_ZIP_PATH
+    src = Path(__file__).parents[1]
+    study = settings.CACHE_DIR / "study"
+    return cache_key({"config": cfg, "offline": offline, "extraction": code_signature(),
+                      "data_end": date.fromtimestamp(zp.stat().st_mtime).isoformat()},
+                     zp, settings.SEC_DIR / "sic_codes.json", registry_path(), study / "spy_close.csv",
+                     study / f"prices_{cfg['study_id'].lower()}.parquet",
+                     *sorted((settings.DATA_DIR / "universe").glob("universe_snapshot_*.json")),
+                     *sorted((settings.CACHE_DIR / "sec_xbrl" / "companies").glob("CIK*.json")),
+                     *(src / "study" / f"{name}.py" for name in ("panel", "variables", "prices")),
+                     *(src / "financials" / f"{name}.py" for name in ("catalog", "metrics")),
+                     src / "screening" / "sectors.py", src / "scoring" / "inputs.py")
+
+
+def build(cfg: Dict[str, Any], rebuild: bool = False, offline: bool = False) -> pd.DataFrame:
     """The panel (data/studies/<id>/panel.parquet); the extraction is reused unless rebuild."""
     d = out_dir(cfg)
     panel_path = d / "panel.parquet"
     zp = settings.FACTS_ZIP_PATH
     raw_full, raw_light = d / "raw_universe.parquet", d / "light.parquet"
+    valid = False
     if raw_full.is_file() and raw_light.is_file() and not rebuild:
         full, light = pd.read_parquet(raw_full), pd.read_parquet(raw_light)
-    else:
-        full, light = _extract_all(cfg, zp)
-        full.to_parquet(raw_full, index=False)
-        light.to_parquet(raw_light, index=False)
+        valid = full.attrs.get("cache_key") == light.attrs.get("cache_key") == _raw_cache_key(cfg, offline)
+    if not valid:
+        full, light = _extract_all(cfg, zp, rebuild=rebuild, offline=offline)
+        full.attrs["cache_key"] = light.attrs["cache_key"] = _raw_cache_key(cfg, offline)
+        save_parquet(full, raw_full)
+        save_parquet(light, raw_light)
     full = add_sector_variables(full, light, cfg)
     full = add_analog_base_rate(full, cfg)
     tick = universe_tickers()
     full["ticker"] = full["cik"].map(lambda c: tick.get(c, ""))
-    full = add_returns(full, price_history(cfg, set(full["ticker"])), cfg)
-    full.to_parquet(panel_path, index=False)
+    full = add_returns(full, price_history(cfg, set(full["ticker"]), offline=offline), cfg)
+    save_parquet(full, panel_path)
     (d / "panel_info.json").write_text(json.dumps({
         "study": cfg["study_id"], "version": cfg["version"], "companyfacts": zp.name,
         "companyfacts_date": date.fromtimestamp(zp.stat().st_mtime).isoformat(), "built": date.today().isoformat(),
@@ -476,7 +539,7 @@ def build(cfg: Dict[str, Any], rebuild: bool = False) -> pd.DataFrame:
     return full
 
 
-def _extract_all(cfg: Dict[str, Any], zp: Path) -> Tuple[pd.DataFrame, pd.DataFrame]:
+def _extract_all(cfg: Dict[str, Any], zp: Path, *, rebuild: bool, offline: bool) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Pass 2 over every company the panel needs: (universe rows, light rows)."""
     from src.deep.run import ff48_of
     from src.fetch.sec_universe import load_sic_codes, update_sic_codes
@@ -485,17 +548,16 @@ def _extract_all(cfg: Dict[str, Any], zp: Path) -> Tuple[pd.DataFrame, pd.DataFr
 
     pop = cfg["population"]
     data_end = date.fromtimestamp(zp.stat().st_mtime).isoformat()
-    sc = scan(cfg)
-    spy = spy_close(max(pop["reference_date"], cfg["cohorts"]["dates"][-1]))
+    sc = scan(cfg, rebuild=rebuild)
+    spy = spy_close(max(pop["reference_date"], cfg["cohorts"]["dates"][-1]), offline=offline)
 
     # Size of each company at each cohort date (public float vs the deflated min/max thresholds).
     scale = _scale_fn(spy, pop["reference_date"])
     min_cap = pop["min_market_cap_usd"]
     max_cap = pop.get("max_market_cap_usd")
-    min_rev = pop.get("min_revenue_usd", 0.0)
     eligible: Dict[str, Dict[str, Tuple[float, float, float]]] = {}
     for r in sc.itertuples(index=False):
-        if not r.us_gaap or (min_rev and r.max_revenue < min_rev):
+        if not r.us_gaap:
             continue
         floats = [tuple(x) for x in json.loads(r.floats)]
         for t0 in cfg["cohorts"]["dates"]:
@@ -507,15 +569,16 @@ def _extract_all(cfg: Dict[str, Any], zp: Path) -> Tuple[pd.DataFrame, pd.DataFr
             deflated = fl[1] / s
             if deflated >= min_cap and (max_cap is None or deflated <= max_cap):
                 eligible.setdefault(r.cik, {})[t0] = (fl[1], thr, deflated)
-    wanted = sc[(sc["us_gaap"]) & ((sc["max_revenue"] >= pop["scan_min_revenue_usd"]) | sc["cik"].isin(eligible))]
-    logger.info(f"Panel: {len(wanted)} companies with revenue >= {pop['scan_min_revenue_usd'] / 1e6:.0f} M$ "
-                f"or inside size range; {len(eligible)} reach the size range at some cohort.")
-    sic = update_sic_codes(eligible.keys())             # the universe needs its SIC (hygiene)
+    wanted = sc[sc["us_gaap"]]
+    logger.info("Panel: %d US-GAAP companies; %d reach the size range at some cohort.", len(wanted), len(eligible))
+    sic = {} if offline else update_sic_codes(eligible.keys())
     sic_known = load_sic_codes() or sic
+    if offline and not sic_known:
+        raise FileNotFoundError("Missing offline SIC classifications")
     from src.study.prices import traded_price
 
     tick = universe_tickers()
-    px = price_history(cfg, {tick[c] for c in eligible if c in tick})
+    px = price_history(cfg, {tick[c] for c in eligible if c in tick}, offline=offline)
 
     def prices_of(cik: str) -> Dict[str, Tuple[str, float]]:
         sym = tick.get(cik)

@@ -1,6 +1,6 @@
 # Estrategia `small_cap` (asimetría): diseño, decisiones y diferencias con `value_investing` y `mid_large`
 
-Estado: FAST `SMALL_CAP_ASYMMETRY 4.4.0` (`config/strategies/small_cap.json`, puertas `85 / 75`, veto de entrada S3 y salida por sobreextensión en 2 escalones con reparto base `60 % / 40 %`) y DEEP `2.2.0`
+Estado: FAST `SMALL_CAP_ASYMMETRY 4.4.3` (`config/strategies/small_cap.json`, puertas `85 / 75`, veto de entrada S3 y salida por sobreextensión en 2 escalones con reparto base `60 % / 40 %`) y DEEP `2.2.0`
 (`config/deep_strategies/small_cap.json`; los prompts son comunes, en `config/deep_prompts/`). La guía
 metodológica general sigue siendo `docs/strategies/value_investing.md` y el flujo de estudio histórico previo sigue el
 patrón de `docs/strategies/mid_large_compounder.md`.
@@ -23,10 +23,10 @@ patrón de `docs/strategies/mid_large_compounder.md`.
 
 ---
 
-## 2. Estudio histórico reproducible previo (`federales study small-cap-asymmetry`)
+## 2. Estudio histórico reproducible previo (`honey_money study small-cap-asymmetry`)
 
 - Configuración: `config/studies/small_cap_asymmetry.json` (`src/study/`). Panel *point-in-time* sobre
-  `companyfacts.zip` (empresas vivas y desaparecidas, sin sesgo de supervivencia en fundamentales), **14 cohortes
+  `companyfacts.zip` (incluye emisores que dejaron de presentar informes), **14 cohortes
   anuales (`2012–2025`)** —se excluye 2011 porque las *non-accelerated filers* no presentaron XBRL hasta mediados de
   2011— y horizontes de 1, 2 y 3 años. Tamaño: capitalización flotante `50–4.400 M$` deflactada por `SPY`. Benchmark
   secundario: **`IWM`** (Russell 2000).
@@ -56,7 +56,7 @@ patrón de `docs/strategies/mid_large_compounder.md`.
   o con volatilidad/picos extremos de ingresos.
 - **Mandato económico (abierto a prerrentables):** ingresos TTM `≥ 5 M$`, crecimiento interanual `≥ 12 %`, dilución
   `diluted_shares_growth_yoy ≤ 6 %`, `operating_margin_ttm ≥ −20 %` **o** `maintenance_fcf_margin ≥ −15 %`; solvencia:
-  `deuda neta / EBIT ≤ 4×` si es rentable, o `deuda neta ≤ 0` o `cash_runway_months ≥ 18` meses si tiene pérdidas.
+  `deuda neta / EBIT ≤ 4×` si es rentable, o `deuda neta ≤ 0`, `cash_runway_months ≥ 18` meses o `fcf_ttm ≥ 0` (no quema caja) si tiene pérdidas (4.4.3).
 - **Calidad (4 pilares):** `growth_quality` (**28 %**), `inflection` (**22 %**, curvas con techo), `unit_economics`
   (**25 %**, incluye `asset_turnover` y suelo 45 en `rnd_intensity`), `discipline` (**25 %**: dilución en serie,
   `sbc_to_gross_profit_ttm`, `net_cash_to_assets`, cambio de `current_ratio`).
@@ -134,6 +134,14 @@ Los 8 casos históricos reales extraídos del panel (`companyfacts.zip` *point-i
   previa del +21 %, coste asumido del filtro de dilución ≤ 6 %). En DEEP, los **4 fracasos** disparan al menos 1 roja
   crítica (`UPLD` 4, `PRTS` 2); el nuevo `reverse_dcf_implied_margin` distingue al instante un escalador barato
   (`IESC`: exige solo **`m5 = +3,3 %`**) de burbujas en pérdidas (`GRWG`: **`+16,6 %`**, `PRTS`: **`+15,1 %`**).
+- **Con 4.4.3 (revisión de 2026-12-18; la columna FAST 4.0.0 indica si pasa el mandato, no si llega a DEEP):**
+  `APPS 2018` queda fuera del mandato por el filtro de picos de ventas añadido en 4.1.0: sus ventas TTM crecían un
+  +86 %, 6,3 veces su ritmo sostenido de 3 años por acción, y la regla toma esa aceleración real por un pico.
+  `JYNT` e `IESC` siguen pasando el mandato, pero su combinada en el panel del estudio (34 y 44) queda muy lejos de la
+  zona manual (75); con la puerta de 4.0.0 (manual ≥ 80) tampoco habrían entrado. `CELH` sigue fuera por dilución.
+  Los 4 fracasos siguen fuera por dilución, como en 4.0.0: el filtro de picos no elimina ninguno más (a `PRPL` solo le
+  añade un segundo motivo). Con la solvencia de 4.4.3 (en pérdidas, vale no quemar caja), `UPLD` (deuda neta 334 M$,
+  caja libre positiva) ya supera la solvencia y queda fuera solo por su dilución del +15 %.
 - **Corte vivo `2026-11-22` (Top 15 + prerrentables):** 14 de los 15 primeros de FAST superan la puerta mecánica de
   `DEEP --no-llm` (ejemplos: `EVER` bajo 5/5, `PDEX` bajo 4/5, `CODA`/`ACAD`/`AGX`/`FHI` bajo 3/5, `FRSH` moderado 4/5,
   `TWFG` bajo 2/5). En prerrentables, `reverse_dcf_implied_margin` contrasta directamente lo que exige el precio con el

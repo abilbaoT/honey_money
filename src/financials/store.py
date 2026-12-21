@@ -89,7 +89,7 @@ def _facts(t: Dict[str, Any], cutoff: Optional[str]) -> Tuple[CompanyFacts, bool
     """(facts, extracted now) of one target, from the cache or the zip (+ the XBRL of its reports)."""
     from src.fetch.sec_xbrl import merge
 
-    cache = _WORKER.setdefault("cache", _cache())
+    cache = _cache()
     supp, key = _supplement(t["cik"], t["crc"])
     facts = cache.get(t["filename"], key, cutoff)
     if facts is not None:

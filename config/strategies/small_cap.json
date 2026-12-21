@@ -1,7 +1,18 @@
 {
   "strategy_id": "SMALL_CAP_ASYMMETRY",
-  "strategy_version": "4.4.0",
+  "strategy_version": "4.4.4",
   "schema_version": "3",
+  "metadata": {
+    "display_name": "Small Caps",
+    "cli_key": "small",
+    "aliases": ["small_cap", "small-cap", "small_cap_asymmetry"],
+    "short": "small",
+    "color": "#d97706",
+    "benchmark": "IWM",
+    "macro_profile": "small_asymmetry",
+    "order": 3,
+    "active": true
+  },
   "description": "Small y micro caps asimétricas (50 M$ a 4.400 M$): empresas en crecimiento consistente por acción, cerca del punto de equilibrio o en temprana rentabilidad (permitiendo pre-rentables que invierten en I+D/crecimiento), con economía unitaria sólida, disciplina contra dilución/SBC y valoración adaptada que reconoce el 100 % de la I+D. Diseño y calibración: config/studies/small_cap_asymmetry.json (`federales study small-cap-asymmetry`).",
   "hygiene": {
     "description": "Excluye emisores extranjeros, perfiles no comparables (REIT, SPAC, fondos, bancos, aseguradoras, materias primas, cíclicas, biotech clínica < 10 M$), inmobiliarias/promotoras y REITs hipotecarios bajo SIC 6500/6510/6512/6513/6519/6552 (MLP, AXR, etc.), gestoras externas de REITs por CIK (RMR) y pharma/biotech (SIC 2834/2835/2836) en pérdidas o con ingresos erráticos por pagos puntuales de licencias. Rango de capitalización: 50 M$ a 4.400 M$ (incluye micro caps).",
@@ -158,6 +169,14 @@
               "value": 18.0,
               "if_missing": "fail",
               "reason": "Cash Runway < 18 months"
+            },
+            {
+              "id": "sm_no_cash_burn",
+              "metric": "fcf_ttm",
+              "op": "GTE",
+              "value": 0.0,
+              "if_missing": "fail",
+              "reason": "FCF TTM < 0 (burns cash)"
             }
           ]
         }
@@ -575,7 +594,8 @@
         }
       }
     },
-    "ev_floor_to_market_cap": 0.5
+    "ev_floor_to_market_cap": 0.5,
+    "profitable_peer_metric": "operating_margin_ttm"
   },
   "selection": {
     "description": "Puerta FAST -> DEEP: calidad >= 55, cobertura completa y contraste 10-K limpio; combinada = Q^0,75 x V^0,25; >= 85 automático (tope 10), 75-85 elegible manualmente, < 75 bloqueado para DEEP nuevo.",
@@ -587,10 +607,35 @@
   },
   "use_deep_entry_veto": true,
   "exit_monitoring": {
-    "description": "Avisos en cartera: deterioro por pérdida de calidad mínima o mandato en FAST (S2) y sobreextensión por vProf < 50 con salida técnica en 2 escalones (reparto base 60 % / 40 %, adaptado por volatilidad y tendencia respetada; referencia SMA 40s).",
+    "description": "Avisos en cartera (calibrado en estudio 2012-2026): deterioro ágil en 1 trimestre por pérdida de calidad mínima o mandato en FAST (S2), o doble confirmación rápida (ruptura de demanda 2T/pares + erosión de margen bruto/pre-I+D/caja/circulante), o guarda de solvencia/dilución/pista de caja; sobreextensión por vProf < 50 con salida técnica en 2 escalones semanales (escalón 1 cierre < SMA 20s, escalón 2 cierre < SMA 40s; reparto base 60 % / 40 % adaptado por volatilidad); tramos pendientes de entrada caducan a las 8 semanas.",
     "deterioration_mode": "quality_or_mandate",
+    "deterioration_persist_runs": 1,
+    "agile_deterioration": {
+      "enabled": true,
+      "demand_break": {
+        "pace_2q_yoy_below": 0.06,
+        "vs_peer_g1_below": -0.07,
+        "decel_vs_g3_below": -0.14,
+        "deferred_rev_spread_below": -0.08
+      },
+      "margin_cash_break": {
+        "gross_margin_drop_from_entry": -0.025,
+        "gross_margin_vs_3y_below": -0.025,
+        "pre_rnd_om_drop_from_entry": -0.05,
+        "maint_fcf_drop_from_entry": -0.05,
+        "roic_drop_from_entry": -0.06,
+        "wc_bloat_above": 0.12
+      },
+      "survival_guard": {
+        "cash_runway_months_below": 18.0,
+        "dilution_yoy_above": 0.08,
+        "net_debt_to_ebit_above": 5.0
+      }
+    },
     "overextension_vprof_below": 50.0,
+    "overextension_step1_sma_weeks": 20,
     "overextension_sma_weeks": 40,
-    "overextension_exit_split": [0.60, 0.40]
+    "overextension_exit_split": [0.60, 0.40],
+    "entry_tranche_expiry_weeks": 8
   }
 }

@@ -13,6 +13,7 @@ from src.financials.catalog import NOT_COMPUTABLE, OK
 from src.scoring.aggregate import AGGREGATES
 
 Input = Tuple[Any, str, str]  # (value, catalog status, note)
+PROFITABLE_INPUT = "valuation:profitable"
 
 
 def specs(strategy: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
@@ -32,10 +33,19 @@ def specs(strategy: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     if "ev_floor_to_market_cap" in val:
         out["valuation:enterprise_value"] = {"metric": "enterprise_value"}
         out["valuation:market_cap"] = {"metric": "market_cap"}
+    if "profitable_peer_metric" in val:
+        out[PROFITABLE_INPUT] = {"metric": val["profitable_peer_metric"]}
     rel = val.get("relative")
     if rel:
         out["relative:multiple"] = {"metric": rel["multiple"]}
     return out
+
+
+def is_profitable(inputs: Dict[str, Any]) -> bool:
+    """True when the strategy's profitability metric (valuation.profitable_peer_metric) is above zero:
+    the peers of the vProf, live (src/scoring/valuation.py) and in the weekly study (src/study/weekly.py)."""
+    pair = inputs.get(PROFITABLE_INPUT)
+    return bool(pair) and pair[0] is not None and float(pair[0]) > 0.0
 
 
 def catalog_names(spec: Dict[str, Any]) -> Iterable[str]:

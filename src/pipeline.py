@@ -140,7 +140,7 @@ def screen(strategy: str, data_cutoff: str, run_dir: str, limit: int = 0, fetch_
 
         conn = connect()
         n = health.record(conn, run_dir, _strategy(strategy)["strategy_id"])
-        logger.info(f"Missing-data cases recorded for maintenance: {n} (`federales health --run-dir {run_dir}`)")
+        logger.info(f"Missing-data cases recorded for maintenance: {n} (`honey_money health --run-dir {run_dir}`)")
         conn.close()
     if survivors and fetch_documents:
         from src.fetch import sec_documents
@@ -148,7 +148,10 @@ def screen(strategy: str, data_cutoff: str, run_dir: str, limit: int = 0, fetch_
         sec_documents.run_for({s["cik"]: (s["ticker"], s["name"]) for s in survivors}, data_cutoff)
     with OfflineNetworkGuard():
         _distress(survivors, data_cutoff, run_dir)
-    Path(run_dir, "run.json").write_text(json.dumps(_provenance(strategy, data_cutoff), indent=2), encoding="utf-8")
+    meta = _provenance(strategy, data_cutoff)
+    if limit:
+        meta["universe_limit"] = limit   # a test cut: never the strategy's latest cut in the app (src/state.py)
+    Path(run_dir, "run.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return 0
 
 
@@ -208,9 +211,11 @@ def _screen(strategy: str, data_cutoff: str, output_dir: str, limit: int) -> Lis
 
         apply_entry_veto(rows, veto_profile)
     counts = Counter("PASS" if d["passed"] else d["failure_type"] for d in rows)
-    keep = ("ticker", "cik", "name", "sic", "profile", "passed", "failure_type", "reasons", "branches", "missing", "calculated")
+    keep = ("ticker", "cik", "name", "sic", "profile", "passed", "failure_type", "reasons", "branches", "missing",
+            "calculated", "publication", "inflection")
     Path(output_dir, "filter.json").write_text(json.dumps(
-        {"data_cutoff": data_cutoff, "counts": dict(counts), "companies": [{k: d[k] for k in keep} for d in rows]},
+        {"data_cutoff": data_cutoff, "counts": dict(counts), "issuers": len(universe), "with_facts": len(listed),
+         "companies": [{k: d[k] for k in keep} for d in rows]},
         indent=1), encoding="utf-8")
     uni = [d for d in rows if d["universe"]]
     Path(output_dir, "universe.json").write_text(json.dumps(
@@ -291,6 +296,7 @@ def score(run_dir: str, data_cutoff: Optional[str] = None, fetch_statements: boo
     out = {"data_cutoff": data_cutoff, "strategy_id": strat["strategy_id"], "strategy_version": strat["strategy_version"],
            "code_commit": meta.get("code_commit"), "universe_size": len(uni), "survivors": len(survivors),
            "distress_blocked": sorted(blocked), "relative_fit": fit,
+           "selection_config": {k: v for k, v in strat["selection"].items() if k != "description"},
            "bias_report": bias_rep,
            "selected": [x["ticker"] for x in records if x["selection"]["selected"]],
            "manual_eligible": [x["ticker"] for x in records if x["selection"].get("gate") == "manual"],
@@ -304,8 +310,12 @@ def score(run_dir: str, data_cutoff: Optional[str] = None, fetch_statements: boo
 
         _conn = _db_connect()
         try:
-            _state.import_fast_run_to_db(_conn, run_path)
-            _state.sync_all_states(_conn, as_of=data_cutoff)
+            from src.portfolio.market import sync_symbols
+            sync_symbols(_conn, data_cutoff)
+            run_id = _state.import_fast_run_to_db(_conn, run_path)
+            if _conn.execute("SELECT 1 FROM fast_run WHERE id=? AND is_latest=1", (run_id,)).fetchone():
+                # Operational state uses today's clock even when the most recent data is an older snapshot.
+                _state.sync_all_states(_conn)
         finally:
             _conn.close()
     except Exception as exc:
@@ -355,7 +365,7 @@ def _warn_contrast(records: List[Dict[str, Any]]) -> None:
     unchecked = [x["ticker"] for x in records if x["selection"]["selected"]
                  and x.get("ten_k_check", {}).get("status") == "NOT_CHECKED"]
     if unchecked:
-        logger.warning(f"  10-K contrast not done (statements not downloaded; `federales fetch statements`): "
+        logger.warning(f"  10-K contrast not done (statements not downloaded; `honey_money fetch statements`): "
                        f"{', '.join(unchecked)}")
 
 

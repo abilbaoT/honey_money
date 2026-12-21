@@ -75,6 +75,8 @@ def _write_universe(base_dir: Path, cutoff: str, tickers: List[tuple[str, str]])
 
 def test_incremental_equals_full_and_handles_splits_and_cache_hits(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.delenv("MASSIVE_API_KEY", raising=False)
+    monkeypatch.setattr(MD, "_massive_api_key", lambda: "")
     monkeypatch.setattr(settings, "FACTS_ZIP_PATH", tmp_path / "dummy.zip")
     monkeypatch.setattr(MD, "_pit_shares", lambda zp, ciks, cutoff: [(10_000_000.0, cutoff) for _ in ciks])
 
@@ -124,6 +126,13 @@ def test_incremental_equals_full_and_handles_splits_and_cache_hits(tmp_path: Pat
     current_world.update(day1_world)
     p1 = MD.run("2026-12-04")
     assert p1.is_file()
+    snapshot = pd.read_parquet(p1)
+    issuer = snapshot[snapshot.canonical_ticker == "AAPL"].set_index("field_id")
+    assert issuer.at["current_price", "point_in_time_verified"]
+    for field in ("market_cap", "shares_outstanding"):
+        assert issuer.at[field, "value"] > 0
+        assert not issuer.at[field, "point_in_time_verified"]
+        assert issuer.at[field, "status"] == "NOT_POINT_IN_TIME_VERIFIED"
     assert (tmp_path / "market_data" / MD.CACHE_PARQUET_NAME).is_file()
     assert (tmp_path / "market_data" / MD.CACHE_META_NAME).is_file()
 
@@ -281,3 +290,32 @@ def test_massive_grouped_daily_fast_path_with_class_mapping_and_split_refresh(tm
         atol=1e-10,
     )
 
+
+
+def test_a_session_in_progress_is_never_taken_as_a_close(monkeypatch):
+    # Yahoo returns today's bar during the session (Spanish evening = New York trading hours). Before the close it is
+    # dropped, so neither the snapshot of the day nor the cache freezes an intraday price as the close.
+    idx = pd.DatetimeIndex(["2026-12-15", "2026-12-16", "2026-12-17"])
+    raw = pd.DataFrame({"Close": [10.0, 11.0, 11.7], "Volume": [1.0, 1.0, 0.3], "Stock Splits": [0.0, 0.0, 0.0]}, index=idx)
+    monkeypatch.setattr(MD, "_now_new_york", lambda: pd.Timestamp("2026-12-17 11:05", tz="America/New_York"))
+    assert list(MD._normalize_frame(raw).index) == list(idx[:2])
+    monkeypatch.setattr(MD, "_now_new_york", lambda: pd.Timestamp("2026-12-17 16:45", tz="America/New_York"))
+    assert list(MD._normalize_frame(raw).index) == list(idx)
+    # a day without a session (weekend) keeps everything
+    monkeypatch.setattr(MD, "_now_new_york", lambda: pd.Timestamp("2026-12-19 10:00", tz="America/New_York"))
+    assert list(MD._normalize_frame(raw).index) == list(idx)
+
+
+def test_massive_retry_and_fallback_without_live_requests(monkeypatch):
+    from unittest.mock import Mock
+    from requests import Timeout
+    client = Mock()
+    waits = []
+    monkeypatch.setattr(MD.time, "sleep", waits.append)
+    success = Mock(status_code=200)
+    success.json.return_value = {"results": [{"T": "TEST", "c": 12, "v": 5}]}
+    client.get.side_effect = [Mock(status_code=429), Timeout(), success]
+    assert MD._fetch_massive_grouped_day("2026-12-16", "", client)["TEST"] == (12, 5)
+    assert len(waits) == 2
+    client.get.side_effect = [Mock(status_code=429)] * 3
+    assert MD._fetch_massive_grouped_day("2026-12-16", "", client) is None

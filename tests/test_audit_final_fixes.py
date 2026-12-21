@@ -237,7 +237,7 @@ def test_watchlist_canonical_name_multi_strategy_and_deep_stage_spanish(tmp_path
 
         # Spanish translation of DEEP stages used in /track-record?tab=forward
         assert _fmt_term_es("antithesis") == "Construyendo antítesis"
-        assert _fmt_term_es("growth_top_down") == "Estimando crecimiento (sector)"
+        assert _fmt_term_es("growth_bottom_up") == "Estimando crecimiento (abajo arriba)"
     finally:
         conn.close()
 

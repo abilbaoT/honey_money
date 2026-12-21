@@ -70,44 +70,50 @@ def _sec_bench(cfg: Dict[str, Any]) -> Optional[str]:
 
 def portfolio(df: pd.DataFrame, score: np.ndarray, top_n: int, cohorts: List[str],
               sec: Optional[str] = None) -> Dict[str, Any]:
-    """Yearly returns of the top N (priced, with a 1-year return) against SPY (and optional secondary benchmark)."""
+    """Freeze the top N at entry. Never promote a survivor when a selected name loses coverage."""
     d = df.assign(_s=score)
     years = []
     picks = []
     sec_col = f"excess_{sec.lower()}_1y" if sec else None
     has_sec = bool(sec_col and sec_col in df.columns)
     for t0 in cohorts:
-        g = d[(d["t0"] == t0) & d["_s"].notna() & d["ret_1y"].notna()]
+        g = d[(d["t0"] == t0) & d["_s"].notna()]
+        if "entry_price" in g:
+            g = g[g["entry_price"] > 0]
         if len(g) < top_n:
             continue
         top = g.nlargest(top_n, "_s")
+        picks.append(top)
+        if top[["ret_1y", "excess_1y"]].isna().any().any():
+            continue
         port = float(top["ret_1y"].mean())
         spy = float((top["ret_1y"] - top["excess_1y"]).iloc[0])
         sec_r = float((top["ret_1y"] - top[sec_col]).dropna().iloc[0]) if (has_sec and top[sec_col].notna().any()) else None
         years.append((t0, port, spy, sec_r))
-        picks.append(top)
-    if not years:
+    if not picks:
         return {}
     p = np.array([y[1] for y in years])
     s = np.array([y[2] for y in years])
     n = len(years)
-    cagr_p, cagr_s = float(np.prod(1 + p) ** (1 / n) - 1), float(np.prod(1 + s) ** (1 / n) - 1)
+    cagr_p = float(np.prod(1 + p) ** (1 / n) - 1) if n else None
+    cagr_s = float(np.prod(1 + s) ** (1 / n) - 1) if n else None
     sec_vals = [y[3] for y in years if y[3] is not None]
-    cagr_sec = float(np.prod(1 + np.array(sec_vals)) ** (1 / len(sec_vals)) - 1) if len(sec_vals) == n else None
+    cagr_sec = float(np.prod(1 + np.array(sec_vals)) ** (1 / n) - 1) if n and len(sec_vals) == n else None
     allp = pd.concat(picks)
     r1 = allp["ret_1y"].dropna().values
     wins, losses = r1[r1 > 0], r1[r1 < 0]
     payoff = float(wins.mean() / abs(losses.mean())) if (len(wins) and len(losses)) else None
-    return {"years": years, "cagr": cagr_p, "spy": cagr_s, "excess": cagr_p - cagr_s,
+    return {"years": years, "cagr": cagr_p, "spy": cagr_s, "excess": cagr_p - cagr_s if n else None,
+            "missing_returns": int(allp["ret_1y"].isna().sum()), "incomplete_years": len(picks) - n,
             "excess_sec": (cagr_p - cagr_sec) if cagr_sec is not None else None,
-            "beat": float(np.mean(p > s)), "worst": float((p - s).min()), "n_years": n,
+            "beat": float(np.mean(p > s)) if n else None, "worst": float((p - s).min()) if n else None, "n_years": n,
             "big_win_1y": float(np.mean(r1 >= 0.50)) if len(r1) else None,
             "big_loss_1y": float(np.mean(r1 <= -0.40)) if len(r1) else None,
             "payoff_1y": payoff, "picks": allp}
 
 
-def _cohorts_with_1y(df: pd.DataFrame) -> List[str]:
-    return sorted(df.loc[df["ret_1y"].notna(), "t0"].unique())
+def _entry_cohorts(df: pd.DataFrame) -> List[str]:
+    return sorted(df["t0"].unique())
 
 
 def _header(h_long: int, sec: Optional[str], test_start: str) -> List[str]:
@@ -127,6 +133,8 @@ def _row(name: str, r: Dict[str, Any], sub: Dict[str, Any], comp: Optional[float
     cols = 13 if sec else 8
     if not r:
         return "| " + name + " |" + " — |" * (cols - 1)
+    if r["incomplete_years"]:
+        name += f" ({r['incomplete_years']} cohortes incompletas; {r['missing_returns']} sin retorno)"
     ex_col = f"excess_{h_long}y"
     med_ex = r["picks"][ex_col].median() if ex_col in r["picks"] and r["picks"][ex_col].notna().any() else None
     if sec:
@@ -192,8 +200,8 @@ def section(cfg: Dict[str, Any], panel: pd.DataFrame, pop: pd.DataFrame) -> List
     priced = pop["ret_1y"].notna()
     bench_txt = f"SPY e {sec}" if sec else "SPY"
     L.append(f"Observaciones de la población con precio a 1 año: {int(priced.sum())} de {len(pop)} "
-             f"({_f(priced.mean(), 0, True)}); el resto son empresas que ya no cotizan (sesgo de supervivencia: el nivel "
-             f"de las rentabilidades sale optimista; la comparación entre propuestas, mucho menos). Rentabilidades "
+             f"({_f(priced.mean(), 0, True)}); la ausencia de precio no prueba una baja. Se selecciona antes de medir "
+             f"el retorno y se excluyen del rendimiento agregado las cohortes incompletas (sesgo de supervivencia). Rentabilidades "
              f"totales con dividendos; {bench_txt} en el mismo periodo.\n")
 
     # 7.1 labels against returns
@@ -247,7 +255,9 @@ def section(cfg: Dict[str, Any], panel: pd.DataFrame, pop: pd.DataFrame) -> List
 
     # 7.3 portfolios
     y_comp = label(pop, h, labels[cfg["outcomes"]["primary_label"]])
-    cohorts = _cohorts_with_1y(pop)
+    cohorts = _entry_cohorts(pop)
+    if not cohorts:
+        return L + ["Sin cohortes de entrada disponibles.\n"]
     L.append(f"\n### 7.3. Carteras: top {pt['top_n']} con rebalanceo anual ({cohorts[0][:4]}–{cohorts[-1][:4]}, {len(cohorts)} años)\n")
     L.append(f"Cada fila: rentabilidad anual compuesta de la cartera, exceso frente a {bench_txt}, años que bate al SPY, "
              f"peor año relativo, exceso en prueba ({test_start}+), asimetría (cola derecha/izquierda y ratio ganancia/pérdida), "
@@ -319,6 +329,6 @@ def gate_section(cfg: Dict[str, Any], panel: pd.DataFrame, add_pct) -> List[str]
         v = _pct(pop, val_var, "+") if val_var else None
         sc = combined(q, v, exp)
         y_comp = label(pop, h, cfg["outcomes"]["labels"][cfg["outcomes"]["primary_label"]])
-        r, sub, comp = _evaluate(pop, sc, pt["top_n"], _cohorts_with_1y(pop), test, y_comp, sec)
+        r, sub, comp = _evaluate(pop, sc, pt["top_n"], _entry_cohorts(pop), test, y_comp, sec)
         L.append(_row(f"{name} ({len(pop)} obs.)", r, sub, comp, h_long, sec))
     return L

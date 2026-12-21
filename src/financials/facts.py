@@ -644,14 +644,83 @@ def extract(data: Dict[str, Any], cutoff: Optional[str], cik: str = "") -> Compa
     ends += [e for e in out.instants.get("total_assets", {})]
     ends += [e for _, _, e in out.fiscal_years[:1]]
     out.latest_period_end = max(ends) if ends else None
-    out.cover_classes = _cover_classes(data.get("cover") or [], cutoff)
+    out.cover_classes = _cover_classes(data.get("cover") or [], cutoff, split_events)
     return out
 
 
-def _cover_classes(cover: List[Dict[str, Any]], cutoff: str) -> List[Dict[str, Any]]:
-    """Shares of each class of stock on the cover of the latest report filed on or before the cutoff."""
+def split_factor_after(
+    split_events: List[Dict[str, Any]],
+    filed: str,
+    cutoff: str,
+    symbol: Optional[str] = None,
+) -> float:
+    """Product of the share-adjusting split events effective in (filed, cutoff]: what brings a share count presented
+    on `filed` to the basis of the cutoff (divide a per-share amount by it). Same rule as the share series.
+    When `symbol` is provided, symbol-scoped events for other share classes are ignored."""
+    from src.financials.splits import SEC_EVENT_TYPES
+
+    filed, cutoff = str(filed or "")[:10], str(cutoff or "9999-12-31")[:10]
+    want = str(symbol or "").strip().upper()
+    factor = 1.0
+    for ev in split_events or []:
+        eff = str(ev.get("effective_date") or "")[:10]
+        ratio = float(ev.get("ratio") or 1.0)
+        if not (ev.get("event_type", "split") in SEC_EVENT_TYPES and ratio > 0 and filed < eff <= cutoff):
+            continue
+        ev_sym = str(ev.get("symbol") or ev.get("ticker") or "").strip().upper()
+        if want and ev_sym and ev_sym != want:
+            continue
+        factor *= ratio
+    return factor
+
+
+def conflicting_class_splits(
+    split_events: List[Dict[str, Any]],
+    filed: str,
+    cutoff: str,
+    cover_classes: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
+    """True when share classes of the same issuer have different cumulative split factors in (filed, cutoff]."""
+    from src.financials.splits import SEC_EVENT_TYPES
+
+    filed_s, cutoff_s = str(filed or "")[:10], str(cutoff or "9999-12-31")[:10]
+    syms = set()
+    for ev in split_events or []:
+        eff = str(ev.get("effective_date") or "")[:10]
+        if ev.get("event_type", "split") in SEC_EVENT_TYPES and filed_s < eff <= cutoff_s:
+            ev_sym = str(ev.get("symbol") or ev.get("ticker") or "").strip().upper()
+            if ev_sym:
+                syms.add(ev_sym)
+    if not syms:
+        return False
+    for c in cover_classes or []:
+        cs = str(c.get("symbol") or "").strip().upper()
+        if cs:
+            syms.add(cs)
+    if len(syms) < 2:
+        return False
+    factors = [split_factor_after(split_events, filed_s, cutoff_s, symbol=s) for s in sorted(syms)]
+    lo, hi = min(factors), max(factors)
+    return lo > 0 and (hi / lo) > 1.0 + 1e-6
+
+
+def _cover_classes(cover: List[Dict[str, Any]], cutoff: str,
+                   split_events: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
+    """Shares of each class of stock on the cover of the latest report filed on or before the cutoff, brought to the
+    share basis of the cutoff (a split after the report multiplies them; `shares_raw` keeps the cover's figure).
+    Each class applies only its own split factor (never transferred across classes)."""
     seen = [c for c in cover if c.get("filed", "") <= cutoff and c.get("shares")]
     if not seen:
         return []
     last = max(c["filed"] for c in seen)
-    return [{k: c.get(k) for k in ("member", "shares", "date", "symbol", "filed")} for c in seen if c["filed"] == last]
+    out = []
+    for c in seen:
+        if c["filed"] != last:
+            continue
+        factor = split_factor_after(split_events or [], last, cutoff, symbol=c.get("symbol"))
+        row = {k: c.get(k) for k in ("member", "shares", "date", "symbol", "filed")}
+        row["shares_raw"] = row["shares"]
+        row["shares"] = row["shares"] * factor
+        row["split_factor"] = factor
+        out.append(row)
+    return out

@@ -3,9 +3,9 @@
   <div class="col-lg-7">
     <div class="card">
       <div class="card-header d-flex align-items-center justify-content-between">
-        <h3 class="card-title m-0">Disparadores SEC, Insiders y seguimiento</h3>
+        <h3 class="card-title m-0">{{ _('Disparadores SEC, Insiders y seguimiento', 'SEC, Insider & monitoring triggers') }}</h3>
         <span class="fed-pill {% if view.pending_triggers %}fed-pill-red{% else %}fed-pill-green{% endif %}">
-          {{ view.pending_triggers|length }} activo(s)
+          {{ view.pending_triggers|length }} {{ _('activo(s)', 'active') }}
         </span>
       </div>
       {% if view.pending_triggers %}
@@ -13,7 +13,7 @@
         {% for ev in view.pending_triggers %}
         <div class="list-group-item py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
           <div class="flex-grow-1">
-            <span class="fed-pill fed-pill-red me-2">Revisar DEEP</span>
+            <span class="fed-pill fed-pill-red me-2">{{ _('Revisar DEEP', 'Review DEEP') }}</span>
             <span class="badge bg-secondary-lt text-secondary me-1">{{ ev.source|upper }}</span>
             <strong>{{ ev.title }}</strong>
             <span class="text-secondary small ms-2 num">{{ ev.event_date }}</span>
@@ -21,12 +21,12 @@
           </div>
           <div class="d-flex flex-wrap gap-2">
             {% if ev.url %}
-              <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-outline-primary">Fuente →</a>
+              <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-outline-primary">{{ _('Fuente →', 'Source →') }}</a>
             {% endif %}
             <form method="post" action="/monitoring/events/{{ ev.id }}/status" class="d-inline">
               <input type="hidden" name="status" value="dismissed" />
               <input type="hidden" name="return_to" value="/company/{{ view.ticker }}?strategy={{ view.selected_strategy }}&tab=novedades" />
-              <button type="submit" class="btn btn-sm btn-outline-secondary">Descartar</button>
+              <button type="submit" class="btn btn-sm btn-outline-secondary" title="{{ _('Descartar cierra este aviso de empresa en todas las estrategias que lo tenían pendiente; se puede reabrir desde el historial de la ficha.', 'Dismissing closes this company alert in every strategy where it was pending; it can be reopened from the company page history.') }}">{{ _('Descartar', 'Dismiss') }}</button>
             </form>
           </div>
         </div>
@@ -34,27 +34,31 @@
       </div>
       {% else %}
       <div class="card-body small text-secondary">
-        Sin disparadores abiertos que recomienden «Revisar DEEP» para {{ view.ticker }}.
+        {% if current_lang() == 'en' %}
+          No open triggers recommending “Review DEEP” for {{ view.ticker }}.
+        {% else %}
+          Sin disparadores abiertos que recomienden «Revisar DEEP» para {{ view.ticker }}.
+        {% endif %}
       </div>
       {% endif %}
 
       {% if view.context_events %}
       <div class="px-3 py-2 border-top border-bottom bg-body-tertiary small fw-bold text-secondary">
-        Contexto SEC e Insiders (compras open-market, 8-K informativos, ventas menores)
+        {{ _('Contexto SEC e Insiders (compras open-market, 8-K informativos, ventas menores)', 'SEC & Insider context (open-market purchases, informational 8-K filings, minor sales)') }}
       </div>
       <div class="list-group list-group-flush">
         {% for ev in view.context_events %}
         <div class="list-group-item py-2 d-flex flex-wrap align-items-center justify-content-between gap-2">
           <div>
             <span class="fed-pill {% if ev.severity == 'positive' %}fed-pill-green{% else %}fed-pill-none{% endif %} me-2">
-              {{ 'Positivo' if ev.severity == 'positive' else 'Contexto' }}
+              {{ _('Positivo', 'Positive') if ev.severity == 'positive' else _('Contexto', 'Context') }}
             </span>
             <strong>{{ ev.title }}</strong>
             <span class="text-secondary small ms-2 num">{{ ev.event_date }}</span>
             <div class="text-secondary small mt-1">{{ ev.detail }}</div>
           </div>
           {% if ev.url %}
-            <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-outline-secondary">Fuente →</a>
+            <a href="{{ ev.url }}" {% if ev.url.startswith('http') %}target="_blank" rel="noopener"{% endif %} class="btn btn-sm btn-outline-secondary">{{ _('Fuente →', 'Source →') }}</a>
           {% endif %}
         </div>
         {% endfor %}
@@ -67,8 +71,8 @@
     <!-- Upcoming calendar events for this company -->
     <div class="card">
       <div class="card-header d-flex align-items-center justify-content-between">
-        <h3 class="card-title m-0">Próximas fechas</h3>
-        <a href="/journal?tab=calendario" class="btn btn-sm btn-outline-secondary">Calendario global →</a>
+        <h3 class="card-title m-0">{{ _('Próximas fechas', 'Upcoming dates') }}</h3>
+        <a href="/journal?tab=calendario" class="btn btn-sm btn-outline-secondary">{{ _('Calendario global →', 'Global calendar →') }}</a>
       </div>
       {% if view.calendar %}
       <div class="list-group list-group-flush">
@@ -90,7 +94,11 @@
       </div>
       {% else %}
       <div class="card-body small text-secondary">
-        Sin fechas próximas registradas en calendario para {{ view.ticker }}.
+        {% if current_lang() == 'en' %}
+          No upcoming dates recorded on the calendar for {{ view.ticker }}.
+        {% else %}
+          Sin fechas próximas registradas en calendario para {{ view.ticker }}.
+        {% endif %}
       </div>
       {% endif %}
     </div>
@@ -100,8 +108,8 @@
 <!-- Full-width News (up to 5 recent items) -->
 <div class="card mb-3">
   <div class="card-header d-flex align-items-center justify-content-between">
-    <h3 class="card-title m-0">Noticias</h3>
-    <span class="text-secondary small">Solo contexto · nunca disparan revisión por sí solas</span>
+    <h3 class="card-title m-0">{{ _('Noticias', 'News') }}</h3>
+    <span class="text-secondary small">{{ _('Solo contexto · nunca disparan revisión por sí solas', 'Context only · never trigger a review on their own') }}</span>
   </div>
   {% if view.news %}
   <div class="list-group list-group-flush">
@@ -121,7 +129,11 @@
   </div>
   {% else %}
   <div class="card-body small text-secondary">
-    Sin titulares recientes guardados para {{ view.ticker }}. Pulsa <strong>Actualizar todo</strong> en <a href="/">Inicio</a>.
+    {% if current_lang() == 'en' %}
+      No recent headlines saved for {{ view.ticker }}. Click <strong>Update all</strong> on <a href="/">Home</a>.
+    {% else %}
+      Sin titulares recientes guardados para {{ view.ticker }}. Pulsa <strong>Actualizar todo</strong> en <a href="/">Inicio</a>.
+    {% endif %}
   </div>
   {% endif %}
 </div>
@@ -129,18 +141,25 @@
 <!-- Full-width Resolved Events History at bottom -->
 {% if view.history_events %}
 <details class="q-detail">
-  <summary><span>Historial de eventos resueltos</span></summary>
+  <summary><span>{{ _('Historial de eventos resueltos', 'Resolved events history') }}</span></summary>
   <div class="detail-body p-0">
     <div class="list-group list-group-flush small">
       {% for ev in view.history_events %}
       <div class="list-group-item py-2 text-secondary">
         <div class="d-flex justify-content-between">
-          <span class="badge bg-secondary-lt text-secondary">{{ ev.status }}</span>
+          <span class="badge bg-secondary-lt text-secondary">{{ ev.status_label or ev.status }}</span>
           <span class="num">{{ ev.event_date }}</span>
         </div>
         <div class="mt-1">{{ ev.title }}</div>
         {% if ev.resolved_by_analysis_id %}
-          <a href="/deep/{{ ev.resolved_by_analysis_id }}/diff">Ver revisión DEEP #{{ ev.resolved_by_analysis_id }} →</a>
+          <a href="/deep/{{ ev.resolved_by_analysis_id }}/diff">{{ _('Ver revisión DEEP', 'View DEEP review') }} #{{ ev.resolved_by_analysis_id }} →</a>
+        {% endif %}
+        {% if ev.status in ('dismissed', 'resolved') %}
+        <form method="post" action="/monitoring/events/{{ ev.id }}/status" class="d-inline ms-2">
+          <input type="hidden" name="status" value="unread" />
+          <input type="hidden" name="return_to" value="/company/{{ view.ticker }}?tab=novedades" />
+          <button type="submit" class="btn btn-link btn-sm p-0" title="{{ _('Vuelve a quedar pendiente en todas las estrategias a las que afecta.', 'It becomes pending again in every strategy it affects.') }}">{{ _('Reabrir', 'Reopen') }}</button>
+        </form>
         {% endif %}
       </div>
       {% endfor %}

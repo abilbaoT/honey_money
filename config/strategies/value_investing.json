@@ -1,7 +1,18 @@
 {
   "strategy_id": "VALUE_INVESTING",
-  "strategy_version": "2.2.0",
+  "strategy_version": "2.2.2",
   "schema_version": "3",
+  "metadata": {
+    "display_name": "Value Investing",
+    "cli_key": "value-investing",
+    "aliases": ["value_investing", "value"],
+    "short": "value",
+    "color": "#2563eb",
+    "benchmark": "SPY",
+    "macro_profile": "defensive_value",
+    "order": 1,
+    "active": true
+  },
   "description": "Buscar buenos negocios consolidados comprados baratos frente a un valor prudente sin crecimiento: caja de mantenimiento estable y consistente, ROIC alto y sostenido, balance sólido y buen trato al accionista sin apalancar repartos ni infrainvertir, con valoración que descuenta SBC y reconoce la I+D como inversión.",
   "hygiene": {
     "description": "Same scope as mid_large: excludes REIT, SPAC, banks, insurance, commodities, biotech, foreign issuers and companies below 3.6 B$ market cap. Survivors form the comparison universe.",
@@ -858,17 +869,6 @@
         }
       },
       {
-        "id": "low_f_score",
-        "input": {
-          "metric": "piotroski_f_score"
-        },
-        "step": {
-          "op": "LTE",
-          "value": 2,
-          "factor": 0.8
-        }
-      },
-      {
         "id": "operating_loss",
         "input": {
           "metric": "operating_income_latest_fy_positive"
@@ -920,7 +920,8 @@
         "weight": 0.2
       }
     },
-    "ev_floor_to_market_cap": 0.5
+    "ev_floor_to_market_cap": 0.5,
+    "profitable_peer_metric": "operating_margin_ttm"
   },
   "selection": {
     "description": "Puerta FAST -> DEEP: calidad >= 70, cobertura completa y contraste 10-K limpio; combined >= 90 pasa automáticamente (tope de seguridad 10), 80 <= combined < 90 elegible manualmente, < 80 bloqueada para DEEP nuevo.",
@@ -933,6 +934,7 @@
   "exit_monitoring": {
     "description": "Referencia principal de salida validada en el estudio histórico 2012-2026 (aviso no mecánico en cartera): combined < 75 agrupa deterioro operativo y pérdida de atractivo por precio.",
     "deterioration_mode": "combined_below",
-    "combined_below": 75.0
+    "combined_below": 75.0,
+    "entry_tranche_expiry_weeks": 8
   }
 }

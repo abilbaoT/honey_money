@@ -1,5 +1,5 @@
 {
-  "version": "1.3.1",
+  "version": "1.3.7",
   "description": "Configuration for Portfolio, Watchlist, Investment Journal, New Money Assistant, fast market updates, dividend withholding defaults and portfolio risk alerts.",
   "base_currency": "EUR",
   "market": {
@@ -8,13 +8,15 @@
     "fx_fred_series": "DEXUSEU",
     "fx_fred_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}",
     "cache_max_age_hours": 6,
-    "history_years": 5
+    "history_years": 5,
+    "max_price_age_sessions": 5,
+    "max_fx_age_days": 7
   },
   "dividends": {
     "default_withholding_rate": 0.15
   },
   "trades": {
-    "default_commission_usd": 0.0,
+    "default_commission_eur": 0.0,
     "price_tolerance_pct": 0.05
   },
   "risk": {
@@ -33,7 +35,10 @@
   },
   "track_record": {
     "recent_sample_days": 30,
-    "optimistic_base_upside": 0.45
+    "optimistic_base_upside": 0.45,
+    "match_tolerance_days": 21,
+    "fcf_match_tolerance_days": 15,
+    "bias_neutral_band": 0.02
   },
   "journal": {
     "lessons": {
@@ -45,19 +50,20 @@
       "early_return_no_benchmark_min": 0.20
     },
     "exit_reasons": [
-      {"id": "tesis_debilitada_rota", "label": "Tesis debilitada / rota"},
-      {"id": "precio_sobre_valor", "label": "Precio por encima de valor"},
-      {"id": "mejor_alternativa", "label": "Mejor alternativa"},
-      {"id": "rebalanceo_peso", "label": "Rebalanceo por peso"},
-      {"id": "error_analisis", "label": "Error de análisis"},
-      {"id": "liquidez", "label": "Liquidez"}
+      {"id": "tesis_debilitada_rota", "label": "Tesis debilitada / rota", "label_en": "Weakened / broken thesis"},
+      {"id": "precio_sobre_valor", "label": "Precio por encima de valor", "label_en": "Price above estimated value"},
+      {"id": "overextension_step1", "label": "Sobreextensión · reducción del primer escalón", "label_en": "Overextension · step 1 reduction"},
+      {"id": "mejor_alternativa", "label": "Mejor alternativa", "label_en": "Better alternative"},
+      {"id": "rebalanceo_peso", "label": "Rebalanceo por peso", "label_en": "Position weight rebalancing"},
+      {"id": "error_analisis", "label": "Error de análisis", "label_en": "Analysis error"},
+      {"id": "liquidez", "label": "Liquidez", "label_en": "Liquidity need"}
     ],
     "note_tags": [
-      {"id": "reflexion", "label": "Reflexión"},
-      {"id": "tesis", "label": "Tesis"},
-      {"id": "resultados", "label": "Resultados"},
-      {"id": "riesgo", "label": "Riesgo"},
-      {"id": "entrada_salida", "label": "Entrada / salida"}
+      {"id": "reflexion", "label": "Reflexión", "label_en": "Reflection"},
+      {"id": "tesis", "label": "Tesis", "label_en": "Thesis"},
+      {"id": "resultados", "label": "Resultados", "label_en": "Earnings"},
+      {"id": "riesgo", "label": "Riesgo", "label_en": "Risk"},
+      {"id": "entrada_salida", "label": "Entrada / salida", "label_en": "Entry / exit"}
     ],
     "post_sale_horizons_days": [182, 365],
     "closed_price_tracking_days": 400
@@ -68,12 +74,5 @@
     "max_target_position_weight": 0.50,
     "max_thesis_alert_level": 1,
     "near_full_position_pct": 0.95
-  },
-  "strategies": {
-    "VALUE_INVESTING": "Value Investing",
-    "MID_LARGE_COMPOUNDER": "Compounders",
-    "SMALL_CAP_ASYMMETRY": "Small Caps",
-    "EXTERNAL": "Externa (sin análisis)",
-    "UNASSIGNED": "Externa (sin análisis)"
   }
 }

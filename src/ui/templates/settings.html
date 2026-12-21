@@ -5,12 +5,12 @@
 {% set cur_tab = active_tab|default('general') %}
 
 <!-- 2 clean tabs: Tus ajustes | Calidad de datos SEC -->
-<nav class="hm-tabs" role="tablist" aria-label="Secciones de ajustes">
+<nav class="hm-tabs" role="tablist" aria-label="{{ _('Secciones de ajustes', 'Settings sections') }}">
   <a href="/settings?tab=general" class="hm-tab {% if cur_tab == 'general' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'general' else 'false' }}">
-    Tus ajustes
+    {{ _('Tus ajustes', 'Your settings') }}
   </a>
   <a href="/settings?tab=datos" class="hm-tab {% if cur_tab == 'datos' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'datos' else 'false' }}">
-    Calidad de datos SEC
+    {{ _('Calidad de datos SEC', 'SEC data quality') }}
     {% if view.pending_proposals %}
       <span class="hm-tab-count" style="background:var(--fed-amber-bg);color:var(--fed-amber);">{{ view.pending_proposals|length }}</span>
     {% endif %}
@@ -20,17 +20,26 @@
 {% if cur_tab == 'datos' %}
 <!-- ==================== TAB 2: CALIDAD DE DATOS SEC ==================== -->
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 small text-secondary">
-  <span>Versión de catálogo de extracción SEC: <strong class="text-body">v{{ view.financial_data_version }}</strong></span>
+  <span>{{ _('Versión de catálogo de extracción SEC:', 'SEC extraction catalog version:') }} <strong class="text-body">v{{ view.financial_data_version }}</strong></span>
   {% if view.no_model_why %}
-    <span class="fed-pill fed-pill-none">Revisión con LLM: {{ view.no_model_why }}</span>
+    <span class="fed-pill fed-pill-none">{{ _('Revisión con LLM:', 'LLM review:') }} {{ view.no_model_why }}</span>
   {% endif %}
 </div>
 
+{% if view.maintenance.protected_excess_mb %}
+<div class="alert alert-warning">{{ _('Exceso de caché por archivos protegidos o recientes', 'Cache over budget due to recent or protected files') }} · {{ view.maintenance.protected_excess_mb }} MB · {{ view.maintenance.last_run_date }}</div>
+{% endif %}
+<details class="card card-body mb-3">
+  <summary>{{ _('Desdoblamientos', 'Splits') }} · {{ view.splits.scan_failures|length }} {{ _('fallos de escaneo', 'scan failures') }} · {{ view.splits.discrepancy_count }} {{ _('divergencias', 'discrepancies') }}</summary>
+  {% if not view.splits.registry_present %}{{ _('Registro no disponible', 'Registry unavailable') }}{% endif %}
+  {% for cik, reason in view.splits.scan_failures.items() %}<div>{{ cik }} · {{ reason }}</div>{% endfor %}
+  {% for item in view.splits['items'] %}<div>{{ item.ticker }} · {{ item.cik }} · {{ item.kind }} · {{ item.date }} · {{ item.detail }}</div>{% endfor %}
+</details>
 <div id="settings-job-banner" class="mb-2"></div>
 
 <div class="card mb-4">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title m-0">Propuestas pendientes de etiquetas XBRL ({{ view.pending_proposals|length }})</h3>
+    <h3 class="card-title m-0">{{ _('Propuestas pendientes de etiquetas XBRL', 'Pending XBRL tag proposals') }} ({{ view.pending_proposals|length }})</h3>
   </div>
   {% if view.pending_proposals %}
   <div class="list-group list-group-flush">
@@ -46,12 +55,12 @@
         <span class="text-secondary small num">#{{ p.id }}</span>
       </div>
       <div class="small mb-2">
-        <strong>Causa:</strong> {{ p.cause or '—' }}
+        <strong>{{ _('Causa:', 'Cause:') }}</strong> {{ p.cause or '—' }}
         {% if p.how %}<div class="text-secondary mt-1">{{ p.how }}</div>{% endif %}
       </div>
       <form method="post" action="/settings/health/proposal/{{ p.id }}/decide" class="row g-2 align-items-end mt-1">
         <div class="col-md-2">
-          <label class="form-label small mb-1">Tipo</label>
+          <label class="form-label small mb-1">{{ _('Tipo', 'Type') }}</label>
           <select name="prop_type" class="form-select form-select-sm">
             {% for t in ['add_tag', 'custom_pattern', 'imputation', 'leave_out'] %}
               <option value="{{ t }}" {% if p.type == t %}selected{% endif %}>{{ t }}</option>
@@ -59,21 +68,21 @@
           </select>
         </div>
         <div class="col-md-3">
-          <label class="form-label small mb-1">Concepto</label>
+          <label class="form-label small mb-1">{{ _('Concepto', 'Concept') }}</label>
           <select name="concept" class="form-select form-select-sm">
-            <option value="{{ p.concept }}">{{ p.concept or '(ninguno)' }}</option>
+            <option value="{{ p.concept }}">{{ p.concept or _('(ninguno)', '(none)') }}</option>
             {% for con in view.concepts if con != p.concept %}
               <option value="{{ con }}">{{ con }}</option>
             {% endfor %}
           </select>
         </div>
         <div class="col-md-4">
-          <label class="form-label small mb-1">Etiqueta citada</label>
+          <label class="form-label small mb-1">{{ _('Etiqueta citada', 'Cited tag') }}</label>
           <input type="text" name="tag" value="{{ p.tag or '' }}" class="form-control form-control-sm font-monospace" />
         </div>
         <div class="col-md-3 d-flex gap-2">
-          <button type="submit" name="action" value="accept" class="btn btn-sm btn-primary flex-grow-1">Aceptar</button>
-          <button type="submit" name="action" value="reject" class="btn btn-sm btn-outline-danger">Rechazar</button>
+          <button type="submit" name="action" value="accept" class="btn btn-sm btn-primary flex-grow-1">{{ _('Aceptar', 'Accept') }}</button>
+          <button type="submit" name="action" value="reject" class="btn btn-sm btn-outline-danger">{{ _('Rechazar', 'Reject') }}</button>
         </div>
       </form>
     </div>
@@ -81,7 +90,7 @@
   </div>
   {% else %}
   <div class="card-body text-secondary small">
-    No hay propuestas pendientes en este momento.
+    {{ _('No hay propuestas pendientes en este momento.', 'There are no pending proposals at this time.') }}
   </div>
   {% endif %}
 </div>
@@ -94,19 +103,19 @@
         <div class="card-header d-flex flex-wrap align-items-start justify-content-between gap-2">
           <div class="min-w-0">
             <h3 class="card-title m-0" style="font-size: 0.96rem;">{{ r.strategy_id|strategy }}</h3>
-            <div class="text-secondary small num">Corte {{ r.cutoff }}</div>
+            <div class="text-secondary small num">{{ _('Corte', 'Cutoff') }} {{ r.cutoff }}</div>
           </div>
           <span class="fed-pill fed-pill-{{ r.review_color }}">{{ r.review_status_es }}</span>
         </div>
         <div class="card-body">
           <div class="d-flex justify-content-between small mb-2">
-            <span>Sin dato: <strong class="num">{{ r.companies }}</strong></span>
-            <span>Regresiones: <strong class="num {% if r.regressions_count > 0 %}text-danger{% endif %}">{{ r.regressions_count }}</strong></span>
+            <span>{{ _('Sin dato:', 'Missing data:') }} <strong class="num">{{ r.companies }}</strong></span>
+            <span>{{ _('Regresiones:', 'Regressions:') }} <strong class="num {% if r.regressions_count > 0 %}text-danger{% endif %}">{{ r.regressions_count }}</strong></span>
           </div>
           {% if r.categories %}
           <table class="table table-sm mb-2">
             <thead>
-              <tr><th>Categoría</th><th class="text-end">Ahora</th><th class="text-end">Antes</th></tr>
+              <tr><th>{{ _('Categoría', 'Category') }}</th><th class="text-end">{{ _('Ahora', 'Now') }}</th><th class="text-end">{{ _('Antes', 'Before') }}</th></tr>
             </thead>
             <tbody>
               {% for cat in r.categories %}
@@ -131,8 +140,8 @@
             <input type="hidden" name="run_name" value="{{ r.run_name }}" />
             <input type="hidden" name="inline_banner" value="1" />
             <button type="submit" class="btn btn-sm btn-outline-primary w-100"
-                    {% if not llm_enabled %}disabled title="Activa el modo con LLM para lanzar la revisión de calidad con LLM"{% endif %}>
-              Revisar calidad con LLM{% if not llm_enabled %} (requiere LLM){% endif %}
+                    {% if not llm_enabled %}disabled title="{{ _('Activa el modo con LLM para lanzar la revisión de calidad con LLM', 'Enable LLM mode to run the LLM quality review') }}"{% endif %}>
+              {{ _('Revisar calidad con LLM', 'Review quality with LLM') }}{% if not llm_enabled %} {{ _('(requiere LLM)', '(requires LLM)') }}{% endif %}
             </button>
           </form>
         </div>
@@ -141,19 +150,19 @@
     {% endfor %}
   {% else %}
   <div class="col-12">
-    <div class="card"><div class="card-body text-secondary small">Todavía no hay informes de calidad de datos registrados.</div></div>
+    <div class="card"><div class="card-body text-secondary small">{{ _('Todavía no hay informes de calidad de datos registrados.', 'No data quality reports recorded yet.') }}</div></div>
   </div>
   {% endif %}
 </div>
 
 {% if view.decided_proposals %}
 <details class="q-detail">
-  <summary><span>Historial de propuestas decididas ({{ view.decided_proposals|length }})</span></summary>
+  <summary><span>{{ _('Historial de propuestas decididas', 'History of decided proposals') }} ({{ view.decided_proposals|length }})</span></summary>
   <div class="detail-body p-0">
     <div class="table-responsive">
       <table class="table table-sm table-vcenter mb-0">
         <thead>
-          <tr><th>#</th><th>Ticker</th><th>Categoría</th><th>Etiqueta</th><th>Estado</th><th>Fecha</th></tr>
+          <tr><th>#</th><th>Ticker</th><th>{{ _('Categoría', 'Category') }}</th><th>{{ _('Etiqueta', 'Tag') }}</th><th>{{ _('Estado', 'Status') }}</th><th>{{ _('Fecha', 'Date') }}</th></tr>
         </thead>
         <tbody>
           {% for d in view.decided_proposals %}
@@ -162,7 +171,7 @@
             <td><strong>{{ d.ticker }}</strong></td>
             <td class="small">{{ d.category_label }}</td>
             <td class="small font-monospace">{{ d.type }} {{ d.concept }} {{ d.tag }}</td>
-            <td><span class="fed-pill {% if d.status == 'accepted' %}fed-pill-green{% else %}fed-pill-none{% endif %}">{{ 'Aceptada' if d.status == 'accepted' else 'Rechazada' }}</span></td>
+            <td><span class="fed-pill {% if d.status == 'accepted' %}fed-pill-green{% else %}fed-pill-none{% endif %}">{{ _('Aceptada', 'Accepted') if d.status == 'accepted' else _('Rechazada', 'Rejected') }}</span></td>
             <td class="num small">{{ d.decided_at[:10] if d.decided_at else '—' }}</td>
           </tr>
           {% endfor %}
@@ -175,10 +184,43 @@
 
 {% else %}
 <!-- ==================== TAB 1: TUS AJUSTES (compact with (i) toggletips) ==================== -->
+{% if legacy_commission %}
+<form method="post" action="/settings/commission-currency" class="card mb-4 border-warning" id="legacy-commission">
+  <div class="card-body">
+    <h3 class="card-title mb-2">{{ _('Comisión por defecto guardada en dólares', 'Default commission saved in dollars') }}</h3>
+    <p class="small mb-2">
+      {{ _('Una versión anterior guardó tu comisión por defecto como', 'An earlier version saved your default commission as') }}
+      <strong class="num">{{ legacy_commission.usd|usd(2) }}</strong>.
+      {{ _('Se sigue aplicando en dólares, sin convertirla, hasta que confirmes aquí tu preferencia en euros. Después, cada operación nueva convierte la comisión en euros con su propio tipo de cambio; las ya registradas no cambian.', 'It is still applied in dollars, unconverted, until you confirm your preference in euros here. Then each new trade converts the euro commission with its own exchange rate; trades already recorded do not change.') }}
+    </p>
+    <p class="small text-secondary mb-2">
+      {% if legacy_commission.eur is not none %}
+      {{ _('Vista previa:', 'Preview:') }} <span class="num">{{ legacy_commission.usd|usd(2) }} ≈ {{ legacy_commission.eur|eur(2) }}</span>
+      ({{ _('EUR/USD', 'EUR/USD') }} <span class="num">{{ legacy_commission.fx|num(4) }}</span> {{ _('del', 'on') }} {{ legacy_commission.fx_date }}).
+      {% else %}
+      {{ _('Sin tipo de cambio descargado: escribe el importe en euros que quieras usar.', 'No exchange rate downloaded: type the euro amount you want to use.') }}
+      {% endif %}
+    </p>
+    <div class="d-flex flex-wrap align-items-end gap-2">
+      <div class="input-group input-group-sm" style="max-width: 180px;">
+        <input type="text" inputmode="decimal" name="amount_eur" class="form-control num text-end" required
+               value="{{ '%.2f'|format(legacy_commission.eur) if legacy_commission.eur is not none else '' }}"
+               aria-label="{{ _('Comisión por defecto en euros', 'Default commission in euros') }}" />
+        <span class="input-group-text">€</span>
+      </div>
+      <button type="submit" class="btn btn-sm btn-warning">{{ _('Confirmar en euros', 'Confirm in euros') }}</button>
+    </div>
+  </div>
+</form>
+{% endif %}
 <form method="post" action="/settings/user" class="card mb-4">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title m-0">Preferencias</h3>
+    <h3 class="card-title m-0">{{ _('Preferencias', 'Preferences') }}</h3>
+    {% if current_lang() == 'en' %}
+    <span class="text-secondary small">Hover or click <span class="hm-tip-btn" style="cursor:default;pointer-events:none;margin:0 2px;vertical-align:-1px;" aria-hidden="true">i</span> to see the explanation and default value</span>
+    {% else %}
     <span class="text-secondary small">Pasa o pulsa en <span class="hm-tip-btn" style="cursor:default;pointer-events:none;margin:0 2px;vertical-align:-1px;" aria-hidden="true">i</span> para ver la explicación y el valor por defecto</span>
+    {% endif %}
   </div>
   <div class="card-body">
     {% for group, items in user.groups.items() %}
@@ -186,14 +228,30 @@
       <div class="row g-3">
         {% for s in items %}
           {% set tip_def = (s.default_shown ~ (' ' ~ s.unit if s.unit else '')) if (s.kind != 'choice' and s.default_shown) else '' %}
-          {% set tip_txt = s.help or 'Deja el campo vacío para volver al valor por defecto.' %}
+          {% set tip_txt = s.help or _('Deja el campo vacío para volver al valor por defecto.', 'Leave the field blank to revert to the default value.') %}
+          {% if s.kind == 'strategy_weights' %}
+          <div class="col-12">
+            <label class="form-label small fw-medium mb-1 d-flex align-items-center flex-wrap gap-1" for="us-{{ s.key }}">
+              <span>{{ s.label }}</span>
+              {% if s.help or tip_def %}
+                {{ info_tip('tip-set-' ~ s.key, tip_txt, tip_def) }}
+              {% endif %}
+              {% if s.overridden %}<span class="fed-pill fed-pill-gold ms-1" style="font-size:0.65rem;padding:0.08rem 0.42rem;">{{ _('personalizado', 'custom') }}</span>{% endif %}
+            </label>
+            <div class="input-group input-group-sm" style="max-width:300px;">
+              <input type="text" inputmode="decimal" name="{{ s.key }}" id="us-{{ s.key }}"
+                     value="{{ s.shown }}" placeholder="{{ s.default_shown }}" class="form-control num" />
+              {% if s.unit %}<span class="input-group-text">{{ s.unit }}</span>{% endif %}
+            </div>
+          </div>
+          {% else %}
           <div class="col-12 col-md-6 col-xl-4">
             <label class="form-label small fw-medium mb-1 d-flex align-items-center flex-wrap gap-1" for="us-{{ s.key }}">
               <span>{{ s.label }}</span>
               {% if s.help or tip_def %}
                 {{ info_tip('tip-set-' ~ s.key, tip_txt, tip_def) }}
               {% endif %}
-              {% if s.overridden %}<span class="fed-pill fed-pill-gold ms-auto" style="font-size:0.65rem;padding:0.08rem 0.42rem;">personalizado</span>{% endif %}
+              {% if s.overridden %}<span class="fed-pill fed-pill-gold ms-auto" style="font-size:0.65rem;padding:0.08rem 0.42rem;">{{ _('personalizado', 'custom') }}</span>{% endif %}
             </label>
             {% if s.kind == 'choice' %}
               <select name="{{ s.key }}" id="us-{{ s.key }}" class="form-select form-select-sm">
@@ -210,36 +268,48 @@
             {% endif %}
             {% if s.key == 'deep_llm_mode' and s.value == 'none' %}
               <details class="mt-1 small">
-                <summary class="text-warning" style="cursor:pointer;">Qué no se detecta sin LLM</summary>
+                <summary class="text-warning" style="cursor:pointer;">{{ _('Qué no se detecta sin LLM', 'What is not detected without LLM') }}</summary>
                 <ul class="text-secondary mt-1 mb-0 ps-3">{% for r in no_llm_blind_spots %}<li>{{ r }}</li>{% endfor %}</ul>
               </details>
             {% endif %}
           </div>
+          {% endif %}
         {% endfor %}
       </div>
     {% endfor %}
   </div>
   <div class="card-footer d-flex flex-wrap gap-2 justify-content-between">
-    <button type="submit" class="btn btn-primary btn-sm px-3">Guardar ajustes</button>
+    <button type="submit" class="btn btn-primary btn-sm px-3">{{ _('Guardar ajustes', 'Save settings') }}</button>
     <button type="submit" formaction="/settings/user/reset" class="btn btn-outline-danger btn-sm"
-            {% if not user.any_overridden %}disabled title="Ya estás usando los valores por defecto"{% endif %}
-            onclick="return confirm('¿Restablecer todos los valores por defecto? También se reiniciará la liquidez.');">
-      Restablecer por defecto
+            {% if not user.any_overridden %}disabled title="{{ _('Ya estás usando los valores por defecto', 'You are already using the default values') }}"{% endif %}
+            onclick="return confirm('{{ _('¿Restablecer todos los valores por defecto? También se reiniciará la liquidez.', 'Reset all settings to defaults? Cash balance will also be reset.') }}');">
+      {{ _('Restablecer por defecto', 'Reset to defaults') }}
     </button>
   </div>
 </form>
 
 <!-- Backup download + restore -->
+<details class="card card-body mb-3">
+  <summary>{{ _('Contenido de la copia portátil', 'Portable backup contents') }} · {{ inventory.accepted }} {{ _('decisiones de calidad aceptadas', 'accepted quality decisions') }}</summary>
+  <ul>{% for name, size in inventory.files.items() %}<li>{{ name }} · {{ size }} B</li>{% endfor %}</ul>
+  {% if inventory.missing %}{{ _('Sin archivos', 'No files') }} · {{ inventory.missing|join(', ') }}{% endif %}
+</details>
+<p class="text-secondary small">{{ _('Ambas copias conservan las citas y las decisiones de calidad. El ZIP también reemplaza estrategias propias, perfiles, borradores y resultados. No incluye credenciales, tareas transitorias, colas, registros ni cachés. Para recalcular necesitas las fuentes originales o conexión a SEC y proveedores de mercado.', 'Both backups preserve quotes and quality decisions. ZIP also replaces custom strategies, profiles, drafts and results. Credentials, transient tasks, queues, logs and caches are excluded. Recalculation requires the original sources or access to SEC and market providers.') }}</p>
 <div class="row row-cards">
   <div class="col-md-6">
     <div class="card h-100">
       <div class="card-body d-flex flex-column justify-content-between gap-3">
         <div>
-          <h3 class="card-title mb-1">Descargar copia de seguridad</h3>
+          <h3 class="card-title mb-1">{{ _('Descargar copia de seguridad', 'Download backup') }}</h3>
+          {% if current_lang() == 'en' %}
+          <div class="text-secondary small">Saves your portfolio, trades, Watchlist, analyses, journal, and settings into a <code>.db</code> file.</div>
+          {% else %}
           <div class="text-secondary small">Guarda en un fichero <code>.db</code> tu cartera, operaciones, Watchlist, análisis, diario y ajustes.</div>
+          {% endif %}
         </div>
         <div>
-          <a href="/settings/backup" class="btn btn-outline-primary btn-sm">Descargar copia (.db)</a>
+          <a href="/settings/portable" class="btn btn-primary btn-sm">{{ _('Copia portátil (.zip)', 'Portable backup (.zip)') }}</a>
+          <a href="/settings/backup" class="btn btn-outline-primary btn-sm">{{ _('Descargar copia (.db)', 'Download backup (.db)') }}</a>
         </div>
       </div>
     </div>
@@ -248,17 +318,56 @@
     <div class="card h-100">
       <div class="card-body d-flex flex-column justify-content-between gap-3">
         <div>
-          <h3 class="card-title mb-1">Restaurar copia de seguridad</h3>
-          <div class="text-secondary small">Comprueba la integridad del fichero y guarda automáticamente un respaldo de tu base actual antes de reemplazarla.</div>
+          <h3 class="card-title mb-1">{{ _('Restaurar copia de seguridad', 'Restore backup') }}</h3>
+          <div class="text-secondary small">{{ _('Comprueba la integridad del fichero y guarda automáticamente un respaldo de tu base actual antes de reemplazarla.', 'Verifies file integrity and automatically saves a backup of your current database before replacing it.') }}</div>
         </div>
-        <form method="post" action="/settings/restore" enctype="multipart/form-data" class="d-flex flex-wrap align-items-center gap-2"
-              onsubmit="return confirm('¿Restaurar esta copia de seguridad? Se guardará antes un respaldo automático de tus datos actuales.');">
-          <input type="file" name="backup_file" accept=".db,.sqlite,.sqlite3" class="form-control form-control-sm" style="max-width:260px;" required />
-          <button type="submit" class="btn btn-primary btn-sm">Restaurar</button>
+        <form id="restore-form" method="post" action="/settings/restore" enctype="multipart/form-data" class="d-flex flex-wrap align-items-center gap-2"
+              onsubmit="return confirm('{{ _('¿Restaurar esta copia de seguridad? Se guardará antes un respaldo automático de tus datos actuales.', 'Restore this backup? An automatic backup of your current data will be saved first.') }}');">
+          <input type="file" name="backup_file" aria-label="{{ _('Copia de seguridad (.db, .zip)', 'Backup file (.db, .zip)') }}" accept=".zip,.db,.sqlite,.sqlite3" class="form-control form-control-sm" style="max-width:260px;" required />
+          <div class="w-100 small text-break" id="restore-preview" role="status"></div>
+          <button type="submit" disabled class="btn btn-primary btn-sm">{{ _('Restaurar', 'Restore') }}</button>
         </form>
       </div>
     </div>
   </div>
 </div>
+{% if copies %}
+<details class="card card-body mt-3">
+  <summary>{{ _('Copias anteriores', 'Previous backups') }} ({{ copies|length }})</summary>
+  {% for name, item in copies.items() %}
+  <form method="post" action="/settings/delete-backup" class="d-flex flex-wrap gap-2 my-2 align-items-center"
+        onsubmit="return confirm('{{ _('¿Eliminar esta copia definitivamente?', 'Permanently remove this backup?') }}')">
+    <span class="text-break">{{ name }} · {{ item.date }} · {{ item.size }} B</span>
+    <button class="btn btn-sm btn-outline-danger" name="name" value="{{ name }}">{{ _('Eliminar', 'Delete') }}</button>
+  </form>
+  {% endfor %}
+</details>
+{% endif %}
+<script>
+(function () {
+  const form = document.getElementById('restore-form');
+  const preview = document.getElementById('restore-preview');
+  const submit = form.querySelector('button');
+  form.backup_file.addEventListener('change', async function () {
+    const file = this.files[0];
+    submit.disabled = true;
+    preview.textContent = "{{ _('Comprobando…', 'Checking…') }}";
+    try {
+      const result = await fetch('/settings/preview', {method:'POST', body:new FormData(form)});
+      const info = await result.json();
+      if (this.files[0] !== file) return;
+      if (!result.ok) throw new Error(info.error);
+      const lines = Object.entries(info.files).map(([name,size]) => name + ' · ' + size + ' B');
+      lines.push("{{ _('Decisiones aceptadas', 'Accepted decisions') }} · " + info.accepted);
+      if (info.missing.length) lines.push("{{ _('Sin archivos', 'No files') }} · " + info.missing.join(', '));
+      preview.style.whiteSpace = 'pre-line';
+      preview.textContent = lines.join('\n');
+      submit.disabled = false;
+    } catch (e) {
+      preview.textContent = e.message;
+    }
+  });
+})();
+</script>
 {% endif %}
 {% endblock %}

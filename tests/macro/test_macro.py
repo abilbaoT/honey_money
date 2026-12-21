@@ -10,6 +10,13 @@ def _make_series(values, end_date="2026-11-27"):
     return [((d0 - timedelta(days=n - 1 - i)).isoformat(), float(v)) for i, v in enumerate(values)]
 
 
+def _complete(series):
+    # Reports need every decisive source, even in tests targeting only one signal.
+    inputs = {k: _make_series([v] * 260) for k, v in
+              dict(qqq=400, iwm=200, spy=500, vix=18, vix3m=19, ccc_oas=7).items()}
+    return {**inputs, **series}
+
+
 def test_panic_and_credit_stress_triggers_watchlist_and_reduces_small_caps():
     cfg = macro_cfg.load()
     n = 260
@@ -26,7 +33,7 @@ def test_panic_and_credit_stress_triggers_watchlist_and_reduces_small_caps():
         "vix3m": _make_series([20.0] * (n - 5) + [30.0] * 5),
         "spy": _make_series(spy_vals),
     }
-    snap = engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+    snap = engine.evaluate(_complete(series), "2026-11-27", internal={}, cfg=cfg)
     assert snap["rates"]["level"] == "altos"
     assert snap["credit"]["state"] == "estres"
     assert snap["credit"]["sharp_widening_1m"] is True
@@ -67,7 +74,7 @@ def test_complacency_low_rates_relaxed_credit_tilts_toward_growth_and_small():
         "VALUE_INVESTING": {"strategy_version": "2.0.0", "data_cutoff": "2026-11-22", "survivors": 546,
                             "selected_valuation_median": 95.4, "deep_analysed": 3, "deep_weighted_return_median": 0.127},
     }
-    snap = engine.evaluate(series, "2026-11-27", internal=internal, cfg=cfg)
+    snap = engine.evaluate(_complete(series), "2026-11-27", internal=internal, cfg=cfg)
     assert snap["rates"]["level"] == "bajos"
     assert snap["rates"]["trend_3m"] == "bajando"
     assert snap["credit"]["state"] == "relajado"
@@ -90,7 +97,8 @@ def test_empty_series_does_not_crash():
     assert snap["credit"]["state"] == "sin_dato"
     assert snap["tactical"]["alert_level"] == 0
     assert abs(sum(snap["allocation"]["suggested_weights"].values()) - 1.0) < 1e-6
-    assert "Contexto de mercado" in report.render_markdown(snap)
+    assert "Lectura incompleta" in report.render_markdown(snap)
+    assert "Aviso Macro nivel" not in report.render_markdown(snap)
 
 
 def test_credit_3m_jump_triggers_alert_and_watchlist_even_in_normal_level():
@@ -108,7 +116,7 @@ def test_credit_3m_jump_triggers_alert_and_watchlist_even_in_normal_level():
         "vix3m": _make_series([20.0] * n),
         "spy": _make_series([500.0] * n),
     }
-    snap = engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+    snap = engine.evaluate(_complete(series), "2026-11-27", internal={}, cfg=cfg)
     assert snap["credit"]["state"] == "normal"
     assert snap["credit"]["sharp_widening_1m"] is False
     assert snap["credit"]["sharp_widening_3m"] is True
@@ -134,7 +142,7 @@ def test_explain_validator_and_filler_enforce_grounding_and_citations():
         "vix3m": _make_series([23.8] * n),
         "spy": _make_series([730.0] * n),
     }
-    snap = engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+    snap = engine.evaluate(_complete(series), "2026-11-27", internal={}, cfg=cfg)
     vals = explain.markers(snap, cfg)
     headlines = [
         {"id": "N1", "date": "2026-11-27", "source": "Reuters", "headline": "Oil rises on geopolitical talks", "summary": "..."},
@@ -280,7 +288,7 @@ def test_fetch_csv_merge_preserves_history_and_short_history_is_flagged(tmp_path
 
     # Short history (<5y) gets marked with (3a*) in report so rolling vendor percentiles never mislead
     short_hy = _make_series([3.0 + (i % 10) * 0.05 for i in range(400)], end_date="2026-11-27")
-    snap = engine.evaluate({"hy_oas": short_hy}, "2026-11-27", internal={})
+    snap = engine.evaluate(_complete({"hy_oas": short_hy}), "2026-11-27", internal={})
     assert snap["credit"]["hy_oas"]["short_history"] is True
     assert "a*)" in report.render_markdown(snap)
 
@@ -373,3 +381,102 @@ def test_bbb_spread_alone_can_put_credit_in_stress():
     tense = engine._evaluate_credit(calm_hy, {"value": th["bbb_tense"]}, none, none, cfg)
     assert stressed["state"] == "estres"
     assert tense["state"] == "tenso"
+
+
+def test_macro_snapshot_uses_only_comparable_observations_and_unrounded_thresholds():
+    day = "2026-11-27"
+    raw = {"vix": [(day, 20.399), ("2026-11-30", 45)], "vix3m": [(day, 20)],
+           "spy": [("2026-11-26", 100), (day, 90.001)]}
+    snap = engine.evaluate(raw, day, internal={})
+    assert snap["technical_contract"]["alert_level"] == 0
+    raw["vix"].append((day, 20.4))
+    assert engine.evaluate(raw, day, internal={})["technical_contract"]["alert_level"] == 2
+    raw["vix3m"] = [("2026-11-20", 15)]
+    assert engine.evaluate(raw, day, internal={})["technical_contract"]["alert_level"] == 0
+    assert engine._relative_return([("a", 100), ("b", 200), ("c", 110)], [("a", 50), ("c", 55)], 1) == 0
+
+
+def test_alert_transitions_and_disabled_thermometer():
+    for value, expected in [(21.99, 0), (22, 1), (27.99, 1), (28, 2), (39.99, 2), (40, 3), (18, 0)]:
+        data = {"vix": _make_series([value])}
+        base = engine.evaluate(data, "2026-11-27", internal={})
+        extreme = engine.evaluate(data, "2026-11-27", internal={
+            "VALUE_INVESTING": {"deep_analysed": 100, "deep_weighted_return_median": 1.0}})
+        assert base["allocation"] == extreme["allocation"]
+        assert base["technical_contract"]["alert_level"] == expected
+        assert base["technical_contract"]["stressed_tranches"] == (expected >= 2)
+
+
+def test_credit_reason_identifies_ccc_when_hy_is_flat():
+    data = {"ccc_oas": _make_series([8] * 64 + [9.5], "2026-11-25"), "hy_oas": _make_series([4] * 65, "2026-11-25")}
+    tactical = engine.evaluate(data, "2026-11-27", internal={})["tactical"]
+    assert tactical["alert_level"] == 1 and "CCC" in tactical["note"]
+
+
+def test_english_alert_identifies_credit_and_index():
+    from src import i18n
+
+    with i18n.language_context("en"):
+        raw = _alert_series(18., spy_drop=.12, hy_jump=1.5)
+        note = engine.evaluate(raw, "2026-11-27", internal={})["tactical"]["note"]
+        assert "S&P 500" in note and "widening" in note and "corrección" not in note
+
+
+def test_update_without_reading_keeps_the_days_llm_reading_only_while_its_figures_hold(tmp_path, monkeypatch):
+    """Home's update (no LLM) or an assistant without answer must not erase the day's published reading,
+    and must not keep it once the figures it was written on change."""
+    from src import db, state
+
+    monkeypatch.setattr(db, "db_path", lambda: tmp_path / "federales.db")
+    cfg = macro_cfg.load()
+    n = 260
+
+    def snap_with(vix):
+        series = {
+            "us10y": _make_series([4.85] * n), "us10y_real": _make_series([2.70] * n),
+            "curve_10y_2y": _make_series([0.25] * n), "hy_oas": _make_series([3.0] * n),
+            "bbb_oas": _make_series([1.25] * n), "vix": _make_series([vix] * n),
+            "vix3m": _make_series([vix + 1] * n), "spy": _make_series([730.0] * n),
+        }
+        return engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+
+    first = snap_with(18.0)
+    reading = {"plain_reading": "Calm market.", "events_and_risks": [], "scenario_triggers": []}
+    first.update(explain_status="done", llm_commentary=reading, explain_llm_key="k1", explain_basis=explain.basis(first))
+    conn = db.connect()
+    state.save_macro_snapshot(conn, first, charts={})
+    conn.close()
+
+    same = snap_with(18.0)
+    same["explain_status"] = "off"
+    engine._keep_same_day_reading(same)
+    assert same["llm_commentary"] == reading and same["explain_status"] == "done"
+
+    moved = snap_with(31.0)
+    moved["explain_status"] = "waiting"
+    engine._keep_same_day_reading(moved)
+    assert "llm_commentary" not in moved and moved["explain_status"] == "waiting"
+
+
+def test_reading_markers_use_the_number_format_of_the_reading_language():
+    from src import i18n
+
+    cfg = macro_cfg.load()
+    n = 260
+    series = {
+        "us10y": _make_series([4.0] * 200 + [4.9] * 60), "us10y_real": _make_series([2.8] * n),
+        "curve_10y_2y": _make_series([0.2] * n), "hy_oas": _make_series([2.7] * 196 + [3.7] * 64),
+        "bbb_oas": _make_series([1.2] * n), "vix": _make_series([20.4] * n), "vix3m": _make_series([22.0] * n),
+        "spy": _make_series([719.1] * n),
+    }
+    snap = engine.evaluate(series, "2026-11-27", internal={}, cfg=cfg)
+    with i18n.language_context("es"):
+        es = explain.markers(snap, cfg)
+    with i18n.language_context("en"):
+        en = explain.markers(snap, cfg)
+    import re
+
+    assert re.fullmatch(r"[+-]\d+,\d\d puntos", es["M:hy_chg_3m"]) and es["M:spy"] == "719,10 $"
+    assert re.fullmatch(r"[+-]\d+\.\d\d pts", en["M:hy_chg_3m"]) and en["M:spy"] == "$719.10"
+    assert es["M:vix_pctl"].startswith("percentil ") and en["M:vix_pctl"].startswith("percentile ")
+    assert not any("," in v or "puntos" in v or v.endswith(" $") for v in en.values())

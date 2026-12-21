@@ -1,5 +1,5 @@
 {
-  "version": "1.2.2",
+  "version": "1.3.4",
   "description": "Deterministic monitoring triggers for «Revisar DEEP», incremental SEC/Insiders detection, Finnhub context news and unified calendar settings.",
   "triggers": {
     "results": {
@@ -41,12 +41,25 @@
         "4.02": "Reexpresión contable",
         "5.02": "Cambio en dirección o consejo"
       },
+      "item_labels_en": {
+        "1.01": "Material definitive agreement",
+        "1.02": "Termination of material agreement",
+        "2.01": "Significant acquisition or disposition",
+        "2.02": "Financial results",
+        "2.04": "Debt event or accelerated obligation",
+        "2.05": "Restructuring or exit costs",
+        "2.06": "Material asset impairment",
+        "4.01": "Auditor change",
+        "4.02": "Accounting restatement",
+        "5.02": "Executive or board change"
+      },
       "activist_13d_forms": [
         "SC 13D",
         "SC 13D/A",
         "SCHEDULE 13D",
         "SCHEDULE 13D/A"
       ],
+      "context_forms": ["10-K/A", "10-Q/A", "SC 13G", "SC 13G/A", "SCHEDULE 13G", "SCHEDULE 13G/A"],
       "initial_lookback_days": 90
     },
     "insiders": {
@@ -126,5 +139,25 @@
     "material_return_change_pts": 0.015,
     "material_growth_change_pts": 0.02,
     "material_margin_change_pts": 0.015
+  },
+  "cache_maintenance": {
+    "enabled": true,
+    "interval_days": 7,
+    "min_age_days": 7,
+    "max_total_cache_mb": 2500,
+    "subdir_limits_mb": {
+      "study": 1000,
+      "sec_facts": 2000,
+      "deep": 600,
+      "lab": 200
+    },
+    "runs_retention_days": 45,
+    "keep_latest_runs_per_strategy": 1
+  },
+  "fast_refresh": {
+    "propose_on_macro_level_change": true,
+    "propose_after_earnings_season": true,
+    "earnings_season_close_dates": ["03-15", "05-31", "08-31", "11-30"],
+    "max_fast_age_days": 45
   }
 }

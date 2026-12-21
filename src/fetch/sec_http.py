@@ -47,7 +47,7 @@ LIMITER = TokenBucketLimiter()
 
 def user_agent() -> str:
     ua = (settings.SEC_USER_AGENT or "").strip()
-    if not ua or ua == "investment_bot@example.com" or "@" not in ua:
+    if not ua or ua.lower().endswith(("@example.com", "@ejemplo.com")) or "@" not in ua:
         raise RuntimeError("SEC_USER_AGENT is not set in .env (the SEC requires a name and an email).")
     return ua
 
@@ -81,6 +81,18 @@ def fetch_sec_bytes(url: str, max_retries: int = 4) -> Optional[bytes]:
     return None
 
 
+def _readable(path: Path) -> bool:
+    """A .zip whose central directory opens (a truncated or damaged archive does not); other files: not empty."""
+    if path.suffix.lower() != ".zip" and not path.name.lower().endswith(".zip.part"):
+        return path.stat().st_size > 0
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            return bool(z.infolist())
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
 def download_if_newer(url: str, dest: Path) -> bool:
     """Downloads url to dest when the SEC copy is newer than the local file.
 
@@ -88,8 +100,10 @@ def download_if_newer(url: str, dest: Path) -> bool:
     time to the server's Last-Modified. Returns True when a new file was written.
     """
     headers = {"User-Agent": user_agent()}
-    if dest.exists() and dest.stat().st_size > 0:
+    if dest.exists() and dest.stat().st_size > 0 and _readable(dest):
         headers["If-Modified-Since"] = formatdate(dest.stat().st_mtime, usegmt=True)
+    elif dest.exists():
+        logger.warning(f"{dest} is empty or damaged: downloading it again.")
     LIMITER.wait()
     req = urllib.request.Request(url, headers=headers)
     try:
@@ -104,13 +118,18 @@ def download_if_newer(url: str, dest: Path) -> bool:
     total = int(resp.headers.get("Content-Length") or 0)
     logger.info(f"Downloading {url} ({total / 1e6:.0f} MB)...")
     done = 0
-    with resp, open(tmp, "wb") as f:
-        while chunk := resp.read(8 * 1024 * 1024):
-            f.write(chunk)
-            done += len(chunk)
-    if total and done != total:
-        tmp.unlink(missing_ok=True)
-        raise RuntimeError(f"Incomplete download of {url}: {done} of {total} bytes")
+    try:
+        with resp, open(tmp, "wb") as f:
+            while chunk := resp.read(8 * 1024 * 1024):
+                f.write(chunk)
+                done += len(chunk)
+        if total and done != total:
+            raise RuntimeError(f"Incomplete download of {url}: {done} of {total} bytes")
+        if not _readable(tmp):
+            raise RuntimeError(f"Downloaded {dest.name} cannot be read (damaged archive); the previous copy is kept")
+    except BaseException:
+        tmp.unlink(missing_ok=True)   # never leave a partial file of ~1.4 GB behind
+        raise
     os.replace(tmp, dest)
     last_modified = resp.headers.get("Last-Modified")
     if last_modified:

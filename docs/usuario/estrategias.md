@@ -1,6 +1,6 @@
 # Las tres estrategias
 
-Honey Money trabaja con tres estrategias complementarias sobre empresas estadounidenses. Todas excluyen bancos, aseguradoras, inmobiliarias cotizadas (REIT), vehículos sin negocio operativo (SPAC, fondos), emisores extranjeros y sectores cuya contabilidad o riesgo exige modelos propios (materias primas y biotecnología clínica en pérdidas).
+Honey Money incluye tres estrategias base listas para usar —y clonables en el [Laboratorio (`/lab`)](../crear_estrategia.md)— sobre empresas estadounidenses. Todas excluyen bancos, aseguradoras, inmobiliarias cotizadas (REIT), vehículos sin negocio operativo (SPAC, fondos), emisores extranjeros y sectores cuya contabilidad exige modelos propios (materias primas y biotecnología clínica en pérdidas).
 
 ---
 
@@ -14,73 +14,78 @@ Honey Money trabaja con tres estrategias complementarias sobre empresas estadoun
 | **Tasa exigida en DEEP** | **9 %** anual | **10 %** anual | **11 %** anual |
 | **Puerta FAST → DEEP** | Auto `≥ 90` · Manual `80–90` (calidad `≥ 70`) | Auto `≥ 85` · Manual `75–85` (calidad `≥ 60`) | Auto `≥ 85` · Manual `75–85` (calidad `≥ 55`) |
 | **Peso calidad / precio** | 65 % calidad / 35 % precio | 85 % calidad / 15 % precio | 75 % calidad / 25 % precio |
-| **Salida por deterioro** | Nota combinada FAST `< 75` o fallo de mandato | Calidad FAST `< 60` o fallo de mandato | Calidad FAST `< 55` o fallo de mandato |
-| **Salida por sobreextensión** | Integrada en combinada `< 75` | `vProf < 35` + salida técnica en 2 escalones (base `50 % / 50 %`) | `vProf < 50` + salida técnica en 2 escalones (base `60 % / 40 %`) |
+| **Salida por deterioro (calibrada)** | Nota combinada FAST `< 75` o fallo de mandato | Dos periodos financieros consecutivos con calidad `< 60` o fallo de mandato, o caída de calidad `≥ 18 pts` desde la entrada | Un corte FAST con calidad `< 55` o fallo de mandato, doble confirmación ágil o guarda de solvencia/dilución |
+| **Salida por sobreextensión** | Integrada en combinada `< 75` | `vProf < 35` + 2 escalones semanales (`50 %` bajo `SMA 30s` / `50 %` bajo `SMA 50s`) | `vProf < 50` + 2 escalones semanales (`60 %` bajo `SMA 20s` / `40 %` bajo `SMA 40s`) |
 
-*Todas las cifras anteriores proceden de la configuración vigente de cada estrategia (`Value Investing 2.2.0 / DEEP 1.5.0`, `Compounders 4.2.0 / DEEP 2.2.0`, `Small Caps 4.4.0 / DEEP 2.2.0`). El límite superior de cada banda manual marca el inicio de la automática, y hay un tope de seguridad de **10** candidatas automáticas por estrategia.*
+*Cifras procedentes de la configuración vigente (`Value Investing 2.2.2 / DEEP 1.5.2`, `Compounders 4.2.4 / DEEP 2.2.2`, `Small Caps 4.4.4 / DEEP 2.2.2`). Tope de seguridad: **10** candidatas automáticas por estrategia.*
+
+El valor de empresa nulo o negativo no sirve de denominador ni permite deducir una rentabilidad implícita. El suelo de valoración solo se aplica a valores positivos. En FAST, busca el símbolo exacto para ver la primera exclusión. Las posibles inflexiones por picos de ventas se muestran aparte y no abren la puerta a DEEP.
 
 ---
 
 ## 1. Value Investing
 
 - **Qué busca:** empresas maduras, rentables y con caja recurrente que cotizan con descuento frente a un valor prudente sin exigir grandes crecimientos.
-- **Qué exige para pasar el filtro:** beneficio operativo positivo, **caja de mantenimiento tras descontar la remuneración en acciones (SBC)** positiva hoy y en al menos el 80 % de los últimos 5 años, y no estar encogiendo de forma sostenida (ni caer más de un 5 % en ventas el último año).
-- **Qué mira la nota de calidad:** rentabilidad sostenida del capital y márgenes (**32 %**), estabilidad y balance (**28 %**), trato al accionista —dividendos, recompras y baja dilución— (**20 %**), crecimiento por acción y tendencia del margen bruto (**12 %**) y conversión de beneficios en caja (**8 %**). Penaliza aparte los problemas contables, apalancamiento extremo, dilución, reparto pagado con deuda o infrainversión crónica.
-- **Cómo valora el precio:** compara el valor de la empresa frente a tres medidas limpias —que descuentan siempre la remuneración en acciones y reconocen el 50 % de la I+D como inversión—: el valor sin crecimiento al 9 %, el beneficio operativo normalizado de 5 años y la caja económica.
-- **En DEEP (tasa 9 %):** pone el foco en el margen de seguridad frente al valor sin crecimiento, el poder de subir precios, la concentración en un solo producto/marca, si el crecimiento viene de unidades o solo de precios y si existe un catalizador interno.
-- **Cuándo propone revisar salida:** cuando la nota combinada cae por debajo de **75** (lo que captura a la vez un deterioro del negocio o un encarecimiento excesivo) o si se activan las reglas de invalidación de la tesis.
+- **Filtro inicial:** beneficio operativo positivo, **caja de mantenimiento tras descontar la remuneración en acciones (SBC)** positiva hoy y en al menos el 80 % de los últimos 5 años, sin encogimiento sostenido.
+- **Nota de calidad:** rentabilidad sostenida (**32 %**), estabilidad y balance (**28 %**), trato al accionista (**20 %**), crecimiento por acción y margen bruto (**12 %**) y conversión a caja (**8 %**), más penalizaciones por problemas contables, apalancamiento extremo o dilución.
+- **Valoración y DEEP (tasa 9 %):** contrasta valor sin crecimiento al 9 %, beneficio operativo normalizado de 5 años y caja económica. En DEEP combina las **3 vías independientes de crecimiento** (abajo-arriba, modelo general calibrado y análogos históricos) y el modelo calibrado de margen `FCF − SBC`.
+- **Salida:** cuando la nota combinada cae por debajo de **75** (captura a la vez deterioro o encarecimiento excesivo) o se activan las reglas de invalidación de la tesis.
 
 ---
 
 ## 2. Compounders (medianas y grandes en crecimiento)
 
-- **Qué busca:** negocios de gran calidad que aumentan sus ventas y su caja por acción durante muchos años reinvirtiendo sus beneficios con retornos altos, sin depender de compras caras ni de endeudarse.
-- **Qué exige para pasar el filtro:** crecimiento de ventas por acción de al menos el **8 % anual** a 3 años. No exige ser ya muy rentable ni autofinanciarse desde el primer día si la reinversión tiene sentido, pero la calidad y el balance pesan mucho en la nota.
-- **Qué mira la nota de calidad (4 pilares iguales al 25 %):**
-  1. *Rentabilidad del capital:* ROIC, retorno de lo reinvertido en los últimos 3 años (ROIIC) y margen de caja de mantenimiento.
-  2. *Ventaja competitiva:* nivel y estabilidad del margen bruto, beneficio bruto sobre activos y margen operativo.
-  3. *Calidad del crecimiento:* ventas por acción, baja volatilidad, poca dependencia de adquisiciones y poco fondo de comercio.
-  4. *Balance:* deuda neta frente al beneficio operativo.
-- **Cómo valora el precio:** combina en un 60 % la caja normal del accionista frente al valor de la empresa y en un 40 % una rentabilidad implícita mecánica que tiene en cuenta el crecimiento (con tope prudente).
-- **En DEEP (tasa 10 %):** se centra en comprobar si el motor sigue teniendo pista, si cada dólar reinvertido rinde por encima del 10 %, si el crecimiento es orgánico y si el precio ya descuenta un ritmo que casi ninguna empresa comparable ha logrado sostener.
-- **Cuándo propone revisar salida:** separa los dos motivos para no expulsar demasiado pronto a una ganadora que sube de precio:
-  - *Por deterioro:* si pierde el mandato de crecimiento, baja de **60** de calidad o se rompen las reglas de su tesis.
-  - *Por sobreextensión:* si su valoración entre empresas rentables cae a **`vProf < 35`** (muy cara frente al universo rentable), se activa un aviso que te propone ejecutar **Análisis técnico** y fija **dos escalones de salida** adaptados a la volatilidad (reparto base `50 % / 50 %`; señal definitiva: pérdida de la media semanal respetada durante la tendencia alcista, con referencia de estrategia en la media de 50 semanas).
+- **Qué busca:** negocios de alta calidad que reinvierten sus beneficios a retornos elevados durante años sin depender de deuda ni de adquisiciones caras.
+- **Filtro inicial:** crecimiento de ventas por acción de al menos el **8 % anual** a 3 años.
+- **Nota de calidad (4 pilares iguales al 25 %):** *Rentabilidad del capital* (ROIC, ROIIC 3 años, margen de mantenimiento), *Ventaja competitiva* (margen bruto, estabilidad y beneficio bruto sobre activos), *Calidad del crecimiento* (orgánico y por acción) y *Balance*.
+- **Valoración y DEEP (tasa 10 %):** comprueba si cada dólar reinvertido rinde por encima del 10 %, la pista de crecimiento y si el precio ya descuenta expectativas irreales.
+- **Salida calibrada:**
+  - *Por deterioro:* el primer periodo con calidad `< 60` o pérdida de mandato activa vigilancia. El segundo consecutivo confirma el deterioro. Cuentan los 10-Q y 10-K publicados tras la entrada, no las ejecuciones de FAST. Una enmienda corrige su periodo; un trimestre sin datos no confirma ni une dos trimestres separados. Una recuperación reinicia la racha. Una caída de al menos 18 puntos desde una calidad inicial conocida activa el aviso de inmediato, incluso por encima de 60. En 360° se distinguen corte, cierre fiscal y publicación. Las fichas antiguas sin periodo documentado no aportan una confirmación.
+  - *Por sobreextensión:* cuando `vProf < 35`, activa la vigilancia técnica en **2 escalones semanales** (`50 %` bajo `SMA 30s` y `50 %` bajo `SMA 50s`, ajustado a la volatilidad de la acción).
 
 ---
 
 ## 3. Small Caps (asimetría en pequeñas y *micro caps*)
 
-- **Qué busca:** empresas pequeñas (`50 M$` a `4.400 M$`) que crecen rápido con buena economía unitaria y pueden multiplicar su valor en 2–4 años, aceptando incluso compañías cerca del punto de equilibrio (prerrentables con fuerte inversión en I+D) si tienen colchón financiero y disciplina.
-- **Qué exige para pasar el filtro:** ingresos mínimos de `5 M$`, crecimiento interanual `≥ 12 %` (sin picos puntuales extremos por encima de `2,5×` su ritmo a 3 años), dilución `≤ 6 %`, estar cerca del equilibrio operativo (`≥ −20 %` de margen operativo o `≥ −15 %` de margen de caja de mantenimiento) y solvencia (deuda moderada si ya gana dinero, o caja neta / al menos **18 meses de pista de caja** si aún quema efectivo). Excluye además farmacéuticas/biotecnológicas en pérdidas o con ingresos erráticos por pagos puntuales.
-- **Qué mira la nota de calidad:** calidad del crecimiento (**28 %**), cercanía al punto de inflexión reconociendo el 100 % de la I+D (**22 %**), economía unitaria e innovación (**25 %**) y disciplina financiera / baja dilución (**25 %**).
-- **Veto de entrada automático:** el estudio histórico demostró que tres señales rojas son especialmente destructivas en empresas pequeñas: **crecimiento comprado** (adquisiciones `> 35 %` de ventas en 3 años), **margen bruto cayendo** (`< −3` puntos frente a 3 años) y **frenazo estructural**. Si aparece cualquiera de las tres en rojo, FAST descarta directamente la candidata antes de DEEP y bloquea su entrada.
-- **En DEEP (tasa 11 %):** da protagonismo conjunto a la rentabilidad esperada y a la **asimetría** (cuánto se gana en el escenario alcista frente a cuánto se puede perder en un bajista realista de −35 % a −65 %). En empresas todavía sin caja positiva, calcula el **margen del año 5 que exige el precio actual** y lo contrasta con su margen antes de I+D.
-- **Cuándo propone revisar salida:**
-  - *Por deterioro:* si pierde el mandato, cae por debajo de **55** de calidad o rompe sus reglas de tesis.
-  - *Por sobreextensión:* cuando la valoración entre rentables cae a **`vProf < 50`**, la app propone ejecutar **Análisis técnico** y fija **dos escalones de salida** (reparto base `60 % / 40 %`, ajustado por la volatilidad de la acción; señal definitiva: pérdida de la media semanal respetada durante la tendencia alcista, con referencia de estrategia en la media de 40 semanas).
-
-> **Cómo funcionan los 2 escalones de salida por sobreextensión:** mientras el negocio siga sano pero el precio sea muy exigente (`vProf < 35` en Compounders o `< 50` en Small Caps), la aplicación no propone vender de golpe por estar cara. En su lugar, te recuerda calcular **Análisis técnico** y plantea dos pasos: un **escalón 1** de reducción parcial si se pierde una señal técnica temprana (media rápida o soporte estructural cercano) y un **escalón 2** de salida definitiva si la acción pierde la referencia semanal que había respetado durante toda la tendencia alcista. El reparto entre ambos escalones parte del perfil de cada estrategia (`50 % / 50 %` en Compounders, `60 % / 40 %` en Small Caps) y se ajusta según la volatilidad de la acción.
+- **Qué busca:** empresas pequeñas (`50 M$` a `4.400 M$`) con crecimiento fuerte, buena economía unitaria y potencial asimétrico en 2–4 años, aceptando compañías cerca del equilibrio operativo si tienen colchón financiero.
+- **Filtro inicial:** ingresos `≥ 5 M$`, crecimiento `≥ 12 %` (sin picos puntuales `> 2,5×`), dilución `≤ 6 %`, margen cercano al equilibrio y solvencia (caja neta o `≥ 18` meses de pista de caja).
+- **Veto automático de entrada:** tres señales rojas letales bloquean la entrada antes de DEEP: **crecimiento comprado** (`> 35 %` de ventas en adquisiciones a 3 años), **margen bruto cayendo** (`< −3` pts frente a 3 años) y **frenazo estructural**.
+- **Salida calibrada:**
+  - *Por deterioro:* basta un corte FAST con calidad `< 55` o fallo de mandato. También se vigila el deterioro conjunto de demanda y margen o caja, y el riesgo de solvencia o dilución.
+  - *Por sobreextensión:* cuando `vProf < 50`, activa **2 escalones técnicos semanales** (`60 %` bajo `SMA 20s` y `40 %` bajo `SMA 40s`).
 
 ---
 
-## Por qué las puertas son distintas: qué demostró el estudio histórico
+## Cómo se calibraron las 3 estrategias con el estudio histórico (2012–2026)
 
-Las diferencias entre los umbrales de las tres estrategias no son arbitrarias: salen de la **simulación histórica semanal 2012–2026** (14,9 años, con comisiones y deslizamiento realistas, liquidez en letras del Tesoro `BIL` y control explícito de empresas desaparecidas).
+El Registro distingue los umbrales del estudio (85/80/80) de los automáticos de FAST (90/85/85). Superar el mandato no basta para superar esas puertas. En FAST, sitúa el cursor sobre el nombre para ver las distancias, las penalizaciones y los cambios de pilares frente al corte anterior.
 
-En la simulación, exigir una nota de `90` en las tres estrategias dejaba las carteras de *Compounders* y *Small Caps* casi vacías la mayor parte del tiempo:
+La base de la simulación utiliza cotizadas con precios recuperables. Las pruebas de estrés asignan por separado retornos del 0 %, −50 % y −100 % a las bajas sin precio final. El PIB sin revisiones fechadas se reconstruye con la última versión y un retraso estimado de 125 días. El histórico no simula la lectura documental del 10-K. Los repartos técnicos fijos y los ajustados por volatilidad se evalúan por separado.
 
-| Estrategia | Posiciones medias a `90 / 85 / 80` | Tiempo medio en liquidez a `90 / 85 / 80` | Umbral validado en el estudio | Rentabilidad anual histórica (A1 en `BIL`) |
-|---|---:|---:|---:|---:|
-| **Value Investing** | `5,1 / 9,7 / 10,0` | `39 % / 4 % / 5 %` | **`≥ 85`** | **17,0 %** (caída máx. `−27,8 %`) |
-| **Compounders** | `0,6 / 3,5 / 7,8` | `90 % / 59 % / 21 %` | **`≥ 80`** | **17,1 %** (caída máx. `−22,4 %`) |
-| **Small Caps** | `0,3 / 1,1 / 5,6` | `96 % / 87 % / 41 %` | **`≥ 80`** | **16,5 %** (caída máx. `−42,0 %`) |
+A1 mantiene la liquidez en `BIL` y A2 en `SPY`. La exposición a empresas puede variar mucho al cambiar el umbral, incluso si las demás reglas coinciden.
 
-*Fuente: simulación histórica `v1.2.0` (`2012-01-06` a `2026-11-20`, escalón FAST + filtro DEEP de entrada).*
+!!! warning "Aviso importante sobre calibración histórica y sobreajuste"
+    Las tres estrategias se ajustaron sobre este mismo periodo. Existe riesgo de sobreajuste. El Registro del motor conserva la primera predicción de cada empresa, estrategia y periodo. Los avances trimestrales se muestran por separado. La evaluación anual requiere la publicación de las cuentas que cubren ese periodo.
 
-De ahí nacen las puertas de la app:
-1. **El estudio validó `85` en Value y `80` en Compounders y Small Caps** como punto donde las carteras se llenan de forma equilibrada. Combinando las tres estrategias bajo esas reglas, la cartera histórica obtuvo **18,3 % anual** con pesos fijos `40/40/20` (**18,4 %** con bandas Macro, caída máxima `−23,1 %`, batiendo al S&P 500 en el **98,6–98,8 %** de ventanas móviles de 5 años) frente al **13,9 %** del S&P 500 (`−31,8 %` de caída máxima).
-2. **En la app, la puerta automática se fija 5 puntos por encima** (`90` en Value, `85` en Compounders y Small Caps) para que no se lancen análisis DEEP masivos en bloque cada semana.
-3. **Toda la franja validada por el estudio queda abierta en la zona manual** (`80–90` en Value, `75–85` en Compounders y Small Caps), de modo que tú eliges bajo demanda qué empresas estudiar con DEEP.
+### De la simulación a las puertas de la app
 
-*Recuerda que una simulación histórica sirve para comprobar coherencia y calibrar reglas, no garantiza resultados futuros. En la pantalla **Registro del motor** puedes seguir los resultados reales hacia adelante desde la puesta en marcha.*
+Consulta la versión del estudio en el Registro. Una instalación nueva puede carecer de resultados y una actualización puede conservar un estudio anterior. Para reconstruir el estudio vigente con acceso a las fuentes, ejecuta `honey_money study compare --rebuild`. Reserva tiempo y espacio para la descarga y el cálculo. Añade `--offline` solo si ya dispones de todas las entradas. Guarda antes una copia del estudio que quieras conservar.
+
+`strategy_comparison 1.4.0` · 2012-01-06 – 2026-11-20 · 777 viernes
+
+Universo reconstruido con sesgo de supervivencia residual. Sin contraste documental 10-K.
+
+| Estrategia | Puerta | CAGR A1 | CAGR A2 | Exposición A1 | Posiciones medias | Semanas solo efectivo |
+|---|---|---:|---:|---:|---:|---:|
+| Value Investing | Automática ≥ 90 | 9,69 % | 16,19 % | 51,8 % | 4,07 | 0 |
+| Value Investing | Estudio ≥ 85 | 15,78 % | 17,05 % | 93,4 % | 9,56 | 0 |
+| Mid/Large Compounders | Automática ≥ 85 | 10,14 % | 17,62 % | 41,9 % | 3,12 | 0 |
+| Mid/Large Compounders | Estudio ≥ 80 | 20,12 % | 22,06 % | 85,5 % | 8,01 | 0 |
+| Small & Micro Caps | Automática ≥ 85 | 4,24 % | 15,66 % | 8,8 % | 0,75 | 392 |
+| Small & Micro Caps | Estudio ≥ 80 | 21,66 % | 26,86 % | 70,7 % | 6,31 | 0 |
+
+Tabla generada por `honey_money study compare --offline --rebuild` (`guide.es.md`, junto a `results.json`). Se comparan los umbrales, no la intervención personal ni la lectura de informes. La exposición es la fracción media invertida en empresas. Con una puerta más exigente se pasa más tiempo en el activo de liquidez: por ejemplo, Small Caps no tuvo posiciones en 392 de los 777 viernes con el umbral automático. No se eligieron umbrales por el resultado.
+
+1. **En la app, la puerta automática se fija 5 puntos por encima** (`90` en Value, `85` en Compounders y Small Caps) para evitar análisis DEEP masivos cada semana.
+2. **Toda la franja validada queda abierta en la puerta manual** (`80–90` en Value, `75–85` en Compounders y Small Caps), para que tú elijas qué empresas estudiar a fondo.
+3. Con el **[Laboratorio (`/lab`)](../crear_estrategia.md)** puedes replicar este mismo proceso de diseño y validación para tus propias estrategias.

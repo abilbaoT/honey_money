@@ -1,0 +1,150 @@
+{# Permission, provenance and drivers of one DEEP sheet. Expects `deep` with `deep.explain`
+   (from `src/deep/explain.py`) and `explain_part` in ('deep', 'escenarios'). #}
+{% set ex = deep.explain %}
+{% if ex %}
+{% set perm = ex.permission or {} %}
+{% if perm.blocks_entry %}
+<div class="alert alert-danger mb-3" role="status">
+  <div class="fw-bold">{{ _('Sin permiso de nueva entrada ni ampliación', 'No permission for new entries or add-ons') }}</div>
+  <div class="small">{{ perm.causes|join(' · ') }}</div>
+  {% if perm.retry %}<div class="small mt-1"><strong>{{ _('Cómo reintentar:', 'How to retry:') }}</strong> {{ perm.retry }}</div>{% endif %}
+  <div class="small mt-1 text-secondary">{{ _('Puedes seguir consultando las cifras y registrar en Cartera una operación ya ejecutada.', 'You can still read the figures and record an already executed trade in Portfolio.') }}</div>
+</div>
+{% elif perm.gaps %}
+<div class="alert alert-secondary py-2 small mb-3">
+  <strong>{{ _('Lagunas declaradas (no materiales):', 'Declared gaps (not material):') }}</strong> {{ perm.gaps|join(', ') }}
+</div>
+{% endif %}
+
+{% if ex.diagnostic_only and ex.cash_quality %}
+{% set cq = ex.cash_quality %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{{ _('No valorable por este método', 'Not valuable by this method') }}</h3></div>
+  <div class="card-body">
+    <p class="small mb-2">{{ cq.reason_es if current_lang() != 'en' else cq.reason_en }}.
+      {{ _('Los escenarios se conservan solo como rangos diagnósticos: sin techo accionable, sin precio sin crecimiento y sin permiso.', 'Scenarios are kept only as diagnostic ranges: no actionable ceiling, no no-growth price and no permission.') }}</p>
+    {% if cq.reconciliation %}
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter">
+        <caption class="small">{{ _('Conciliación del emisor, 12 meses (último ejercicio + acumulado − mismo periodo anterior), USD', 'Issuer reconciliation, 12 months (last fiscal year + year to date − same period a year before), USD') }}</caption>
+        <thead><tr><th scope="col">{{ _('Partida', 'Line item') }}</th><th scope="col" class="text-end">{{ _('12 meses', '12 months') }}</th></tr></thead>
+        <tbody>
+        {% for r in cq.reconciliation.rows %}
+          <tr><td class="small">{{ r.label }}</td><td class="text-end num">{{ r.usd|usd_m }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="small text-secondary">
+      {{ _('Margen convencional', 'Conventional margin') }} {{ cq.conventional_margin|pct(2) }} ·
+      {{ _('margen con el flujo ajustado del emisor', 'margin with the issuer adjusted flow') }} {{ cq.issuer_adjusted_margin|pct(2) }} ·
+      {{ _('ninguno se adopta como flujo del DCF', 'neither is adopted as the DCF flow') }}{% if not cq.reconciliation.balanced %} · {{ _('la tabla no cuadra', 'the table does not balance') }}{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if explain_part == 'escenarios' and ex.ceiling %}
+{% set c = ex.ceiling %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{{ _('Qué supuesto mueve más el techo', 'Which assumption moves the ceiling most') }}</h3></div>
+  <div class="card-body">
+    <p class="small mb-2">{{ _('Techo efectivo', 'Effective ceiling') }} <strong class="num">{{ c.ceiling|usd(2) }}</strong>
+      ({{ _('el menor entre el valor bajo del normal y el ponderado', 'lower of the low normal value and the weighted value') }}).</p>
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter">
+        <thead><tr><th scope="col">{{ _('Supuesto', 'Assumption') }}</th><th scope="col" class="text-end">{{ _('Paso', 'Step') }}</th>
+          <th scope="col" class="text-end">{{ _('Techo si baja', 'Ceiling if lower') }}</th><th scope="col" class="text-end">{{ _('Techo si sube', 'Ceiling if higher') }}</th>
+          <th scope="col">{{ _('Qué dato lo contrastaría', 'Which data would contrast it') }}</th></tr></thead>
+        <tbody>
+        {% for r in c.drivers %}
+          <tr {% if loop.first %}class="fw-bold"{% endif %}><td>{{ r.label }}</td><td class="text-end num">±{{ r.step|pct(0) }}</td>
+            <td class="text-end num">{{ r.down|usd(2) }}</td><td class="text-end num">{{ r.up|usd(2) }}</td><td class="small">{{ r.contrast }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if c.missing %}
+    <div class="small mt-2"><strong>{{ _('Partidas faltantes o prorrateadas del margen de partida:', 'Missing or prorated items of the starting margin:') }}</strong>
+      <ul class="mb-0">
+      {% for m in c.missing %}<li>{{ m.detail }}{% if m.ceiling is not none %} · {{ _('techo con ese efecto', 'ceiling with that effect') }} <span class="num">{{ m.ceiling|usd(2) }}</span>{% endif %}</li>{% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% if explain_part == 'escenarios' and ex.plausibility %}
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title">{{ _('Revisión de plausibilidad', 'Plausibility review') }}</h3></div>
+  <div class="card-body small">
+    <ul class="mb-0">
+    {% for p in ex.plausibility %}
+      <li>{{ p.scenario|scenario }} · {{ p.variable }}: {{ _('propuesto', 'proposed') }} <span class="num">{{ p.proposed|pct(1) }}</span> → {{ _('vigente', 'in force') }} <strong class="num">{{ p.in_force|pct(1) }}</strong>. {{ p.reason }}</li>
+    {% endfor %}
+    </ul>
+  </div>
+</div>
+{% endif %}
+
+{% if explain_part == 'escenarios' and ex.price_discounts %}
+{% set pd = ex.price_discounts %}
+<details class="card mb-3">
+  <summary class="card-header"><span class="card-title">{{ _('Lo que descuenta el precio', 'What the price discounts') }}</span></summary>
+  <div class="card-body small">
+    {{ _('Crecimiento anual de 5 años implícito en el precio', '5-year annual growth implied by the price') }}: <strong class="num">{{ pd.revenue_growth|pct(1) }}</strong>
+    {% if pd.year1_growth is not none %} · {{ _('año 1', 'year 1') }} <span class="num">{{ pd.year1_growth|pct(1) }}</span>{% endif %}
+    {% if pd.half_life_years is not none %} · {{ _('vida media', 'half-life') }} <span class="num">{{ pd.half_life_years|num(1) }}</span>{% endif %}
+    · {{ _('margen de partida', 'starting margin') }} <span class="num">{{ pd.fcf_margin|pct(1) }}</span>.
+    {% if pd.by_rate %}<div class="mt-1">{{ _('Por tasa de descuento:', 'By discount rate:') }}
+      {% for r, g in pd.by_rate.items() %}<span class="num">{{ (r|float)|pct(0) }}</span> → <span class="num">{{ g|pct(1) if g is not none else '—' }}</span>{% if not loop.last %} · {% endif %}{% endfor %}</div>{% endif %}
+  </div>
+</details>
+{% endif %}
+
+{% if explain_part == 'escenarios' and ex.mechanical %}
+{% set m = ex.mechanical %}
+<details class="card mb-3">
+  <summary class="card-header"><span class="card-title">{{ _('Contraste con el modo mecánico (diagnóstico)', 'Contrast with mechanical mode (diagnostic)') }}</span></summary>
+  <div class="card-body small">
+    {{ _('Mismo punto de partida y modelo calibrado:', 'Same starting point and calibrated model:') }}
+    {{ _('techo mecánico', 'mechanical ceiling') }} <span class="num">{{ m.mechanical_ceiling|usd(2) }}</span> ·
+    {{ _('techo con IA', 'LLM ceiling') }} <span class="num">{{ m.llm_ceiling|usd(2) }}</span>
+    {% if m.gap is not none %}({{ m.gap|pct(0, True) }}){% endif %}.
+    {% if not m.adds_information %}{{ _('La diferencia es menor del 15 %: no añade información y se conserva solo como diagnóstico.', 'The gap is below 15%: it adds no information and is kept as a diagnostic only.') }}{% endif %}
+  </div>
+</details>
+{% endif %}
+
+{% if explain_part == 'deep' and ex.provenance %}
+<details class="card mb-3">
+  <summary class="card-header"><span class="card-title">{{ _('Procedencia de cada cifra por pregunta', 'Provenance of each figure by question') }}</span></summary>
+  <div class="card-body">
+    {% for q in ex.provenance %}
+    <div class="mb-3">
+      <div class="fw-bold small">{{ q.position }}. {{ q.title }}{% if q.pending %} · <span class="text-warning">{{ _('pregunta pendiente', 'question pending') }}</span>{% endif %}</div>
+      {% if q.signals %}
+      <div class="small text-secondary">{{ _('Señales calculadas (Python):', 'Computed signals (Python):') }}</div>
+      <ul class="small mb-1">
+        {% for s in q.signals %}<li><code>S:{{ s.name }}</code> = <span class="num">{{ s.value|signal(s.name) }}</span>{% if s.as_of %} · {{ _('dato a', 'data as of') }} {{ s.as_of }}{% endif %} — {{ s.formula }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if q.citations %}
+      <div class="small text-secondary">{{ _('Citas de documentos:', 'Document citations:') }}</div>
+      <ul class="small mb-1">
+        {% for c in q.citations %}<li><code>{{ c.ref }}</code> {% if c.url %}<a href="{{ c.url }}" rel="noopener" target="_blank">{{ c.form }} {{ c.section }}, {{ c.filed_at }}</a>{% endif %}
+          {% if c.period %} · {{ _('periodo', 'period') }} {{ c.period }}{% endif %}{% if c.heading %} · <em>{{ c.heading }}</em>{% endif %}
+          {% if c.quote %}<div class="text-secondary">«{{ c.quote }}»</div>{% endif %}
+          {% if c.excerpt and c.excerpt != c.quote %}<div class="text-secondary">{{ _('Contexto:', 'Context:') }} {{ c.excerpt }}</div>{% endif %}
+          {% if c.problem %}<div class="text-danger">{{ c.problem }}</div>{% endif %}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if not q.signals and not q.citations %}<div class="small text-secondary">{{ _('Sin señal calculada ni cita propia en esta pregunta.', 'No computed signal or citation of its own in this question.') }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
+{% endif %}

@@ -14,8 +14,8 @@ When a threshold of `review_when` is reached, `review()` asks the LLM (API or sk
 or regression, the metric, its note and the company's own tags of its latest reports that may hold the missing
 concept (the evidence). The LLM categorises the cause and proposes a fix citing only those tags. The proposals are
 checked against the evidence and stored as pending (`data_quality_proposal`); the user accepts or rejects each one
-(`decide()`: the application's settings or `federales health --accept/--reject`). Accepting an extra tag or an own
-tag pattern adds it to config/financial_data.json and raises its version; an imputation or leaving the company out
+(`decide()`: the application's settings or `honey_money health --accept/--reject`). Accepting an extra tag or an own
+tag pattern overlays the bundled catalog using the accepted rows; an imputation or leaving the company out
 is only recorded (it needs code or nothing). Without a model (review disabled, no API provider) the review is
 skipped and only the deterministic report is kept. Once a review is done, the case rows of the earlier runs of the
 strategy are deleted: their summary per run is enough to compare.
@@ -28,11 +28,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.db import stored_path
+from src.paths import config_dir
 
-CONFIG_FILE = Path(__file__).resolve().parents[2] / "config" / "data_health.json"
+CONFIG_FILE = config_dir() / "data_health.json"
 REASON = re.compile(r"^(?P<metric>[a-z0-9_]+) missing \((?P<status>[A-Z_]+)(?::\s*(?P<note>.*))?\)?$")
-FINANCIAL_DATA = CONFIG_FILE.parent / "financial_data.json"
-
 
 def _now() -> str:
     from datetime import datetime, timezone
@@ -118,7 +117,7 @@ def report(conn: sqlite3.Connection, run_dir: str) -> Dict[str, Any]:
     run_dir = stored_path(run_dir)
     row = conn.execute("SELECT strategy_id, cutoff FROM data_quality_run WHERE run_dir = ?", (run_dir,)).fetchone()
     if row is None:
-        raise ValueError(f"{run_dir}: not recorded (run `federales health --run-dir {run_dir}` after a full screen)")
+        raise ValueError(f"{run_dir}: not recorded (run `honey_money health --run-dir {run_dir}` after a full screen)")
     strategy_id, cutoff = row
     prev = conn.execute("SELECT run_dir, cutoff, measured, missing, categories FROM data_quality_run WHERE strategy_id = ? "
                         "AND run_dir != ? AND cutoff <= ? ORDER BY cutoff DESC, recorded_at DESC LIMIT 1",
@@ -163,6 +162,7 @@ def splits_report(ciks: Optional[set] = None) -> Dict[str, Any]:
         "registry_present": splits.registry_path().is_file(),
         "updated_at": reg.get("updated_at"),
         "stats": reg.get("stats") or {},
+        "scan_failures": reg.get("scan_failures") or {},
         "discrepancy_count": len(items),
         "by_kind": by_kind,
         "items": items,
@@ -171,7 +171,7 @@ def splits_report(ciks: Optional[set] = None) -> Dict[str, Any]:
 
 def render_splits(sp_rep: Dict[str, Any], limit: int = 40) -> str:
     if not sp_rep.get("registry_present"):
-        return "## Desdoblamientos\n\nRegistro de desdoblamientos no encontrado (`federales fetch splits`).\n"
+        return "## Desdoblamientos\n\nRegistro de desdoblamientos no encontrado (`honey_money fetch splits`).\n"
     st = sp_rep.get("stats") or {}
     lines = [
         "## Desdoblamientos (registro único)",
@@ -248,10 +248,12 @@ def evidence(case: Dict[str, Any], cutoff: str) -> List[Dict[str, Any]]:
 
 def review_request(rep: Dict[str, Any]) -> Tuple[str, str, Dict[str, set]]:
     """(system prompt, user prompt, {ticker: allowed tags}) of the LLM review of a report."""
+    from src import i18n
+
     prompts = CONFIG_FILE.parent / "health_prompts"
-    system = (prompts / "review_system.md").read_text(encoding="utf-8")
-    template = (prompts / "review_user.md").read_text(encoding="utf-8")
-    labels = {r["id"]: r["label"] for r in config()["categories"]}
+    system = i18n.render_prompt(prompts, "review_system.md")
+    template = i18n.render_prompt(prompts, "review_user.md")
+    labels = {r["id"]: i18n.pick(r, "label") for r in config()["categories"]}
     picked, seen = [], set()
     for c in (rep["regressions"] + rep["new"]) or rep["cases"]:   # asked for without new cases: the current ones
         if c["cik"] in seen:
@@ -289,7 +291,9 @@ def validate_review(answer: Dict[str, Any], allowed: Dict[str, set]) -> List[str
 
 
 def render(rep: Dict[str, Any], review: Optional[Dict[str, Any]] = None) -> str:
-    labels = {r["id"]: r["label"] for r in config()["categories"]}
+    from src import i18n
+
+    labels = {r["id"]: i18n.pick(r, "label") for r in config()["categories"]}
     lines = [f"# Calidad de datos: {rep['strategy_id']} a {rep['cutoff']}", "",
              f"Ejecución anterior: {rep['previous_cutoff'] or 'ninguna'}. Empresas sin dato: {rep['companies']}.", "",
              "| Categoría | Ahora | Antes |", "|---|---:|---:|"]
@@ -300,7 +304,7 @@ def render(rep: Dict[str, Any], review: Optional[Dict[str, Any]] = None) -> str:
     lines += ["", f"Revisión con LLM: {'sí — ' + '; '.join(rep['review_reasons']) if rep['review_due'] else 'no hace falta'}"]
     if review:
         lines += ["", "## Propuestas del LLM (pendientes: se aceptan o rechazan en los ajustes de la aplicación o con "
-                  "`federales health --accept/--reject ID`)", ""]
+                  "`honey_money health --accept/--reject ID`)", ""]
         for x in review.get("proposals", []):
             p = x.get("proposal") or {}
             lines.append(f"- **{x['ticker']}** [{labels.get(x.get('category'), x.get('category'))}] {x.get('cause', '')} "
@@ -355,7 +359,11 @@ def no_model(conn: Optional[sqlite3.Connection] = None) -> str:
     if not config()["review"].get("enabled", True):
         return "the review is disabled (config/data_health.json: review.enabled)"
     if not llm.is_llm_enabled(conn):
-        return "modo mecánico (sin LLM) elegido en Ajustes"
+        from src import i18n
+        return i18n.choose(
+            "modo mecánico (sin LLM) elegido en Ajustes",
+            "mechanical mode (no LLM) selected in Settings",
+        )
     return ""
 
 
@@ -396,12 +404,11 @@ def proposals(conn: sqlite3.Connection, status: Optional[str] = "pending") -> Li
     return [dict(zip(cols, r)) for r in cur]
 
 
-def decide(conn: sqlite3.Connection, proposal_id: int, accept: bool, path: Path = FINANCIAL_DATA,
+def decide(conn: sqlite3.Connection, proposal_id: int, accept: bool,
            override: Optional[Dict[str, str]] = None) -> str:
-    """Accepts or rejects one proposal (with optional user adjustment of type/concept/tag before accepting).
-    Accepting an extra standard tag or an own tag pattern writes it into config/financial_data.json (raising
-    its version, so every company is extracted again at the next run); an imputation or leaving the company
-    out is only recorded. Returns what was done."""
+    """Validate edited proposals against the effective catalog before committing the decision."""
+    from src.financials.config import apply_tag, catalog, load_config
+    from src.screening.facts_cache import code_signature
     _ready(conn)
     cur = conn.execute("SELECT * FROM data_quality_proposal WHERE id = ?", (proposal_id,))
     row = cur.fetchone()
@@ -416,35 +423,13 @@ def decide(conn: sqlite3.Connection, proposal_id: int, accept: bool, path: Path 
                 p[k] = str(override[k]).strip()
     done = "rejected"
     if accept:
-        done = _apply(p, path) if p["type"] in ("add_tag", "custom_pattern") else f"accepted ({p['type']}: no configuration change)"
+        done = apply_tag(catalog(conn), p) if p["type"] in ("add_tag", "custom_pattern") else f"accepted ({p['type']}: no configuration change)"
     with conn:
         conn.execute(
             "UPDATE data_quality_proposal SET type = ?, concept = ?, tag = ?, status = ?, decided_at = ? WHERE id = ?",
             (p["type"], p["concept"], p["tag"], "accepted" if accept else "rejected", _now(), proposal_id),
         )
+    if accept:
+        load_config.cache_clear()
+        code_signature.cache_clear()
     return done
-
-
-def _apply(p: Dict[str, Any], path: Path) -> str:
-    """Adds the proposal's tag to its concept in config/financial_data.json and raises the version."""
-    data = json.loads(path.read_text(encoding="utf-8"))
-    concept = data["concepts"].get(p["concept"])
-    if concept is None:
-        raise ValueError(f"unknown concept {p['concept']!r}")
-    tax, _, tag = p["tag"].partition(":")
-    if p["type"] == "custom_pattern" or tax == "custom":
-        pattern = f"^{re.escape(tag)}$"
-        concept.setdefault("custom_patterns", [])
-        if pattern not in concept["custom_patterns"]:
-            concept["custom_patterns"].append(pattern)
-        what = f"own tag {tag} added to {p['concept']}"
-    else:
-        concept.setdefault(tax, [])
-        if tag not in concept[tax]:
-            concept[tax].append(tag)
-        what = f"{tax}:{tag} added to {p['concept']}"
-    data["version"] = str(int(data["version"]) + 1)
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    from src.financials.config import load_config
-    load_config.cache_clear()
-    return f"{what} (financial_data.json version {data['version']})"

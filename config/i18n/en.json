@@ -1,0 +1,267 @@
+{
+  "app": {
+    "tagline": "Research · Portfolio",
+    "menu": "Menu",
+    "jobs_center": "Task center",
+    "shutdown": "Close app",
+    "shutdown_title": "Stop the local Python server",
+    "search_placeholder": "Search ticker or name",
+    "search_aria": "Search company by ticker or name",
+    "search_btn": "Search company",
+    "theme": "Theme",
+    "theme_light": "Light mode",
+    "theme_dark": "Dark mode",
+    "theme_title": "Switch light/dark mode",
+    "language_title": "Switch interface language",
+    "demo_badge": "DEMO MODE",
+    "demo_desc": "Synthetic data in a temporary SQLite database (4 fictional companies). Offline with no API keys; your real database is never touched.",
+    "demo_cleanup": "The temporary directory is cleaned up when you close the app.",
+    "close": "Close",
+    "disclaimer": "Not financial advice or a recommendation to buy or sell; this application is an informational and analytical tool only. Every investment involves risk, including the possible loss of principal."
+  },
+  "nav": {
+    "blocks": {
+      "general": "General",
+      "analysis": "Research",
+      "tracking": "Tracking",
+      "control": "Control"
+    },
+    "dashboard": {
+      "short": "Home",
+      "title": "Dashboard",
+      "summary": "Executive overview of macro climate, DEEP follow-up alerts, technical setups and running tasks."
+    },
+    "macro": {
+      "short": "Macro",
+      "title": "Macro & market climate",
+      "summary": "The 5 daily zero-lag indicators (10Y/real yields, HY/BBB credit, curve, VIX/VIX3M and SPY), new-money tilt and tactical alert."
+    },
+    "fast": {
+      "short": "FAST",
+      "title": "FAST · Screening & scoring",
+      "summary": "Interactive explorer of FAST runs by strategy: quality pillars, penalties, valuation and DEEP gate selection."
+    },
+    "deep": {
+      "short": "DEEP",
+      "title": "DEEP · Fundamental research",
+      "summary": "Analyzed company ranking, 10-question investment sheet, DCF scenarios, sensitivity, cited evidence and follow-up."
+    },
+    "lab": {
+      "short": "Lab",
+      "title": "Strategy Lab",
+      "summary": "Create, clone, calibrate and validate custom fundamental strategies (FAST, DEEP and exits) with live screening and 2012–2026 backtesting."
+    },
+    "technical": {
+      "short": "Technical",
+      "title": "Technical analysis & entry",
+      "summary": "Interactive charts with support zones, DEEP valuation ceiling, attractive range, trend regime and staged entry plans."
+    },
+    "watchlist": {
+      "short": "Watchlist",
+      "title": "Watchlist",
+      "summary": "Tracked companies by (CIK, strategy) with live price, current DEEP implied return, valuation alerts and thesis review shortcuts."
+    },
+    "portfolio": {
+      "short": "Portfolio",
+      "title": "Portfolio",
+      "summary": "Real US equity positions, performance vs S&P 500, concentration & correlation risks, opportunity cost and new-money allocator."
+    },
+    "journal": {
+      "short": "News & Journal",
+      "title": "News, calendar & journal",
+      "summary": "Recent context headlines, unified earnings/dividend/DEEP milestone calendar, and decision journal with post-sale evaluation."
+    },
+    "track-record": {
+      "short": "Track record",
+      "title": "Engine track record",
+      "summary": "Mechanical historical comparison (2012–2026), survivorship-free forward tracking vs S&P 500 and DEEP forecast calibration vs actuals."
+    },
+    "settings": {
+      "short": "Settings",
+      "title": "Settings",
+      "summary": "Your preferences (language, cash, analysis mode, weights, tranches, dividends and alerts), backup/restore and SEC data health."
+    }
+  },
+  "common": {
+    "no_data": "no data",
+    "save": "Save",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "delete": "Delete",
+    "export": "Export",
+    "loading": "Loading…",
+    "yes": "Yes",
+    "no": "No",
+    "all": "All",
+    "days_unit": "days",
+    "months_unit": "months",
+    "point_singular": "point",
+    "point_plural": "points",
+    "percentile_prefix": "percentile",
+    "months_short": {
+      "1": "Jan", "2": "Feb", "3": "Mar", "4": "Apr",
+      "5": "May", "6": "Jun", "7": "Jul", "8": "Aug",
+      "9": "Sep", "10": "Oct", "11": "Nov", "12": "Dec"
+    }
+  },
+  "labels": {
+    "stage": {
+      "fast_blocked": "Filtered out in FAST",
+      "fast_candidate": "FAST candidate",
+      "deep_in_progress": "DEEP in progress",
+      "deep_done": "DEEP completed",
+      "technical_done": "Technical plan ready",
+      "watchlist": "In Watchlist",
+      "portfolio": "In Portfolio",
+      "exited": "Closed position"
+    },
+    "deep_stage": {
+      "collect": "Collecting filings",
+      "reading": "Reading SEC filings",
+      "news": "Analyzing news",
+      "growth_bottom_up": "Estimating bottom-up growth",
+      "thesis": "Building thesis",
+      "antithesis": "Building antithesis",
+      "smell_test": "Coherence check",
+      "write": "Writing summary sheet",
+      "done": "Completed"
+    },
+    "action": {
+      "run_deep": "Run DEEP",
+      "continue_deep": "Continue DEEP",
+      "review_deep": "Review DEEP",
+      "run_technical": "Run technical analysis",
+      "investable": "Add to Portfolio or Watchlist",
+      "watchlist_or_technical": "Add to Watchlist or run technical",
+      "monitor": "Active monitoring",
+      "none": "No action available"
+    },
+    "review_kind": {
+      "none": "Up to date",
+      "price_only": "Price update only",
+      "deep_required": "DEEP review required"
+    },
+    "thesis_state": {
+      "intact": "Thesis intact",
+      "strengthened": "Thesis strengthened",
+      "weakened": "Thesis weakened",
+      "broken": "Thesis broken"
+    },
+    "thesis_word": {
+      "intact": "intact",
+      "strengthened": "strengthened",
+      "weakened": "weakened",
+      "broken": "broken"
+    },
+    "confidence": {
+      "high": "High",
+      "medium": "Medium",
+      "low": "Low"
+    },
+    "reconcile_verdict": {
+      "improved": "Improved",
+      "no_material_change": "No material change",
+      "deteriorated": "Deteriorated",
+      "criteria_change": "Criteria change"
+    },
+    "projection_bias": {
+      "optimistic": "optimistic",
+      "conservative": "conservative",
+      "in_line": "in line"
+    },
+    "objection_resolution": {
+      "rebutted": "rebutted",
+      "risk": "risk to watch",
+      "bear": "folded into bear case"
+    },
+    "slowdown_verdict": {
+      "temporary": "temporary",
+      "uncertain": "uncertain",
+      "structural": "structural"
+    },
+    "succession_kind": {
+      "orderly": "orderly",
+      "mixed": "mixed",
+      "abrupt": "abrupt"
+    },
+    "task_status": {
+      "running": "Running",
+      "done": "Completed",
+      "error": "Error",
+      "cancelled": "Cancelled"
+    },
+    "terms": {
+      "HIGH": "High",
+      "MEDIUM": "Medium",
+      "LOW": "Low",
+      "STRONG": "Strong",
+      "WEAK": "Weak",
+      "MODERATE": "Moderate",
+      "AVAILABLE": "Available",
+      "PENDING": "Pending",
+      "FILLED": "Filled",
+      "BLOCKED": "Blocked",
+      "NORMAL": "Normal",
+      "EXTENDED": "Extended",
+      "HIGHLY_EXTENDED": "Highly extended",
+      "OVEREXTENDED": "Overextended",
+      "OVERSOLD": "Oversold",
+      "BROKEN_RESISTANCE": "Broken resistance",
+      "BROKEN_SUPPORT": "Broken support",
+      "OUTPERFORMING": "Outperforming index",
+      "UNDERPERFORMING": "Underperforming index",
+      "INLINE": "In line with index",
+      "UPTREND": "Uptrend",
+      "STRONG_UPTREND": "Strong uptrend",
+      "DOWNTREND": "Downtrend",
+      "STRONG_DOWNTREND": "Strong downtrend",
+      "RANGE": "Sideways range",
+      "TRANSITION": "Transition",
+      "TREND_BROKEN": "Trend broken",
+      "EARLY_WARNING": "Early warning",
+      "INTACT": "Trend intact",
+      "INSUFFICIENT_DATA": "Insufficient data",
+      "INITIAL": "Initial",
+      "PULLBACK": "Pullback",
+      "AVERAGE_DOWN": "Average down",
+      "PYRAMID": "Pyramiding",
+      "green": "Green",
+      "amber": "Amber",
+      "red": "Red",
+      "none": "No data",
+      "GREEN": "Green",
+      "AMBER": "Amber",
+      "RED": "Red"
+    },
+    "risk_level": {
+      "bajo": "low",
+      "moderado": "moderate",
+      "alto": "high",
+      "sin_dato": "no data"
+    },
+    "states": {
+      "estres": "stress",
+      "panico": "panic",
+      "ensanchandose": "widening",
+      "estrechandose": "tightening",
+      "empinandose_tras_inversion": "steepening after inversion",
+      "sin_dato": "no data",
+      "correccion": "correction",
+      "bajo_media_200": "below 200-day moving average",
+      "mercado_bajista": "bear market",
+      "invertida": "inverted",
+      "altos": "high",
+      "bajos": "low",
+      "medios": "medium",
+      "neutral": "normal",
+      "moderados": "moderate"
+    }
+  },
+  "settings": {
+    "ui_language": {
+      "group": "Interface",
+      "label": "Application language",
+      "help": "Changes the language of menus, labels and number formatting. Sheets already stored in the database keep the language they were generated in."
+    }
+  }
+}

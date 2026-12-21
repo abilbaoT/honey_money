@@ -1,0 +1,1735 @@
+{% extends "base.html" %}
+{% from "partials/macros.html" import info_tip %}
+
+{% block content %}
+{% set strat = draft.strategy if draft else None %}
+{% set dp = draft.deep_profile if draft else None %}
+{% set meta = (strat.get('metadata') or {}) if strat else {} %}
+{% set ev = draft.last_eval if draft else None %}
+{% set bt = draft.last_backtest if draft else None %}
+
+<!-- Sticky Lab Workspace Header -->
+<div class="card mb-3">
+  <div class="card-body py-3">
+    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+      <div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <h2 class="m-0">
+            {% if draft %}{{ meta.get('display_name') or (strat.strategy_id|strategy) }}{% else %}{{ _('Laboratorio de estrategias', 'Strategy Lab') }}{% endif %}
+          </h2>
+          {% if draft %}
+            {% if draft.published %}
+              <span class="fed-pill fed-pill-green">{{ _('Activa en la app', 'Active in app') }}</span>
+            {% else %}
+              <span class="fed-pill fed-pill-amber">{{ _('Borrador local', 'Local draft') }}</span>
+            {% endif %}
+            {% if validation and validation.valid %}
+              <span class="fed-pill fed-pill-blue">{{ _('Esquema válido', 'Valid schema') }}</span>
+            {% elif validation %}
+              <span class="fed-pill fed-pill-red">{{ validation.errors|length }} {{ _('error(es)', 'error(s)') }}</span>
+            {% endif %}
+          {% endif %}
+        </div>
+        <div class="text-secondary small">
+          {% if draft %}
+            {% set base_lbl = (draft.source_strategy_id|strategy) if draft.source_strategy_id else _('personalizada', 'custom') %}
+            {% if current_lang() == 'en' %}
+              v{{ strat.strategy_version }} · Base: {{ base_lbl }} · Local cutoff: {{ latest_cutoff or 'no data' }}
+            {% else %}
+              v{{ strat.strategy_version }} · Base: {{ base_lbl }} · Corte local: {{ latest_cutoff or 'sin datos' }}
+            {% endif %}
+          {% else %}
+            {{ _('Diseña, calibra con datos reales, prueba hoy y valida históricamente (2012–2026) estrategias fundamentales propias sin tocar código.', 'Design, calibrate with real data, test today, and historically validate (2012–2026) your own fundamental strategies without touching code.') }}
+          {% endif %}
+        </div>
+      </div>
+
+      {% if draft %}
+      <div class="d-flex flex-wrap align-items-center gap-2">
+        <form id="lab-header-eval-form" method="post" action="/lab/{{ draft.slug }}/evaluate" class="d-inline">
+          <input type="hidden" name="return_tab" value="{{ active_tab if active_tab in ('puntuacion','probar') else 'probar' }}" />
+          <button type="submit" id="lab-test-today-btn" class="btn btn-sm btn-outline-primary"
+                  title="{{ _('Guarda automáticamente los cambios pendientes y evalúa el universo de hoy', 'Automatically saves pending edits and evaluates today’s universe') }}">
+            {{ _('Probar hoy', 'Test today') }}
+          </button>
+        </form>
+        <form method="post" action="/lab/{{ draft.slug }}/activate" class="d-inline"
+              onsubmit="return confirm('{% if current_lang() == 'en' %}Activate «{{ meta.get('display_name') or (strat.strategy_id|strategy) }}» across the entire application? FAST and DEEP JSON files will be written to your data folder.{% else %}¿Activar «{{ meta.get('display_name') or (strat.strategy_id|strategy) }}» en toda la aplicación? Se escribirán los ficheros JSON de FAST y DEEP en tu carpeta de datos.{% endif %}');">
+          <button type="submit" class="btn btn-sm btn-success" {% if validation and not validation.valid %}disabled{% endif %}>
+            {% if draft.published %}{{ _('Actualizar en la app', 'Update in app') }}{% else %}{{ _('Activar en la app', 'Activate in app') }}{% endif %}
+          </button>
+        </form>
+      </div>
+      {% endif %}
+    </div>
+
+    {% if draft and (draft.last_eval_stale or draft.last_backtest_stale) %}
+    <p class="text-warning small mt-2 mb-0">{{ _('Hay resultados de otra configuración. Vuelve a evaluar o simular el borrador.', 'Some results use older settings. Evaluate or simulate the draft again.') }}</p>
+    {% endif %}
+    {% if validation and validation.errors %}
+    <div class="alert alert-danger py-2 px-3 small mt-3 mb-0">
+      <strong>{{ _('Errores de validación:', 'Validation errors:') }}</strong>
+      <ul class="mb-0 ps-3">{% for e in validation.errors %}<li>{{ e }}</li>{% endfor %}</ul>
+    </div>
+    {% elif validation and validation.warnings %}
+    <div class="alert alert-info py-2 px-3 small mt-3 mb-0">
+      {% for w in validation.warnings %}<div>{{ w }}</div>{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<div id="lab-job-banner" class="mb-2"></div>
+
+<!-- 5-Tab Single-Row Navigation (always visible so the full Lab workflow is clear) -->
+{% set slug_q = ('&slug=' ~ selected_slug) if selected_slug else '' %}
+{% set can_open_tabs = (draft is not none) or (workspace.drafts|length > 0) %}
+{% set disabled_tip = _('Crea o selecciona un borrador en «1. Estrategias» para desbloquear esta pestaña.', 'Create or select a draft in “1. Strategies” to unlock this tab.') %}
+<nav class="hm-tabs" aria-label="{{ _('Secciones del Laboratorio', 'Lab sections') }}">
+  <a class="hm-tab {% if active_tab == 'estrategias' %}active{% endif %}"
+     href="/lab?tab=estrategias{{ slug_q }}" {% if active_tab == 'estrategias' %}aria-current="page"{% endif %}>
+    {{ _('1. Estrategias', '1. Strategies') }} <span class="hm-tab-count">{{ workspace.installed|length }}</span>
+  </a>
+  {% if can_open_tabs %}
+  <a class="hm-tab {% if active_tab == 'puntuacion' %}active{% endif %}"
+     href="/lab?tab=puntuacion{{ slug_q }}" {% if active_tab == 'puntuacion' %}aria-current="page"{% endif %}>
+    {{ _('2. Puntuación y filtro', '2. Scoring & Filter') }}
+    {% if strat %}<span class="hm-tab-count">{{ (strat.quality.pillars or {})|length }}</span>{% endif %}
+  </a>
+  <a class="hm-tab {% if active_tab == 'deep' %}active{% endif %}"
+     href="/lab?tab=deep{{ slug_q }}" {% if active_tab == 'deep' %}aria-current="page"{% endif %}>
+    {{ _('3. DEEP y Salidas', '3. DEEP & Exits') }}
+  </a>
+  <a class="hm-tab {% if active_tab == 'probar' %}active{% endif %}"
+     href="/lab?tab=probar{{ slug_q }}" {% if active_tab == 'probar' %}aria-current="page"{% endif %}>
+    {{ _('4. Probar hoy', '4. Test today') }}
+    {% if ev %}<span class="hm-tab-count num">{{ ev.funnel.auto_selected }}</span>{% endif %}
+  </a>
+  <a class="hm-tab {% if active_tab == 'historico' %}active{% endif %}"
+     href="/lab?tab=historico{{ slug_q }}" {% if active_tab == 'historico' %}aria-current="page"{% endif %}>
+    {{ _('5. Histórico', '5. History') }}
+    {% if bt %}<span class="hm-tab-count num">{{ bt.escalones.e1_fast.a1.cagr|pct(1) }}</span>{% endif %}
+  </a>
+  {% else %}
+  <span class="hm-tab is-disabled" aria-disabled="true" title="{{ disabled_tip }}">{{ _('2. Puntuación y filtro', '2. Scoring & Filter') }}</span>
+  <span class="hm-tab is-disabled" aria-disabled="true" title="{{ disabled_tip }}">{{ _('3. DEEP y Salidas', '3. DEEP & Exits') }}</span>
+  <span class="hm-tab is-disabled" aria-disabled="true" title="{{ disabled_tip }}">{{ _('4. Probar hoy', '4. Test today') }}</span>
+  <span class="hm-tab is-disabled" aria-disabled="true" title="{{ disabled_tip }}">{{ _('5. Histórico', '5. History') }}</span>
+  {% endif %}
+</nav>
+
+<!-- ===================== TAB 1: ESTRATEGIAS Y PLANTILLAS ===================== -->
+{% if active_tab == 'estrategias' %}
+<div class="row row-cards mb-3">
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Crear nueva estrategia', 'Create new strategy') }}</h3></div>
+      <div class="card-body d-flex flex-column">
+        <form method="post" action="/lab/new" class="d-flex flex-column flex-grow-1">
+          <div class="mb-3">
+            <label for="lab-new-name" class="form-label small fw-semibold">{{ _('Nombre de tu estrategia', 'Strategy name') }}</label>
+            <div class="d-flex align-items-center gap-2">
+              <input id="lab-new-name" type="text" name="display_name" required maxlength="40"
+                     placeholder="{{ _('Ej. Calidad con I+D, Dividendos crecientes…', 'e.g. Quality with R&D, Growing Dividends…') }}" class="form-control form-control-sm" />
+              <input id="lab-new-color" type="color" name="color" value="#7c3aed"
+                     title="{{ _('Color identificativo', 'Accent color') }}"
+                     aria-label="{{ _('Color identificativo', 'Accent color') }}"
+                     class="form-control form-control-color form-control-sm flex-shrink-0" style="width:36px;padding:2px;" />
+            </div>
+          </div>
+          <div class="mb-3">
+            <label for="lab-new-src" class="form-label small fw-semibold">{{ _('Plantilla base', 'Base template') }}</label>
+            <select id="lab-new-src" name="source_key" class="form-select form-select-sm">
+              {% for tpl in catalog.templates %}
+                <option value="{{ tpl.key }}">{{ tpl.label }}</option>
+              {% endfor %}
+            </select>
+            <div class="form-hint">{{ _('Copia toda la estructura FAST y el perfil DEEP como borrador aislado.', 'Copies the full FAST structure and DEEP profile as an isolated draft.') }}</div>
+          </div>
+          <div class="mt-auto">
+            <button type="submit" class="btn btn-primary btn-sm w-100">{{ _('+ Crear borrador', '+ Create draft') }}</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <h3 class="card-title m-0">{{ _('Tus borradores en el Laboratorio', 'Your Lab drafts') }}</h3>
+        <span class="text-secondary small">{% if current_lang() == 'en' %}Saved locally until activated{% else %}Guardados en local hasta que los actives{% endif %}</span>
+      </div>
+      <div class="card-body">
+        {% if workspace.drafts %}
+        <div class="d-flex flex-column gap-2">
+          {% for dr in workspace.drafts %}
+          <div class="border rounded p-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2 {% if dr.slug == selected_slug %}border-primary{% endif %}">
+            <div>
+              <div class="d-flex align-items-center gap-2">
+                <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{{ dr.color }};"></span>
+                <strong>{{ dr.display_name }}</strong>
+                {% if dr.published %}<span class="fed-pill fed-pill-green">{{ _('Activa', 'Active') }}</span>{% endif %}
+                {% if dr.has_eval %}<span class="fed-pill fed-pill-blue">{{ _('Probada hoy', 'Tested today') }}</span>{% endif %}
+                {% if dr.has_backtest %}<span class="fed-pill fed-pill-green">{{ _('Con histórico', 'Backtested') }}</span>{% endif %}
+              </div>
+              <div class="text-secondary small">
+                {% set mp_lbl = catalog.macro_profile_labels.get(dr.macro_profile, dr.macro_profile) %}
+                {% if current_lang() == 'en' %}
+                  {{ dr.pillars_count }} pillars · Quality {{ ((dr.quality_exp or 0.7) * 100)|round(0)|int }}% · Gate ≥ {{ dr.auto_threshold }} · {{ mp_lbl }}
+                {% else %}
+                  {{ dr.pillars_count }} pilares · Calidad {{ ((dr.quality_exp or 0.7) * 100)|round(0)|int }} % · Puerta ≥ {{ dr.auto_threshold }} · {{ mp_lbl }}
+                {% endif %}
+              </div>
+            </div>
+            <div class="d-flex gap-1">
+              <a href="/lab?slug={{ dr.slug }}&tab=puntuacion" class="btn btn-sm btn-primary">{{ _('Editar', 'Edit') }}</a>
+              <a href="/lab?slug={{ dr.slug }}&tab=probar" class="btn btn-sm btn-outline-primary">{{ _('Probar', 'Test') }}</a>
+              <form method="post" action="/lab/{{ dr.slug }}/delete" class="d-inline"
+                    onsubmit="return confirm('{% if current_lang() == 'en' %}Delete draft «{{ dr.display_name }}»?{% else %}¿Eliminar el borrador «{{ dr.display_name }}»?{% endif %}');">
+                <button type="submit" class="btn btn-sm btn-outline-danger">{{ _('Borrar', 'Delete') }}</button>
+              </form>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-secondary small">
+          {{ _('Todavía no has creado ningún borrador. Crea uno a la izquierda o clona cualquiera de tus estrategias activas abajo.', 'You have not created any drafts yet. Create one on the left or clone any of your active strategies below.') }}
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header"><h3 class="card-title m-0">{{ _('Estrategias instaladas en la aplicación', 'Installed strategies in the application') }}</h3></div>
+  <div class="table-responsive">
+    <table class="table table-sm table-vcenter card-table small mb-0">
+      <thead>
+        <tr>
+          <th>{{ _('Estrategia', 'Strategy') }}</th>
+          <th>{{ _('Estado', 'Status') }}</th>
+          <th class="text-end">{{ _('Cap. (M$)', 'Mkt Cap ($M)') }}</th>
+          <th class="text-end">{{ _('Peso Calidad / Precio', 'Quality / Price Weight') }}</th>
+          <th class="text-end">{{ _('Puerta Auto / Manual', 'Auto / Manual Gate') }}</th>
+          <th>{{ _('Perfil Macro', 'Macro Profile') }}</th>
+          <th class="text-end">{{ _('Acciones', 'Actions') }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for st in workspace.installed %}
+        <tr>
+          <td>
+            <div class="d-flex align-items-center gap-2">
+              <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:{{ st.color }};"></span>
+              <div>
+                <strong>{{ st.display_name }}</strong> <span class="text-secondary">v{{ st.version }}</span>
+              </div>
+            </div>
+          </td>
+          <td>
+            {% if st.active %}<span class="fed-pill fed-pill-green">{{ _('Activa', 'Active') }}</span>{% else %}<span class="fed-pill fed-pill-none">{{ _('Archivada', 'Archived') }}</span>{% endif %}
+          </td>
+          <td class="text-end num">
+            {{ st.mcap_min_m|num(0) if st.mcap_min_m is not none else '0' }} – {{ st.mcap_max_m|num(0) if st.mcap_max_m is not none else '∞' }}
+          </td>
+          <td class="text-end num">{{ ((st.quality_exp or 0.7) * 100)|round(0)|int }} / {{ ((1 - (st.quality_exp or 0.7)) * 100)|round(0)|int }} %</td>
+          <td class="text-end num">{{ st.auto_threshold }} / {{ st.manual_threshold }}</td>
+          <td><span class="badge bg-secondary-lt text-secondary">{{ catalog.macro_profile_labels.get(st.macro_profile, st.macro_profile) }}</span></td>
+          <td class="text-end text-nowrap">
+            <form method="post" action="/lab/new" class="d-inline">
+              <input type="hidden" name="source_key" value="{{ st.cli_key }}" />
+              <input type="hidden" name="display_name" value="{{ _('Copia de ', 'Copy of ') }}{{ st.short }}" />
+              <button type="submit" class="btn btn-sm btn-outline-primary py-0 px-2">{{ _('Clonar', 'Clone') }}</button>
+            </form>
+            {% if not st.is_builtin %}
+            <form method="post" action="/lab/strategy/{{ st.strategy_id }}/toggle" class="d-inline">
+              <input type="hidden" name="active" value="{{ 0 if st.active else 1 }}" />
+              <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2">{{ _('Archivar', 'Archive') if st.active else _('Reactivar', 'Reactivate') }}</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ===================== TAB 2: PUNTUACIÓN Y FILTRO FAST ===================== -->
+{% elif active_tab == 'puntuacion' and draft %}
+{% set hyg = strat.hygiene or {} %}
+{% set mcap = hyg.get('market_cap_usd') or [None, None] %}
+{% set excluded_ind = hyg.get('exclude_industries') or [] %}
+{% set included_ind_count = (catalog.industries_info|length) - (excluded_ind|length) %}
+<div class="card mb-3">
+  <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <div>
+      <h3 class="card-title m-0">{{ _('Puntuación FAST y filtro de universo', 'FAST Scoring & Universe Filter') }}</h3>
+      <div class="text-secondary small">
+        {% if current_lang() == 'en' %}
+          Define quality pillars, direction, valuation ratios, and filter rules. Custom absolute curves can be fine-tuned in the Advanced JSON editor.
+        {% else %}
+          Define pilares de calidad, dirección, ratios de valoración y reglas de filtro. Las curvas absolutas a medida pueden afinarse en el editor JSON avanzado.
+        {% endif %}
+      </div>
+    </div>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <label class="form-check form-switch m-0 small d-flex align-items-center gap-2">
+        <input type="checkbox" class="form-check-input m-0" id="toggle-all-metrics-score" />
+        <span class="form-check-label">{{ _('Catálogo completo', 'Full catalog') }} ({{ catalog.total_count }})</span>
+      </label>
+      <span id="catalog-mode-badge" class="fed-pill fed-pill-none">
+        {% if current_lang() == 'en' %}{{ catalog.featured_count }} featured{% else %}{{ catalog.featured_count }} destacadas{% endif %}
+      </span>
+    </div>
+  </div>
+  <form id="scoring-form" method="post" action="/lab/{{ draft.slug }}/save-scoring">
+    <input type="hidden" name="filter_included" value="1" />
+    <input type="hidden" name="industries_mode" value="include" />
+    <input type="hidden" name="pillars_json" id="pillars-json-input" />
+    <input type="hidden" name="valuation_yields_json" id="valuation-yields-json-input" />
+    <div class="card-body">
+
+      <!-- Expandable Universe Filter & Mandate Rules (merged from former Filter tab) -->
+      <details class="q-detail mb-4" {% if open_filter %}open{% endif %}>
+        <summary>
+          <span class="d-flex flex-wrap align-items-center gap-2">
+            <span>{{ _('Filtro de universo, sectores y mandato', 'Universe filter, sectors & mandate rules') }}</span>
+            <span class="fed-pill fed-pill-blue" id="filter-summary-pill">
+              {% if current_lang() == 'en' %}
+                {{ included_ind_count }}/{{ catalog.industries_info|length }} FF12 sectors · {{ flat_rules|length }} rule{{ '' if flat_rules|length == 1 else 's' }}
+              {% else %}
+                {{ included_ind_count }}/{{ catalog.industries_info|length }} sectores FF12 · {{ flat_rules|length }} regla{{ '' if flat_rules|length == 1 else 's' }}
+              {% endif %}
+            </span>
+          </span>
+        </summary>
+        <div class="detail-body">
+          <div class="row g-3 mb-3">
+            <div class="col-md-4">
+              <label for="f-name" class="form-label small fw-semibold">{{ _('Nombre visible', 'Display name') }}</label>
+              <input id="f-name" type="text" name="display_name" value="{{ meta.get('display_name') or (strat.strategy_id|strategy) }}" class="form-control form-control-sm" />
+            </div>
+            <div class="col-6 col-md-4">
+              <label for="f-mmin" class="form-label small fw-semibold">{{ _('Cap. mínima (M$)', 'Min mkt cap ($M)') }}</label>
+              <input id="f-mmin" type="number" step="any" min="0" name="mcap_min_m" value="{{ mcap[0] / 1e6 if mcap[0] else '' }}" placeholder="{{ _('Sin mínimo', 'No minimum') }}" class="form-control form-control-sm num" />
+            </div>
+            <div class="col-6 col-md-4">
+              <label for="f-mmax" class="form-label small fw-semibold">{{ _('Cap. máxima (M$)', 'Max mkt cap ($M)') }}</label>
+              <input id="f-mmax" type="number" step="any" min="0" name="mcap_max_m" value="{{ mcap[1] / 1e6 if mcap[1] else '' }}" placeholder="{{ _('Sin máximo', 'No maximum') }}" class="form-control form-control-sm num" />
+            </div>
+          </div>
+
+          <fieldset class="mb-3">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+              <legend class="form-label small fw-semibold m-0">{{ _('Sectores incluidos (12 sectores Fama-French)', 'Included sectors (12 Fama-French sectors)') }}</legend>
+              <div class="d-flex gap-2 small">
+                <button type="button" class="btn btn-sm btn-link p-0" id="btn-ff12-all">{{ _('Marcar todos', 'Select all') }}</button>
+                <span class="text-secondary">·</span>
+                <button type="button" class="btn btn-sm btn-link p-0" id="btn-ff12-none">{{ _('Desmarcar todos', 'Clear all') }}</button>
+              </div>
+            </div>
+            <div class="row g-2 small" id="included-ff12-box">
+              {% for ind in catalog.industries_info %}
+              <div class="col-6 col-sm-4 col-md-3">
+                <label class="form-check m-0">
+                  <input type="checkbox" class="form-check-input ff12-inc-chk" name="include_industries" value="{{ ind.key }}"
+                         {% if ind.key not in excluded_ind %}checked{% endif %} />
+                  <span class="form-check-label">{{ ind.label }}</span>
+                </label>
+              </div>
+              {% endfor %}
+            </div>
+            <label class="form-check mt-3 small">
+              <input type="checkbox" class="form-check-input" name="exclude_foreign" value="1" {% if hyg.get('exclude_foreign_issuers', True) %}checked{% endif %} />
+              <span class="form-check-label">{{ _('Excluir emisores extranjeros (solo 10-K / US-GAAP domésticos)', 'Exclude foreign issuers (domestic 10-K / US-GAAP only)') }}</span>
+            </label>
+          </fieldset>
+
+          <div class="border-top pt-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+              <div>
+                <strong class="small">{{ _('Reglas obligatorias del mandato', 'Mandatory mandate rules') }}</strong>
+                <span class="text-secondary small ms-1">{{ _('(deben cumplirse todas)', '(all must be satisfied)') }}</span>
+              </div>
+              <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-rule">{{ _('+ Añadir regla', '+ Add rule') }}</button>
+            </div>
+            {% if has_complex_rules %}
+            <div class="alert alert-info py-1 px-2 small mb-2 d-flex align-items-center justify-content-between">
+              <span>{{ _('Esta plantilla incluye reglas condicionales avanzadas (p. ej. por perfil sectorial o supervivencia).', 'This template includes advanced conditional rules (e.g. by sector profile or survivability).') }}</span>
+              <label class="form-check m-0 ms-2 text-nowrap">
+                <input type="checkbox" class="form-check-input" name="keep_complex_rules" value="1" checked />
+                <span class="form-check-label">{{ _('Conservarlas', 'Keep them') }}</span>
+              </label>
+            </div>
+            {% endif %}
+            <div id="mandate-rules-list" class="d-flex flex-column gap-2">
+              {% for rl in flat_rules %}
+              <div class="row g-2 align-items-center rule-row border rounded p-2" style="background:var(--hm-surface-subtle);">
+                <div class="col-md-4">
+                  <select name="rule_metric" class="form-select form-select-sm lab-metric-select" data-selected="{{ rl.metric }}"></select>
+                </div>
+                <div class="col-4 col-md-2">
+                  <select name="rule_op" class="form-select form-select-sm">
+                    {% for op in catalog.operators %}<option value="{{ op.key }}" {% if op.key == rl.op %}selected{% endif %}>{{ op.label }}</option>{% endfor %}
+                  </select>
+                </div>
+                <div class="col-4 col-md-2">
+                  <input type="number" step="any" name="rule_value" value="{{ rl.value }}" class="form-control form-control-sm num" title="{{ _('En ratios usa decimal: 0.10 = 10 %', 'Use decimals for ratios: 0.10 = 10%') }}" />
+                </div>
+                <div class="col-4 col-md-2">
+                  <select name="rule_if_missing" class="form-select form-select-sm" title="{{ _('Si falta el dato', 'If data is missing') }}">
+                    <option value="insufficient" {% if rl.if_missing == 'insufficient' %}selected{% endif %}>{{ _('Si falta: insuficiente', 'If missing: insufficient') }}</option>
+                    <option value="fail" {% if rl.if_missing == 'fail' %}selected{% endif %}>{{ _('Si falta: descartar', 'If missing: fail') }}</option>
+                    <option value="pass" {% if rl.if_missing == 'pass' %}selected{% endif %}>{{ _('Si falta: dejar pasar', 'If missing: pass') }}</option>
+                  </select>
+                </div>
+                <div class="col-md-2 d-flex gap-1">
+                  <input type="hidden" name="rule_reason" value="{{ rl.reason }}" />
+                  <input type="hidden" name="rule_id" value="{{ rl.id }}" />
+                  <button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">{{ _('Quitar', 'Remove') }}</button>
+                </div>
+              </div>
+              {% endfor %}
+            </div>
+            <div class="form-hint mt-2">
+              {% if current_lang() == 'en' %}
+                Note: enter percentage ratios as decimals (e.g. <code>0.10</code> for 10%, <code>0.05</code> for 5%, <code>3.0</code> for 3×).
+              {% else %}
+                Nota: en ratios porcentuales escribe en decimal (por ejemplo <code>0.10</code> para 10 %, <code>0.05</code> para 5 %, <code>3.0</code> para 3×).
+              {% endif %}
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <!-- Quality vs Valuation blend & FAST -> DEEP gates (prominent top section right after Filter) -->
+      {% set sel = strat.selection %}
+      <div class="border rounded p-3 mb-4" style="background:var(--hm-surface-subtle);">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+          <strong class="small">{{ _('Combinación Calidad vs Valoración y puertas FAST → DEEP', 'Quality vs Valuation blend & FAST → DEEP gates') }}</strong>
+        </div>
+        <div class="row g-3 align-items-center">
+          <div class="col-lg-5">
+            <div class="d-flex justify-content-between small mb-1">
+              <span>{{ _('Peso Calidad', 'Quality Weight') }} (<strong id="q-exp-lbl" class="num">{{ (sel.quality_exponent * 100)|round(0)|int }} %</strong>)</span>
+              <span>{{ _('Valoración', 'Valuation') }} (<strong id="v-exp-lbl" class="num">{{ ((1 - sel.quality_exponent) * 100)|round(0)|int }} %</strong>)</span>
+            </div>
+            <input type="range" id="q-exp-slider" name="quality_exponent" min="0.20" max="0.90" step="0.05" value="{{ sel.quality_exponent }}" class="form-range mb-0" />
+          </div>
+          <div class="col-lg-7">
+            <div class="row g-2 small">
+              <div class="col-6 col-md-3">
+                <label class="form-label mb-1">{{ _('Calidad mín.', 'Min quality') }}</label>
+                <input type="number" step="1" min="0" max="100" name="min_quality" value="{{ sel.min_quality }}" class="form-control form-control-sm num" />
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label mb-1">{{ _('Puerta Auto', 'Auto Gate') }}</label>
+                <input type="number" step="1" min="20" max="100" name="auto_threshold" value="{{ sel.auto_threshold }}" class="form-control form-control-sm num" />
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label mb-1">{{ _('Puerta Manual', 'Manual Gate') }}</label>
+                <input type="number" step="1" min="0" max="100" name="manual_threshold" value="{{ sel.manual_threshold }}" class="form-control form-control-sm num" />
+              </div>
+              <div class="col-6 col-md-3">
+                <label class="form-label mb-1">{{ _('Tope Auto', 'Auto Cap') }}</label>
+                <input type="number" step="1" min="1" max="50" name="max_auto_companies" value="{{ sel.max_auto_companies }}" class="form-control form-control-sm num" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quality pillars interactive container -->
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <strong class="small">{{ _('Pilares de calidad (los pesos se normalizan a 100 %)', 'Quality pillars (weights normalize to 100%)') }}</strong>
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <label for="peer-group-sel" class="small text-secondary m-0">{{ _('Grupo de pares (percentil):', 'Peer group (percentile):') }}</label>
+          <select id="peer-group-sel" name="peer_group_by" class="form-select form-select-sm" style="width:auto;">
+            {% set cur_pg = (strat.quality.get('peers') or {}).get('group_by', 'industry') %}
+            <option value="industry" {% if cur_pg == 'industry' %}selected{% endif %}>{{ _('Sector (FF12)', 'Sector (FF12)') }}</option>
+            <option value="business_model" {% if cur_pg == 'business_model' %}selected{% endif %}>{{ _('Modelo de negocio', 'Business model') }}</option>
+            <option value="profile" {% if cur_pg == 'profile' %}selected{% endif %}>{{ _('Perfil sectorial', 'Sector profile') }}</option>
+            <option value="none" {% if cur_pg == 'none' %}selected{% endif %}>{{ _('Todo el universo', 'Entire universe') }}</option>
+          </select>
+          <span id="peer-group-badge" class="fed-pill fed-pill-none"></span>
+          <button type="button" class="btn btn-sm btn-link p-0 small d-none" id="btn-all-peer">{{ _('Usar percentiles en todas', 'Use percentiles for all') }}</button>
+          <button type="button" class="btn btn-sm btn-outline-primary" id="btn-add-pillar">{{ _('+ Añadir pilar', '+ Add pillar') }}</button>
+        </div>
+      </div>
+
+      <div id="pillars-editor" class="d-flex flex-column gap-3 mb-4"></div>
+
+      <!-- Valuation yields (full width) -->
+      <div class="border-top pt-3 mb-4">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <strong class="small">{{ _('Valoración (ratios de precio / EV)', 'Valuation (price / EV ratios)') }}</strong>
+          <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="btn-add-yield">{{ _('+ Añadir ratio', '+ Add ratio') }}</button>
+        </div>
+        <div id="yields-editor" class="d-flex flex-column gap-2"></div>
+      </div>
+
+      <!-- Accounting penalties & quality floor (below Valuation, aligned 2/3-column grid) -->
+      <div class="border-top pt-3">
+        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+          <strong class="small m-0">{{ _('Penalizaciones contables y suelo de calidad', 'Accounting penalties & quality floor') }}</strong>
+          <div class="d-flex align-items-center gap-2 small">
+            <label for="pen-floor" class="m-0 text-secondary">{{ _('Suelo multiplicador:', 'Multiplier floor:') }}</label>
+            <input id="pen-floor" type="number" step="0.05" min="0.1" max="1.0" name="penalty_floor" value="{{ strat.penalties.floor }}" class="form-control form-control-sm num" style="width:88px;" />
+          </div>
+        </div>
+        {% set active_sigs = [] %}
+        {% for pr in strat.penalties.rules or [] %}{% if pr.get('signal') %}{% set _ = active_sigs.append(pr.signal) %}{% endif %}{% endfor %}
+        <div class="row g-2 small">
+          {% for sg in catalog.signals %}
+          <div class="col-12 col-md-6 col-xl-4">
+            <label class="form-check m-0 d-flex align-items-center gap-1">
+              <input type="checkbox" class="form-check-input m-0 flex-shrink-0" name="active_signals" value="{{ sg.key }}" {% if sg.key in active_sigs %}checked{% endif %} />
+              <span class="form-check-label ms-1">
+                {{ sg.label }} {{ info_tip('tip-sig-' ~ sg.key, sg.help) }}
+              </span>
+            </label>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span class="form-hint m-0">
+        {{ _('Al pulsar «Probar hoy» arriba tus cambios pendientes se guardan automáticamente.', 'Clicking “Test today” above automatically saves any pending changes.') }}
+      </span>
+      <button type="submit" class="btn btn-primary btn-sm">{{ _('Guardar puntuación y filtro', 'Save scoring & filter') }}</button>
+    </div>
+  </form>
+</div>
+
+{% if ev and ev.distributions %}
+<details class="q-detail mb-3">
+  <summary>
+    <span>
+      {% if current_lang() == 'en' %}
+        Real universe distribution ({{ ev.funnel.passed_hygiene }} companies · cutoff {{ ev.cutoff }})
+      {% else %}
+        Distribución real en el universo ({{ ev.funnel.passed_hygiene }} empresas · corte {{ ev.cutoff }})
+      {% endif %}
+    </span>
+  </summary>
+  <div class="detail-body p-0">
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter card-table small mb-0">
+        <thead>
+          <tr><th>{{ _('Métrica', 'Metric') }}</th><th class="text-end">{{ _('Cobertura', 'Coverage') }}</th><th class="text-end">P10</th><th class="text-end">P25</th><th class="text-end">{{ _('Mediana (P50)', 'Median (P50)') }}</th><th class="text-end">P75</th><th class="text-end">P90</th><th class="text-end">P98</th></tr>
+        </thead>
+        <tbody>
+          {% for mid, dist in ev.distributions.items() %}
+          <tr>
+            <td><strong>{{ catalog.metric_labels.get(mid, mid|replace('_', ' ')) }}</strong> <span class="text-secondary">({{ dist.pillar|replace('_', ' ')|title }})</span></td>
+            <td class="text-end num">{{ dist.coverage_pct|num(1) }} % <span class="text-secondary">({{ dist.n }})</span></td>
+            <td class="text-end num">{{ dist.quantiles.p10|num(3) }}</td>
+            <td class="text-end num">{{ dist.quantiles.p25|num(3) }}</td>
+            <td class="text-end num fw-bold">{{ dist.quantiles.p50|num(3) }}</td>
+            <td class="text-end num">{{ dist.quantiles.p75|num(3) }}</td>
+            <td class="text-end num">{{ dist.quantiles.p90|num(3) }}</td>
+            <td class="text-end num">{{ dist.quantiles.p98|num(3) }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</details>
+{% endif %}
+
+<!-- ===================== TAB 3: DEEP, SALIDAS Y MACRO ===================== -->
+{% elif active_tab == 'deep' and draft %}
+{% set sc_dp = (dp.get('scenarios') or {}) if dp else {} %}
+{% set fr_dp = (dp.get('framing') or {}) if dp else {} %}
+{% set tp_dp = (fr_dp.get('thesis_prompt') or {}) %}
+{% set em = strat.get('exit_monitoring') or {} %}
+{% set cur_tpl_sid = draft.get('deep_template_applied') or draft.source_strategy_id %}
+{% set cur_dmode = em.get('deterioration_mode', 'quality_or_mandate') %}
+{% set cur_ov_mode = 'vprof_and_sma' if (em.get('overextension_vprof_below') and em.get('overextension_sma_weeks')) else ('vprof_only' if em.get('overextension_vprof_below') else 'none') %}
+<form id="deep-form" method="post" action="/lab/{{ draft.slug }}/save-deep">
+
+  <!-- STEP 1: Perfil DEEP y valoración -->
+  <div class="card mb-3">
+    <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <h3 class="card-title m-0">{{ _('Paso 1 · Perfil DEEP y valoración', 'Step 1 · DEEP profile & valuation') }}</h3>
+        <div class="text-secondary small">{{ _('Configura las 10 preguntas, la tasa exigida y el enfoque de lectura de la tesis.', 'Configure the 10-question template, required return, and thesis reading focus.') }}</div>
+      </div>
+    </div>
+    <div class="card-body small">
+      <div class="row g-3 mb-3">
+        <div class="col-md-4">
+          <label for="deep-tpl-sel" class="form-label mb-1 fw-semibold">{{ _('Plantilla base de 10 preguntas', 'Base 10-question template') }}</label>
+          <select id="deep-tpl-sel" name="deep_template_key" class="form-select form-select-sm">
+            {% set cur_tpl_lbl = (cur_tpl_sid|strategy) if cur_tpl_sid else _('actual', 'current') %}
+            <option value="">{{ _('Mantener actual', 'Keep current') }} ({{ cur_tpl_lbl }})</option>
+            {% for tpl in catalog.templates %}
+              {% if tpl.strategy_id != cur_tpl_sid %}
+                <option value="{{ tpl.key }}">{{ _('Cambiar a', 'Switch to') }} {{ tpl.label }}</option>
+              {% endif %}
+            {% endfor %}
+          </select>
+          <div class="form-hint">{{ _('Al cambiar de plantilla se actualizan automáticamente sus parámetros de valoración (puedes ajustarlos después).', 'Switching templates automatically fills its valuation parameters (you can still customize them).') }}</div>
+        </div>
+        <div class="col-6 col-md-2">
+          <label for="deep-disc-rate" class="form-label mb-1 fw-semibold">{{ _('Tasa exigida (%)', 'Required rate (%)') }}</label>
+          <input id="deep-disc-rate" type="number" step="0.5" min="5" max="20" name="discount_rate_pct" value="{{ ((sc_dp.get('discount_rate') or 0.10) * 100)|round(1) }}" class="form-control form-control-sm num" />
+        </div>
+        <div class="col-6 col-md-2">
+          <label for="deep-term-growth" class="form-label mb-1 fw-semibold">{{ _('Crec. terminal (%)', 'Terminal growth (%)') }}</label>
+          <input id="deep-term-growth" type="number" step="0.25" min="1" max="5" name="terminal_growth_pct" value="{{ ((sc_dp.get('terminal_growth') or 0.025) * 100)|round(2) }}" class="form-control form-control-sm num" />
+        </div>
+        <div class="col-md-4">
+          <label for="deep-danger-lbl" class="form-label mb-1 fw-semibold">
+            {{ _('Peligro principal (etiqueta)', 'Primary danger (label)') }}
+            {{ info_tip('tip-danger-lbl', _('Nombre con el que aparece el bloque de alertas en las fichas DEEP (por ejemplo «Riesgo de trampa» o «Riesgo de erosión»).', 'Heading shown on the risk block in DEEP sheets (e.g. “Trap risk” or “Erosion risk”).')) }}
+          </label>
+          <input id="deep-danger-lbl" type="text" name="danger_short_label" value="{{ fr_dp.get('danger_short_label', _('Riesgo principal', 'Primary risk')) }}" class="form-control form-control-sm" />
+        </div>
+      </div>
+
+      <div class="mb-3">
+        <label for="deep-focus-txt" class="form-label mb-1 fw-semibold">{{ _('Foco de lectura de tesis (para el LLM)', 'Thesis reading focus (for LLM)') }}</label>
+        <textarea id="deep-focus-txt" name="strategy_focus" rows="5" class="form-control" style="font-size:0.88rem;line-height:1.55;">{{ tp_dp.get('strategy_focus', '') }}</textarea>
+      </div>
+
+      <div class="d-flex flex-wrap gap-4">
+        <label class="form-check m-0">
+          <input type="checkbox" class="form-check-input" name="show_no_growth_bar" value="1" {% if sc_dp.get('show_no_growth_bar', True) %}checked{% endif %} />
+          <span class="form-check-label">{{ _('Mostrar valor sin crecimiento en escenarios', 'Show no-growth value in scenarios') }}</span>
+        </label>
+        <label class="form-check m-0">
+          <input type="checkbox" class="form-check-input" name="use_deep_entry_veto" value="1" {% if strat.get('use_deep_entry_veto') %}checked{% endif %} />
+          <span class="form-check-label">{{ _('Activar veto estricto FAST por alertas letales', 'Enable strict FAST veto on lethal alerts') }}</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 2: Reglas de salida en cartera -->
+  <div class="card mb-3">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title m-0">{{ _('Paso 2 · Reglas de salida en cartera', 'Step 2 · Portfolio exit rules') }}</h3>
+        <div class="text-secondary small">{{ _('Define cuándo avisar de salida por deterioro del negocio o por valoración demasiado exigente.', 'Define when to flag an exit on business deterioration or stretched valuation.') }}</div>
+      </div>
+    </div>
+    <div class="card-body small">
+      <div class="row g-4">
+        <!-- 2A: Fundamental deterioration -->
+        <div class="col-lg-6">
+          <div class="fw-semibold mb-2">{{ _('A. Salida por deterioro fundamental', 'A. Fundamental deterioration exit') }}</div>
+          <div class="mb-3">
+            <select id="det-mode-sel" name="deterioration_mode" class="form-select form-select-sm">
+              <option value="combined_below" {% if cur_dmode == 'combined_below' %}selected{% endif %}>{{ _('Nota combinada FAST baja de un umbral (o incumple mandato)', 'FAST combined score drops below threshold (or fails mandate)') }}</option>
+              <option value="quality_or_mandate" {% if cur_dmode == 'quality_or_mandate' %}selected{% endif %}>{{ _('Nota de calidad FAST bajo mínimo o pérdida de mandato', 'FAST quality score below minimum or mandate loss') }}</option>
+              <option value="quality_only" {% if cur_dmode == 'quality_only' %}selected{% endif %}>{{ _('Solo caída de nota de calidad FAST', 'FAST quality score drop only') }}</option>
+              <option value="mandate_only" {% if cur_dmode == 'mandate_only' %}selected{% endif %}>{{ _('Solo pérdida de mandato FAST', 'FAST mandate loss only') }}</option>
+            </select>
+            <div class="form-hint">{{ _('Estas reglas se evalúan automáticamente en cada nuevo corte FAST (y en el estudio histórico). Las alertas cualitativas del LLM se vigilan aparte en Seguimiento DEEP.', 'Evaluated automatically on every FAST cutoff (and historical backtest). Qualitative LLM alerts are tracked separately in DEEP Tracking.') }}</div>
+          </div>
+
+          <div class="row g-2" id="det-fields-row">
+            <div class="col-sm-6 det-fld-combined">
+              <label for="det-comb-below" class="form-label mb-1">
+                {{ _('Umbral de nota combinada (<)', 'Combined score threshold (<)') }}
+                {{ info_tip('tip-det-comb', _('Si la nota combinada FAST cae por debajo de este valor, se activa aviso de salida.', 'Triggers an exit alert when the FAST combined score falls below this threshold.')) }}
+              </label>
+              <input id="det-comb-below" type="number" step="1" min="20" max="95" name="combined_below" value="{{ em.get('combined_below', 75) }}" class="form-control form-control-sm num" />
+            </div>
+            <div class="col-sm-6 det-fld-persist">
+              <label for="det-persist" class="form-label mb-1">
+                {{ _('Periodos financieros consecutivos para confirmar', 'Consecutive financial periods to confirm') }}
+                {{ info_tip('tip-det-pers', _('Cuentan periodos distintos publicados desde la entrada. Repetir FAST o enmendar el mismo periodo no añade otra confirmación.', 'Count distinct periods published since entry. Repeating FAST or amending the same period does not add a confirmation.')) }}
+              </label>
+              <input id="det-persist" type="number" step="1" min="1" max="4" name="deterioration_persist_runs" value="{{ em.get('deterioration_persist_runs', 2) }}" class="form-control form-control-sm num" />
+            </div>
+            <div class="col-sm-6 det-fld-qdrop">
+              <label for="det-qdrop" class="form-label mb-1">
+                {{ _('Caída brusca de calidad desde entrada (≥ pts)', 'Sharp quality drop from entry (≥ pts)') }}
+                {{ info_tip('tip-det-qd', _('Salida rápida si la nota de calidad FAST cae al menos estos puntos respecto al nivel al que entraste (opcional).', 'Fast exit if FAST quality drops by at least this many points from your entry score (optional).')) }}
+              </label>
+              <input id="det-qdrop" type="number" step="1" min="5" max="50" name="quality_drop_from_entry" value="{{ em.get('quality_drop_from_entry', '') }}" placeholder="{{ _('Opcional, ej. 18', 'Optional, e.g. 18') }}" class="form-control form-control-sm num" />
+            </div>
+          </div>
+        </div>
+
+        <!-- 2B: Valuation overextension -->
+        <div class="col-lg-6 border-lg-start">
+          <div class="fw-semibold mb-2">
+            {{ _('B. Salida por valoración exigente (sobreextensión)', 'B. Stretched valuation exit (overextension)') }}
+            {{ info_tip('tip-ov-vprof', _('Usa la nota de valoración FAST entre empresas rentables (escala 0–100, donde 0 es muy cara y 100 muy barata). Cuando baja del umbral elegido, el precio exige demasiado.', 'Uses the FAST valuation percentile among profitable peers (0–100 scale, where 0 is very expensive and 100 very cheap). Below the threshold, valuation is stretched.')) }}
+          </div>
+          <div class="mb-3">
+            <select id="ov-mode-sel" name="overextension_mode" class="form-select form-select-sm">
+              <option value="none" {% if cur_ov_mode == 'none' %}selected{% endif %}>{{ _('Desactivada', 'Disabled') }}</option>
+              <option value="vprof_and_sma" {% if cur_ov_mode == 'vprof_and_sma' %}selected{% endif %}>{{ _('Valoración cara + señal técnica (2 escalones con SMA semanal)', 'Stretched valuation + technical signal (2 weekly SMA tiers)') }}</option>
+              <option value="vprof_only" {% if cur_ov_mode == 'vprof_only' %}selected{% endif %}>{{ _('Solo valoración cara (salida directa si la nota de valoración baja del umbral)', 'Stretched valuation only (direct exit when valuation score drops below threshold)') }}</option>
+            </select>
+          </div>
+
+          <div class="row g-2" id="ov-fields-row">
+            <div class="col-sm-6 ov-fld-vprof">
+              <label for="ov-vprof" class="form-label mb-1">
+                {{ _('Nota de valoración (<)', 'Valuation score (<)') }}
+                {{ info_tip('tip-ov-th', _('Percentil de valoración entre empresas rentables (vProf). Un valor de 35 significa que está entre el 35 % más caro del mercado.', 'Profitable-peer valuation percentile (vProf). A threshold of 35 means the stock sits in the most expensive 35% of profitable companies.')) }}
+              </label>
+              <input id="ov-vprof" type="number" step="1" min="5" max="60" name="overextension_vprof_below" value="{{ em.get('overextension_vprof_below', 35) }}" class="form-control form-control-sm num" />
+            </div>
+            <div class="col-sm-6 ov-fld-sma">
+              <label for="ov-split" class="form-label mb-1">{{ _('Venta en Escalón 1 (%)', 'Tier 1 exit share (%)') }}</label>
+              <input id="ov-split" type="number" step="5" min="25" max="80" name="overextension_split_first_pct" value="{{ ((em.get('overextension_exit_split') or [0.5, 0.5])[0] * 100)|round(0)|int }}" class="form-control form-control-sm num" />
+            </div>
+            <div class="col-sm-6 ov-fld-sma">
+              <label for="ov-sma1" class="form-label mb-1">{{ _('SMA Escalón 1 (semanas)', 'Tier 1 SMA (weeks)') }}</label>
+              <input id="ov-sma1" type="number" step="5" min="10" max="40" name="overextension_step1_sma_weeks" value="{{ em.get('overextension_step1_sma_weeks', 30) }}" class="form-control form-control-sm num" />
+            </div>
+            <div class="col-sm-6 ov-fld-sma">
+              <label for="ov-sma2" class="form-label mb-1">{{ _('SMA Escalón 2 (semanas)', 'Tier 2 SMA (weeks)') }}</label>
+              <input id="ov-sma2" type="number" step="5" min="20" max="60" name="overextension_sma_weeks" value="{{ em.get('overextension_sma_weeks', 50) }}" class="form-control form-control-sm num" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 3: Entrada técnica y perfil Macro -->
+  <div class="card mb-3">
+    <div class="card-header">
+      <div>
+        <h3 class="card-title m-0">{{ _('Paso 3 · Entrada técnica y perfil Macro', 'Step 3 · Technical entry & Macro profile') }}</h3>
+      </div>
+    </div>
+    <div class="card-body small">
+      <div class="row g-3">
+        <div class="col-md-4">
+          <label for="deep-expiry" class="form-label mb-1 fw-semibold">
+            {{ _('Plazo máximo para invertir tramos pendientes (semanas)', 'Max weeks to deploy pending tranches') }}
+            {{ info_tip('tip-tranche-exp', _('Si un tramo pendiente no alcanza su zona de soporte antes de estas semanas, el plan propone invertirlo al cumplirse el plazo (siempre por debajo del precio máximo DEEP) para no quedarse fuera esperando un retroceso que no llega.', 'If a pending tranche does not hit its support zone within these weeks, the plan deploys it on expiry (still below the DEEP ceiling) rather than waiting indefinitely.')) }}
+          </label>
+          <input id="deep-expiry" type="number" step="1" min="2" max="16" name="entry_tranche_expiry_weeks" value="{{ em.get('entry_tranche_expiry_weeks', 8) }}" class="form-control form-control-sm num" />
+          <div class="form-hint">{{ _('Referencia empírica: 4 sem en Compounders, 8 sem en Value y Small Caps.', 'Empirical reference: 4 wks for Compounders, 8 wks for Value & Small Caps.') }}</div>
+        </div>
+        <div class="col-md-5">
+          <label for="deep-macro-prof" class="form-label mb-1 fw-semibold">{{ _('Perfil en Macro y Dinero Nuevo', 'Macro & New Money profile') }}</label>
+          <select id="deep-macro-prof" name="macro_profile" class="form-select form-select-sm">
+            {% for mp in catalog.macro_profiles %}
+              <option value="{{ mp.key }}" {% if mp.key == meta.get('macro_profile', 'quality_growth') %}selected{% endif %}>{{ mp.label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-3">
+          <label for="deep-bench" class="form-label mb-1 fw-semibold">{{ _('Índice de referencia', 'Benchmark index') }}</label>
+          <select id="deep-bench" name="benchmark" class="form-select form-select-sm">
+            {% for bk in ('SPY', 'IWM', 'QQQ') %}
+              <option value="{{ bk }}" {% if bk == meta.get('benchmark', 'SPY') %}selected{% endif %}>{{ bk }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="card-footer d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <span class="form-hint m-0">{{ _('Al pulsar «Probar hoy» arriba tus cambios pendientes se guardan automáticamente.', 'Clicking “Test today” above automatically saves any pending changes.') }}</span>
+      <button type="submit" class="btn btn-primary btn-sm">{{ _('Guardar DEEP y salidas', 'Save DEEP & exits') }}</button>
+    </div>
+  </div>
+</form>
+
+<!-- Collapsible raw JSON editor for power users (including custom absolute scoring curves) -->
+<details class="q-detail">
+  <summary><span>{{ _('Editor JSON avanzado (curvas absolutas y perfiles FAST/DEEP completos)', 'Advanced JSON editor (custom scoring curves & full FAST/DEEP profiles)') }}</span></summary>
+  <div class="detail-body">
+    <form method="post" action="/lab/{{ draft.slug }}/save-json">
+      <div class="row g-3 mb-2">
+        <div class="col-lg-6">
+          <label class="form-label small fw-semibold">data/custom_strategies/{{ draft.slug }}.json</label>
+          <textarea name="strategy_json" rows="16" class="form-control font-monospace" style="font-size:0.75rem;">{{ strat|tojson(indent=2) }}</textarea>
+        </div>
+        <div class="col-lg-6">
+          <label class="form-label small fw-semibold">data/custom_deep_strategies/{{ draft.slug }}.json</label>
+          <textarea name="deep_json" rows="16" class="form-control font-monospace" style="font-size:0.75rem;">{{ dp|tojson(indent=2) }}</textarea>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Validar y guardar JSON', 'Validate & save JSON') }}</button>
+    </form>
+  </div>
+</details>
+
+<!-- ===================== TAB 4: PROBAR HOY (EVALUACIÓN EN VIVO) ===================== -->
+{% elif active_tab == 'probar' and draft %}
+<div class="card mb-3">
+  <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <div class="small">
+      {% if ev %}
+        {% if current_lang() == 'en' %}
+          <strong>Last evaluation:</strong> cutoff <span class="num">{{ ev.cutoff }}</span> · {{ ev.elapsed_s }} s
+          {% if ev.used_cache %}<span class="badge bg-green-lt text-green ms-1">From cache</span>{% else %}<span class="badge bg-blue-lt text-blue ms-1">Extracted from SEC</span>{% endif %}
+          {% if ev.new_metrics_from_companyfacts %}
+            <div class="text-secondary mt-1">New metrics extracted from SEC:
+              {% for nm in ev.new_metrics_from_companyfacts %}{{ catalog.metric_labels.get(nm, nm|replace('_', ' ')) }}{% if not loop.last %}, {% endif %}{% endfor %}
+            </div>
+          {% endif %}
+        {% else %}
+          <strong>Última evaluación:</strong> corte <span class="num">{{ ev.cutoff }}</span> · {{ ev.elapsed_s }} s
+          {% if ev.used_cache %}<span class="badge bg-green-lt text-green ms-1">Desde caché</span>{% else %}<span class="badge bg-blue-lt text-blue ms-1">Extraída de SEC</span>{% endif %}
+          {% if ev.new_metrics_from_companyfacts %}
+            <div class="text-secondary mt-1">Métricas nuevas extraídas de SEC:
+              {% for nm in ev.new_metrics_from_companyfacts %}{{ catalog.metric_labels.get(nm, nm|replace('_', ' ')) }}{% if not loop.last %}, {% endif %}{% endfor %}
+            </div>
+          {% endif %}
+        {% endif %}
+      {% else %}
+        {% if current_lang() == 'en' %}
+          Click <strong>Evaluate now</strong> to screen and score the entire U.S. universe with your current draft.
+        {% else %}
+          Pulsa <strong>Evaluar ahora</strong> para filtrar y puntuar todo el universo estadounidense con tu borrador actual.
+        {% endif %}
+      {% endif %}
+    </div>
+    <form hx-post="/lab/{{ draft.slug }}/evaluate" hx-target="#lab-job-banner" hx-swap="innerHTML" method="post" action="/lab/{{ draft.slug }}/evaluate" class="d-flex gap-2">
+      <input type="hidden" name="return_tab" value="probar" />
+      <button type="submit" class="btn btn-sm btn-primary">{{ _('Evaluar ahora', 'Evaluate now') }}</button>
+      <button type="submit" name="force" value="1" class="btn btn-sm btn-outline-secondary" title="{{ _('Ignora el caché de extracción', 'Ignores extraction cache') }}">{{ _('Forzar recálculo', 'Force recalculate') }}</button>
+    </form>
+  </div>
+</div>
+
+{% if ev %}
+<div class="card mb-3"><div class="card-body small">
+  <strong>{{ _('Comparación con la estrategia de origen', 'Comparison with the source strategy') }}</strong>
+  {% if ev.comparison and ev.comparison.available %}
+    {% set diff = ev.comparison.first %}
+    {% if diff %}
+      · {{ _('Primera diferencia', 'First difference') }}: {{ diff.cutoff }} · {{ diff.ticker }} (CIK {{ diff.cik }}) ·
+      {{ diff.rule }}: {{ diff.before }} → {{ diff.after }}{% if diff.detail %} · {{ diff.detail }}{% endif %}
+    {% else %}
+      · {{ _('Sin diferencias FAST por CIK en los cortes comparados.', 'No FAST differences by CIK on the compared dates.') }}
+    {% endif %}
+  {% else %} · {{ _('Comparación no disponible.', 'Comparison unavailable.') }}{% endif %}
+  {% if previous_cutoffs %}
+  <form method="post" action="/lab/{{ draft.slug }}/evaluate" class="d-flex gap-2 my-2">
+    <select name="compare_from" class="form-select form-select-sm w-auto" aria-label="{{ _('Corte histórico', 'Historical cutoff') }}">
+      {% for day in previous_cutoffs %}<option value="{{ day }}">{{ day }}</option>{% endfor %}
+    </select>
+    <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Comparar este corte y el último', 'Compare this cutoff and the latest') }}</button>
+  </form>
+  {% endif %}
+  <p class="text-secondary mb-1">{{ _('No se simula el contraste 10-K: una discrepancia documental puede bloquear una candidata o cambiar el cupo automático.', 'The 10-K cross-check is not simulated: a mismatch may block a candidate or change automatic slots.') }}</p>
+  {% if ev.known_contrast %}
+    <div>{{ _('Efecto de aplicar solo los bloqueos conocidos del FAST de origen', 'Effect of applying only known blocks from the source FAST run') }} ·
+      {{ ev.known_contrast.checked }} {{ _('contrastadas', 'checked') }} · {{ ev.known_contrast.changes|length }} {{ _('cambios', 'changes') }}
+      {% for item in ev.known_contrast.changes %} · {{ item.ticker }} ({{ item.cik }}): {{ item.before }} → {{ item.after }}{% endfor %}
+    </div>
+  {% endif %}
+  {% if not ev.documentary_snapshot %}<div class="text-warning">{{ _('Sin datos documentales: no se aplicaron dificultad ni penalizaciones contables.', 'No documentary snapshot: distress and accounting penalties were not applied.') }}</div>{% endif %}
+  {% if ev.without_data %}<div class="text-warning">{{ _('Reglas sin datos en este universo', 'Rules without data in this universe') }}: {{ ev.without_data|join(', ') }}</div>{% endif %}
+  {% if ev.manual_candidates %}
+  <details><summary>{{ _('Requieren revisión manual', 'Manual review required') }} ({{ ev.manual_candidates|length }})</summary>
+    {% for co in ev.manual_candidates %}<div>{{ co.ticker }} · CIK {{ co.cik }} · {{ co.combined|num(2) }}</div>{% endfor %}
+  </details>
+  {% endif %}
+  {% if ev.catalog_sample %}
+  <details><summary>{{ _('Cobertura del catálogo tras higiene y FF12', 'Catalog coverage after hygiene and FF12') }} ({{ catalog.total_count }})</summary>
+    {% set samples = (ev.historical_samples or []) + [ev.catalog_sample] %}
+    <div class="table-responsive"><table class="table table-sm"><thead><tr>
+      <th>{{ _('Métrica', 'Metric') }}</th><th>{{ _('Familia', 'Family') }}</th><th>{{ _('Unidad', 'Unit') }}</th>
+      {% for sample in samples %}<th>{{ sample.cutoff }} · n={{ sample.companies }}</th>{% endfor %}
+    </tr></thead><tbody>
+    {% for fam in catalog.families %}{% for metric in catalog.by_family[fam.key] %}
+      <tr><td title="{{ metric.name }}">{{ metric.label }} {{ '↑' if metric.higher_is_better else '↓' }}</td><td>{{ fam.label }}</td><td>{{ metric.unit }}</td>
+      {% for sample in samples %}
+        {% set n = sample.counts.get(metric.name) %}
+        <td class="num">{% if n is not none and sample.companies %}{{ n }} · {{ (n / sample.companies)|pct(1) }}{% else %}—{% endif %}</td>
+      {% endfor %}</tr>
+    {% endfor %}{% endfor %}
+    </tbody></table></div>
+  </details>
+  {% endif %}
+</div></div>
+<!-- Overlap & Funnel summary row (compact balanced strip) -->
+<div class="row row-cards mb-3">
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header py-2"><h3 class="card-title m-0">{{ _('Embudo del corte evaluado', 'Evaluated cutoff funnel') }}</h3></div>
+      <div class="card-body py-2 px-3 small d-flex align-items-center">
+        <div class="row g-2 text-center w-100">
+          <div class="col-4"><div class="text-secondary" style="font-size:0.74rem;">{{ _('Higiene', 'Hygiene') }}</div><div class="h3 num mb-0">{{ ev.funnel.passed_hygiene }}</div></div>
+          <div class="col-4 border-start"><div class="text-secondary" style="font-size:0.74rem;">{{ _('Mandato', 'Mandate') }}</div><div class="h3 num mb-0 text-primary">{{ ev.funnel.passed_mandate }}</div></div>
+          <div class="col-4 border-start"><div class="text-secondary" style="font-size:0.74rem;">Auto / Man.</div><div class="h3 num mb-0 text-success">{{ ev.funnel.auto_selected }}<span class="fs-6 text-warning"> / {{ ev.funnel.manual_eligible }}</span></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-8">
+    <div class="card h-100">
+      <div class="card-header py-2"><h3 class="card-title m-0">{{ _('Solapamiento del Top 20 con tus estrategias activas', 'Top 20 overlap with your active strategies') }}</h3></div>
+      <div class="card-body py-2 px-3 small">
+        {% if ev.overlap %}
+        <div class="row g-2">
+          {% for ov in ev.overlap %}
+          <div class="col-md-4">
+            <div class="border rounded p-2 h-100">
+              <div class="fw-semibold">{{ ov.label }}</div>
+              <div class="h3 mb-1 num">{{ ov.overlap_pct|num(0) }} % <span class="small text-secondary fw-normal">({{ ov.shared_count }} {{ _('emp.', 'cos.') }})</span></div>
+              <div class="text-secondary text-truncate" style="font-size:0.74rem;" title="{{ ov.shared_tickers|join(', ') }}">
+                {{ ov.shared_tickers|join(', ') if ov.shared_tickers else _('Sin coincidencias (100 % nuevas)', 'No overlap (100% new)') }}
+              </div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="text-secondary">{{ _('Sin cortes FAST previos en SQLite para comparar solapamiento.', 'No prior FAST cutoffs in SQLite to compare overlap.') }}</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Individual Company X-Ray Inspector -->
+<div class="card mb-3">
+  <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
+    <h3 class="card-title m-0">{{ _('Inspector de empresa («¿Por qué saca esta nota o falla el filtro?»)', 'Company inspector ("Why does it get this score or fail the filter?")') }}</h3>
+    <form hx-get="/lab/{{ draft.slug }}/inspect" hx-target="#lab-inspect-result" hx-swap="innerHTML" class="d-flex gap-2">
+      <input type="search" name="q" value="{{ inspect_query }}" placeholder="{{ _('Ticker o nombre (ej. DECK, META, NVDA)', 'Ticker or name (e.g. DECK, META, NVDA)') }}" class="form-control form-control-sm" style="width:240px;" />
+      <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Inspeccionar', 'Inspect') }}</button>
+    </form>
+  </div>
+  <div class="card-body" id="lab-inspect-result">
+    {% set item = inspected %}
+    {% set query = inspect_query %}
+    {% set slug = draft.slug %}
+    {% include "partials/lab_inspect.html" %}
+  </div>
+</div>
+
+<!-- Top 30 Selected Companies Table -->
+<div class="card">
+  <div class="card-header"><h3 class="card-title m-0">
+    {% if current_lang() == 'en' %}
+      Top 30 selected companies today (cutoff {{ ev.cutoff }})
+    {% else %}
+      Top 30 empresas seleccionadas hoy (corte {{ ev.cutoff }})
+    {% endif %}
+  </h3></div>
+  {% if ev.top_companies %}
+  <div class="table-responsive">
+    <table class="table table-sm table-vcenter card-table small mb-0">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>{{ _('Empresa', 'Company') }}</th>
+          <th>{{ _('Sector', 'Sector') }}</th>
+          <th>{{ _('Puerta', 'Gate') }}</th>
+          <th class="text-end">{{ _('Calidad', 'Quality') }}</th>
+          <th class="text-end">{{ _('Valoración', 'Valuation') }}</th>
+          <th class="text-end">vProf</th>
+          <th class="text-end">{{ _('Combinada', 'Combined') }}</th>
+          <th class="text-end">{{ _('Detalle', 'Detail') }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for co in ev.top_companies %}
+        <tr>
+          <td class="num text-secondary">{{ co.rank }}</td>
+          <td><strong>{{ co.ticker }}</strong> <span class="text-secondary">{{ co.name[:34] }}</span></td>
+          <td class="text-secondary">{{ co.sector }}</td>
+          <td>
+            <span class="fed-pill fed-pill-{{ 'green' if co.gate == 'auto' else ('amber' if co.gate == 'manual' else 'none') }}">
+              {{ _('Automática', 'Automatic') if co.gate == 'auto' else (_('Manual', 'Manual') if co.gate == 'manual' else _('Bloqueada', 'Blocked')) }}
+            </span>
+          </td>
+          <td class="text-end num">{{ co.quality|num(1) }}</td>
+          <td class="text-end num">{{ co.valuation|num(1) }}</td>
+          <td class="text-end num">{{ co.vprof|num(1) }}</td>
+          <td class="text-end num fw-bold">{{ co.combined|num(1) }}</td>
+          <td class="text-end">
+            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2"
+                    hx-get="/lab/{{ draft.slug }}/inspect?q={{ co.ticker }}"
+                    hx-target="#lab-inspect-result" hx-swap="innerHTML">
+              {{ _('Ver nota', 'View score') }}
+            </button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="card-body text-secondary small">{{ _('Ninguna empresa ha superado el filtro actual. Relaja el mandato en «2. Puntuación y filtro».', 'No company passed the current filter. Relax the mandate in “2. Scoring & Filter”.') }}</div>
+  {% endif %}
+</div>
+{% endif %}
+
+<!-- ===================== TAB 5: ESTUDIO HISTÓRICO ===================== -->
+{% elif active_tab == 'historico' and draft %}
+<div class="card mb-3">
+  <div class="card-body py-3 d-flex flex-wrap align-items-center justify-content-between gap-3">
+    <div class="small">
+      {% if current_lang() == 'en' %}
+        <strong>Historical weekly simulation (2012–2026)</strong> using local prices (cached Yahoo) and SEC filings.
+        <div class="text-secondary">
+          <strong>Quick mode:</strong> exploratory only: annual 10-K snapshots and listed companies, without quarterly updates or DEEP entry.
+          <strong>Full mode:</strong> adds quarterly filings and a mechanical DEEP entry check. Both modes are subject to survivorship bias.
+        </div>
+      {% else %}
+        <strong>Simulación semanal histórica (2012–2026)</strong> sobre precios locales (Yahoo cacheados) y datos SEC.
+        <div class="text-secondary">
+          <strong>Modo rápido:</strong> exploratorio, solo cotizadas e informes anuales 10-K, sin actualizaciones trimestrales ni entrada DEEP.
+          <strong>Modo completo:</strong> añade informes trimestrales y una prueba de entrada con DEEP mecánico. Ambos modos están expuestos a sesgo de supervivencia.
+        </div>
+      {% endif %}
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+      <form hx-post="/lab/{{ draft.slug }}/backtest" hx-target="#lab-job-banner" hx-swap="innerHTML" method="post" action="/lab/{{ draft.slug }}/backtest" class="d-inline">
+        <input type="hidden" name="mode" value="quick" />
+        <button type="submit" class="btn btn-sm btn-primary">{{ _('Lanzar backtest rápido', 'Run quick backtest') }}</button>
+      </form>
+      <form hx-post="/lab/{{ draft.slug }}/backtest" hx-target="#lab-job-banner" hx-swap="innerHTML" method="post" action="/lab/{{ draft.slug }}/backtest" class="d-inline">
+        <input type="hidden" name="mode" value="full" />
+        <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Lanzar estudio completo', 'Run full study') }}</button>
+      </form>
+    </div>
+  </div>
+</div>
+
+{% if bt %}
+<p class="small text-secondary">Value · Compounders · Small Caps: {{ _('estudio', 'study') }} 85/80/80 · {{ _('automática', 'automatic') }} 90/85/85.</p>
+{% set a1 = bt.escalones.e1_fast.a1 %}
+{% set a2 = bt.escalones.e1_fast.a2 %}
+{% if bt.policy_by_threshold %}
+<div class="card mb-3"><div class="card-body small">
+  <strong>{{ _('Mismos datos y reglas, distinto umbral', 'Same data and rules, different threshold') }}</strong>
+  · {{ _('Automático', 'Automatic') }} ≥ {{ bt.threshold|num(1) }}
+  {% if bt.study_threshold is not none %} · {{ _('Estudio', 'Study') }} ≥ {{ bt.study_threshold|num(1) }}{% endif %}
+  <div class="text-secondary">{{ _('Sin contraste 10-K. Las entradas bajo la puerta automática requieren revisión humana; no son decisiones reales.', 'No 10-K cross-check. Entries below the automatic threshold require human review; they are not actual decisions.') }}</div>
+  <div class="table-responsive"><table class="table table-sm">
+    <thead><tr><th>FAST</th><th>{{ _('Entrada', 'Entry') }}</th><th>CAGR · BIL</th><th>CAGR · SPY</th>
+      <th>{{ _('Exposición media', 'Mean exposure') }} · BIL</th><th>{{ _('Posiciones medias', 'Mean holdings') }}</th>
+      <th>{{ _('Semanas solo efectivo', 'Cash-only weeks') }}</th><th>{{ _('Entradas bajo automático', 'Below auto') }}</th></tr></thead>
+    <tbody>
+    {% for threshold, tiers in bt.policy_by_threshold.items() %}{% for key, tier in tiers.items() %}
+      <tr><td>≥ {{ threshold }}</td><td>{{ 'FAST' if key == 'e1_fast' else 'FAST + DEEP' }}</td>
+        <td>{{ tier.a1.cagr|pct(1) }}</td><td>{{ tier.a2.cagr|pct(1) }}</td><td>{{ tier.a1.mean_exposure|pct(1) }}</td>
+        <td>{{ tier.a1.avg_positions|num(1) }}</td><td>{{ tier.a1.cash_only_weeks }}</td>
+        <td>{% if tier.a1.manual_entries %}<details><summary>{{ tier.a1.manual_entries|length }}</summary>
+          {% for entry in tier.a1.manual_entries %}<div>{{ entry.entry_date }} · {{ entry.ticker }} · CIK {{ entry.cik }} · {{ entry.entry_combined|num(2) }}</div>{% endfor %}
+        </details>{% else %}0{% endif %}</td></tr>
+    {% endfor %}{% endfor %}
+    </tbody>
+  </table></div>
+  {% if bt.mode == 'full' %}
+  <details><summary>{{ _('Estrés de desaparecidas o sin precios · hipótesis, no retornos observados', 'Delisted or unpriced stress · assumptions, not observed returns') }}</summary>
+    <p>{{ _('Sin instantáneas utilizables', 'Without usable snapshots') }}: {{ bt.counts.get('delisted_scanned', 0) - bt.counts.get('delisted_with_snaps', 0) }} / {{ bt.counts.get('delisted_scanned', 0) }}.
+      {{ _('El estrés usa capital flotante como aproximación; no elimina el sesgo de supervivencia.', 'Stress uses public float as a proxy; survivorship bias remains.') }}</p>
+    <div class="table-responsive"><table class="table table-sm"><thead><tr>
+      <th>FAST</th><th>{{ _('Entrada', 'Entry') }}</th><th>{{ _('Candidatas', 'Candidates') }}</th><th>{{ _('Solo calidad, no incluidas', 'Quality only, excluded') }}</th>
+      <th>{{ _('Hipótesis', 'Assumption') }}</th><th>{{ _('Incorporadas', 'Included') }} A1/A2</th><th>CAGR · BIL</th><th>CAGR · SPY</th>
+    </tr></thead><tbody>
+    {% for threshold, tiers in bt.policy_by_threshold.items() %}{% for key, tier in tiers.items() %}{% for case in tier.stress %}
+      <tr><td>≥ {{ threshold }}</td><td>{{ 'FAST' if key == 'e1_fast' else 'FAST + DEEP' }}</td>
+        <td>{{ tier.unpriced_candidates }}</td><td>{{ tier.quality_only }}</td><td>{{ case.assumed_return|pct(0) }}</td>
+        <td>{{ case.a1.entered }}/{{ case.a2.entered }}</td><td>{{ case.a1.cagr|pct(1) }}</td><td>{{ case.a2.cagr|pct(1) }}</td></tr>
+    {% endfor %}{% endfor %}{% endfor %}
+    </tbody></table></div>
+  </details>
+  {% endif %}
+</div></div>
+{% else %}
+<p class="text-warning">{{ _('Resultado anterior. Repite el estudio para comparar umbrales y estrés.', 'Older result. Rerun to compare thresholds and stress.') }}</p>
+{% endif %}
+<div class="row row-deck row-cards mb-3">
+  <div class="col-6 col-lg-3">
+    <div class="card"><div class="card-body p-3">
+      <div class="subheader">{{ _('CAGR anual (A1 · liquidez BIL)', 'Annual CAGR (A1 · BIL cash)') }}</div>
+      <div class="h2 mb-1 num text-success">{{ a1.cagr|pct(1) }}</div>
+      <div class="small text-secondary num">
+        {% if current_lang() == 'en' %}
+          A2 (SPY cash): <strong>{{ a2.cagr|pct(1) }}</strong> · SPY: {{ bt.spy.cagr|pct(1) }}
+        {% else %}
+          A2 (liquidez SPY): <strong>{{ a2.cagr|pct(1) }}</strong> · SPY: {{ bt.spy.cagr|pct(1) }}
+        {% endif %}
+      </div>
+    </div></div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="card"><div class="card-body p-3">
+      <div class="subheader">{{ _('Alfa anual vs SPY', 'Annual alpha vs SPY') }}</div>
+      <div class="h2 mb-1 num {% if (a1.alpha_spy or 0) >= 0 %}text-success{% else %}text-danger{% endif %}">{{ a1.alpha_spy|pct(1, true) }}</div>
+      <div class="small text-secondary num">12–18: {{ a1.alpha_12_18|pct(1, true) }} · 19–26: {{ a1.alpha_19_26|pct(1, true) }}</div>
+    </div></div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="card"><div class="card-body p-3">
+      <div class="subheader">{{ _('Caída máxima y Sharpe', 'Max drawdown & Sharpe') }}</div>
+      <div class="h2 mb-1 num text-danger">{{ a1.max_drawdown|pct(1) }}</div>
+      <div class="small text-secondary num">
+        {% if current_lang() == 'en' %}
+          Sharpe <strong>{{ a1.sharpe|num(2) }}</strong> (SPY {{ bt.spy.sharpe|num(2) }}) · 5y beats SPY: {{ a1.beat_5y_spy|pct(0) }}
+        {% else %}
+          Sharpe <strong>{{ a1.sharpe|num(2) }}</strong> (SPY {{ bt.spy.sharpe|num(2) }}) · 5a bate SPY: {{ a1.beat_5y_spy|pct(0) }}
+        {% endif %}
+      </div>
+    </div></div>
+  </div>
+  <div class="col-6 col-lg-3">
+    <div class="card"><div class="card-body p-3">
+      <div class="subheader">{{ _('Actividad y periodo', 'Activity & period') }}</div>
+      <div class="h2 mb-1 num">{{ a1.avg_positions|num(1) }} <span class="fs-5 text-secondary">{{ _('emp.', 'cos.') }}</span></div>
+      <div class="small text-secondary num">
+        {% if current_lang() == 'en' %}
+          Turnover {{ a1.annual_turnover|pct(0) }}/yr · {{ bt.period.start[:4] }}–{{ bt.period.end[:4] }} ({{ bt.mode }})
+        {% else %}
+          Rotación {{ a1.annual_turnover|pct(0) }}/año · {{ bt.period.start[:4] }}–{{ bt.period.end[:4] }} ({{ bt.mode }})
+        {% endif %}
+      </div>
+    </div></div>
+  </div>
+</div>
+
+<div class="row row-cards mb-3">
+  <div class="col-lg-7">
+    <div class="card h-100">
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Evolución de 1 $ invertido (A1 / A2 vs SPY)', 'Growth of $1 invested (A1 / A2 vs SPY)') }}</h3></div>
+      <div class="card-body"><div id="chart-lab-nav" class="echart-box"></div></div>
+    </div>
+  </div>
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Caída desde máximos (Drawdown)', 'Peak-to-trough drawdown') }}</h3></div>
+      <div class="card-body"><div id="chart-lab-dd" class="echart-box"></div></div>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header"><h3 class="card-title m-0">{{ _('Comparativa frente a SPY y a la política aprobada del estudio guardado (A1)', 'Comparison vs SPY & the approved policy of the saved study (A1)') }}</h3></div>
+  {% if bt.rules %}
+  <div class="card-body py-2 small text-secondary">
+    {% set r = bt.rules %}
+    {% if current_lang() == 'en' %}
+      Simulated with this draft's rules: entry at combined ≥ {{ bt.threshold|num(0) }} ({{ 'FAST only' if bt.mode == 'quick' else 'FAST, and FAST + mechanical DEEP' }}), {{ r.filings }} filings,
+      {% if r.exit_mode == 'fast_combined' %}exit when combined &lt; {{ r.combined_below }} or mandate loss{% else %}
+      exit on {{ {'fast_quality_only': 'low quality', 'fast_mandate_only': 'mandate loss', 'fast_quality': 'low quality or mandate loss'}.get(r.exit_mode, '—') }}
+      ({{ r.persist_filings or '—' }} financial period{{ 's' if r.persist_filings != 1 else '' }})
+      {% if r.quality_drop_from_entry %} or a quality drop ≥ {{ r.quality_drop_from_entry }} pts{% endif %}{% if r.agile_deterioration %} or the agile 1Q rule{% endif %}{% endif %}
+      {% if r.overextension_vprof_below %}, vProf &lt; {{ r.overextension_vprof_below }}{% if r.overextension_sma_weeks %} with SMA {{ r.overextension_sma_weeks|join('/') }} wk{% else %} (direct exit){% endif %}{% endif %}{% if r.entry_veto %}, DEEP entry veto on {{ r.entry_veto|join(', ') }}{% endif %}.
+      One-way cost {{ bt.cost_bps|num(0) }} bp{% if bt.cost_source == 'max' %} (highest in the study){% endif %}. Only companies with a price history today (survivorship bias).
+      The reference rows are the saved study's approved policy, with its own thresholds and DEEP entry: differences against them mix rules, threshold and mode.
+    {% else %}
+      Simulado con las reglas de este borrador: entrada con combinada ≥ {{ bt.threshold|num(0) }} ({{ 'solo FAST' if bt.mode == 'quick' else 'solo FAST, y FAST + DEEP mecánico' }}), informes {{ r.filings }},
+      {% if r.exit_mode == 'fast_combined' %}salida con combinada &lt; {{ r.combined_below }} o pérdida de mandato{% else %}
+      salida por {{ {'fast_quality_only': 'calidad insuficiente', 'fast_mandate_only': 'pérdida de mandato', 'fast_quality': 'calidad insuficiente o pérdida de mandato'}.get(r.exit_mode, '—') }}
+      ({{ r.persist_filings or '—' }} periodo{{ 's' if r.persist_filings != 1 else '' }} financiero{{ 's' if r.persist_filings != 1 else '' }})
+      {% if r.quality_drop_from_entry %} o caída de calidad ≥ {{ r.quality_drop_from_entry }} puntos{% endif %}{% if r.agile_deterioration %} o regla ágil de 1 trimestre{% endif %}{% endif %}
+      {% if r.overextension_vprof_below %}, vProf &lt; {{ r.overextension_vprof_below }}{% if r.overextension_sma_weeks %} con SMA {{ r.overextension_sma_weeks|join('/') }} sem.{% else %} (salida directa){% endif %}{% endif %}{% if r.entry_veto %}, veto de entrada DEEP por {{ r.entry_veto|join(', ') }}{% endif %}.
+      Coste por operación {{ bt.cost_bps|num(0) }} pb{% if bt.cost_source == 'max' %} (el mayor del estudio){% endif %}. Solo empresas con historial de precios hoy (sesgo de supervivencia).
+      Las filas de referencia son la política aprobada del estudio guardado, con su propio umbral y entrada con DEEP: la diferencia con ellas mezcla reglas, umbral y modo.
+    {% endif %}
+  </div>
+  {% endif %}
+  <div class="table-responsive">
+    <table class="table table-sm table-vcenter card-table small mb-0">
+      <thead>
+        <tr><th>{{ _('Estrategia', 'Strategy') }}</th><th class="text-end">CAGR</th><th class="text-end">{{ _('Alfa vs SPY', 'Alpha vs SPY') }}</th><th class="text-end">{{ _('Caída máx.', 'Max DD') }}</th><th class="text-end">Sharpe</th><th class="text-end">{{ _('5a bate SPY', '5y beats SPY') }}</th><th class="text-end">{{ _('Pos. medias', 'Avg pos.') }}</th></tr>
+      </thead>
+      <tbody>
+        <tr style="background:var(--hm-surface-subtle);">
+          <td><strong>{{ bt.display_name }} ({{ _('Laboratorio', 'Lab') }})</strong></td>
+          <td class="text-end num fw-bold">{{ a1.cagr|pct(1) }}</td>
+          <td class="text-end num fw-bold">{{ a1.alpha_spy|pct(1, true) }}</td>
+          <td class="text-end num">{{ a1.max_drawdown|pct(1) }}</td>
+          <td class="text-end num">{{ a1.sharpe|num(2) }}</td>
+          <td class="text-end num">{{ a1.beat_5y_spy|pct(0) }}</td>
+          <td class="text-end num">{{ a1.avg_positions|num(1) }}</td>
+        </tr>
+        <tr>
+          <td>SPY (S&amp;P 500)</td>
+          <td class="text-end num">{{ bt.spy.cagr|pct(1) }}</td>
+          <td class="text-end num">{{ _('0,0 %', '0.0%') }}</td>
+          <td class="text-end num">{{ bt.spy.max_drawdown|pct(1) }}</td>
+          <td class="text-end num">{{ bt.spy.sharpe|num(2) }}</td>
+          <td class="text-end num">—</td>
+          <td class="text-end num">—</td>
+        </tr>
+        {% set ref_st = study_ref_status if study_ref_status is defined and study_ref_status else (bt.references_status if bt.references_status is defined else None) %}
+        {% if ref_st and ref_st.is_current %}
+        {% for ref in bt.references %}
+        <tr>
+          <td>{{ ref.label }} <span class="text-secondary">· {{ _('estudio', 'study') }} v{{ ref.study_version }}{% if ref.threshold %} ≥ {{ ref.threshold }}{% endif %}{% if ref.strategy_version %} · v{{ ref.strategy_version }}{% endif %}{% if ref.generated_at %} · {{ ref.generated_at[:10] }}{% endif %}</span>
+            {% if ref.automatic_threshold %}<br>{{ _('Automática', 'Automatic') }} ≥ {{ ref.automatic_threshold }} · CAGR {{ ref.automatic_cagr|pct(1) }}{% endif %}</td>
+          <td class="text-end num">{{ ref.cagr|pct(1) }}</td>
+          <td class="text-end num">{{ ref.alpha_spy|pct(1, true) }}</td>
+          <td class="text-end num">{{ ref.max_drawdown|pct(1) }}</td>
+          <td class="text-end num">{{ ref.sharpe|num(2) }}</td>
+          <td class="text-end num">{{ ref.beat_5y|pct(0) }}</td>
+          <td class="text-end num">{{ ref.avg_positions|num(1) }}</td>
+        </tr>
+        {% endfor %}
+        {% endif %}
+      </tbody>
+    </table>
+    {% if ref_st and not ref_st.is_current %}
+    <div class="alert alert-warning mt-3 mb-0 small" role="alert">
+      {% if ref_st.status == 'outdated' %}
+        <strong>{{ _('Estudio de referencia desactualizado', 'Reference study outdated') }}</strong>
+        (v{{ ref_st.version or '?' }}{% if ref_st.generated_at %}, {{ ref_st.generated_at[:10] }}{% endif %} → {{ _('vigente', 'current') }} v{{ ref_st.expected_version }}).
+        {{ _('No se compara como vigente.', 'Not compared as current.') }}
+      {% elif ref_st.status == 'incompatible' %}
+        <strong>{{ _('Estudio de referencia incompatible', 'Incompatible reference study') }}</strong>.
+      {% else %}
+        <strong>{{ _('Sin estudio de referencia local', 'No local reference study') }}</strong>.
+      {% endif %}
+      {% if ref_st.reasons %}<span>{{ ref_st.reasons|join(' · ') }}</span>{% endif %}
+      {{ _('Regenera con', 'Regenerate with') }} <code>{{ ref_st.regenerate_cmd }}</code>.
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% else %}
+<div class="card"><div class="card-body text-secondary small">
+  {% if current_lang() == 'en' %}
+    No historical study has been run for this draft yet. Click <strong>Run quick backtest</strong> above to simulate it over 2012–2026.
+  {% else %}
+    Todavía no se ha ejecutado un estudio histórico para este borrador. Pulsa <strong>Lanzar backtest rápido</strong> arriba para simularlo sobre 2012–2026.
+  {% endif %}
+</div></div>
+{% endif %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function() {
+  var IS_EN = {{ 'true' if current_lang() == 'en' else 'false' }};
+  var L = function(es, en) { return IS_EN ? en : es; };
+  var CATALOG = {{ catalog|tojson_safe|safe }};
+  var STRAT = {{ (draft.strategy if draft else None)|tojson_safe|safe }};
+  var BT = {{ (draft.last_backtest if draft else None)|tojson_safe|safe }};
+
+  function humanizeId(raw) {
+    return String(raw || "").replace(/_/g, " ").replace(/\b\w/g, function(ch){ return ch.toUpperCase(); });
+  }
+
+  function populateMetricSelect(sel, selectedVal, showAll, onlyMarketRatio) {
+    var html = '<option value="">' + L("— Elegir variable —", "— Choose metric —") + '</option>';
+    CATALOG.families.forEach(function(fam) {
+      var list = (CATALOG.by_family[fam.key] || []).filter(function(it) {
+        if (onlyMarketRatio && !(it.window === "MARKET" && it.unit === "RATIO")) return false;
+        return showAll || it.featured || it.name === selectedVal;
+      });
+      if (!list.length) return;
+      html += '<optgroup label="' + fam.label + '">';
+      list.forEach(function(it) {
+        var tag = it.instant ? "" : " [SEC]";
+        var s = (it.name === selectedVal) ? " selected" : "";
+        var disp = it.label || humanizeId(it.name);
+        html += '<option value="' + it.name + '"' + s + ' title="' + (it.definition || "").replace(/"/g, "&quot;") + '">'
+          + disp + tag + '</option>';
+      });
+      html += '</optgroup>';
+    });
+    sel.innerHTML = html;
+  }
+
+  // --- TAB 2: Merged Scoring + Filter visual editor ---
+  var pillarsHost = document.getElementById("pillars-editor");
+  var yieldsHost = document.getElementById("yields-editor");
+  var scoringForm = document.getElementById("scoring-form");
+  var rulesList = document.getElementById("mandate-rules-list");
+  var scoreAllChk = document.getElementById("toggle-all-metrics-score");
+  var catalogBadge = document.getElementById("catalog-mode-badge");
+  var peerSel = document.getElementById("peer-group-sel");
+  var peerBadge = document.getElementById("peer-group-badge");
+  var btnAllPeer = document.getElementById("btn-all-peer");
+  var filterSummaryPill = document.getElementById("filter-summary-pill");
+
+  function updateFilterSummaryPill() {
+    if (!filterSummaryPill) return;
+    var indTotal = document.querySelectorAll(".ff12-inc-chk").length;
+    var indChecked = document.querySelectorAll(".ff12-inc-chk:checked").length;
+    var ruleCount = rulesList ? rulesList.querySelectorAll(".rule-row").length : 0;
+    filterSummaryPill.textContent = IS_EN
+      ? (indChecked + "/" + indTotal + " FF12 sectors · " + ruleCount + (ruleCount === 1 ? " rule" : " rules"))
+      : (indChecked + "/" + indTotal + " sectores FF12 · " + ruleCount + (ruleCount === 1 ? " regla" : " reglas"));
+  }
+
+  function refreshFilterSelects() {
+    if (!rulesList) return;
+    var allOn = !!(scoreAllChk && scoreAllChk.checked);
+    rulesList.querySelectorAll(".lab-metric-select").forEach(function(s) {
+      var cur = s.value || s.getAttribute("data-selected") || "";
+      populateMetricSelect(s, cur, allOn, false);
+      s.setAttribute("data-selected", cur);
+    });
+  }
+
+  if (rulesList) {
+    refreshFilterSelects();
+    rulesList.addEventListener("click", function(e) {
+      if (e.target.classList.contains("btn-del-rule")) {
+        e.target.closest(".rule-row").remove();
+        updateFilterSummaryPill();
+      }
+    });
+    var addBtn = document.getElementById("btn-add-rule");
+    if (addBtn) {
+      addBtn.addEventListener("click", function() {
+        var row = document.createElement("div");
+        row.className = "row g-2 align-items-center rule-row border rounded p-2";
+        row.style.background = "var(--hm-surface-subtle)";
+        row.innerHTML =
+          '<div class="col-md-4"><select name="rule_metric" class="form-select form-select-sm lab-metric-select"></select></div>' +
+          '<div class="col-4 col-md-2"><select name="rule_op" class="form-select form-select-sm">' +
+            CATALOG.operators.map(function(o){ return '<option value="'+o.key+'">'+o.label+'</option>'; }).join("") +
+          '</select></div>' +
+          '<div class="col-4 col-md-2"><input type="number" step="any" name="rule_value" value="0.05" class="form-control form-control-sm num" /></div>' +
+          '<div class="col-4 col-md-2"><select name="rule_if_missing" class="form-select form-select-sm">' +
+            '<option value="insufficient">' + L("Si falta: insuficiente", "If missing: insufficient") + '</option>' +
+            '<option value="fail">' + L("Si falta: descartar", "If missing: fail") + '</option>' +
+            '<option value="pass">' + L("Si falta: dejar pasar", "If missing: pass") + '</option>' +
+          '</select></div>' +
+          '<div class="col-md-2"><input type="hidden" name="rule_reason" value="" /><input type="hidden" name="rule_id" value="" /><button type="button" class="btn btn-sm btn-outline-danger w-100 btn-del-rule">' + L("Quitar", "Remove") + '</button></div>';
+        rulesList.appendChild(row);
+        populateMetricSelect(row.querySelector(".lab-metric-select"), "", !!(scoreAllChk && scoreAllChk.checked), false);
+        updateFilterSummaryPill();
+      });
+    }
+  }
+
+  var btnFfAll = document.getElementById("btn-ff12-all");
+  var btnFfNone = document.getElementById("btn-ff12-none");
+  if (btnFfAll) {
+    btnFfAll.addEventListener("click", function() {
+      document.querySelectorAll(".ff12-inc-chk").forEach(function(c){ c.checked = true; });
+      updateFilterSummaryPill();
+    });
+  }
+  if (btnFfNone) {
+    btnFfNone.addEventListener("click", function() {
+      document.querySelectorAll(".ff12-inc-chk").forEach(function(c){ c.checked = false; });
+      updateFilterSummaryPill();
+    });
+  }
+  document.querySelectorAll(".ff12-inc-chk").forEach(function(c) {
+    c.addEventListener("change", updateFilterSummaryPill);
+  });
+
+  var pillarsState = [];
+  var yieldsState = [];
+
+  if (pillarsHost && STRAT) {
+    var catByName = {};
+    CATALOG.items.forEach(function(it){ catByName[it.name] = it; });
+
+    function inferDirection(sc, catName) {
+      if (sc.higher_is_better !== undefined) return !!sc.higher_is_better;
+      var pts = sc.curve;
+      if (Array.isArray(pts) && pts.length >= 2) {
+        return Number(pts[pts.length - 1][1]) >= Number(pts[0][1]);
+      }
+      var ci = catByName[catName];
+      return ci && ci.higher_is_better !== undefined ? !!ci.higher_is_better : true;
+    }
+
+    pillarsState = Object.keys(STRAT.quality.pillars || {}).map(function(pid) {
+      var p = STRAT.quality.pillars[pid];
+      return {
+        id: pid,
+        display_name: humanizeId(pid),
+        weight: Math.round((p.weight || 0.25) * 100),
+        metrics: Object.keys(p.metrics || {}).map(function(mid) {
+          var m = p.metrics[mid];
+          var inp = m.input || {};
+          var sc = m.score || {};
+          var cm = inp.metric || inp.series || "";
+          return {
+            id: mid,
+            catalog_metric: cm,
+            aggregate: inp.aggregate || "recency_mean",
+            weight: Math.round((m.weight || 0.5) * 100),
+            normalization: sc.normalization || "peer",
+            higher_is_better: inferDirection(sc, cm),
+            absolute_weight: sc.absolute_weight || 0.5,
+            curve: sc.curve || [[0.0, 0], [0.25, 100]]
+          };
+        })
+      };
+    });
+
+    yieldsState = Object.keys((STRAT.valuation || {}).yields || {}).map(function(yid) {
+      var y = STRAT.valuation.yields[yid];
+      return {
+        id: yid,
+        metric: y.metric,
+        weight: Math.round((y.weight || 0.5) * 100),
+        implied_return: y.implied_return || null
+      };
+    });
+
+    function updateCatalogBadge() {
+      if (!catalogBadge || !scoreAllChk) return;
+      if (scoreAllChk.checked) {
+        catalogBadge.className = "fed-pill fed-pill-blue";
+        catalogBadge.textContent = IS_EN
+          ? (CATALOG.total_count + " metrics unlocked")
+          : (CATALOG.total_count + " métricas desbloqueadas");
+      } else {
+        catalogBadge.className = "fed-pill fed-pill-none";
+        catalogBadge.textContent = IS_EN
+          ? (CATALOG.featured_count + " featured")
+          : (CATALOG.featured_count + " destacadas");
+      }
+    }
+
+    function updatePeerBadge() {
+      if (!peerBadge) return;
+      var total = 0, peerCount = 0;
+      pillarsState.forEach(function(p) {
+        (p.metrics || []).forEach(function(m) {
+          total += 1;
+          if (m.normalization === "peer" || m.normalization === "blend") peerCount += 1;
+        });
+      });
+      if (peerCount === total && total > 0) {
+        peerBadge.className = "fed-pill fed-pill-blue";
+        peerBadge.textContent = IS_EN ? (peerCount + "/" + total + " percentile") : (peerCount + "/" + total + " percentil");
+        peerBadge.title = L("Todas las métricas se comparan dentro del grupo de pares elegido.", "All metrics are ranked within the selected peer group.");
+        if (btnAllPeer) btnAllPeer.classList.add("d-none");
+      } else if (peerCount > 0) {
+        peerBadge.className = "fed-pill fed-pill-blue";
+        peerBadge.textContent = IS_EN ? (peerCount + "/" + total + " percentile") : (peerCount + "/" + total + " percentil");
+        peerBadge.title = L("El resto conserva curvas fijas de la plantilla en JSON.", "Remaining metrics retain fixed template curves in JSON.");
+        if (btnAllPeer) btnAllPeer.classList.remove("d-none");
+      } else {
+        peerBadge.className = "fed-pill fed-pill-amber";
+        peerBadge.textContent = L("Curvas JSON activas", "JSON curves active");
+        peerBadge.title = L("Las métricas heredadas usan curvas fijas del JSON; pulsa «Usar percentiles en todas» para aplicar este grupo de pares.", "Cloned metrics use fixed JSON curves; click “Use percentiles for all” to apply this peer group.");
+        if (btnAllPeer) btnAllPeer.classList.remove("d-none");
+      }
+    }
+
+    function renderPillars() {
+      var showAll = !!(scoreAllChk && scoreAllChk.checked);
+      pillarsHost.innerHTML = "";
+      pillarsState.forEach(function(p, pi) {
+        var card = document.createElement("div");
+        card.className = "border rounded p-3";
+        card.style.background = "var(--hm-surface-subtle)";
+        card.innerHTML =
+          '<div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">' +
+            '<div class="d-flex align-items-center gap-2">' +
+              '<input type="text" class="form-control form-control-sm fw-bold p-id" style="width:210px;" value="' + (p.display_name || humanizeId(p.id)).replace(/"/g, "&quot;") + '" />' +
+              '<div class="input-group input-group-sm" style="width:110px;"><input type="number" class="form-control num p-w" value="' + p.weight + '" min="1" max="100" /><span class="input-group-text">%</span></div>' +
+            '</div>' +
+            '<div class="d-flex gap-1">' +
+              '<button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 btn-add-m">' + L("+ Métrica", "+ Metric") + '</button>' +
+              '<button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-p">' + L("Quitar pilar", "Remove pillar") + '</button>' +
+            '</div>' +
+          '</div><div class="m-list d-flex flex-column gap-2"></div>';
+        card.querySelector(".p-id").addEventListener("input", function(e){
+          p.display_name = e.target.value;
+          p.id = e.target.value;
+        });
+        card.querySelector(".p-w").addEventListener("input", function(e){ p.weight = parseFloat(e.target.value) || 0; });
+        card.querySelector(".btn-del-p").addEventListener("click", function(){ pillarsState.splice(pi, 1); renderPillars(); });
+        card.querySelector(".btn-add-m").addEventListener("click", function(){
+          p.metrics.push({ id: "rnd_intensity_ttm", catalog_metric: "rnd_intensity_ttm", aggregate: "recency_mean", weight: 25, normalization: "peer", higher_is_better: true, absolute_weight: 0.5, curve: [[0,0],[0.2,100]] });
+          renderPillars();
+        });
+
+        var mList = card.querySelector(".m-list");
+        p.metrics.forEach(function(m, mi) {
+          var row = document.createElement("div");
+          row.className = "row g-2 align-items-center bg-body border rounded p-2 small";
+          var catInfo = catByName[m.catalog_metric] || {};
+          var isSeries = !!catInfo.is_series;
+          var isHigh = !!m.higher_is_better;
+          var dirClass = isHigh ? "is-high" : "is-low";
+          var dirText = isHigh ? L("↑ Mayor", "↑ High") : L("↓ Menor", "↓ Low");
+          var dirTitle = isHigh
+            ? L("Más alto es mejor — pulsa para invertir", "Higher is better — click to invert")
+            : L("Más bajo es mejor — pulsa para invertir", "Lower is better — click to invert");
+          var jsonTag = (m.normalization !== "peer")
+            ? '<span class="badge bg-secondary-lt text-secondary" title="' + L("Curva fija definida en JSON avanzado (cambia la dirección para pasar a percentil)", "Fixed curve defined in Advanced JSON (click direction to switch to peer percentile)") + '">JSON</span>'
+            : '';
+
+          row.innerHTML =
+            '<div class="col-md-5"><select class="form-select form-select-sm m-cat"></select></div>' +
+            '<div class="col-6 col-md-3"><select class="form-select form-select-sm m-agg" ' + (isSeries ? '' : 'disabled') + '>' +
+              CATALOG.aggregates.map(function(a){ return '<option value="'+a.key+'"'+(a.key===m.aggregate?' selected':'')+'>'+a.label+'</option>'; }).join("") +
+            '</select></div>' +
+            '<div class="col-6 col-md-1"><input type="number" class="form-control form-control-sm num m-w" value="' + m.weight + '" title="' + L("Peso en el pilar (%)", "Weight in pillar (%)") + '" /></div>' +
+            '<div class="col-8 col-md-2 d-flex align-items-center justify-content-start gap-1">' +
+              '<button type="button" class="hm-dir-btn ' + dirClass + ' m-dir" title="' + dirTitle + '">' + dirText + '</button>' +
+              '<span style="display:inline-flex;min-width:38px;justify-content:flex-start;">' + jsonTag + '</span>' +
+            '</div>' +
+            '<div class="col-4 col-md-1 text-end"><button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-m" aria-label="' + L("Quitar métrica", "Remove metric") + '">×</button></div>';
+
+          var sel = row.querySelector(".m-cat");
+          populateMetricSelect(sel, m.catalog_metric, showAll, false);
+          sel.addEventListener("change", function(e){
+            m.catalog_metric = e.target.value;
+            m.id = e.target.value;
+            var ci = catByName[m.catalog_metric] || {};
+            m.higher_is_better = ci.higher_is_better !== undefined ? ci.higher_is_better : true;
+            m.normalization = "peer";
+            renderPillars();
+          });
+          row.querySelector(".m-agg").addEventListener("change", function(e){ m.aggregate = e.target.value; });
+          row.querySelector(".m-w").addEventListener("input", function(e){ m.weight = parseFloat(e.target.value) || 0; });
+          row.querySelector(".m-dir").addEventListener("click", function(){
+            m.higher_is_better = !m.higher_is_better;
+            m.normalization = "peer";
+            renderPillars();
+          });
+          row.querySelector(".btn-del-m").addEventListener("click", function(){ p.metrics.splice(mi, 1); renderPillars(); });
+          mList.appendChild(row);
+        });
+        pillarsHost.appendChild(card);
+      });
+      updatePeerBadge();
+    }
+
+    function renderYields() {
+      yieldsHost.innerHTML = "";
+      yieldsState.forEach(function(y, yi) {
+        var row = document.createElement("div");
+        row.className = "row g-2 align-items-center border rounded p-2 small";
+        row.innerHTML =
+          '<div class="col-md-8"><select class="form-select form-select-sm y-cat"></select></div>' +
+          '<div class="col-8 col-md-3"><div class="input-group input-group-sm"><input type="number" class="form-control num y-w" value="' + y.weight + '" /><span class="input-group-text">%</span></div></div>' +
+          '<div class="col-4 col-md-1 text-end"><button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 btn-del-y">×</button></div>';
+        var sel = row.querySelector(".y-cat");
+        populateMetricSelect(sel, y.metric, true, !y.implied_return);
+        sel.addEventListener("change", function(e){ y.metric = e.target.value; y.implied_return = null; });
+        row.querySelector(".y-w").addEventListener("input", function(e){ y.weight = parseFloat(e.target.value) || 0; });
+        row.querySelector(".btn-del-y").addEventListener("click", function(){ yieldsState.splice(yi, 1); renderYields(); });
+        yieldsHost.appendChild(row);
+      });
+    }
+
+    renderPillars();
+    renderYields();
+    updateCatalogBadge();
+
+    if (scoreAllChk) {
+      scoreAllChk.addEventListener("change", function() {
+        updateCatalogBadge();
+        renderPillars();
+        refreshFilterSelects();
+      });
+    }
+    if (btnAllPeer) {
+      btnAllPeer.addEventListener("click", function() {
+        pillarsState.forEach(function(p) {
+          (p.metrics || []).forEach(function(m) { m.normalization = "peer"; });
+        });
+        renderPillars();
+      });
+    }
+    if (peerSel) {
+      peerSel.addEventListener("change", updatePeerBadge);
+    }
+    document.getElementById("btn-add-pillar").addEventListener("click", function(){
+      pillarsState.push({ id: L("nuevo_pilar", "new_pillar"), display_name: L("Nuevo pilar", "New pillar"), weight: 20, metrics: [{ id: "roa", catalog_metric: "roa", aggregate: "recency_mean", weight: 100, normalization: "peer", higher_is_better: true, absolute_weight: 0.5, curve: [[0,0],[0.2,100]] }] });
+      renderPillars();
+    });
+    document.getElementById("btn-add-yield").addEventListener("click", function(){
+      yieldsState.push({ id: "ebitda_ev", metric: "ebitda_to_ev", weight: 50, implied_return: null });
+      renderYields();
+    });
+    var qSlider = document.getElementById("q-exp-slider");
+    if (qSlider) {
+      qSlider.addEventListener("input", function() {
+        var qv = Math.round(parseFloat(qSlider.value) * 100);
+        document.getElementById("q-exp-lbl").textContent = qv + " %";
+        document.getElementById("v-exp-lbl").textContent = (100 - qv) + " %";
+      });
+    }
+    function syncScoringHiddenInputs() {
+      var pi = document.getElementById("pillars-json-input");
+      var vi = document.getElementById("valuation-yields-json-input");
+      if (pi) pi.value = JSON.stringify(pillarsState);
+      if (vi) vi.value = JSON.stringify(yieldsState);
+    }
+    scoringForm.addEventListener("submit", syncScoringHiddenInputs);
+    window._labSyncScoring = syncScoringHiddenInputs;
+  }
+
+  // --- TAB 3: Dynamic DEEP template autofill + Exit rule visibility ---
+  var deepTplSel = document.getElementById("deep-tpl-sel");
+  if (deepTplSel && Array.isArray(CATALOG.templates)) {
+    var tplByKey = {};
+    CATALOG.templates.forEach(function(t){ tplByKey[t.key] = t; });
+    deepTplSel.addEventListener("change", function() {
+      var tpl = tplByKey[deepTplSel.value];
+      if (!tpl) return;
+      var discEl = document.getElementById("deep-disc-rate");
+      var tgEl = document.getElementById("deep-term-growth");
+      var dngEl = document.getElementById("deep-danger-lbl");
+      var focEl = document.getElementById("deep-focus-txt");
+      if (discEl && tpl.discount_rate_pct !== undefined) discEl.value = tpl.discount_rate_pct;
+      if (tgEl && tpl.terminal_growth_pct !== undefined) tgEl.value = tpl.terminal_growth_pct;
+      if (dngEl && tpl.danger_short_label) dngEl.value = tpl.danger_short_label;
+      if (focEl && tpl.strategy_focus) focEl.value = tpl.strategy_focus;
+    });
+  }
+
+  var detModeSel = document.getElementById("det-mode-sel");
+  function syncDetFields() {
+    if (!detModeSel) return;
+    var m = detModeSel.value;
+    document.querySelectorAll(".det-fld-combined").forEach(function(el){ el.style.display = (m === "combined_below") ? "" : "none"; });
+    document.querySelectorAll(".det-fld-persist").forEach(function(el){ el.style.display = (m !== "combined_below") ? "" : "none"; });
+    document.querySelectorAll(".det-fld-qdrop").forEach(function(el){ el.style.display = (m === "quality_or_mandate" || m === "quality_only") ? "" : "none"; });
+  }
+  if (detModeSel) {
+    syncDetFields();
+    detModeSel.addEventListener("change", syncDetFields);
+  }
+
+  var ovModeSel = document.getElementById("ov-mode-sel");
+  function syncOvFields() {
+    if (!ovModeSel) return;
+    var m = ovModeSel.value;
+    document.querySelectorAll(".ov-fld-vprof").forEach(function(el){ el.style.display = (m !== "none") ? "" : "none"; });
+    document.querySelectorAll(".ov-fld-sma").forEach(function(el){ el.style.display = (m === "vprof_and_sma") ? "" : "none"; });
+  }
+  if (ovModeSel) {
+    syncOvFields();
+    ovModeSel.addEventListener("change", syncOvFields);
+  }
+
+  // Keep the draft on screen on any save error, including network failures.
+  var evalForm = document.getElementById("lab-header-eval-form");
+  var evalBtn = document.getElementById("lab-test-today-btn");
+  var jobBanner = document.getElementById("lab-job-banner");
+  var edit = document.getElementById("scoring-form") || document.getElementById("deep-form");
+  var dirty = false;
+  function showError(message) {
+    var alert = document.createElement("div");
+    alert.className = "alert alert-danger";
+    alert.setAttribute("role", "alert");
+    alert.textContent = message;
+    jobBanner.replaceChildren(alert);
+    alert.scrollIntoView({block: "center"});
+  }
+  async function saveEdits() {
+    if (!edit) return true;
+    if (edit.id === "scoring-form" && window._labSyncScoring) window._labSyncScoring();
+    if (!edit.reportValidity()) return false;
+    try {
+      var response = await fetch(edit.action, {
+        method: "POST", headers: {"X-Lab-Autosave": "1"}, body: new FormData(edit)
+      });
+      var result = await response.json();
+      if (response.ok && result.ok) {
+        dirty = false;
+        return true;
+      }
+      showError((result.errors || []).join(" · ") || L("Error de guardado", "Save error"));
+    } catch (error) {
+      showError(L("No se pudo guardar. Reintenta antes de salir.", "Save failed. Retry before leaving."));
+    }
+    return false;
+  }
+  if (edit) {
+    edit.addEventListener("input", function () { dirty = true; });
+    edit.addEventListener("change", function () { dirty = true; });
+    edit.addEventListener("click", function (ev) {
+      if (ev.target.closest("button[type=button]")) dirty = true;
+    });
+    edit.addEventListener("submit", function () { dirty = false; });
+    window.addEventListener("beforeunload", function (ev) {
+      if (dirty) { ev.preventDefault(); ev.returnValue = ""; }
+    });
+    document.querySelectorAll("a.hm-tab").forEach(function (link) {
+      link.addEventListener("click", async function (ev) {
+        if (!dirty || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+        ev.preventDefault();
+        if (await saveEdits()) window.location.assign(link.href);
+      });
+    });
+  }
+  if (evalForm && evalBtn) {
+    evalForm.addEventListener("submit", async function (ev) {
+      ev.preventDefault();
+      var label = evalBtn.textContent;
+      evalBtn.disabled = true;
+      try {
+        evalBtn.textContent = L("Guardando…", "Saving…");
+        if (!(await saveEdits())) return;
+        evalBtn.textContent = L("Evaluando…", "Testing…");
+        var response = await fetch(evalForm.action, {
+          method: "POST", headers: {"HX-Request": "true"}, body: new FormData(evalForm)
+        });
+        if (!response.ok) throw new Error();
+        var redirect = response.headers.get("HX-Redirect");
+        if (redirect) { window.location.assign(redirect); return; }
+        jobBanner.innerHTML = await response.text();
+        if (window.htmx) window.htmx.process(jobBanner);
+      } catch (error) {
+        showError(L("No se pudo iniciar la evaluación.", "Could not start evaluation."));
+      } finally {
+        evalBtn.disabled = false;
+        evalBtn.textContent = label;
+      }
+    });
+  }
+
+  // --- TAB 5: Historical backtest ECharts ---
+  if (BT && document.getElementById("chart-lab-nav")) {
+    var instances = [];
+    function renderBt() {
+      instances.forEach(function(c){ c.dispose(); });
+      instances = [];
+      var dark = document.documentElement.getAttribute("data-bs-theme") === "dark";
+      var tc = { text: dark ? "#cbd5e1" : "#4e4840", grid: dark ? "#2a322d" : "#e4ddd0" };
+      var a1 = BT.escalones.e1_fast.a1;
+      var a2 = BT.escalones.e1_fast.a2;
+      var dates = a1.series.dates;
+
+      var ch1 = echarts.init(document.getElementById("chart-lab-nav"));
+      ch1.setOption({
+        tooltip: { trigger: "axis" },
+        legend: { top: 0, textStyle: { color: tc.text } },
+        grid: { left: 12, right: 18, top: 36, bottom: 26, containLabel: true },
+        xAxis: { type: "category", data: dates, axisLabel: { color: tc.text } },
+        yAxis: { type: "value", scale: true, axisLabel: { color: tc.text, formatter: IS_EN ? "${value}" : "{value} $" }, splitLine: { lineStyle: { color: tc.grid } } },
+        series: [
+          { name: BT.display_name + " (A1)", type: "line", showSymbol: false, data: a1.series.nav, lineStyle: { width: 2.5, color: "#2563eb" }, itemStyle: { color: "#2563eb" } },
+          { name: BT.display_name + " (A2)", type: "line", showSymbol: false, data: a2.series.nav, lineStyle: { width: 1.8, type: "dashed", color: "#16a34a" }, itemStyle: { color: "#16a34a" } },
+          { name: "SPY", type: "line", showSymbol: false, data: BT.spy.series.nav, lineStyle: { width: 1.8, color: "#64748b" }, itemStyle: { color: "#64748b" } }
+        ]
+      });
+      instances.push(ch1);
+
+      var ch2 = echarts.init(document.getElementById("chart-lab-dd"));
+      ch2.setOption({
+        tooltip: { trigger: "axis" },
+        legend: { top: 0, textStyle: { color: tc.text } },
+        grid: { left: 12, right: 18, top: 36, bottom: 26, containLabel: true },
+        xAxis: { type: "category", data: dates, axisLabel: { color: tc.text } },
+        yAxis: { type: "value", axisLabel: { color: tc.text, formatter: function(v){ return (v * 100).toFixed(0) + (IS_EN ? "%" : " %"); } }, splitLine: { lineStyle: { color: tc.grid } } },
+        series: [
+          { name: BT.display_name, type: "line", showSymbol: false, areaStyle: { opacity: 0.16 }, data: a1.series.dd, lineStyle: { width: 2, color: "#dc2626" }, itemStyle: { color: "#dc2626" } },
+          { name: "SPY", type: "line", showSymbol: false, data: BT.spy.series.dd, lineStyle: { width: 1.5, color: "#64748b" }, itemStyle: { color: "#64748b" } }
+        ]
+      });
+      instances.push(ch2);
+    }
+    renderBt();
+    window.addEventListener("resize", function(){ instances.forEach(function(c){ c.resize(); }); });
+    window.addEventListener("federales:theme", renderBt);
+  }
+})();
+</script>
+{% endblock %}

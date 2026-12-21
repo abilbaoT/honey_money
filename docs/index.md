@@ -1,53 +1,42 @@
 # Guía de usuario de Honey Money
 
-> **Para empezar:** arranca la aplicación con `honey_money ui`, o prueba una demostración sin red ni claves con `honey_money demo`. Tus datos se guardan en la carpeta `data/` de tu ordenador.
+> **Para empezar**, usa `instalar.bat` en Windows o `bash install.sh` en macOS y Linux. Después ejecuta `honey_money demo` para explorar sin red ni claves, o `honey_money ui` para trabajar con tu base local.
 
 ---
 
 ## Qué es Honey Money (y qué no es)
 
-**Honey Money** es una aplicación local y gratuita para un inversor particular que quiere descubrir empresas cotizadas en Estados Unidos, analizarlas a fondo y seguir su cartera y su lista de vigilancia de forma ordenada, sin ruido ni pantallas sobrecargadas.
+**Honey Money** es una aplicación local, gratuita y bilingüe (**Español / English**) para inversores particulares que quieren **diseñar, probar y seguir estrategias de inversión fundamental** sobre empresas cotizadas de Estados Unidos, estimar rangos de valor con rigor y llevar el control ordenado de su cartera y lista de vigilancia.
 
-![Portada de Honey Money en modo demo, con datos ficticios](images/demo_portada.png)
+![Demo interactiva de Honey Money](images/demo.gif)
 
-La herramienta te ayuda a responder tres preguntas prácticas:
+La herramienta te ayuda a responder cuatro preguntas prácticas:
 
-1. **¿Encaja esta empresa en una de mis estrategias?** (calidad del negocio, balance, crecimiento y precio razonable).
-2. **¿Qué tiene que ocurrir para justificar su precio actual?** (rango de valor estimado bajo tres escenarios explícitos: bajista, normal y alcista).
-3. **¿Qué hechos concretos me avisarían de que la tesis ya no se sostiene?** (reglas medibles de seguimiento y criterios de salida).
+1. **¿Qué cambia si modifico una regla?** Con el **Laboratorio de estrategias (`/lab`)** puedes elegir entre 155 métricas contables y de mercado y comparar el borrador con un clon sin cambios en el simulador histórico 2012–2026.
+2. **¿Encaja esta empresa en una de mis estrategias?** (calidad del negocio, balance, crecimiento y precio razonable).
+3. **¿Qué tendría que ocurrir para justificar el precio actual?** Compara los escenarios de DEEP y abre las fuentes y los supuestos. Si el método no permite valorar el negocio, la ficha explica la limitación.
+4. **¿Qué hechos concretos me avisarían de que la tesis ya no se sostiene?** (reglas medibles de seguimiento y criterios de salida calibrados por estrategia).
 
 ### Lo que Honey Money NO es
 
 - **No es asesoramiento financiero.** La aplicación no conoce tu situación personal, tus impuestos ni tu tolerancia al riesgo. Nunca te dirá «compra X» ni «vende Y».
 - **Lenguaje honesto.** En toda la app verás expresiones como *«cumple los criterios de la estrategia»*, *«rango de valor estimado»* o *«conviene revisar la posición»*. Toda decisión de inversión es tuya y conlleva riesgo de pérdida de capital.
-- **No es un bróker.** No ejecuta órdenes ni se conecta a tu cuenta bancaria: tú operas en tu bróker habitual y registras tus operaciones aquí para llevar el control.
+- **No es un bróker.** No ejecuta órdenes ni se conecta a tu cuenta bancaria: tú operas en tu bróker habitual y registras tus operaciones aquí (puedes exportar todo a CSV para Excel o Portfolio Performance).
 - **Solo empresas de Estados Unidos.** Los datos contables proceden de la comisión del mercado estadounidense (SEC), por lo que la cobertura está centrada en compañías que presentan informes allí.
 
 ---
 
 ## Cómo usar esta guía
 
-La guía está dividida en siete capítulos cortos pensados para leerse en orden la primera vez o consultarse por separado cuando tengas una duda concreta:
-
 | Capítulo | Qué encontrarás dentro |
 |---|---|
-| [El recorrido de una empresa](usuario/recorrido.md) | Las siete etapas de principio a fin: Macro, FAST, DEEP, Análisis técnico, Watchlist o Cartera, Seguimiento y Salida. Qué ves y qué decides en cada una. |
-| [Las tres estrategias](usuario/estrategias.md) | *Value Investing*, *Compounders* y *Small Caps* en lenguaje llano: qué buscan, qué miran, por qué sus umbrales son distintos según el estudio histórico y cuándo proponen salir. |
-| [Con LLM o en modo mecánico](usuario/ia-y-modo-mecanico.md) | Qué aporta el asistente de IA de tu suscripción (sin API de pago), cómo elegirlo, cómo leer un análisis mecánico de «fiabilidad baja» y qué ocurre al cambiar de modo. |
-| [Datos, privacidad y vigencia](usuario/datos-y-vigencia.md) | De dónde salen los datos, qué guarda tu base local, qué se conserva siempre y qué se limpia, copias de seguridad y plazos de vigencia de cada análisis. |
-| [Rutinas recomendadas](usuario/rutinas.md) | Qué hacer en una semana tranquila (en pocos minutos) y cómo actuar con disciplina en días de caídas fuertes o volatilidad alta. |
-| [Guía de pantallas](usuario/pantallas.md) | Para qué sirve cada pantalla y qué acciones puedes realizar desde ella. |
-| [Glosario y limitaciones](usuario/glosario-y-limites.md) | Explicación sencilla de los términos que verás en pantalla (CIK, vProf, DCF inverso, doble confirmación, TWR, TIR…) y límites conocidos de la herramienta. |
-
----
-
-## Leer esta guía en el navegador
-
-Además de leerla en GitHub, puedes abrir esta guía como una web en tu ordenador, con buscador y menú lateral:
-
-```bash
-pip install -e ".[docs]"
-python -m mkdocs serve
-```
-
-Después abre `http://127.0.0.1:8000` en el navegador. Si tienes la aplicación abierta en ese mismo puerto, usa otro: `python -m mkdocs serve -a 127.0.0.1:8001`.
+| [El recorrido de una empresa](usuario/recorrido.md) | Las siete etapas de principio a fin: Macro, FAST, DEEP, Análisis técnico, Watchlist o Cartera, Seguimiento y Salida. |
+| [Las tres estrategias](usuario/estrategias.md) | *Value Investing*, *Compounders* y *Small Caps*: qué buscan, cómo se calibraron con el estudio histórico 2012–2026 (y su aviso de sobreajuste) y cuándo proponen revisar la salida. |
+| [Laboratorio y creación de estrategias](crear_estrategia.md) | Cómo diseñar, clonar, auto-calibrar, evaluar hoy y validar en 2012–2026 tu propia estrategia desde `/lab`, sin programar Python. |
+| [Con LLM o en modo mecánico](usuario/ia-y-modo-mecanico.md) | Qué aporta el asistente de IA de tu suscripción (Codex, Antigravity o Claude Code, sin API de pago) frente al modo mecánico en Python. |
+| [Datos, privacidad y vigencia](usuario/datos-y-vigencia.md) | Fuentes gratuitas, base SQLite local, limpieza automática de cachés, copias de seguridad y plazos de vigencia. |
+| [Rutinas recomendadas](usuario/rutinas.md) | Qué hacer en una semana tranquila y cómo actuar con disciplina en días de volatilidad alta. |
+| [Guía de pantallas](usuario/pantallas.md) | Mapa de todas las pantallas, incluyendo `/lab`, la pestaña **Escenarios** de Vista 360° y la exportación CSV. |
+| [Glosario y limitaciones](usuario/glosario-y-limites.md) | Explicación sencilla de términos (CIK, vProf, DCF inverso, doble confirmación, TWR, TIR…) y límites conocidos. |
+| [Preguntas frecuentes](faq.md) | Respuestas directas a las dudas habituales de instalación, idioma, modo demo y privacidad. |
+| [Proyecto y hoja de ruta](proyecto.md) | Alcance, limitaciones actuales y prioridades de desarrollo. |

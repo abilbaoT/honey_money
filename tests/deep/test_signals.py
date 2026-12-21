@@ -136,3 +136,17 @@ def test_cfo_moving_to_interim_ceo_counts_as_single_turnover():
     assert s.value == 3.0
     assert "CEO brusca" in s.detail and "CFO" not in s.detail
 
+
+
+def test_tracked_fcf_margin_uses_the_same_prorated_capex_as_the_dcf_starting_point():
+    """HRMY reports capex only in its 10-K: the DCF starts from annual capex / 4 for the missing quarters, and
+    the series that checks milestones and invalidation rules must measure the same thing (it had no points)."""
+    from src.deep import numbers as N
+
+    ends = _ends(5)
+    cf = _cf([200.0] * 5, flows={"operating_cash_flow": [60.0] * 5, "stock_based_compensation": [10.0] * 5})
+    cf.annual = {"capex": {ends[3]: Fact(40.0, ends[3])}}
+    cf.quarters["capex"] = [Fact(10.0, e, None) for e in ends[3:]]
+    margin = S.series(cf)["fcf_after_sbc_margin_ttm"]
+    assert margin and margin[0][0] == ends[0]
+    assert margin[0][1] == pytest.approx(S.ttm(N._fcf_sbc(cf))[1] / 800.0) == pytest.approx(0.20)

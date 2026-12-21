@@ -1,24 +1,26 @@
 {
-  "version": "1.2.2",
+  "version": "1.2.4",
   "description": "The coding assistant of the user's subscription that answers the DEEP queue (data/deep/queue/) following config/deep_prompts/deep_llm_skill.md. No paid API. Light stages go to the cheap model, the rest to the better one.",
   "default_agent": "codex",
-  "max_rounds": 10,
+  "max_rounds": 30,
   "max_zero_retries": 2,
   "timeout_seconds": 3600,
   "light_stages": ["reading", "news"],
   "agents": {
     "codex": {
       "label": "Codex (suscripción de ChatGPT)",
+      "label_en": "Codex (ChatGPT subscription)",
       "executable": "codex",
       "appx_package": "OpenAI.Codex",
       "appx_relative_path": "app/resources/codex.exe",
-      "args": ["exec", "-C", "{project}", "-s", "read-only", "-c", "features.prefer_mxc=true", "-c", "approval_policy=\"never\"", "-c", "model_reasoning_effort=\"medium\"", "--ephemeral", "--output-last-message", "{output}", "-m", "{model}", "-"],
+      "args": ["exec", "--skip-git-repo-check", "-C", "{project}", "-s", "read-only", "-c", "features.prefer_mxc=true", "-c", "approval_policy=\"never\"", "-c", "model_reasoning_effort=\"medium\"", "--ephemeral", "--output-last-message", "{output}", "-m", "{model}", "-"],
       "parallel_requests": 4,
       "strip_env": ["OPENAI_API_KEY", "CODEX_API_KEY"],
       "models": {"light": "gpt-6-luna", "strong": "gpt-6.2-sol"}
     },
     "antigravity": {
       "label": "Antigravity (suscripción de Google)",
+      "label_en": "Antigravity (Google subscription)",
       "executable": "agy",
       "glob": "%USERPROFILE%/.gemini/bin/agy.exe",
       "args": ["--model", "{model}", "--mode", "accept-edits", "--add-dir", "{queue}", "--output-format", "text", "-p", "{prompt}"],
@@ -27,6 +29,7 @@
     },
     "claude": {
       "label": "Claude Code (suscripción de Claude)",
+      "label_en": "Claude Code (Claude subscription)",
       "executable": "claude",
       "glob": "%LOCALAPPDATA%/Claude-Data/*/claude-code/*/*/claude.exe",
       "args": ["-p", "--model", "{model}", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Write,Glob", "--add-dir", "{queue}"],

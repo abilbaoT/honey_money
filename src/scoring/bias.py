@@ -80,6 +80,7 @@ def compute(uni: List[Dict[str, Any]], records: List[Dict[str, Any]], strat: Dic
     """Compare selected companies, mandate survivors and the full strategy universe."""
     rec_by_ticker = {x["ticker"]: x for x in records}
     selected_tickers = {x["ticker"] for x in records if x["selection"]["selected"]}
+    manual_tickers = {x["ticker"] for x in records if x["selection"].get("gate") == "manual"}
     survivor_tickers = set(rec_by_ticker)
     yield_ids = list(strat["valuation"]["yields"])
 
@@ -103,6 +104,7 @@ def compute(uni: List[Dict[str, Any]], records: List[Dict[str, Any]], strat: Dic
         "universe": _stats_for(uni_scaled),
         "survivors": _stats_for([(r, sc) for r, sc in uni_scaled if r["ticker"] in survivor_tickers]),
         "selected": _stats_for([(r, sc) for r, sc in uni_scaled if r["ticker"] in selected_tickers]),
+        "manual": _stats_for([(r, sc) for r, sc in uni_scaled if r["ticker"] in manual_tickers]),
     }
 
 
@@ -121,9 +123,13 @@ def _num(v: Optional[float], digits: int = 1) -> str:
 def render_markdown(report: Dict[str, Any], strat: Dict[str, Any], cutoff: str) -> str:
     """Human-readable Spanish bias report for a FAST run."""
     u, s, sel = report["universe"], report["survivors"], report["selected"]
+    manual = report.get("manual", {})
     lines = [
         f"# Informe de sesgos de FAST — {strat['strategy_id']} {strat['strategy_version']}",
         f"Corte: {cutoff} · Universo (tras higiene): {u['count']} · Supervivientes: {s['count']} · Seleccionadas: {sel['count']}",
+        f"Zona manual: {manual.get('count', '—')} · Calidad mediana: {_num(manual.get('quality_median'))} · "
+        f"Valoración mediana: {_num(manual.get('valuation_median'))} · "
+        f"Capitalización mediana: {_usd_b(manual.get('market_cap_usd_median'))}",
         "",
         "| Dimensión | Seleccionadas | Supervivientes | Universo |",
         "|---|---:|---:|---:|",

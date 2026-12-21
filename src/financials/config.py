@@ -1,11 +1,17 @@
 """config/financial_data.json: the tags of every concept and the extraction parameters."""
 import json
+import hashlib
+import re
+import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, List, Tuple
 
-CONFIG_FILE = Path(__file__).resolve().parents[2] / "config" / "financial_data.json"
+from src.paths import config_dir
+
+CONFIG_FILE = config_dir() / "financial_data.json"
 TAXONOMIES = ("us-gaap", "ifrs-full", "dei")
 KINDS = ("flow", "instant", "shares_avg", "shares_instant", "per_share", "per_share_instant")
 
@@ -47,9 +53,63 @@ class FinancialDataConfig:
         return out
 
 
+TAG_TAXONOMIES = ("us-gaap", "ifrs-full", "dei", "custom")   # what config/financial_data.json can hold for a concept
+XBRL_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_.\-]*$")
+
+
+def apply_tag(data, p):
+    concept = data["concepts"].get(p["concept"])
+    if concept is None:
+        raise ValueError(f"unknown concept {p['concept']!r}")
+    tax, _, tag = str(p["tag"] or "").strip().partition(":")
+    if tax not in TAG_TAXONOMIES or not XBRL_NAME.match(tag):
+        # e.g. a tag typed without its taxonomy: it would raise the version and never be read by the extraction
+        raise ValueError(f"tag {p['tag']!r} must be taxonomy:Name with taxonomy {', '.join(TAG_TAXONOMIES)}")
+    if p["type"] == "custom_pattern" or tax == "custom":
+        pattern = f"^{re.escape(tag)}$"
+        concept.setdefault("custom_patterns", [])
+        if pattern in concept["custom_patterns"]:
+            return f"own tag {tag} already in {p['concept']} (no change)"
+        concept["custom_patterns"].append(pattern)
+        what = f"own tag {tag} added to {p['concept']}"
+    else:
+        concept.setdefault(tax, [])
+        if tag in concept[tax]:
+            return f"{tax}:{tag} already in {p['concept']} (no change)"
+        concept[tax].append(tag)
+        what = f"{tax}:{tag} added to {p['concept']}"
+    return what
+
+
+def catalog(conn=None):
+    """Overlay only accepted extraction rules. Reinstalling or restoring needs no file edits."""
+    data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    if conn is None:
+        from src.db import db_path
+        path = db_path()
+        if not path.is_file():
+            return data
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+            return catalog(db)
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='data_quality_proposal'").fetchone():
+        return data
+    changes = []
+    for kind, concept, tag in conn.execute(
+        "SELECT type, concept, tag FROM data_quality_proposal WHERE status='accepted' "
+        "AND type IN ('add_tag','custom_pattern') ORDER BY decided_at, id"
+    ):
+        result = apply_tag(data, {"type": kind, "concept": concept, "tag": tag})
+        if "no change" not in result:
+            changes.append((kind, concept, tag))
+    if changes:
+        # Distinct local catalogs must never reuse the same extraction cache.
+        data["version"] += "-" + hashlib.sha256(json.dumps(changes).encode()).hexdigest()[:16]
+    return data
+
+
 @lru_cache(maxsize=1)
 def load_config() -> FinancialDataConfig:
-    data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    data = catalog()
     concepts = {}
     for name, spec in data["concepts"].items():
         if spec["kind"] not in KINDS:

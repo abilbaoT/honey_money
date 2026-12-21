@@ -19,15 +19,18 @@ from typing import Any, Dict, List
 
 from src.financials.catalog import require
 from src.screening import rules
-from src.screening.sectors import profile_names
+from src.screening.sectors import industry_names, profile_names
+from src import strategy_registry as _reg
 
-STRATEGIES_DIR = Path(__file__).resolve().parents[1] / "config" / "strategies"
-STRATEGY_FILES = {"mid-large": "mid_large.json", "small": "small_cap.json", "value-investing": "value_investing.json"}
+from src.paths import config_dir
+
+STRATEGIES_DIR = config_dir() / "strategies"
 SCHEMA_VERSION = "3"
-TOP_KEYS = {"strategy_id", "strategy_version", "schema_version", "description", "hygiene", "mandate", "quality",
-            "penalties", "valuation", "selection", "exit_monitoring", "use_deep_entry_veto"}
+TOP_KEYS = {"strategy_id", "strategy_version", "schema_version", "description", "metadata", "hygiene", "mandate",
+            "quality", "penalties", "valuation", "selection", "exit_monitoring", "use_deep_entry_veto"}
 KEYS = {
-    "hygiene": {"description", "exclude_profiles", "exclude_foreign_issuers", "market_cap_usd", "required_metrics",
+    "metadata": {"display_name", "cli_key", "aliases", "short", "color", "benchmark", "macro_profile", "order", "active"},
+    "hygiene": {"description", "exclude_profiles", "exclude_industries", "exclude_foreign_issuers", "market_cap_usd", "required_metrics",
                 "exclude_sic_codes", "exclude_ciks", "exclude_sic_when"},
     "quality": {"description", "recency", "peers", "business_model", "min_pillar_coverage", "pillars"},
     "recency": {"period_weights", "transition_weights", "cagr_span_weights", "drawdown_decay_per_year", "drawdown_min_factor"},
@@ -36,10 +39,16 @@ KEYS = {
     "pillar": {"weight", "metrics"},
     "metric": {"weight", "input", "score", "missing"},
     "penalties": {"description", "floor", "lookback_years", "rules"},
-    "valuation": {"description", "yields", "yields_weight", "relative", "ev_floor_to_market_cap"},
+    "valuation": {"description", "yields", "yields_weight", "relative", "ev_floor_to_market_cap", "profitable_peer_metric"},
     "relative": {"weight", "multiple", "drivers", "industry_dummies", "min_r2", "min_companies"},
     "selection": {"description", "min_quality", "quality_exponent", "auto_threshold", "manual_threshold", "max_auto_companies"},
-    "exit_monitoring": {"description", "deterioration_mode", "combined_below", "overextension_vprof_below", "overextension_sma_weeks", "overextension_exit_split"},
+    "exit_monitoring": {
+        "description", "deterioration_mode", "combined_below",
+        "deterioration_persist_runs", "quality_drop_from_entry", "agile_deterioration",
+        "overextension_vprof_below", "overextension_sma_weeks",
+        "overextension_step1_sma_weeks", "overextension_exit_split",
+        "entry_tranche_expiry_weeks",
+    },
 }
 SCORE_KEYS = {"absolute": {"normalization", "curve"}, "peer": {"normalization", "higher_is_better"},
               "blend": {"normalization", "curve", "higher_is_better", "absolute_weight"}}
@@ -51,19 +60,25 @@ class StrategyError(ValueError):
 
 
 def path_of(name: str) -> Path:
-    alias = {"small-cap": "small", "small_cap": "small", "mid_large": "mid-large", "value_investing": "value-investing"}.get(name, name)
-    if alias in STRATEGY_FILES:
-        return STRATEGIES_DIR / STRATEGY_FILES[alias]
+    spec = _reg.get_strategy(name, include_inactive=True)
+    if spec is not None and spec.config_path.is_file():
+        return spec.config_path
     p = Path(name)
     if p.suffix == ".json" and p.is_file():
         return p.resolve()
-    raise StrategyError(f"Unknown strategy {name!r}: use one of {sorted(STRATEGY_FILES)} or the path of a strategy file")
+    p_in_dir = STRATEGIES_DIR / name
+    if p_in_dir.suffix == ".json" and p_in_dir.is_file():
+        return p_in_dir.resolve()
+    avail = sorted(s.cli_key for s in _reg.all_strategies(include_inactive=True))
+    raise StrategyError(f"Unknown strategy {name!r}: use one of {avail} or the path of a strategy file")
 
 
 def key_of(name: str) -> str:
     """Short name used in file names: the CLI key, or the file name of a strategy given by path."""
-    alias = {"small-cap": "small", "small_cap": "small", "mid_large": "mid-large", "value_investing": "value-investing"}.get(name, name)
-    return alias if alias in STRATEGY_FILES else Path(name).stem
+    spec = _reg.get_strategy(name, include_inactive=True)
+    if spec is not None:
+        return spec.cli_key
+    return Path(name).stem.lower().replace("_", "-")
 
 
 def _keys(d: Dict[str, Any], allowed: set, where: str, required: set = frozenset()) -> None:
@@ -93,7 +108,18 @@ def _curve(points, where: str) -> None:
 
 
 def _check(d: Dict[str, Any], where: str) -> None:
-    _keys(d, TOP_KEYS, where, TOP_KEYS - {"description", "exit_monitoring", "use_deep_entry_veto"})
+    _keys(d, TOP_KEYS, where, TOP_KEYS - {"description", "metadata", "exit_monitoring", "use_deep_entry_veto"})
+    if "metadata" in d:
+        meta = d["metadata"]
+        _keys(meta, KEYS["metadata"], f"{where} metadata")
+        if "aliases" in meta and not (isinstance(meta["aliases"], list) and all(isinstance(x, str) for x in meta["aliases"])):
+            raise StrategyError(f"{where} metadata.aliases: must be a list of strings")
+        if "macro_profile" in meta and meta["macro_profile"] not in _reg.MACRO_PROFILES:
+            raise StrategyError(f"{where} metadata.macro_profile: must be one of {_reg.MACRO_PROFILES}")
+        if "order" in meta and (not isinstance(meta["order"], int) or isinstance(meta["order"], bool)):
+            raise StrategyError(f"{where} metadata.order: must be an integer")
+        if "active" in meta and not isinstance(meta["active"], bool):
+            raise StrategyError(f"{where} metadata.active: must be a boolean")
     if "use_deep_entry_veto" in d and not isinstance(d["use_deep_entry_veto"], bool):
         raise StrategyError(f"{where}.use_deep_entry_veto: must be a boolean")
     if "exit_monitoring" in d:
@@ -105,6 +131,9 @@ def _check(d: Dict[str, Any], where: str) -> None:
     bad = set(hyg.get("exclude_profiles", [])) - set(profile_names())
     if bad:
         raise StrategyError(f"{where}: hygiene.exclude_profiles names unknown profiles {sorted(bad)}")
+    bad_ind = set(hyg.get("exclude_industries", [])) - set(industry_names())
+    if bad_ind:
+        raise StrategyError(f"{where}: hygiene.exclude_industries names unknown industries {sorted(bad_ind)}")
     if "exclude_sic_codes" in hyg and not (isinstance(hyg["exclude_sic_codes"], list) and all(isinstance(x, str) for x in hyg["exclude_sic_codes"])):
         raise StrategyError(f"{where}: hygiene.exclude_sic_codes must be a list of SIC strings")
     if "exclude_ciks" in hyg and not (isinstance(hyg["exclude_ciks"], dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in hyg["exclude_ciks"].items())):
@@ -210,6 +239,9 @@ def load(name: str) -> Dict[str, Any]:
     _check(data, where)
     require(metric_names(data), where)
     return data
+
+
+_reg.register_cache_clear(load.cache_clear)
 
 
 def metric_names(data: Dict[str, Any]) -> List[str]:

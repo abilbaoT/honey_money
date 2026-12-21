@@ -11,6 +11,10 @@ ECHARTS_SRC = ROOT / "src" / "ui" / "static" / "vendor" / "echarts.min.js"
 REASON_LABELS = {
     "deterioro_fast": "Deterioro FAST (< 75 / mandato)",
     "deterioro_calidad": "Deterioro calidad / mandato",
+    "deterioro_calidad_2t": "Deterioro calidad / mandato (2T)",
+    "caida_calidad_18": "Caída brusca de calidad (≥ 18 pts)",
+    "sc_xconf_early": "Doble conf. ágil 1T (demanda + margen/caja)",
+    "sc_fatal_survival": "Guarda solvencia / dilución / pista de caja",
     "deterioro_deep": "Deterioro DEEP (≥ 2 rojas)",
     "deterioro_deep_1rx1q": "Deterioro DEEP (1 roja × 1Q)",
     "deterioro_deep_1rx2q": "Deterioro DEEP (1 roja × 2Q)",
@@ -18,6 +22,10 @@ REASON_LABELS = {
     "dos_llaves_precio_40s": "Dos llaves (cara + < SMA40s)",
     "dos_llaves_precio_50s": "Dos llaves (cara + < SMA50s)",
     "dos_llaves_precio_100s": "Dos llaves (cara + < SMA100s)",
+    "dos_llaves_2esc_30s_50s": "Sobreextensión 2 esc. (SMA 30s → 50s)",
+    "dos_llaves_2esc_20s_40s": "Sobreextensión 2 esc. (SMA 20s → 40s)",
+    "sobreext_esc1_30s": "Escalón 1 parcial (< SMA 30s)",
+    "sobreext_esc1_20s": "Escalón 1 parcial (< SMA 20s)",
     "sin_precio": "Sin precio (> 8 sem.)",
     "desaparecida_estres": "Desaparecida (estrés)",
     "abierta_al_cierre": "Abierta al cierre",
@@ -58,6 +66,38 @@ def _reasons_str(reasons: Dict[str, int]) -> str:
 # Markdown report
 # ---------------------------------------------------------------------------
 
+def guide_table(res: Dict[str, Any], lang: str) -> str:
+    """Publish only aggregate policy results, never issuer histories or portfolio data."""
+    meta = res["meta"]
+    es = lang == "es"
+    lines = [
+        f"`{meta['study_id']} {meta['study_version']}` · {meta['start_date']} – {meta['end_date']} "
+        f"· {meta['weeks']} {'viernes' if es else 'Fridays'}",
+        "",
+        ("Universo reconstruido con sesgo de supervivencia residual. Sin contraste documental 10-K."
+         if es else "Reconstructed universe with residual survivorship bias. No documentary 10-K check."),
+        "",
+        ("| Estrategia | Puerta | CAGR A1 | CAGR A2 | Exposición A1 | Posiciones medias | Semanas solo efectivo |"
+         if es else "| Strategy | Gate | A1 CAGR | A2 CAGR | A1 exposure | Mean positions | Cash-only weeks |"),
+        "|---|---|---:|---:|---:|---:|---:|",
+    ]
+    for strategy in res["strategies"].values():
+        for row in strategy["policy_by_threshold"].values():
+            th = row["threshold"]
+            if th == strategy["exit_policy"]["threshold"]:
+                label = "Estudio" if es else "Study"
+            elif th == row["automatic_threshold"]:
+                label = "Automática" if es else "Automatic"
+            else:
+                continue
+            figures = (f"{row['a1']['cagr']:.2%} | {row['a2']['cagr']:.2%} | {row['mean_exposure']:.1%} | "
+                       f"{row['mean_positions']:.2f} | {row['cash_only_weeks']}")
+            if es:
+                figures = figures.replace(".", ",").replace("%", " %")
+            lines.append(f"| {strategy['meta']['label']} | {label} ≥ {th} | {figures} |")
+    return "\n".join(lines) + "\n"
+
+
 def write_markdown(res: Dict[str, Any], path: Path) -> None:
     meta = res["meta"]
     p = meta["parameters"]
@@ -69,9 +109,16 @@ def write_markdown(res: Dict[str, Any], path: Path) -> None:
 
     L.append("# Comparativa histórica de estrategias frente a índices\n")
     L.append(
-        "> **Aviso:** esta herramienta no constituye asesoramiento financiero. "
-        "Evalúa de forma estrictamente mecánica qué empresas cumplen los criterios configurados de cada estrategia "
-        "sobre datos históricos. Rentabilidades pasadas no garantizan resultados futuros.\n"
+        "> **Aviso legal y metodológico (sesgo dentro de muestra / sobreajuste):** esta herramienta no constituye "
+        "asesoramiento financiero. Evalúa de forma estrictamente mecánica qué empresas cumplen los criterios configurados "
+        "de cada estrategia sobre datos históricos.\n"
+        ">\n"
+        "> **Importante sobre la calibración histórica:** los pesos, filtros, reglas de deterioro (incluidas S2 2T / caída "
+        "de calidad en Compounders y la regla ágil 1T en Small Caps) y los escalones técnicos de salida (`SMA 30s/50s` y "
+        "`SMA 20s/40s`) se han ajustado sobre este mismo periodo 2012–2026. Por tanto, los retornos de este informe contienen "
+        "necesariamente una parte de **sobreajuste dentro de muestra (*in-sample*)** y **no representan rentabilidades "
+        "esperadas futuras**. Sirven para verificar coherencia económica y comportamiento relativo; la validación real fuera "
+        "de muestra es el seguimiento vivo hacia adelante (`/track-record`).\n"
     )
     L.append(
         f"- **Periodo analizado:** `{meta['start_date']}` → `{meta['end_date']}` "
@@ -92,13 +139,59 @@ def write_markdown(res: Dict[str, Any], path: Path) -> None:
         f"tamaño `{_pct(p['position_size'], 0)}` (máx. `{p['max_positions']}` posiciones), "
         f"enfriamiento `{p['cooldown_weeks']}` semanas, "
         f"salida FAST `< {p['fast_combined_below']:g}`, DEEP `≥ {p['deep_critical_reds_from']}` rojas críticas, "
-        f"dos llaves `valuation < {p['valuation_expensive_below']:g}` (sensibilidad `< {p['valuation_expensive_sensitivity']:g}`) "
-        f"+ cierre bajo media de `{p['sma_weeks']}` semanas, efectivo A1 en `{cash_sym}` (sensibilidad `{p.get('cash_etf_alt') or '—'}`).\n"
+        f"efectivo A1 en `{cash_sym}` (sensibilidad `{p.get('cash_etf_alt') or '—'}`). "
+        "La sobreextensión solo se aplica en las variantes que la tienen activa.\n"
         f"- **Separación historia vs futuro:** {meta['calibration_note']}\n"
     )
 
-    # 1. Executive snapshot
-    L.append("\n## 1. Resumen ejecutivo (Escalón 3 · FAST + DEEP completo)\n")
+    # 0. Approved operating policy headline (calibrated rules per strategy + Macro bands)
+    rec_c = res.get("recommended_combined") or {}
+    rec_main = rec_c.get("policy_small80") or (next(iter(rec_c.values())) if rec_c else None)
+    if rec_main or any(s.get("approved_policy") for s in strats.values()):
+        L.append("\n## 1. Resumen ejecutivo — Política operativa aprobada (reglas calibradas)\n")
+        L.append(
+            "Combina las reglas vigentes de cada estrategia (`Value ≥ 85`, `Compounders ≥ 80` con S2 2T/ΔQ≥18 y salida "
+            "técnica en 2 escalones `SMA 30s/50s`, `Small Caps ≥ 80` con veto 0 rojas en 3 letales, deterioro ágil 1T y "
+            "salida técnica en 2 escalones `SMA 20s/40s`). Recuerda que estas reglas están calibradas sobre esta misma muestra.\n"
+        )
+        L.append(
+            f"| Estrategia / Cartera | Umbral | A1 CAGR ({cash_sym}) | α vs SPY | α 12–18 | α 19–26 | A2 CAGR (SPY) | "
+            "Max DD (A1) | Sharpe | 5a > SPY | Liquidez | PME (sin Top 3) | Estrés −50 % |"
+        )
+        L.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for skey, s in strats.items():
+            ap = s.get("approved_policy")
+            if not ap:
+                continue
+            a1, a2, ops, pme, sv = ap["a1"], ap["a2"], ap["ops"], ap["pme"], ap["survivorship"]
+            r5 = ((a1.get("rolling") or {}).get("SPY") or {}).get("5y", {}).get("beat_rate")
+            p_spy = ((pme.get("benchmarks") or {}).get("SPY") or {}).get("pme")
+            p_no3 = (((pme.get("top_k_excluded") or {}).get("benchmarks") or {}).get("SPY") or {}).get("pme")
+            s50 = ((sv.get("stress") or {}).get("-50%") or {}).get("a1_cagr")
+            L.append(
+                f"| **{s['meta']['label']}** | ≥ {ap['threshold']} | **{_pct(a1['cagr'])}** | "
+                f"{_pct(a1['alpha'].get('SPY'), 1, True)} | {_pct(ap.get('alpha_12_18'), 1, True)} | "
+                f"{_pct(ap.get('alpha_19_26'), 1, True)} | {_pct(a2['cagr'])} | {_pct(a1['max_drawdown'])} | "
+                f"{_num(a1['sharpe'])} | {_pct(r5, 0)} | {_pct(ops['avg_cash_pct'], 0)} | "
+                f"{_num(p_spy)} ({_num(p_no3)}) | {_pct(s50)} |"
+            )
+        if rec_main:
+            for vk, vlabel in (("macro_bands", "Combinada Bandas Macro"), ("fixed_40_40_20", "Combinada fija 40/40/20 %")):
+                b1 = ((rec_main.get("modes") or {}).get("a1") or {}).get(vk)
+                b2 = ((rec_main.get("modes") or {}).get("a2") or {}).get(vk)
+                if not (b1 and b2):
+                    continue
+                m1, m2 = b1["metrics"], b2["metrics"]
+                r5 = ((m1.get("rolling") or {}).get("SPY") or {}).get("5y", {}).get("beat_rate")
+                L.append(
+                    f"| **{vlabel}** | V85·C80·S80 | **{_pct(m1['cagr'])}** | "
+                    f"{_pct(m1['alpha'].get('SPY'), 1, True)} | {_pct(b1.get('alpha_12_18'), 1, True)} | "
+                    f"{_pct(b1.get('alpha_19_26'), 1, True)} | {_pct(m2['cagr'])} | {_pct(m1['max_drawdown'])} | "
+                    f"{_num(m1['sharpe'])} | {_pct(r5, 0)} | — | — | — |"
+                )
+
+    # 1b. Executive snapshot (uniform Escalón 3 reference)
+    L.append("\n### 1.2 Referencia uniforme por umbral (Escalón 3 · FAST + DEEP completo)\n")
     L.append(
         f"| Estrategia / Cartera | Umbral | A1 CAGR ({cash_sym}) | Alpha vs SPY | Alpha vs Ref. | A2 CAGR (SPY) | "
         "Max DD (A1) | Sharpe | Liquidez media | Posic. medias | Prueba B acierto vs SPY | Desaparecidas |"
@@ -634,7 +727,8 @@ def write_html(res: Dict[str, Any], path: Path) -> None:
   <h1>Comparativa histórica de estrategias frente a índices</h1>
   <div class="sub" id="meta-line"></div>
   <div class="notice">
-    <strong>Aviso:</strong> esta herramienta no es asesoramiento financiero; simula reglas 100 % mecánicas para verificar el comportamiento histórico de las empresas que cumplen los criterios de cada estrategia.
+    <strong>Aviso legal y sesgo dentro de muestra (sobreajuste):</strong> esta herramienta no es asesoramiento financiero; simula reglas 100 % mecánicas para verificar la coherencia histórica de cada estrategia.
+    Los filtros, pesos, reglas de deterioro y escalones técnicos se han calibrado sobre este mismo periodo 2012–2026, por lo que las cifras contienen necesariamente parte de <strong>sobreajuste a la muestra pasada</strong> y no deben interpretarse como rentabilidad esperada futura.
     <span id="cal-note"></span>
   </div>
 </header>

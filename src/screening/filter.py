@@ -42,6 +42,11 @@ def _hygiene(c, profile: str, hyg: Dict[str, Any], sic: str = ""):
     """(failure type, reason) or None if the company belongs to the universe of the strategy."""
     if profile in hyg.get("exclude_profiles", []):
         return "HYGIENE", f"sector profile {profile} is not analysed by this strategy"
+    exc_ind = hyg.get("exclude_industries")
+    if exc_ind:
+        ind = industry_of(sic)
+        if ind in exc_ind:
+            return "HYGIENE", f"industry {ind} is not analysed by this strategy"
     if hyg.get("exclude_foreign_issuers") and c.facts.is_foreign:
         return "HYGIENE", "foreign private issuer (20-F / 40-F), out of scope"
     sic_s = "" if sic is None else str(sic)
@@ -104,12 +109,19 @@ def screen_company(t: Dict[str, Any], facts) -> Dict[str, tuple]:
     """Worker function (src/financials/store.map_companies): {symbol: (decision, {metric: catalog status})}."""
     from src.financials.catalog import Company
     from src.financials.coverage import statuses
+    from src.monitoring.holding import publication
 
     extra = t["extra"]
     out = {}
     for sym, market in extra["market"].items():
         c = Company(facts, dict(market, classes_included=t["classes_included"]), sym, extra["cutoff"])
         d = decide(c, extra["sic"].get(sym, ""), extra["strategy"], extra.get("name", {}).get(sym, ""))
+        d["publication"] = publication(facts)
+        d["inflection"] = d["failure_type"] == "ECONOMIC" and any(
+            rule.get("metric") == "revenue_growth_spike_ratio"
+            and rules.evaluate(rule, c, d["profile"]).status == rules.FAIL
+            for rule in extra["strategy"]["mandate"].get("all", ())
+        )
         if extra["strategy"].get("entry_veto_profile") and d["universe"]:
             from src.deep import signals
             from src.deep.run import ff48_of

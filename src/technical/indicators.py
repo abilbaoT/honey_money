@@ -8,6 +8,7 @@ Covers:
   - Weekly resampling (strictly complete weeks only, no lookahead)
   - Returns, drawdowns, relative strength vs SPY, and 2y weekly beta/correlation vs SPY
 """
+from datetime import date, timedelta
 from typing import Any, Dict, Optional
 
 import numpy as np
@@ -138,28 +139,53 @@ def add_all_indicators(df_daily: pd.DataFrame, cfg: Dict[str, Any]) -> pd.DataFr
     return df
 
 
+from src.fetch.sessions import is_session, week_end_session  # noqa: E402  (one calendar for all)
+
+
+def complete_week_rows(dates: pd.DatetimeIndex, cutoff: str) -> pd.Series:
+    """Map each completed W-FRI period to its last actual session."""
+    observed = dates[dates <= pd.Timestamp(cutoff)].normalize().unique()
+    observed = observed[[is_session(d) for d in observed.date]]
+    last = pd.Series(observed, index=observed).resample("W-FRI").max().dropna()
+    last = last.loc[:cutoff]
+    return last.loc[[d.date() == week_end_session(f.date()) for f, d in last.items()]]
+
+
+def consecutive_weekly_closes(weekly: pd.DataFrame, cutoff: Optional[str] = None) -> pd.Series:
+    """A missing closing session breaks a moving average; never silently shorten its calendar."""
+    if weekly.empty:
+        return pd.Series(dtype=float)
+    closes = pd.to_numeric(weekly["close"], errors="coerce")
+    if "datetime" in weekly:
+        closes.index = pd.to_datetime(weekly["datetime"])
+        closes = closes.sort_index().asfreq("W-FRI")
+        if cutoff is not None:
+            expected = pd.offsets.Week(weekday=4).rollback(pd.Timestamp(cutoff))
+            if closes.index[-1] != expected:
+                return closes.iloc[:0]
+    valid = np.isfinite(closes) & (closes > 0)
+    gaps = np.flatnonzero(~valid)
+    return closes.iloc[gaps[-1] + 1:] if len(gaps) else closes
+
+
 def resample_weekly(df_daily: pd.DataFrame, cutoff: Optional[str] = None) -> pd.DataFrame:
-    """Resamples daily OHLCV to W-FRI bars, strictly dropping an incomplete final week."""
+    """Resample to completed W-FRI periods only."""
     if df_daily.empty:
         return pd.DataFrame()
     df = df_daily.copy()
-    df["datetime"] = pd.to_datetime(df["datetime"])
+    df["datetime"] = pd.to_datetime(df["datetime"]).dt.normalize()
+    df = df.drop_duplicates("datetime", keep="last")
+    df = df.loc[df["datetime"].dt.date.map(is_session)]
+    if df.empty:
+        return pd.DataFrame()
     df = df.set_index("datetime").sort_index()
+    actual = complete_week_rows(df.index, cutoff or df.index[-1].date().isoformat())
     weekly = df.resample("W-FRI").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
-    ).dropna(subset=["close"])
-    counts = df["close"].resample("W-FRI").count()
-    weekly = weekly[counts >= 1]
-
-    if not weekly.empty:
-        ref_dt = pd.Timestamp(cutoff) if cutoff else df.index[-1]
-        last_bar_dt = df.index[-1]
-        last_week_label = weekly.index[-1]
-        # If the cutoff is mid-week (Mon-Thu) and the last bar falls in that unfinished week, drop it
-        if ref_dt.weekday() < 4 and last_week_label >= ref_dt and last_bar_dt.weekday() < 4:
-            # Keep if it was a holiday-shortened week (e.g. Thanksgiving Thu+Fri? No, Fri is weekday 4;
-            # on Fri cutoff weekday == 4 so it is kept automatically!)
-            weekly = weekly.iloc[:-1]
+    )
+    weekly = weekly.loc[actual.index]
+    weekly["close"] = df.loc[actual.to_numpy(), "close"].to_numpy()
+    weekly["price_date"] = actual
     return weekly.reset_index()
 
 
@@ -201,7 +227,7 @@ def calculate_drawdowns(df_daily: pd.DataFrame, rules: Dict[str, Any]) -> Dict[s
     w52 = close.tail(252)
     high_52w = float(w52.max())
     low_52w = float(w52.min())
-    dd_52w = round(last / high_52w - 1.0, 4) if high_52w > 0 else None
+    dd_52w = round(last / high_52w - 1.0, 10) if high_52w > 0 else None
     pos_52w = round((last - low_52w) / (high_52w - low_52w), 4) if high_52w > low_52w else None
 
     min_3y = int(rules["drawdown_minimum_coverage_3y"])
@@ -284,29 +310,29 @@ def calculate_market_sensitivity(stock_weekly: pd.DataFrame, spy_weekly: pd.Data
         index=pd.to_datetime(spy_weekly["datetime"]),
     ).sort_index()
 
-    s_df["log_ret"] = np.log(s_df["close"] / s_df["close"].shift(1))
-    m_df["log_ret"] = np.log(m_df["close"] / m_df["close"].shift(1))
-    joined = s_df[["log_ret"]].join(m_df[["log_ret"]], lsuffix="_s", rsuffix="_m", how="inner").dropna()
-    joined = joined.tail(max_weeks)
+    prices = s_df.join(m_df, lsuffix="_s", rsuffix="_m", how="inner").tail(max_weeks + 1)
+    joined = np.log(prices / prices.shift(1)).where(
+        prices.index.to_series().diff().eq(pd.Timedelta(weeks=1)), axis=0
+    ).dropna()
     if len(joined) < min_obs:
         return {"status": "INSUFFICIENT_HISTORY", "benchmark": "SPY", "observations": int(len(joined))}
 
-    r_s = joined["log_ret_s"].values
-    r_m = joined["log_ret_m"].values
+    r_s = joined["close_s"].values
+    r_m = joined["close_m"].values
     var_m = float(np.var(r_m, ddof=1))
     if var_m <= 0:
         return {"status": "INVALID_MARKET_VARIANCE", "benchmark": "SPY"}
 
     cov = float(np.cov(r_s, r_m, ddof=1)[0, 1])
     beta = cov / var_m
-    corr = float(np.corrcoef(r_s, r_m)[0, 1])
+    corr = float(np.corrcoef(r_s, r_m)[0, 1]) if np.ptp(r_s) else None
     alpha = float(np.mean(r_s) - beta * np.mean(r_m))
     eps = r_s - (alpha + beta * r_m)
     resid_vol = float(np.std(eps, ddof=1) * np.sqrt(52.0))
     return {
         "benchmark": "SPY",
         "beta_2y_weekly": round(beta, 3),
-        "market_correlation_2y": round(corr, 3),
+        "market_correlation_2y": round(corr, 3) if corr is not None else None,
         "residual_volatility_2y": round(resid_vol, 4),
         "beta_observations": int(len(joined)),
         "status": "VALID",

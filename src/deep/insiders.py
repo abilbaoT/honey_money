@@ -182,6 +182,7 @@ def signals(cik: str, cutoff: str, online: bool, shares: Optional[float] = None,
     since = (date.fromisoformat(cutoff) - timedelta(days=days)).isoformat()
     rows = [r for r in filings(cik, online, cutoff=cutoff) if since <= r["filingDate"] <= cutoff]
     tx: List[Dict[str, Any]] = []
+    missing = 0
     # Latest holding per (owner_id, (direct/indirect, nature)) across filings in the lookback window
     latest_holdings: Dict[Tuple[str, Tuple[str, str]], Dict[str, Any]] = {}
     for r in rows:
@@ -189,15 +190,21 @@ def signals(cik: str, cutoff: str, online: bool, shares: Optional[float] = None,
             continue
         raw = _form4_raw(cik, r, online)
         if not raw:
+            missing += 1
             continue
         try:
-            tx.extend(parse_form4(raw))
-            for h in parse_form4_holdings(raw, r["filingDate"]):
+            trades = parse_form4(raw)
+            holdings = parse_form4_holdings(raw, r["filingDate"])
+            tx.extend(t for t in trades if since <= (t["date"] or r["filingDate"]) <= cutoff)
+            for h in holdings:
+                if h["date"] > cutoff:
+                    continue
                 key = (h["owner_id"], h["bucket"])
                 prev = latest_holdings.get(key)
                 if prev is None or (h["filing_date"], h["date"]) >= (prev["filing_date"], prev["date"]):
                     latest_holdings[key] = h
-        except ET.ParseError:
+        except (ET.ParseError, ValueError):
+            missing += 1
             logger.warning(f"  Form 4 {r['accessionNumber']} unreadable")
     buys = [t for t in tx if t["code"] == "P"]
     sales = [t for t in tx if t["code"] == "S" and not t["planned"]]
@@ -207,7 +214,9 @@ def signals(cik: str, cutoff: str, online: bool, shares: Optional[float] = None,
     detail = (f"{len(buys)} compras en mercado abierto ({money(buys) / 1e6:,.1f} M$, {people(buys)} personas); "
               f"{len(sales)} ventas discrecionales ({money(sales) / 1e6:,.1f} M$, {people(sales)} personas); "
               f"{len(planned)} ventas con plan 10b5-1 ({money(planned) / 1e6:,.1f} M$); Form 4 de {days} días")
-    out = [Signal("insider_net_open_market", money(buys) - money(sales), cutoff, detail)]
+    if missing:
+        detail = f"Faltan {missing} Form 4. Datos parciales: {detail}"
+    out = [Signal("insider_net_open_market", None if missing else money(buys) - money(sales), cutoff, detail)]
     if shares and shares > 0 and latest_holdings:
         owned = sum(h["shares"] for h in latest_holdings.values())
         owners = {h["owner_id"] for h in latest_holdings.values()}

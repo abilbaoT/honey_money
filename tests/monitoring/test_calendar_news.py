@@ -163,4 +163,10 @@ def test_unified_calendar_hierarchy_and_clean_dividends(tmp_path: Path):
     # 4. Scope filter works
     pf_only = list_calendar_events(conn, "2026-11-30", "2027-03-01", scope="portfolio")
     assert {e["ticker"] for e in pf_only} == {"FHI"}
+
+    # A provider outage must not silently cancel a known earnings pause.
+    sync_calendar(conn, "2026-12-16", market_data=mkt, online=False, finnhub_fetcher=lambda *_: {},
+                  yahoo_fetcher=lambda *_: {}, filings_map={})
+    upcoming = list_calendar_events(conn, "2026-12-16", "2026-12-21", event_type="earnings")
+    assert [(e["ticker"], e["event_date"]) for e in upcoming] == [("FHI", "2026-12-20")]
     conn.close()

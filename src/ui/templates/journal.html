@@ -6,23 +6,23 @@
 
 <!-- 3 clean tabs: Noticias | Calendario | Diario -->
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-1">
-  <nav class="hm-tabs mb-0 flex-grow-1" role="tablist" aria-label="Secciones de noticias, calendario y diario">
+  <nav class="hm-tabs mb-0 flex-grow-1" role="tablist" aria-label="{{ _('Secciones de noticias, calendario y diario', 'News, calendar, and journal sections') }}">
     <a href="/journal?tab=noticias&scope={{ nv.scope if nv else 'all' }}" class="hm-tab {% if cur_tab == 'noticias' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'noticias' else 'false' }}">
-      Noticias
+      {{ _('Noticias', 'News') }}
       {% if nv and nv.news_groups %}<span class="hm-tab-count">{{ nv.news_groups|length }}</span>{% endif %}
     </a>
     <a href="/journal?tab=calendario&scope={{ nv.scope if nv else 'all' }}&event_type={{ nv.event_type if nv else 'all' }}&agenda_days={{ nv.agenda_days if nv else 30 }}" class="hm-tab {% if cur_tab == 'calendario' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'calendario' else 'false' }}">
-      Calendario
+      {{ _('Calendario', 'Calendar') }}
       {% if nv and nv.agenda %}<span class="hm-tab-count">{{ nv.agenda|length }}</span>{% endif %}
     </a>
     <a href="/journal?tab=diario" class="hm-tab {% if cur_tab == 'diario' %}active{% endif %}" role="tab" aria-selected="{{ 'true' if cur_tab == 'diario' else 'false' }}">
-      Diario
-      {% if view.notes %}<span class="hm-tab-count">{{ view.notes|length }}</span>{% endif %}
+      {{ _('Diario', 'Journal') }}
+      {% if view.closed_eval.positions %}<span class="hm-tab-count">{{ view.closed_eval.positions|length }}</span>{% endif %}
     </a>
   </nav>
   {% if cur_tab in ('noticias', 'calendario') %}
   <div class="pb-2">
-    <a href="/?tab=revision" class="btn btn-sm btn-outline-secondary">Ver avisos y cambios en Inicio →</a>
+    <a href="/?tab=revision" class="btn btn-sm btn-outline-secondary">{{ _('Ver avisos y cambios en Inicio →', 'View alerts & changes in Home →') }}</a>
   </div>
   {% endif %}
 </div>
@@ -32,8 +32,8 @@
 <!-- ==================== TAB 2: NOTICIAS ==================== -->
 <div class="card">
   <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-    <h3 class="card-title m-0">Noticias recientes</h3>
-    <span class="text-secondary small">{{ nv.tracked_count }} empresa(s) en Cartera y Watchlist</span>
+    <h3 class="card-title m-0">{{ _('Noticias recientes', 'Recent news') }}</h3>
+    <span class="text-secondary small">{{ nv.tracked_count }} {{ _('empresa(s) en Cartera y Watchlist', 'company(ies) in Portfolio & Watchlist') }}</span>
   </div>
   {% if nv and nv.news_groups %}
   <div class="card-body">
@@ -46,10 +46,10 @@
               <a href="/company/{{ g.ticker }}?tab=novedades&from=journal" class="fw-bold text-decoration-none">{{ g.ticker }}</a>
               <span class="text-secondary small">{{ g.name }}</span>
               {% if g.has_active_trigger %}
-                <span class="fed-pill fed-pill-red ms-1" style="font-size:0.68rem;">Con aviso activo</span>
+                <span class="fed-pill fed-pill-red ms-1" style="font-size:0.68rem;">{{ _('Con aviso activo', 'Active alert') }}</span>
               {% endif %}
             </div>
-            <span class="fed-pill fed-pill-none" style="font-size:0.7rem;">{{ g.total_count }} {{ 'titular' if g.total_count == 1 else 'titulares' }}</span>
+            <span class="fed-pill fed-pill-none" style="font-size:0.7rem;">{{ g.total_count }} {{ _('titular', 'headline') if g.total_count == 1 else _('titulares', 'headlines') }}</span>
           </div>
           <ul class="list-unstyled mb-0 small">
             {% for art in g.articles %}
@@ -74,7 +74,11 @@
   </div>
   {% else %}
   <div class="card-body text-secondary small">
+    {% if current_lang() == 'en' %}
+    No recent headlines stored for your tracked companies. They update automatically on app startup if you have configured your Finnhub key in <code>.env</code>.
+    {% else %}
     Sin titulares recientes almacenados para tus empresas seguidas. Se actualizan automáticamente al iniciar la aplicación si tienes configurada tu clave de Finnhub en <code>.env</code>.
+    {% endif %}
   </div>
   {% endif %}
 </div>
@@ -82,16 +86,16 @@
 {% elif cur_tab == 'calendario' %}
 <!-- ==================== TAB 3: CALENDARIO ==================== -->
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 small">
-  <div class="btn-group btn-group-sm" role="group" aria-label="Ámbito">
-    <a href="/journal?tab=calendario&scope=all&event_type={{ nv.event_type }}&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.scope == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">Todas</a>
-    <a href="/journal?tab=calendario&scope=portfolio&event_type={{ nv.event_type }}&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.scope == 'portfolio' %}btn-primary{% else %}btn-outline-secondary{% endif %}">Cartera</a>
+  <div class="btn-group btn-group-sm" role="group" aria-label="{{ _('Ámbito', 'Scope') }}">
+    <a href="/journal?tab=calendario&scope=all&event_type={{ nv.event_type }}&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.scope == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ _('Todas', 'All') }}</a>
+    <a href="/journal?tab=calendario&scope=portfolio&event_type={{ nv.event_type }}&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.scope == 'portfolio' %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ _('Cartera', 'Portfolio') }}</a>
     <a href="/journal?tab=calendario&scope=watchlist&event_type={{ nv.event_type }}&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.scope == 'watchlist' %}btn-primary{% else %}btn-outline-secondary{% endif %}">Watchlist</a>
   </div>
-  <div class="btn-group btn-group-sm" role="group" aria-label="Tipo">
-    <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type=all&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.event_type == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">Todo</a>
-    <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type=earnings&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.event_type == 'earnings' %}btn-primary{% else %}btn-outline-secondary{% endif %}">Resultados</a>
-    <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type=dividend&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.event_type == 'dividend' %}btn-primary{% else %}btn-outline-secondary{% endif %}">Dividendos</a>
-    <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type=milestone&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.event_type == 'milestone' %}btn-primary{% else %}btn-outline-secondary{% endif %}">Hitos DEEP</a>
+  <div class="btn-group btn-group-sm" role="group" aria-label="{{ _('Tipo', 'Type') }}">
+    <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type=all&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.event_type == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ _('Todo', 'All') }}</a>
+    <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type=earnings&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.event_type == 'earnings' %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ _('Resultados', 'Earnings') }}</a>
+    <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type=dividend&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.event_type == 'dividend' %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ _('Dividendos', 'Dividends') }}</a>
+    <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type=milestone&agenda_days={{ nv.agenda_days }}" class="btn {% if nv.event_type == 'milestone' %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ _('Hitos DEEP', 'DEEP milestones') }}</a>
   </div>
 </div>
 
@@ -99,13 +103,13 @@
   <div class="col-lg-8">
     <div class="card h-100">
       <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
-        <h3 class="card-title m-0">Calendario de empresas seguidas</h3>
+        <h3 class="card-title m-0">{{ _('Calendario de empresas seguidas', 'Tracked companies calendar') }}</h3>
         <div class="d-flex flex-wrap gap-2 small">
-          <span class="badge" style="background:#2563eb;color:#fff;">Resultados</span>
-          <span class="badge" style="background:#166534;color:#fff;">Ex-dividendo</span>
-          <span class="badge" style="background:#0f766e;color:#fff;">Pago div.</span>
-          <span class="badge" style="background:#8c5608;color:#fff;">Hito DEEP</span>
-          <span class="fed-pill fed-pill-none" style="font-size:0.68rem;">Discontinuo = Estimada</span>
+          <span class="badge" style="background:#2563eb;color:#fff;">{{ _('Resultados', 'Earnings') }}</span>
+          <span class="badge" style="background:#166534;color:#fff;">{{ _('Ex-dividendo', 'Ex-dividend') }}</span>
+          <span class="badge" style="background:#0f766e;color:#fff;">{{ _('Pago div.', 'Div. pay') }}</span>
+          <span class="badge" style="background:#8c5608;color:#fff;">{{ _('Hito DEEP', 'DEEP milestone') }}</span>
+          <span class="fed-pill fed-pill-none" style="font-size:0.68rem;">{{ _('Discontinuo = Estimada', 'Dashed = Estimated') }}</span>
         </div>
       </div>
       <div class="card-body">
@@ -117,7 +121,7 @@
   <div class="col-lg-4">
     <div class="card h-100">
       <div class="card-header d-flex align-items-center justify-content-between">
-        <h3 class="card-title m-0">Agenda ({{ nv.agenda_days }} d)</h3>
+        <h3 class="card-title m-0">{{ _('Agenda', 'Upcoming') }} ({{ nv.agenda_days }} d)</h3>
         <div class="btn-group btn-group-sm">
           {% for d in nv.agenda_windows or [nv.agenda_days] %}
             <a href="/journal?tab=calendario&scope={{ nv.scope }}&event_type={{ nv.event_type }}&agenda_days={{ d }}" class="btn {% if nv.agenda_days == d %}btn-primary{% else %}btn-outline-secondary{% endif %}">{{ d }}d</a>
@@ -144,7 +148,11 @@
       </div>
       {% else %}
       <div class="card-body text-secondary small">
+        {% if current_lang() == 'en' %}
+        No events scheduled in the next {{ nv.agenda_days }} days for the selected filter.
+        {% else %}
         No hay eventos programados en los próximos {{ nv.agenda_days }} días para el filtro elegido.
+        {% endif %}
       </div>
       {% endif %}
     </div>
@@ -165,8 +173,8 @@
     <input type="hidden" name="tab" value="diario" />
     <div class="hm-search-group" style="width: 225px;">
       <input type="search" name="ticker" value="{{ view.ticker_filter }}" list="journal-tickers"
-             placeholder="Buscar ticker o nombre" aria-label="Buscar empresa por ticker o nombre" autocomplete="off" />
-      <button type="submit" class="hm-search-btn" aria-label="Filtrar diario" title="Filtrar diario">
+             placeholder="{{ _('Buscar ticker o nombre', 'Search ticker or name') }}" aria-label="{{ _('Buscar empresa por ticker o nombre', 'Search company by ticker or name') }}" autocomplete="off" />
+      <button type="submit" class="hm-search-btn" aria-label="{{ _('Filtrar diario', 'Filter journal') }}" title="{{ _('Filtrar diario', 'Filter journal') }}">
         <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" stroke-width="2.4" stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none"/><path d="M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" /><path d="M21 21l-6 -6" /></svg>
       </button>
     </div>
@@ -174,35 +182,76 @@
       {% for tk in view.known_tickers %}<option value="{{ tk }}"></option>{% endfor %}
     </datalist>
     <select name="strategy" class="form-select form-select-sm" style="width: auto;">
-      <option value="">Todas las estrategias</option>
+      <option value="">{{ _('Todas las estrategias', 'All strategies') }}</option>
       {% for sid, lbl in view.strategy_choices %}
         <option value="{{ sid }}" {% if sid == view.strategy_filter %}selected{% endif %}>{{ lbl }}</option>
       {% endfor %}
     </select>
-    <button type="submit" class="btn btn-sm btn-outline-primary">Filtrar</button>
+    <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Filtrar', 'Filter') }}</button>
     {% if view.ticker_filter or view.strategy_filter %}
-      <a href="/journal?tab=diario" class="btn btn-sm btn-ghost-secondary">Limpiar</a>
+      <a href="/journal?tab=diario" class="btn btn-sm btn-ghost-secondary">{{ _('Limpiar', 'Clear') }}</a>
     {% endif %}
   </form>
   <div class="text-secondary small">
-    Motivos de salida, evaluación post-venta frente al S&amp;P 500 y tus notas personales
+    {{ _('Motivos de salida y evaluación post-venta frente al S&P 500', 'Exit reasons and post-exit evaluation vs S&P 500') }}
   </div>
 </div>
+
+{% set se = view.sales_eval %}
+{% if se and se.sales %}
+<details class="card mb-3" id="journal-sales" open>
+  <summary class="card-header small"><strong>{{ _('Cada venta a 6 y 12 meses frente al S&P 500', 'Each sale at 6 and 12 months vs the S&P 500') }}</strong></summary>
+  <div class="card-body small">
+    <p class="text-secondary mb-2">{{ _('Desde la fecha de cada venta, con dividendos y desdoblamientos en la empresa y en el S&P 500 durante la misma ventana. Las medias ponderan por el importe vendido en euros al tipo de la operación; no incluyen anulaciones ni plazos sin cumplir.', 'From each sale’s own date, with dividends and splits for the company and the S&P 500 over the same window. Averages weight by the amount sold in euros at the trade’s rate; voided sales and horizons not reached yet are left out.') }}</p>
+    <div class="table-responsive mb-2">
+      <table class="table table-sm table-vcenter mb-0 num">
+        <thead><tr><th></th><th class="text-end">{{ _('Vencidas 6 m', 'Matured 6 mo') }}</th><th class="text-end">{{ _('Exceso 6 m', 'Excess 6 mo') }}</th><th class="text-end">{{ _('Vencidas 12 m', 'Matured 12 mo') }}</th><th class="text-end">{{ _('Exceso 12 m', 'Excess 12 mo') }}</th></tr></thead>
+        <tbody>
+        {% for kind, lbl in (('partial', _('Ventas parciales', 'Partial sales')), ('final', _('Cierres definitivos', 'Final closes'))) %}
+          {% set g = se.summary[kind] %}
+          <tr><td>{{ lbl }}</td>
+            <td class="text-end">{{ g['6m'].matured }}{% if g['6m'].pending %} <span class="text-secondary">(+{{ g['6m'].pending }} {{ _('pend.', 'pend.') }})</span>{% endif %}</td>
+            <td class="text-end">{{ g['6m'].excess_vs_spy|pct(1, true) }}</td>
+            <td class="text-end">{{ g['12m'].matured }}{% if g['12m'].pending %} <span class="text-secondary">(+{{ g['12m'].pending }} {{ _('pend.', 'pend.') }})</span>{% endif %}</td>
+            <td class="text-end">{{ g['12m'].excess_vs_spy|pct(1, true) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="table-responsive">
+      <table class="table table-sm table-vcenter mb-0 num">
+        <thead><tr><th>{{ _('Fecha', 'Date') }}</th><th>{{ _('Empresa', 'Company') }}</th><th>{{ _('Tipo', 'Type') }}</th><th class="text-end">{{ _('Vendido', 'Sold') }}</th><th class="text-end">6 m</th><th class="text-end">12 m</th></tr></thead>
+        <tbody>
+        {% for s in se.sales %}
+          <tr><td>{{ s.sale_date }}</td><td><strong>{{ s.ticker }}</strong></td>
+            <td>{{ _('cierre', 'close') if s.kind == 'final' else _('parcial', 'partial') }}</td>
+            <td class="text-end">{{ s.realized_eur|eur(0) }}</td>
+            {% for w in (s.post_6m, s.post_12m) %}
+            <td class="text-end">{% if not w.matured %}<span class="text-secondary">{{ _('en', 'in') }} {{ w.days_remaining }} d</span>{% elif w.excess_vs_spy is none %}<span class="text-secondary">{{ _('sin precio', 'no price') }}</span>{% else %}{{ w.stock_return|pct(1, true) }} <span class="text-secondary">({{ w.excess_vs_spy|pct(1, true) }})</span>{% endif %}</td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</details>
+{% endif %}
 
 <!-- 1. Deterministic Lessons Summary -->
 <div class="row row-cards mb-3">
   <div class="col-lg-6">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Lecciones · por motivo de salida</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Lecciones · por motivo de salida', 'Lessons · by exit reason') }}</h3></div>
       {% if ce.by_reason %}
       <div class="table-responsive">
         <table class="table table-sm table-vcenter card-table small">
           <thead>
             <tr>
-              <th>Motivo</th>
-              <th class="text-end">Salidas</th>
-              <th class="text-end">Rent. EUR</th>
-              <th class="text-end">Post-venta vs SPY</th>
+              <th>{{ _('Motivo', 'Reason') }}</th>
+              <th class="text-end">{{ _('Salidas', 'Exits') }}</th>
+              <th class="text-end">{{ _('Rent. EUR', 'Ret. EUR') }}</th>
+              <th class="text-end">{{ _('Post-venta vs SPY', 'Post-exit vs SPY') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -224,7 +273,7 @@
       </div>
       {% else %}
       <div class="card-body small text-secondary">
-        Aún no tienes posiciones cerradas. Cuando cierres una posición eligiendo su motivo, aquí verás las estadísticas objetivas por motivo de salida.
+        {{ _('Aún no tienes posiciones cerradas. Cuando cierres una posición eligiendo su motivo, aquí verás las estadísticas objetivas por motivo de salida.', 'You have no closed positions yet. When you close a position with an exit reason, objective statistics by exit reason will appear here.') }}
       </div>
       {% endif %}
     </div>
@@ -232,16 +281,16 @@
 
   <div class="col-lg-6">
     <div class="card h-100">
-      <div class="card-header"><h3 class="card-title m-0">Lecciones · por estrategia</h3></div>
+      <div class="card-header"><h3 class="card-title m-0">{{ _('Lecciones · por estrategia', 'Lessons · by strategy') }}</h3></div>
       {% if ce.by_strategy %}
       <div class="table-responsive">
         <table class="table table-sm table-vcenter card-table small">
           <thead>
             <tr>
-              <th>Estrategia</th>
-              <th class="text-end">Salidas</th>
-              <th class="text-end">Rent. EUR</th>
-              <th class="text-end">Resultado</th>
+              <th>{{ _('Estrategia', 'Strategy') }}</th>
+              <th class="text-end">{{ _('Salidas', 'Exits') }}</th>
+              <th class="text-end">{{ _('Rent. EUR', 'Ret. EUR') }}</th>
+              <th class="text-end">{{ _('Resultado', 'P/L') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -258,7 +307,7 @@
       </div>
       {% else %}
       <div class="card-body small text-secondary">
-        El resumen por estrategia se calcula automáticamente con cada posición cerrada, sin texto inventado.
+        {{ _('El resumen por estrategia se calcula automáticamente con cada posición cerrada, sin texto inventado.', 'The summary by strategy is calculated automatically from each closed position, with no invented commentary.') }}
       </div>
       {% endif %}
     </div>
@@ -268,26 +317,26 @@
 <!-- 2. Closed Positions & Post-Sale Evaluation -->
 <div class="card mb-3">
   <div class="card-header d-flex align-items-center justify-content-between">
-    <h3 class="card-title m-0">Evaluación de posiciones cerradas ({{ ce.positions|length }})</h3>
-    <span class="text-secondary small">Evolución tras salir frente al S&amp;P 500</span>
+    <h3 class="card-title m-0">{{ _('Evaluación de posiciones cerradas', 'Closed positions evaluation') }} ({{ ce.positions|length }})</h3>
+    <span class="text-secondary small">{{ _('Evolución tras salir frente al S&P 500', 'Post-exit performance vs S&P 500') }}</span>
   </div>
   {% if ce.positions %}
   <div class="table-responsive">
     <table class="table table-vcenter card-table table-sm small hm-tight">
       <thead>
         <tr>
-          <th>Empresa</th>
-          <th>Periodo y motivo</th>
-          <th class="text-end">Realizada</th>
-          <th class="text-end">Post-venta (vs SPY)</th>
-          <th>Lectura</th>
+          <th>{{ _('Empresa', 'Company') }}</th>
+          <th>{{ _('Periodo y motivo', 'Period & reason') }}</th>
+          <th class="text-end">{{ _('Realizada', 'Realized') }}</th>
+          <th class="text-end">{{ _('Post-venta (vs SPY)', 'Post-exit (vs SPY)') }}</th>
+          <th>{{ _('Lectura', 'Outcome') }}</th>
         </tr>
       </thead>
       <tbody>
         {% for cp in ce.positions %}
         <tr>
           <td>
-            <a href="/company/{{ cp.ticker }}?strategy={{ cp.strategy_id }}&tab=diario&from=journal" class="fw-bold text-decoration-none">{{ cp.ticker }}</a>
+            <a href="/company/{{ cp.ticker }}?strategy={{ cp.strategy_id }}&tab=resumen&from=journal" class="fw-bold text-decoration-none">{{ cp.ticker }}</a>
             <div class="text-secondary" style="font-size: 0.72rem;">{{ cp.strategy_label }}</div>
           </td>
           <td>
@@ -303,8 +352,8 @@
           <td class="text-end num text-nowrap">
             <div><strong>{{ cp.post_now.stock_return|pct(1, true) }}</strong> <span class="text-secondary">(vs SPY {{ cp.post_now.excess_vs_spy|pct(1, true) }})</span></div>
             <div class="text-secondary" style="font-size:0.72rem;">
-              6m: {% if cp.post_6m.ready %}{{ cp.post_6m.stock_return|pct(1, true) }}{% else %}en {{ cp.post_6m.days_remaining }} d{% endif %}
-              · 12m: {% if cp.post_12m.ready %}{{ cp.post_12m.stock_return|pct(1, true) }}{% else %}en {{ cp.post_12m.days_remaining }} d{% endif %}
+              6m: {% if cp.post_6m.ready %}{{ cp.post_6m.stock_return|pct(1, true) }}{% else %}{{ _('en', 'in') }} {{ cp.post_6m.days_remaining }} d{% endif %}
+              · 12m: {% if cp.post_12m.ready %}{{ cp.post_12m.stock_return|pct(1, true) }}{% else %}{{ _('en', 'in') }} {{ cp.post_12m.days_remaining }} d{% endif %}
             </div>
           </td>
           <td><span class="fed-pill fed-pill-{{ cp.outcome.color }}">{{ cp.outcome.label }}</span></td>
@@ -315,76 +364,9 @@
   </div>
   {% else %}
   <div class="card-body small text-secondary">
-    No hay posiciones cerradas todavía. Cuando cierres completamente una posición, aquí se medirá qué ocurrió 6 y 12 meses después frente al S&amp;P 500.
+    {{ _('No hay posiciones cerradas todavía. Cuando cierres completamente una posición, aquí se medirá qué ocurrió 6 y 12 meses después frente al S&P 500.', 'No closed positions yet. Once you fully close a position, performance 6 and 12 months later vs the S&P 500 will be tracked here.') }}
   </div>
   {% endif %}
-</div>
-
-<!-- 3. Personal Dated Notes -->
-<div class="row row-cards align-items-start">
-  <div class="col-lg-5">
-    <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">Añadir nota</h3></div>
-      <div class="card-body">
-        <form method="post" action="/journal/note" class="row g-2">
-          <input type="hidden" name="return_to" value="{{ journal_return_to }}" />
-          <div class="col-4">
-            <label class="form-label small mb-1">Ticker</label>
-            <input type="text" name="ticker" value="{{ view.resolved_ticker or '' }}" list="journal-tickers"
-                   class="form-control form-control-sm text-uppercase" placeholder="DECK" required />
-          </div>
-          <div class="col-4">
-            <label class="form-label small mb-1">Fecha</label>
-            <input type="date" name="note_date" value="{{ today_iso }}" class="form-control form-control-sm" required />
-          </div>
-          <div class="col-4">
-            <label class="form-label small mb-1">Etiqueta</label>
-            <select name="tag" class="form-select form-select-sm">
-              {% for nt in view.note_tags %}
-                <option value="{{ nt.id }}">{{ nt.label }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div class="col-12">
-            <textarea name="content" rows="3" class="form-control form-control-sm" placeholder="Nota personal fechada sobre esta empresa…" required></textarea>
-          </div>
-          <div class="col-12 text-end">
-            <button type="submit" class="btn btn-sm btn-primary">Guardar nota</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  </div>
-
-  <div class="col-lg-7">
-    <div class="card">
-      <div class="card-header"><h3 class="card-title m-0">Notas personales ({{ view.notes|length }})</h3></div>
-      {% if view.notes %}
-      <div class="list-group list-group-flush small">
-        {% for n in view.notes %}
-        <div class="list-group-item py-2">
-          <div class="d-flex justify-content-between align-items-center mb-1">
-            <div>
-              <a href="/company/{{ n.ticker }}?tab=diario&from=journal" class="fw-bold text-decoration-none">{{ n.ticker }}</a>
-              <span class="fed-pill fed-pill-none ms-1" style="font-size:0.68rem;">{{ n.tag_label }}</span>
-            </div>
-            <div class="d-flex align-items-center gap-2">
-              <span class="num text-secondary">{{ n.note_date }}</span>
-              <form method="post" action="/journal/note/{{ n.id }}/archive" class="d-inline">
-                <input type="hidden" name="return_to" value="{{ journal_return_to }}" />
-                <button type="submit" class="btn btn-sm py-0 px-1 btn-ghost-secondary">Archivar</button>
-              </form>
-            </div>
-          </div>
-          <div>{{ n.content }}</div>
-        </div>
-        {% endfor %}
-      </div>
-      {% else %}
-      <div class="card-body small text-secondary">Sin notas personales registradas todavía.</div>
-      {% endif %}
-    </div>
-  </div>
 </div>
 {% endif %}
 {% endblock %}
@@ -392,20 +374,33 @@
 {% block scripts %}
 {% if active_tab|default('noticias') == 'calendario' and news_view %}
 <script src="/static/vendor/fullcalendar.min.js"></script>
-<script src="/static/vendor/fullcalendar-es.min.js"></script>
+{% if current_lang() != 'en' %}<script src="/static/vendor/fullcalendar-es.min.js"></script>{% endif %}
 <script>
 (function() {
   var el = document.getElementById("federales-calendar");
   if (!el || typeof FullCalendar === "undefined") return;
   var INITIAL_EVENTS = {{ news_view.fc_events|tojson_safe|safe }};
   var cal = new FullCalendar.Calendar(el, {
-    locale: "es",
+    locale: {{ current_lang()|tojson }},
     firstDay: 1,
     initialView: "dayGridMonth",
     height: "auto",
     headerToolbar: { left: "prev,next today", center: "title", right: "dayGridMonth,listMonth" },
-    buttonText: { today: "Hoy", month: "Mes", list: "Agenda" },
+    buttonText: { today: {{ _('Hoy', 'Today')|tojson }}, month: {{ _('Mes', 'Month')|tojson }}, list: {{ _('Agenda', 'List')|tojson }} },
     events: INITIAL_EVENTS,
+    dayCellDidMount: function(info) {
+      // The cell name must include the event links as well as the day number.
+      var day = info.el.getAttribute("aria-labelledby");
+      if (day) {
+        info.el.setAttribute("aria-describedby", day);
+        info.el.removeAttribute("aria-labelledby");
+      }
+    },
+    datesSet: function() {
+      el.querySelectorAll(".fc-button .fc-icon").forEach(function(icon) {
+        icon.setAttribute("aria-hidden", "true");
+      });
+    },
     eventDidMount: function(info) {
       var p = info.event.extendedProps || {};
       var tip = (p.kind_es || "") + " (" + (p.status_es || "") + ")";

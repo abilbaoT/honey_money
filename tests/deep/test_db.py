@@ -44,7 +44,7 @@ def test_two_analyses_of_the_same_company_and_run_with_different_inputs(tmp_path
 
 
 def test_multistrategy_pair_preserved_in_technical_plan_and_queries(tmp_path):
-    from src.deep import invalidation
+    from src.deep.current import current_analyses
     from src.technical import bridge
 
     conn = db.connect(tmp_path / "multi.db")
@@ -58,7 +58,7 @@ def test_multistrategy_pair_preserved_in_technical_plan_and_queries(tmp_path):
     conn.commit()
 
     assert conn.execute("SELECT COUNT(*) FROM technical_plan").fetchone()[0] == 2
-    curr = invalidation.current_analyses(conn)
+    curr = current_analyses(conn)
     assert {(r["cik"], r["strategy_id"]) for r in curr} == {
         ("0000910521", "MID_LARGE_COMPOUNDER"),
         ("0000910521", "VALUE_INVESTING"),

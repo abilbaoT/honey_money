@@ -7,13 +7,13 @@
       <div class="card-body p-4">
         <div class="d-flex align-items-center gap-2 mb-2">
           <span class="badge bg-azure-lt text-azure">{{ module.block }}</span>
-          <span class="badge bg-amber-lt text-amber">En desarrollo · {{ module.phase }}</span>
+          <span class="badge bg-amber-lt text-amber">{{ _('En desarrollo', 'In development') }} · {{ module.phase }}</span>
         </div>
         <h2 class="mb-2">{{ module.title }}</h2>
         <p class="text-secondary">{{ module.summary }}</p>
 
         {% if module.features %}
-        <h4 class="mt-4 mb-2">Qué incluirá este bloque</h4>
+        <h4 class="mt-4 mb-2">{{ _('Qué incluirá este bloque', 'What this module will include') }}</h4>
         <ul class="list-group list-group-flush mb-3">
           {% for feat in module.features %}
             <li class="list-group-item px-0">{{ feat }}</li>
@@ -22,7 +22,7 @@
         {% endif %}
 
         {% if module.connects_to %}
-        <h4 class="mt-4 mb-2">Integración prevista con el motor actual</h4>
+        <h4 class="mt-4 mb-2">{{ _('Integración prevista con el motor actual', 'Planned integration with the current engine') }}</h4>
         <div class="d-flex flex-wrap gap-2 mb-4">
           {% for c in module.connects_to %}
             <span class="badge bg-secondary-lt text-body px-2 py-2">{{ c }}</span>
@@ -31,7 +31,11 @@
         {% endif %}
 
         <div class="alert alert-info mb-0">
+          {% if current_lang() == 'en' %}
+          This screen is already reserved in the modular architecture (<code>src/ui/registry.py</code>). Once the corresponding logic and tables for <strong>{{ module.phase }}</strong> are implemented, it will activate here without touching the rest of the application.
+          {% else %}
           Esta pantalla ya está reservada en la arquitectura modular (<code>src/ui/registry.py</code>). En cuanto implementemos la lógica y las tablas correspondientes de la <strong>{{ module.phase }}</strong>, se activará aquí sin tocar el resto de la aplicación.
+          {% endif %}
         </div>
       </div>
     </div>

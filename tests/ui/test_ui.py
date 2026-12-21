@@ -19,11 +19,12 @@ def _client() -> TestClient:
 def test_registry_blocks_and_planned_modules():
     blocks = nav_blocks()
     assert [b["name"] for b in blocks] == list(BLOCK_ORDER)
-    assert len(MODULES) == 10
+    assert len(MODULES) == 11
+    assert any(m.slug == "lab" and m.block == "Análisis" for m in MODULES)
     ready = [m for m in MODULES if m.status == "ready"]
     planned = [m for m in MODULES if m.status == "planned"]
     assert {m.slug for m in ready} == {
-        "dashboard", "macro", "fast", "deep", "technical",
+        "dashboard", "macro", "fast", "deep", "lab", "technical",
         "watchlist", "portfolio", "journal", "track-record", "settings",
     }
     assert planned == []
@@ -261,7 +262,7 @@ def test_real_local_data_screens_render_completely(tmp_path, monkeypatch):
     assert row is not None
     r_detail = client.get(f"/deep/{row['id']}")
     assert r_detail.status_code == 200
-    assert "chart-deep-scenarios" in r_detail.text
+    assert "Abrir pestaña Escenarios" in r_detail.text
     assert "No es asesoramiento financiero" in r_detail.text
 
     r_tech = client.get("/technical?ticker=DECK")
@@ -282,6 +283,8 @@ def test_real_local_data_screens_render_completely(tmp_path, monkeypatch):
     assert len(deep_detail["charts"]["scenarios"]["items"]) >= 3
     assert len(deep_detail["charts"]["projection"]["years"]) >= 5
 
+    # The chart reads the cache folder the technical engine writes: here, the real one (read only).
+    monkeypatch.setattr(settings, "CACHE_DIR", real_db.parent / "cache")
     tech_view = D.load_technical_view("DECK")
     assert tech_view["available"] is True
     assert len(tech_view["chart"]["candles"]) > 200
@@ -309,7 +312,10 @@ def test_real_local_data_screens_render_completely(tmp_path, monkeypatch):
         ("/journal?tab=diario", "Evaluación de posiciones cerradas"),
         ("/allocate?amount=2500&currency=EUR", "porcentaje óptimo de liquidez"),
         ("/company/DECK", "Vista 360°"),
-        ("/company/DECK?tab=deep", "chart-deep-scenarios"),
+        ("/company/DECK?tab=deep", "Abrir pestaña Escenarios"),
+        ("/company/DECK?tab=escenarios", "chart-deep-scenarios"),
+        ("/company/DECK?tab=escenarios", "chart-deep-fcf-margin"),
+        ("/company/DECK?tab=escenarios", "Curva anual proyectada"),
         (f"/company/DECK?tab=tecnico{deck_tech_q}", "tv-chart"),
         ("/company/DECK?tab=seguimiento", "Semáforo de hitos"),
         ("/company/DECK?tab=novedades", "Solo contexto · nunca disparan revisión"),
@@ -319,6 +325,34 @@ def test_real_local_data_screens_render_completely(tmp_path, monkeypatch):
         assert r5.status_code == 200, f"{u5} failed with {r5.status_code}"
         assert tok5 in r5.text
         assert "No es asesoramiento financiero" in r5.text
+
+
+def test_replaying_a_partial_sale_form_moves_cash_only_once(tmp_path, monkeypatch):
+    import re
+    from src import user_settings
+    from src.portfolio import store
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(user_settings, "db_path", lambda: tmp_path / "federales.db")
+    conn = connect()
+    conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('0000910521','DECK','Deckers')")
+    store.record_trade(conn, "DECK", "BUY", "2026-01-02", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1)
+    user_settings.save(conn, {"cash_eur": 0.0})
+    client = TestClient(create_app(auto_update=False))
+    data = {"ticker": "DECK", "entry_mode": "external", "trade_type": "SELL", "trade_date": "2026-02-02",
+            "shares": "2", "price_usd": "110", "fx_eurusd": "1.1", "commission_usd": "0",
+            "exit_reason": "precio_sobre_valor", "cash_source": "liquidity"}
+    for i in (1, 2):
+        tokens = re.findall(r'name="submission_id" value="([^"]+)"', client.get("/portfolio").text)
+        data["submission_id"] = tokens[-1] if tokens else str(i)
+        for _ in range(2):
+            response = client.post("/portfolio/trade", data=data, follow_redirects=False)
+            assert "msg=" in response.headers["location"], response.headers["location"]
+        assert conn.execute("SELECT COUNT(*) FROM portfolio_trade WHERE trade_type='SELL'").fetchone()[0] == i
+        assert store._declared_cash_eur(conn) == 200 * i
+        assert tokens
+    conn.close()
 
 
 def test_phase5_journal_allocate_and_company_360_ui_flows(tmp_path: Path, monkeypatch):
@@ -391,19 +425,22 @@ def test_phase5_journal_allocate_and_company_360_ui_flows(tmp_path: Path, monkey
     assert r_buy.status_code == 303
     assert "Compra%20registrada" in r_buy.headers["location"]
 
-    # 3. 360° view shows strategy selector (2 strategies, VALUE marked as Tu posición), frozen snapshot & custom target weight
+    # 3. 360° view shows strategy selector (2 strategies, VALUE marked as Tu posición), prominent Active DEEP thesis & full timeline
     c360 = client.get("/company/DECK?tab=resumen").text.replace("\u00a0", " ")
     assert "Tu posición" in c360
-    assert "18,0 %" in c360
-    c360_j = client.get("/company/DECK?tab=diario").text
-    assert "Tesis DECK congelada" in c360_j
-    assert "Hito ventas DECK" in c360_j
+    assert "Tesis DEEP activa" in c360
+    assert "Tesis DECK congelada" in c360
+    assert "Línea temporal completa" in c360
+    assert "Peso objetivo en posición" not in c360
+    c360_sc = client.get("/company/DECK?tab=escenarios").text
+    assert "Lo que descuenta el precio" not in c360_sc
+    assert "Probabilidades:" not in c360_sc
+    c360_seg = client.get("/company/DECK?tab=seguimiento").text
+    assert "Hito ventas DECK" in c360_seg
 
-    # 4. Update target weight & add dated personal note
+    # 4. Update target weight endpoint still works (used from Watchlist/Portfolio)
     r_tw = client.post("/company/DECK/target-weight", data={"target_weight_pct": "20", "strategy_id": "VALUE_INVESTING"}, follow_redirects=False)
     assert r_tw.status_code == 303
-    r_note = client.post("/journal/note", data={"ticker": "DECK", "note_date": "2026-01-20", "tag": "tesis", "content": "Seguimiento inicial limpio."}, follow_redirects=False)
-    assert r_note.status_code == 303
 
     # 5. SELL without exit_reason rejected with error redirect; with exit_reason succeeds and appears in /journal
     r_bad_sell = client.post("/portfolio/trade", data={
@@ -422,7 +459,6 @@ def test_phase5_journal_allocate_and_company_360_ui_flows(tmp_path: Path, monkey
 
     j_html = client.get("/journal?tab=diario").text
     assert "Precio por encima de valor" in j_html
-    assert "Seguimiento inicial limpio." in j_html
     assert "Fotos congeladas al entrar" not in j_html
 
 
@@ -598,3 +634,133 @@ def test_track_record_tabs_and_calibration_math(tmp_path: Path, monkeypatch):
     home2 = client.get("/").text
     assert "DECK: nuevo 10-K" not in home2
 
+
+def test_company_360_escenarios_tab_renders_charts_curve_and_growth_ways(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+
+    conn = connect(tmp_path / "federales.db")
+    conn.execute("INSERT INTO company (cik, ticker, name, sic, industry) VALUES ('0000910521','DECK','Deckers Outdoor','3140','NoDur')")
+    conn.execute("INSERT INTO fast_run (id, run_dir, strategy_id, strategy_version, data_cutoff) VALUES (1,'r1','VALUE_INVESTING','2.2.1','2026-06-01')")
+    conn.execute(
+        "INSERT INTO analysis (id, cik, strategy_id, fast_run_id, cutoff, facts_as_of, stage, mode, deep_config_version, inputs_key, price) "
+        "VALUES (1,'0000910521','VALUE_INVESTING',1,'2026-06-01','2026-03-31','done','llm','3.6.3','k1',100.0)"
+    )
+    conn.execute(
+        "INSERT INTO scenario (analysis_id, name, probability, value_low, value_mid, value_high, implied_return) VALUES "
+        "(1,'bear',0.25,85.0,95.0,105.0,0.08),"
+        "(1,'base',0.50,120.0,135.0,150.0,0.16),"
+        "(1,'bull',0.25,160.0,180.0,200.0,0.23)"
+    )
+    for yr in range(1, 6):
+        conn.execute(
+            "INSERT INTO projection (analysis_id, scenario, year, period_end, growth, revenue, fcf_margin, cash_flow, eps) VALUES "
+            "(1,'bear',?, ?,0.04, ?,0.14, ?,4.0),"
+            "(1,'base',?, ?,0.10, ?,0.18, ?,6.0),"
+            "(1,'bull',?, ?,0.16, ?,0.22, ?,8.0)",
+            (
+                yr, f"{2026+yr}-03-31", 4000e6 * (1.04 ** yr), 560e6 * (1.04 ** yr),
+                yr, f"{2026+yr}-03-31", 4000e6 * (1.10 ** yr), 720e6 * (1.10 ** yr),
+                yr, f"{2026+yr}-03-31", 4000e6 * (1.16 ** yr), 880e6 * (1.16 ** yr),
+            ),
+        )
+    numbers_payload = {
+        "policy": {"discount_rate": 0.09, "terminal_growth": 0.025},
+        "base": {"revenue": 4000e6, "margin": 0.175, "as_of": "2026-03-31", "no_growth_value": 112.0},
+        "comparison": {"weighted_value": 136.25, "weighted_change": 0.3625},
+        "weighted_return": 0.158,
+        "margin_of_safety": {"weighted": 0.266, "no_growth": 0.107},
+        "probability_basis": "por empresa desde 25/50/25: sin alertas",
+        "reverse_by_rate": {"0.08": 0.03, "0.09": 0.045, "0.10": 0.06},
+        "scenarios": {
+            "price": {"fcf_margin": 0.175},
+            "bear": {"probability": 0.25, "revenue_growth": 0.04, "year1_growth": 0.05, "fcf_margin": 0.14, "margin_terminal": 0.13, "terminal_growth": 0.02, "implied_return": 0.08, "pe_today": 18.0, "pe_justified": 16.0},
+            "base": {"probability": 0.50, "revenue_growth": 0.10, "year1_growth": 0.12, "fcf_margin": 0.18, "margin_terminal": 0.17, "terminal_growth": 0.025, "half_life_years": 4.5, "implied_return": 0.16, "pe_today": 18.0, "pe_justified": 22.0},
+            "bull": {"probability": 0.25, "revenue_growth": 0.16, "year1_growth": 0.18, "fcf_margin": 0.22, "margin_terminal": 0.20, "terminal_growth": 0.03, "implied_return": 0.23, "pe_today": 18.0, "pe_justified": 27.0},
+        },
+        "sensitivity": [
+            {"variable": "revenue_growth", "mid": 135.0, "down": 115.0, "up": 158.0, "effect": 0.16, "step": 0.02},
+            {"variable": "fcf_margin", "mid": 135.0, "down": 122.0, "up": 148.0, "effect": 0.10, "step": 0.02},
+        ],
+    }
+    gt_payload = {
+        "bottom_up": {"y1": 0.12, "y2": 0.11, "cagr_2y": 0.115, "python": {}, "llm": {"confidence": "alta"}},
+        "calibrated_model": {
+            "archetype_label": "Consumo / Marca",
+            "cagr_2y": 0.105,
+            "cagr_5y_p25": 0.05, "cagr_5y_p50": 0.095, "cagr_5y_p75": 0.14,
+            "path_a1_a5": [0.11, 0.10, 0.095, 0.09, 0.08],
+            "half_life_years": 4.2,
+            "margin_5y_p25": 0.14, "margin_5y_p50": 0.18, "margin_5y_p75": 0.21,
+        },
+        "historical": {"k": 40, "y1_p50": 0.10, "y2_p50": 0.09, "cagr_5y_p25": 0.04, "cagr_5y_p50": 0.09, "cagr_5y_p75": 0.15},
+        "discrepancy_2y_pts": 2.5,
+        "discrepancy_5y_pts": 0.5,
+        "high_discrepancy": False,
+    }
+    conn.execute("INSERT INTO result VALUES (1,'numbers',?), (1,'growth_triangulation',?)",
+                 (json.dumps(numbers_payload), json.dumps(gt_payload)))
+    conn.commit()
+    conn.close()
+
+    client = _client()
+    r_sc = client.get("/company/DECK?strategy=VALUE_INVESTING&tab=escenarios")
+    assert r_sc.status_code == 200
+    body = r_sc.text
+    assert 'aria-current="page"' in body
+    assert "chart-deep-scenarios" in body
+    assert "chart-deep-sensitivity" in body
+    assert "chart-deep-projection" in body
+    assert "chart-deep-fcf-margin" in body
+    assert "Curva anual proyectada (Año 1 a Año 5)" in body
+    assert "Contraste de vías de crecimiento y margen" in body
+    assert "Vía 2 · Modelo general calibrado" in body
+    assert "Tramo terminal (Años 6–10)" in body
+
+    # Vista 360° DEEP tab shows compact link to Escenarios instead of duplicating charts
+    r_dp = client.get("/company/DECK?strategy=VALUE_INVESTING&tab=deep")
+    assert r_dp.status_code == 200
+    assert "Abrir pestaña Escenarios" in r_dp.text
+    assert 'id="chart-deep-scenarios"' not in r_dp.text
+
+    # /deep/1 renders inside Vista 360° DEEP tab (with link to Escenarios)
+    r_st = client.get("/deep/1")
+    assert r_st.status_code == 200
+    assert "Abrir pestaña Escenarios" in r_st.text
+
+
+
+
+def test_fast_reasons_of_a_10k_hold_are_localized(monkeypatch):
+    from src.ui.data import fast_reason_es
+
+    reason = "10-K contrast: revenue differs from the 10-K, fcf differs from the 10-K (to review)"
+    monkeypatch.setenv("HONEY_MONEY_LANG", "es")
+    assert fast_reason_es(reason) == ("Contraste 10-K: ingresos no coincide con el 10-K, flujo de caja libre no coincide "
+                                      "con el 10-K (a revisar)")
+    monkeypatch.setenv("HONEY_MONEY_LANG", "en")
+    assert fast_reason_es(reason) == "10-K check: revenue differs from the 10-K, fcf differs from the 10-K (to review)"
+
+
+def test_home_lists_a_deep_analysis_in_progress(tmp_path: Path, monkeypatch):
+    """Home used to fail (500) whenever a DEEP analysis was half done."""
+    from src import db
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    conn = db.connect(tmp_path / "federales.db")
+    conn.execute("INSERT INTO company (cik, ticker, name) VALUES ('0000000001', 'T1', 'Test 1')")
+    for run, stage, facts in (("r1", "done", "2026-06-30"), ("r2", "reading", "2026-09-30")):
+        db.upsert(conn, "fast_run", {"run_dir": str(tmp_path / "runs" / run), "strategy_id": "VALUE_INVESTING",
+                                     "strategy_version": "1", "data_cutoff": "2026-12-01", "code_commit": "x",
+                                     "companyfacts_modified": "", "imported_at": "2026-12-01"}, ["run_dir"])
+        rid = conn.execute("SELECT max(id) FROM fast_run").fetchone()[0]
+        conn.execute("INSERT INTO analysis (cik, fast_run_id, strategy_id, cutoff, facts_as_of, stage, mode, "
+                     "deep_config_version, inputs_key, code_commit, created_at, updated_at) VALUES "
+                     "('0000000001', ?, 'VALUE_INVESTING', '2026-12-01', ?, ?, 'llm', '3', ?, 'x', 'n', 'n')",
+                     (rid, facts, stage, run))
+    conn.commit()
+    conn.close()
+    r = _client().get("/")
+    assert r.status_code == 200
+    assert "T1" in r.text

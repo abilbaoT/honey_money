@@ -384,3 +384,126 @@ def test_fast_update_offline_persists_day1_snapshots(tmp_path, monkeypatch):
     assert res["portfolio_value_usd"] == pytest.approx(525.0)
     assert conn.execute("SELECT COUNT(*) FROM portfolio_snapshot WHERE as_of='2026-02-01'").fetchone()[0] == 1
     assert conn.execute("SELECT COUNT(*) FROM tracking_snapshot WHERE as_of='2026-02-01'").fetchone()[0] == 2
+
+
+def test_independent_ledger_reconciles_split_dividend_fees_and_partial_sale(tmp_path, monkeypatch):
+    """Two buys with fees around a 2:1 split, a dividend with 15 % withholding and a partial sale,
+    against a ledger computed by hand (cost, realized, unrealized, dividends, EUR, TWR and IRR)."""
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    conn = connect(tmp_path / "ledger.db")
+    _seed_companies(conn)
+    store.record_trade(conn, "DECK", "BUY", "2026-01-05", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1.10, commission_usd=1)
+    store.record_split(conn, "DECK", "2026-02-02", 2.0)
+    store.record_trade(conn, "DECK", "BUY", "2026-03-02", 4, 55, fx_eurusd=1.05, commission_usd=1)
+    mk = _mk_df([("2026-01-05", 50, 50, 0, 0), ("2026-02-02", 52, 52, 0, 2.0), ("2026-03-02", 55, 55, 0, 0),
+                 ("2026-03-10", 56, 56, 0.5, 0), ("2026-04-01", 60, 60, 0, 0), ("2026-05-01", 62, 62, 0, 0)])
+    fx = _fx_df([("2026-01-05", 1.10), ("2026-03-02", 1.05), ("2026-03-10", 1.08), ("2026-04-01", 1.12), ("2026-05-01", 1.15)])
+    store.sync_splits_and_propose_dividends(conn, {"DECK": mk}, fx, "2026-05-01")
+    div = conn.execute("SELECT * FROM portfolio_dividend").fetchone()
+    assert (div["shares_at_ex"], div["gross_usd"], div["net_usd"], div["fx_eurusd"]) == (24.0, 12.0, 10.2, 1.08)
+    store.decide_dividend(conn, div["id"], "confirm")
+    store.record_trade(conn, "DECK", "SELL", "2026-04-01", 12, 60, fx_eurusd=1.12, commission_usd=1, exit_reason="liquidez")
+
+    s = metrics.evaluate_portfolio(conn, {"DECK": mk}, fx, mk, "2026-05-01", fast_quality={}, cash_eur=0.0)["summary"]
+    cost_e = 1001 / 1.10 + 221 / 1.05                       # 24 shares after the split
+    assert s["cost_basis_usd"] == 611.0 and s["cost_basis_eur"] == pytest.approx(cost_e / 2, abs=0.01)
+    assert s["realized_usd"] == 108.0                        # 719 net proceeds - half of 1.222 cost
+    assert s["realized_eur"] == pytest.approx(719 / 1.12 - cost_e / 2, abs=0.01)
+    assert (s["total_value_usd"], s["unrealized_usd"]) == (744.0, 133.0)
+    assert s["unrealized_eur"] == pytest.approx(744 / 1.15 - cost_e / 2, abs=0.01)
+    assert s["dividends_net_eur"] == pytest.approx(10.2 / 1.08, abs=0.01)
+    assert s["total_pl_usd"] == pytest.approx(251.2)
+    assert s["stock_effect_eur"] + s["fx_effect_eur"] + s["dividends_net_eur"] == pytest.approx(s["total_pl_eur"], abs=0.02)
+
+    twr_usd = (1000 / 1001) * (1100 / 1000) * (1320 / 1321) * (1354.2 / 1320) * (1440 / 1344) * (1439 / 1440) * (744 / 720) - 1
+    twr_eur = ((1000 / 1001) * ((1100 / 1.05) / (1000 / 1.10)) * (1320 / 1321) * ((1344 + 10.2) / 1.08 / (1320 / 1.05))
+               * ((1440 / 1.12) / (1344 / 1.08)) * (1439 / 1440) * ((744 / 1.15) / (720 / 1.12)) - 1)
+    assert s["twr_usd"] == pytest.approx(twr_usd, abs=1e-6)
+    assert s["twr_eur"] == pytest.approx(twr_eur, abs=1e-6)
+    flows = [("2026-01-05", -1001), ("2026-03-02", -221), ("2026-03-10", 10.2), ("2026-04-01", 719), ("2026-05-01", 744)]
+    from datetime import date as _d
+    npv = sum(cf / (1 + s["mwr_usd"]) ** ((_d.fromisoformat(d) - _d(2026, 1, 5)).days / 365.25) for d, cf in flows)
+    assert abs(npv) < 1e-3
+
+
+def test_retroactive_sales_and_voids_never_leave_negative_shares_or_two_open_positions(tmp_path, monkeypatch):
+    from src import user_settings
+
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    conn = connect(tmp_path / "void.db")
+    _seed_companies(conn)
+    with pytest.raises(ValueError, match="posterior a hoy"):
+        store.record_trade(conn, "DECK", "BUY", "2999-01-02", 1, 100, strategy_id="EXTERNAL", fx_eurusd=1.1)
+
+    b1 = store.record_trade(conn, "DECK", "BUY", "2026-01-02", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1.1)
+    pid = b1["position"]["id"]
+    b2 = store.record_trade(conn, "DECK", "BUY", "2026-01-05", 5, 100, fx_eurusd=1.1)["trade"]["id"]
+    store.record_trade(conn, "DECK", "SELL", "2026-03-01", 12, 110, fx_eurusd=1.1)
+    # A sale dated before the existing one fits that day (15 held) but not the later sale
+    with pytest.raises(ValueError, match="ventas posteriores"):
+        store.record_trade(conn, "DECK", "SELL", "2026-02-01", 8, 105, fx_eurusd=1.1)
+    with pytest.raises(ValueError, match="Anula antes la venta"):
+        store.void_trade(conn, b2)
+    assert store.position_shares_as_of(conn, pid, "9999-12-31") == 3
+
+    # Voiding the first purchase moves the opening date to the next active trade
+    store.record_trade(conn, "DECK", "SELL", "2026-03-02", 3, 110, fx_eurusd=1.1)
+    assert conn.execute("SELECT status, closed_at FROM portfolio_position WHERE id=?", (pid,)).fetchone()[:] == ("closed", "2026-03-02")
+
+    # Reopening the closed position while a newer one is open is refused with nothing written
+    user_settings.save(conn, {"cash_eur": 1000.0})
+    s_last = conn.execute("SELECT id FROM portfolio_trade WHERE trade_date='2026-03-02'").fetchone()[0]
+    store.record_trade(conn, "DECK", "BUY", "2026-04-01", 2, 120, strategy_id="EXTERNAL", fx_eurusd=1.0, cash_source="liquidity")
+    assert store._declared_cash_eur(conn) == 760.0
+    with pytest.raises(ValueError, match="una posición abierta por empresa"):
+        store.void_trade(conn, s_last)
+    assert conn.execute("SELECT voided_at FROM portfolio_trade WHERE id=?", (s_last,)).fetchone()[0] is None
+    assert store._declared_cash_eur(conn) == 760.0
+
+    # Voiding the newer position's only purchase closes it on its own date and restores the cash
+    new_buy = conn.execute("SELECT id FROM portfolio_trade WHERE trade_date='2026-04-01'").fetchone()[0]
+    out = store.void_trade(conn, new_buy)
+    assert (out["status"], out["closed_at"], out["new_cash_eur"]) == ("closed", "2026-04-01", 1000.0)
+    reopened = store.void_trade(conn, s_last)
+    assert (reopened["status"], reopened["closed_at"], reopened["close_reason"]) == ("open", None, "")
+
+    # A purchase larger than the declared cash spends it all and reports the part paid with new money
+    res = store.record_trade(conn, "DECK", "BUY", "2026-04-02", 10, 120, fx_eurusd=1.0, cash_source="liquidity")
+    assert (res["new_cash_eur"], res["cash_shortfall_eur"]) == (0.0, 200.0)
+
+
+def test_dividend_recorded_by_hand_is_never_counted_twice_nor_converted_at_parity(tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(settings, "CACHE_DIR", tmp_path / "cache")
+    conn = connect(tmp_path / "div.db")
+    _seed_companies(conn)
+    store.record_trade(conn, "DECK", "BUY", "2026-01-02", 10, 100, strategy_id="EXTERNAL", fx_eurusd=1.1)
+    mk = _mk_df([("2026-01-02", 100, 100, 0, 0), ("2026-02-10", 100, 99, 1.0, 0), ("2026-05-12", 100, 99, 1.0, 0)])
+    no_fx = _fx_df([])
+
+    # Without an EUR/USD series the rate recorded with the purchase is used, never 1.0
+    manual = store.record_manual_dividend(conn, "DECK", "2026-02-10", 1.0)
+    assert manual["fx_eurusd"] == 1.1
+    store.sync_splits_and_propose_dividends(conn, {"DECK": mk}, no_fx, "2026-06-01")
+    rows = conn.execute("SELECT ex_date, source, status, fx_eurusd FROM portfolio_dividend ORDER BY ex_date").fetchall()
+    assert [tuple(r) for r in rows] == [("2026-02-10", "manual", "confirmed", 1.1), ("2026-05-12", "yahoo", "proposed", 1.1)]
+
+    # A confirmed automatic dividend is corrected by recording it by hand: the automatic one is dismissed
+    yahoo_id = conn.execute("SELECT id FROM portfolio_dividend WHERE source='yahoo'").fetchone()[0]
+    store.decide_dividend(conn, yahoo_id, "confirm")
+    store.record_manual_dividend(conn, "DECK", "2026-05-12", 1.2, fx_eurusd=1.15)
+    assert conn.execute("SELECT status FROM portfolio_dividend WHERE id=?", (yahoo_id,)).fetchone()[0] == "dismissed"
+    with pytest.raises(ValueError, match="dos veces"):
+        store.decide_dividend(conn, yahoo_id, "confirm")
+    pv = metrics.evaluate_portfolio(conn, {"DECK": mk}, _fx_df([("2026-06-01", 1.1)]), None, "2026-06-01", fast_quality={}, cash_eur=0.0)
+    assert pv["summary"]["dividends_net_usd"] == pytest.approx((10 * 1.0 + 10 * 1.2) * 0.85)
+
+    for bad in ({"amount_per_share_usd": -1.0}, {"amount_per_share_usd": float("nan")}, {"fx_eurusd": 0.0}):
+        with pytest.raises(ValueError):
+            store.decide_dividend(conn, manual["id"], "confirm", **bad)
+    _seed_deep(conn, cik="0001018840", ticker="ANF", cutoff="2026-01-10")
+    with pytest.raises(ValueError, match="precio límite"):
+        store.add_to_watchlist(conn, "ANF", "VALUE_INVESTING", target_price=0.0)
+    wl_id = store.add_to_watchlist(conn, "ANF", "VALUE_INVESTING", target_price=90.0)["id"]
+    with pytest.raises(ValueError, match="precio límite"):
+        store.update_watchlist_item(conn, wl_id, target_price=-5.0)

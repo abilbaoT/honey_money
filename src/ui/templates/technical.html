@@ -6,7 +6,7 @@
   <div class="card-body py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
     <div class="d-flex flex-wrap align-items-center gap-2">
       {% if view.plans %}
-      <label for="tech-plan-switcher" class="small text-secondary mb-0 fw-medium">Plan guardado:</label>
+      <label for="tech-plan-switcher" class="small text-secondary mb-0 fw-medium">{{ _('Plan guardado:', 'Saved plan:') }}</label>
       <select id="tech-plan-switcher" class="form-select form-select-sm" style="width:auto;max-width:305px;"
               onchange="if(this.value) window.location=this.value;">
         {% for p in view.plans %}
@@ -21,14 +21,14 @@
       {% if view.selected %}
         {% set sel_scope = 'pair:' ~ view.selected.cik ~ ':' ~ (view.selected.strategy_id or '') %}
         {% set sel_busy = active_scopes.get(sel_scope) %}
-        <a href="/company/{{ view.selected.ticker }}{% if view.selected.strategy_id %}?strategy={{ view.selected.strategy_id }}&tab=tecnico&from=technical{% else %}?tab=tecnico&from=technical{% endif %}" class="btn btn-sm btn-outline-secondary">Vista 360°</a>
+        <a href="/company/{{ view.selected.ticker }}{% if view.selected.strategy_id %}?strategy={{ view.selected.strategy_id }}&tab=tecnico&from=technical{% else %}?tab=tecnico&from=technical{% endif %}" class="btn btn-sm btn-outline-secondary">{{ _('Vista 360°', '360° View') }}</a>
         <form hx-post="/jobs/run" hx-target="#tech-job-status" hx-swap="innerHTML" class="d-inline">
           <input type="hidden" name="action" value="technical" />
           <input type="hidden" name="ticker" value="{{ view.selected.ticker }}" />
           <input type="hidden" name="strategy" value="{{ view.selected.strategy_id or '' }}" />
           <input type="hidden" name="inline_banner" value="1" />
           <button type="submit" class="btn btn-sm btn-primary" {% if sel_busy %}disabled{% endif %}>
-            {% if sel_busy %}Calculando {{ view.selected.ticker }}…{% else %}Recalcular {{ view.selected.ticker }}{% endif %}
+            {% if sel_busy %}{{ _('Calculando', 'Calculating') }} {{ view.selected.ticker }}…{% else %}{{ _('Recalcular', 'Recalculate') }} {{ view.selected.ticker }}{% endif %}
           </button>
         </form>
       {% endif %}
@@ -40,15 +40,15 @@
       <input type="hidden" name="inline_banner" value="1" />
       <input type="hidden" name="ticker" id="tech-sel-ticker" value="{{ view.eligible_pairs[0].ticker }}" />
       <input type="hidden" name="strategy" id="tech-sel-strategy" value="{{ view.eligible_pairs[0].strategy_id }}" />
-      <select id="tech-pair-picker" class="form-select form-select-sm" style="width: auto;max-width:205px;" aria-label="Elegir empresa con DEEP para calcular análisis técnico">
+      <select id="tech-pair-picker" class="form-select form-select-sm" style="width: auto;max-width:205px;" aria-label="{{ _('Elegir empresa con DEEP para calcular análisis técnico', 'Choose a company with DEEP to run technical analysis') }}">
         {% for ep in view.eligible_pairs %}
           <option value="{{ ep.ticker }}|{{ ep.strategy_id }}"
                   {% if view.requested_pending and ep.ticker == view.requested_pending.ticker and ep.strategy_id == view.requested_pending.strategy_id %}selected{% endif %}>
-            {{ ep.ticker }} · {{ ep.strategy_label }}{% if not ep.current_technical_plan_id %} (pendiente){% elif ep.freshness.technical_expired %} (caducado){% endif %}
+            {{ ep.ticker }} · {{ ep.strategy_label }}{% if not ep.current_technical_plan_id %} {{ _('(pendiente)', '(pending)') }}{% elif ep.freshness.technical_expired %} {{ _('(caducado)', '(expired)') }}{% endif %}
           </option>
         {% endfor %}
       </select>
-      <button type="submit" class="btn btn-sm btn-outline-primary">Calcular técnico</button>
+      <button type="submit" class="btn btn-sm btn-outline-primary">{{ _('Calcular técnico', 'Run technical') }}</button>
     </form>
     {% endif %}
   </div>
@@ -60,28 +60,39 @@
   {% if view.requested_pending %}
     <div class="card"><div class="card-body">
       <div class="mb-2">
+        {% if current_lang() == 'en' %}
+        <strong>{{ view.requested_pending.ticker }} ({{ view.requested_pending.strategy_label }})</strong> already has a completed DEEP analysis, but does not have a technical plan calculated yet.
+        {% else %}
         <strong>{{ view.requested_pending.ticker }} ({{ view.requested_pending.strategy_label }})</strong> ya tiene análisis DEEP terminado, pero todavía no tiene plan técnico calculado.
+        {% endif %}
       </div>
       <form hx-post="/jobs/run" hx-target="#tech-job-status" hx-swap="innerHTML" class="d-inline">
         <input type="hidden" name="action" value="technical" />
         <input type="hidden" name="ticker" value="{{ view.requested_pending.ticker }}" />
         <input type="hidden" name="strategy" value="{{ view.requested_pending.strategy_id }}" />
         <input type="hidden" name="inline_banner" value="1" />
-        <button type="submit" class="btn btn-sm btn-primary">Calcular análisis técnico de {{ view.requested_pending.ticker }}</button>
+        <button type="submit" class="btn btn-sm btn-primary">{% if current_lang() == 'en' %}Run technical analysis for {{ view.requested_pending.ticker }}{% else %}Calcular análisis técnico de {{ view.requested_pending.ticker }}{% endif %}</button>
       </form>
     </div></div>
   {% elif view.requested_ticker and view.plans %}
     <div class="card"><div class="card-body">
+      {% if current_lang() == 'en' %}
+      <strong>{{ view.requested_ticker }}</strong> does not have a saved technical analysis plan yet{% if not view.requested_pending %} (it must complete FAST and DEEP first){% endif %}.
+      <div class="small text-secondary mt-2">
+        You can choose any of the {{ view.plans|length }} saved plans above or <a href="/technical">view the most recent plan →</a>.
+      </div>
+      {% else %}
       <strong>{{ view.requested_ticker }}</strong> no tiene plan de análisis técnico guardado todavía
       {% if not view.requested_pending %} (primero necesita completar FAST y DEEP){% endif %}.
       <div class="small text-secondary mt-2">
         Puedes elegir cualquiera de los {{ view.plans|length }} planes guardados arriba o <a href="/technical">ver el plan más reciente →</a>.
       </div>
+      {% endif %}
     </div></div>
   {% elif not view.eligible_pairs %}
-    <div class="card"><div class="card-body text-secondary">Todavía no hay empresas con análisis DEEP terminado. Para calcular un análisis técnico primero hace falta completar FAST y DEEP.</div></div>
+    <div class="card"><div class="card-body text-secondary">{{ _('Todavía no hay empresas con análisis DEEP terminado. Para calcular un análisis técnico primero hace falta completar FAST y DEEP.', 'No companies have a completed DEEP analysis yet. Complete FAST and DEEP first to run a technical analysis.') }}</div></div>
   {% else %}
-    <div class="card"><div class="card-body text-secondary">Todavía no hay planes de análisis técnico guardados. Elige una empresa con DEEP arriba para calcular el primero.</div></div>
+    <div class="card"><div class="card-body text-secondary">{{ _('Todavía no hay planes de análisis técnico guardados. Elige una empresa con DEEP arriba para calcular el primero.', 'No saved technical analysis plans yet. Choose a company with DEEP above to calculate the first one.') }}</div></div>
   {% endif %}
 {% else %}
   {% set tech = view %}

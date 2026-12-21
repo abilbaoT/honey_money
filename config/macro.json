@@ -1,7 +1,11 @@
 {
-  "version": "2.4.0",
-  "description": "Deterministic market-climate and multi-strategy context for Value Investing, Compounders and Small Caps (daily/weekly market prices + credit direction/CCC/NFCI + short-term 2Y rates + IWM/QQQ/SPY; internal FAST/DEEP thermometer disabled by default).",
+  "version": "2.5.1",
+  "description": "Deterministic market-climate and multi-strategy context (daily/weekly market prices + credit direction/CCC/NFCI + short-term 2Y rates + IWM/QQQ/SPY; tilts keyed by strategy macro_profile; internal FAST/DEEP thermometer disabled by default).",
   "cache_max_age_hours": 12,
+  "freshness": {
+    "description": "Each series is current when its last observation is no older than the observation its own calendar makes available at the cutoff (US equity sessions in New York time, publication lag) plus its tolerance. The alert level depends on the decisive series: without proof that all are current the new reading is incomplete and automatic changes keep the last complete one.",
+    "decisive_series": ["vix", "vix3m", "spy", "qqq", "iwm", "hy_oas", "ccc_oas"]
+  },
   "history_years": 10,
   "min_percentile_years": 5.0,
   "windows_trading_days": {
@@ -13,23 +17,24 @@
   "fred": {
     "base_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}",
     "series": {
-      "us2y": {"id": "DGS2", "label": "Bono EE. UU. 2 años (ciclo Fed)", "unit": "pct"},
-      "us10y": {"id": "DGS10", "label": "Bono EE. UU. 10 años", "unit": "pct"},
-      "us10y_real": {"id": "DFII10", "label": "Tipo real EE. UU. 10 años (TIPS)", "unit": "pct"},
-      "curve_10y_2y": {"id": "T10Y2Y", "label": "Pendiente curva 10A − 2A", "unit": "pct"},
-      "hy_oas": {"id": "BAMLH0A0HYM2", "label": "Diferencial de crédito High Yield (OAS)", "unit": "pct"},
-      "bbb_oas": {"id": "BAMLC0A4CBBB", "label": "Diferencial de crédito BBB (OAS)", "unit": "pct"},
-      "ccc_oas": {"id": "BAMLH0A3HYC", "label": "Diferencial crédito CCC y peor (tramo débil)", "unit": "pct"},
-      "nfci": {"id": "NFCI", "label": "Condiciones financieras Fed Chicago (NFCI)", "unit": "index"}
+      "us2y": {"id": "DGS2", "frequency": "daily", "publication_lag_sessions": 1, "tolerance_sessions": 2, "label": "Bono EE. UU. 2 años (ciclo Fed)", "label_en": "US 2Y Treasury (Fed cycle)", "unit": "pct"},
+      "us10y": {"id": "DGS10", "frequency": "daily", "publication_lag_sessions": 1, "tolerance_sessions": 2, "kind": "nominal", "label": "Bono EE. UU. 10 años", "label_en": "US 10Y Treasury", "unit": "pct"},
+      "us10y_real": {"id": "DFII10", "frequency": "daily", "publication_lag_sessions": 1, "tolerance_sessions": 2, "kind": "real", "label": "Tipo real EE. UU. 10 años (TIPS)", "label_en": "US 10Y real yield (TIPS)", "unit": "pct"},
+      "curve_10y_2y": {"id": "T10Y2Y", "frequency": "daily", "publication_lag_sessions": 1, "tolerance_sessions": 2, "label": "Pendiente curva 10A − 2A", "label_en": "10Y − 2Y yield curve slope", "unit": "pct"},
+      "hy_oas": {"id": "BAMLH0A0HYM2", "frequency": "daily", "publication_lag_sessions": 1, "tolerance_sessions": 2, "label": "Diferencial de crédito High Yield (OAS)", "label_en": "High Yield credit spread (OAS)", "unit": "pct"},
+      "bbb_oas": {"id": "BAMLC0A4CBBB", "frequency": "daily", "publication_lag_sessions": 1, "tolerance_sessions": 2, "label": "Diferencial de crédito BBB (OAS)", "label_en": "BBB credit spread (OAS)", "unit": "pct"},
+      "ccc_oas": {"id": "BAMLH0A3HYC", "frequency": "daily", "publication_lag_sessions": 1, "tolerance_sessions": 2, "label": "Diferencial crédito CCC y peor (tramo débil)", "label_en": "CCC & lower credit spread (weak tier)", "unit": "pct"},
+      "nfci": {"id": "NFCI", "frequency": "weekly", "publication_lag_days": 5, "tolerance_days": 7, "label": "Condiciones financieras Fed Chicago (NFCI)", "label_en": "Chicago Fed Financial Conditions (NFCI)", "unit": "index"},
+      "us_nominal_gdp": {"id": "GDP", "frequency": "quarterly", "tolerance_days": 45, "label": "PIB nominal EE. UU. (miles M$, anualizado)", "label_en": "US nominal GDP ($B, annualized)", "unit": "usd_bn", "release_lag_days": 125}
     }
   },
   "yahoo": {
     "series": {
-      "vix": {"symbol": "^VIX", "label": "VIX (volatilidad implícita 30d)", "unit": "level"},
-      "vix3m": {"symbol": "^VIX3M", "label": "VIX3M (volatilidad implícita 3m)", "unit": "level"},
-      "spy": {"symbol": "SPY", "label": "S&P 500 (SPY)", "unit": "price"},
-      "qqq": {"symbol": "QQQ", "label": "Nasdaq-100 Growth (QQQ)", "unit": "price"},
-      "iwm": {"symbol": "IWM", "label": "Russell 2000 Small Caps (IWM)", "unit": "price"}
+      "vix": {"symbol": "^VIX", "frequency": "daily", "publication_lag_sessions": 0, "tolerance_sessions": 1, "label": "VIX (volatilidad implícita 30d)", "label_en": "VIX (30d implied volatility)", "unit": "level"},
+      "vix3m": {"symbol": "^VIX3M", "frequency": "daily", "publication_lag_sessions": 0, "tolerance_sessions": 1, "label": "VIX3M (volatilidad implícita 3m)", "label_en": "VIX3M (3m implied volatility)", "unit": "level"},
+      "spy": {"symbol": "SPY", "frequency": "daily", "publication_lag_sessions": 0, "tolerance_sessions": 1, "label": "S&P 500 (SPY)", "label_en": "S&P 500 (SPY)", "unit": "price"},
+      "qqq": {"symbol": "QQQ", "frequency": "daily", "publication_lag_sessions": 0, "tolerance_sessions": 1, "label": "Nasdaq-100 Growth (QQQ)", "label_en": "Nasdaq-100 Growth (QQQ)", "unit": "price"},
+      "iwm": {"symbol": "IWM", "frequency": "daily", "publication_lag_sessions": 0, "tolerance_sessions": 1, "label": "Russell 2000 Small Caps (IWM)", "label_en": "Russell 2000 Small Caps (IWM)", "unit": "price"}
     }
   },
   "thresholds": {
@@ -99,26 +104,21 @@
       "MID_LARGE_COMPOUNDER": 0.40,
       "SMALL_CAP_ASYMMETRY": 0.20
     },
-    "strategy_labels": {
-      "VALUE_INVESTING": "Value Investing",
-      "MID_LARGE_COMPOUNDER": "Compounders",
-      "SMALL_CAP_ASYMMETRY": "Small Caps"
-    },
     "min_weight": 0.10,
     "max_weight": 0.65,
     "tilts": {
-      "high_real_rates": {"VALUE_INVESTING": 0.04, "MID_LARGE_COMPOUNDER": 0.00, "SMALL_CAP_ASYMMETRY": -0.04},
-      "low_real_rates": {"VALUE_INVESTING": -0.02, "MID_LARGE_COMPOUNDER": 0.02, "SMALL_CAP_ASYMMETRY": 0.00},
-      "rates_falling_fast": {"VALUE_INVESTING": -0.06, "MID_LARGE_COMPOUNDER": 0.03, "SMALL_CAP_ASYMMETRY": 0.03},
-      "rates_rising_fast": {"VALUE_INVESTING": 0.07, "MID_LARGE_COMPOUNDER": -0.03, "SMALL_CAP_ASYMMETRY": -0.04},
-      "credit_widening": {"VALUE_INVESTING": 0.06, "MID_LARGE_COMPOUNDER": 0.02, "SMALL_CAP_ASYMMETRY": -0.08},
-      "credit_stress": {"VALUE_INVESTING": 0.06, "MID_LARGE_COMPOUNDER": 0.02, "SMALL_CAP_ASYMMETRY": -0.08},
-      "credit_tense": {"VALUE_INVESTING": 0.03, "MID_LARGE_COMPOUNDER": 0.01, "SMALL_CAP_ASYMMETRY": -0.04},
-      "credit_easing_from_tension": {"VALUE_INVESTING": -0.04, "MID_LARGE_COMPOUNDER": -0.02, "SMALL_CAP_ASYMMETRY": 0.06},
-      "credit_relaxed_and_normal_rates": {"VALUE_INVESTING": -0.02, "MID_LARGE_COMPOUNDER": 0.00, "SMALL_CAP_ASYMMETRY": 0.02},
-      "vix_panic": {"VALUE_INVESTING": 0.03, "MID_LARGE_COMPOUNDER": 0.02, "SMALL_CAP_ASYMMETRY": -0.05},
-      "iwm_pullback_opportunity": {"VALUE_INVESTING": -0.03, "MID_LARGE_COMPOUNDER": -0.02, "SMALL_CAP_ASYMMETRY": 0.05},
-      "qqq_pullback_opportunity": {"VALUE_INVESTING": -0.04, "MID_LARGE_COMPOUNDER": 0.05, "SMALL_CAP_ASYMMETRY": -0.01}
+      "high_real_rates": {"defensive_value": 0.04, "quality_growth": 0.00, "small_asymmetry": -0.04},
+      "low_real_rates": {"defensive_value": -0.02, "quality_growth": 0.02, "small_asymmetry": 0.00},
+      "rates_falling_fast": {"defensive_value": -0.06, "quality_growth": 0.03, "small_asymmetry": 0.03},
+      "rates_rising_fast": {"defensive_value": 0.07, "quality_growth": -0.03, "small_asymmetry": -0.04},
+      "credit_widening": {"defensive_value": 0.06, "quality_growth": 0.02, "small_asymmetry": -0.08},
+      "credit_stress": {"defensive_value": 0.06, "quality_growth": 0.02, "small_asymmetry": -0.08},
+      "credit_tense": {"defensive_value": 0.03, "quality_growth": 0.01, "small_asymmetry": -0.04},
+      "credit_easing_from_tension": {"defensive_value": -0.04, "quality_growth": -0.02, "small_asymmetry": 0.06},
+      "credit_relaxed_and_normal_rates": {"defensive_value": -0.02, "quality_growth": 0.00, "small_asymmetry": 0.02},
+      "vix_panic": {"defensive_value": 0.03, "quality_growth": 0.02, "small_asymmetry": -0.05},
+      "iwm_pullback_opportunity": {"defensive_value": -0.03, "quality_growth": -0.02, "small_asymmetry": 0.05},
+      "qqq_pullback_opportunity": {"defensive_value": -0.04, "quality_growth": 0.05, "small_asymmetry": -0.01}
     },
     "internal_thermometer": {
       "enabled": false,
@@ -154,6 +154,21 @@
       "recomendamos vender",
       "sobreponderar",
       "infraponderar"
+    ],
+    "forbidden_words_en": [
+      "strong buy",
+      "strong sell",
+      "buy recommendation",
+      "sell recommendation",
+      "recommend buying",
+      "recommend selling",
+      "we recommend",
+      "should buy",
+      "should sell",
+      "buy now",
+      "sell now",
+      "overweight",
+      "underweight"
     ]
   }
 }

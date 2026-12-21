@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 from typing import Any, Dict
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-CONFIG_PATH = REPO_ROOT / "config" / "monitoring.json"
+from src.paths import config_dir
+
+CONFIG_PATH = config_dir() / "monitoring.json"
 
 
 @lru_cache(maxsize=1)

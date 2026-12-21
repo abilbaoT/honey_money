@@ -13,7 +13,7 @@
 - **Score combinado (FAST):** nota de 0 a 100 que une la puntuación de **Calidad** y la de **Valoración** con los pesos propios de cada estrategia (`65/35` en Value, `85/15` en Compounders, `75/25` en Small Caps).
 - **Techo DEEP (precio máximo aceptable):** precio límite por encima del cual no conviene abrir nuevas entradas ni ampliar. Toma el menor entre el extremo bajo del escenario normal y el valor ponderado.
 - **TWR y TIR (MWR):** el **TWR** mide cómo ha rendido tu selección de inversiones aislando cuándo metiste o sacaste dinero (es la medida justa para compararte con el S&P 500). La **TIR** refleja tu experiencia real como ahorrador teniendo en cuenta el tamaño y la fecha de cada aportación o retirada.
-- **vProf:** puntuación de valoración (0 a 100, más baja = más cara) comparada exclusivamente entre empresas **rentables** de la estrategia. Sirve para detectar sobreextensión (`< 35` en Compounders, `< 50` en Small Caps).
+- **vProf:** puntuación de valoración (0 a 100, más baja = más cara) comparada exclusivamente entre empresas **rentables** del universo de la estrategia: margen operativo de los últimos 12 meses mayor que cero, la misma definición del estudio que fijó los umbrales. Sirve para detectar sobreextensión (`< 35` en Compounders, `< 50` en Small Caps).
 
 ---
 

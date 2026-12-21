@@ -123,7 +123,7 @@ Probar DEEP sobre `META` (desplome nov-2022 y ciclo IA nov-2026) y `V` (empresa 
 ### 3.6. Ficha narrativa de una página y seguimiento en dos capas
 
 - **Ficha narrativa:** las pruebas de lectura mostraron que volcar todas las cifras en la página resumen la hacía farragosa para un lector no financiero. La ficha corta prioriza explicar la historia en español llano (1–2 cifras clave por pregunta, cero jerga, sin repetir la tabla de escenarios), manteniendo el 100 % de la trazabilidad por marcadores de Python y todo el detalle técnico en `detalle/<TICKER>.md` y en los desplegables del HTML.
-- **Seguimiento en dos capas (`federales deep check`):**
+- **Seguimiento en dos capas (`honey_money deep check`):**
   - Si no hay informes nuevos: actualización rápida solo de precio y rentabilidad implícita (respetando el crecimiento terminal de cada escenario).
   - Si llegan nuevos trimestres: recalcula la **capa 1** (red de seguridad general: 6 señales críticas y 5 fortalezas de la estrategia; 1 nueva crítica en rojo → nivel 2 `debilitada`, 2+ → nivel 3) junto a la **capa 2** específica de cada empresa (invalidación → nivel 4, hitos positivos → `reforzada`, señales de rumbo y desviación del camino proyectado).
 

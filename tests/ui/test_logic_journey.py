@@ -156,7 +156,16 @@ def seed_portfolio(data):
 
 
 def insert_macro(conn, cutoff, level, weights):
-    payload = evaluate_macro({"vix": [(cutoff, (18, 24, 30, 45)[level])]}, cutoff, internal={})
+    from src.fetch.sessions import add_sessions, last_closed_session, session_on_or_before
+
+    day = session_on_or_before(min(date.fromisoformat(cutoff), last_closed_session()))
+    credit_day = add_sessions(day, -1).isoformat()
+    series = {key: [(day.isoformat(), price)] for key, price in {
+        "vix": (18, 24, 30, 45)[level], "vix3m": 25, "spy": 500, "iwm": 210, "qqq": 450,
+    }.items()}
+    series.update(hy_oas=[(credit_day, 3.2)], ccc_oas=[(credit_day, 7.0)])
+    payload = evaluate_macro(series, cutoff, internal={})
+    assert payload["complete"]
     contract = payload["technical_contract"]
     assert contract["alert_level"] == level
     label = contract["alert_label"] or ""
@@ -206,13 +215,14 @@ def test_synthetic_portfolio_logic(tmp_path, monkeypatch):
         insert_macro(conn, dates[0], 0, stable)
         insert_macro(conn, dates[1], 2, tense)
         assert "Aviso Macro «Tensión»" in client.get("/macro").text
-        assert "cambió el nivel de alerta Macro" in client.get("/").text
-        assert "25 / 37,5 / 37,5" in client.get("/allocate?amount=1000").text
+        assert "subió su peso orientativo" in client.get("/").text
+        assert "34 / 33 / 33" in client.get("/allocate?amount=1000").text
         insert_macro(conn, dates[2], 2, stable)
 
         def suggested():
-            return {t["strategy_id"] for t in state.recommended_tasks(conn)
-                    if "cambió el nivel" in t.get("detail", "")}
+            from src.monitoring.maintenance import fast_refresh_recommendation
+            return {s["strategy_id"] for s in fast_refresh_recommendation(conn, as_of=dates[-1])["strategies"]
+                    if any("subió su peso" in r for r in s["reasons"])}
 
         assert suggested() == {VALUE}
         conn.execute("UPDATE fast_run SET data_cutoff=?, imported_at=? WHERE strategy_id=?",

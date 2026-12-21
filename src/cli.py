@@ -44,7 +44,7 @@
         held one year against the SPY: data/studies/<id>/backtest.md.
     honey_money ui [--host 127.0.0.1] [--port 8000] [--no-open] [--ssl-certfile CERT --ssl-keyfile KEY]
         Launches the local web interface (FastAPI + HTMX + Tabler) over HTTP or optional HTTPS.
-    honey_money demo [--host 127.0.0.1] [--port 8000] [--no-open]
+    honey_money demo [--lang es|en] [--host 127.0.0.1] [--port 8000] [--no-open]
         Creates a temporary SQLite database with four fictional companies and opens the web app in demo mode.
 
 screen / score always work on local files; only `fetch`, an online `run` and `deep` use the network.
@@ -101,6 +101,8 @@ def main(argv=None) -> int:
     p_deep.add_argument("--offline", action="store_true", help="Only documents already downloaded.")
     p_deep.add_argument("--cutoff", help="check / review / base-rates: facts filed up to this date (default: today).")
     p_deep.add_argument("--force", action="store_true", help="review: force a fresh blind analysis even on the same cutoff.")
+    p_deep.add_argument("--reread", action="store_true",
+                        help="review: one more targeted re-read of the sections whose retries were spent (selective resume).")
     p_deep.add_argument("--analysis-id", type=int, help="reconcile: ID of the new DEEP analysis to reconcile.")
     p_deep.add_argument("--prev-id", type=int, help="reconcile: optional ID of the previous DEEP analysis.")
 
@@ -119,6 +121,7 @@ def main(argv=None) -> int:
     p_tech.add_argument("--position-pct", type=float, default=0.0, help="Current position fill as fraction 0.0–1.0 (default: 0.0).")
 
     p_ui = sub.add_parser("ui", help="Launch the local web interface (HTTP by default, optional HTTPS).")
+    p_ui.add_argument("--lang", choices=["es", "en"], default=None, help="Override UI language for this session (es or en).")
     p_ui.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     p_ui.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000).")
     p_ui.add_argument("--no-open", action="store_true", help="Do not open the browser automatically.")
@@ -129,14 +132,15 @@ def main(argv=None) -> int:
     p_ui.add_argument("--reload", action="store_true", help="Auto-reload on code changes (development).")
 
     p_demo = sub.add_parser("demo", help="Launch the local web interface with four fictional companies in a temporary SQLite DB (no network or keys).")
+    p_demo.add_argument("--lang", choices=["es", "en"], default="es", help="Demo language (es or en; default: es).")
     p_demo.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     p_demo.add_argument("--port", type=int, default=8000, help="Bind port (default: 8000).")
     p_demo.add_argument("--no-open", action="store_true", help="Do not open the browser automatically.")
     p_demo.add_argument("--no-auto-shutdown", action="store_true", help="Keep server running after all browser tabs close.")
     p_demo.add_argument("--keep-temp", action="store_true", help="Keep the temporary demo directory after exiting.")
 
-    p_study = sub.add_parser("study", help="Historical study of a config/studies/*.json (or `compare` for cross-strategy comparison).")
-    p_study.add_argument("study", help="Study id, path (e.g. growth-persistence), or `compare`.")
+    p_study = sub.add_parser("study", help="Historical study of a config/studies/*.json (or `compare` / `growth-model` / `exit-deterioration` / `technical`).")
+    p_study.add_argument("study", help="Study id, path (e.g. growth-persistence), `compare`, `growth-model`, `exit-deterioration`, or `technical`.")
     p_study.add_argument("--config", default="strategy_comparison", help="Config id or path for `study compare`.")
     p_study.add_argument("--rebuild", action="store_true", help="Rebuild cached panel/snapshots (else reused).")
     p_study.add_argument("--start", help="Optional start date YYYY-MM-DD for `study compare`.")
@@ -185,7 +189,64 @@ def main(argv=None) -> int:
     p_stm = fetch_sub.add_parser("statements", help="10-K statements of the companies a scored run sends to DEEP.")
     p_stm.add_argument("--run-dir", required=True)
 
+    p_lab = sub.add_parser("lab", help="Strategy Laboratory: evaluate draft today or run historical backtest.")
+    lab_sub = p_lab.add_subparsers(dest="lab_cmd", required=True)
+    p_le = lab_sub.add_parser("eval", help="Evaluate a Lab draft against the latest local SEC universe.")
+    p_le.add_argument("--slug", required=True)
+    p_le.add_argument("--cutoff", default=None)
+    p_le.add_argument("--limit", type=int, default=0)
+    p_le.add_argument("--force", action="store_true")
+    p_lb = lab_sub.add_parser("backtest", help="Run weekly point-in-time historical backtest for a Lab draft.")
+    p_lb.add_argument("--slug", required=True)
+    p_lb.add_argument("--mode", choices=["quick", "full"], default="quick")
+    p_lb.add_argument("--start", default=None)
+    p_lb.add_argument("--end", default=None)
+    p_lb.add_argument("--rebuild", action="store_true")
+    p_lb.add_argument("--offline", action="store_true", help="Use frozen local prices only.")
+    p_lb.add_argument("--workers", type=int, default=6)
+
     args = parser.parse_args(argv)
+    try:
+        return _dispatch(args, parser)
+    except UserError as exc:
+        import os
+        if os.getenv("HONEY_MONEY_DEBUG"):
+            raise
+        print(f"honey_money {args.command}: error: {exc}", file=sys.stderr)
+        return 2
+
+
+class UserError(Exception):
+    """A request the user can fix (unknown strategy, missing run, draft or proposal): one line, no traceback."""
+
+
+def _user_errors():
+    from src.strategy import StrategyError
+    return (UserError, StrategyError, FileNotFoundError)
+
+
+def _dispatch(args, parser) -> int:
+    try:
+        return _dispatch_command(args, parser)
+    except _user_errors() as exc:
+        if isinstance(exc, UserError):
+            raise
+        raise UserError(str(exc)) from exc
+
+
+def _require_run_dir(run_dir: str, needs: str, producer: str) -> None:
+    p = Path(run_dir)
+    if not (p / needs).is_file():
+        raise UserError(f"{p} has no {needs}; run `honey_money {producer}` first (see data/runs/ for the existing runs).")
+
+
+def _dispatch_command(args, parser) -> int:
+    if args.command != "demo":
+        from src.strategy_registry import migrate_checkout_strategies
+        migrate_checkout_strategies()
+    if getattr(args, "lang", None) and args.command != "demo":
+        import os
+        os.environ["HONEY_MONEY_LANG"] = args.lang
     if getattr(args, "facts_zip", None):
         if args.command == "run" and not args.offline:
             parser.error("--facts-zip is only for offline runs")
@@ -212,9 +273,12 @@ def main(argv=None) -> int:
         _update(args)
     elif args.command == "study":
         _study(args)
+    elif args.command == "lab":
+        _lab(args)
     elif args.command == "screen":
         pipeline.screen(args.strategy, args.cutoff, args.run_dir, limit=args.limit)
     elif args.command == "score":
+        _require_run_dir(args.run_dir, "run.json", "screen")
         pipeline.score(args.run_dir, data_cutoff=args.cutoff)
     elif args.command == "run":
         if args.offline and not args.cutoff:
@@ -242,6 +306,8 @@ def _with_agent(step, args) -> None:
 
 
 def _study(args) -> None:
+    from src.i18n import choose
+
     if args.study == "compare":
         from src.study import compare
 
@@ -253,21 +319,94 @@ def _study(args) -> None:
             offline=args.offline,
             workers=args.workers,
         )
-        print(f"Strategy comparison complete:\n  Markdown: {md_p}\n  HTML:     {html_p}\n  JSON:     {json_p}")
+        print(choose("Comparativa de estrategias completada", "Strategy comparison complete")
+              + f":\n  Markdown: {md_p}\n  HTML:     {html_p}\n  JSON:     {json_p}")
+        return
+    if args.study == "growth-model":
+        from src.study import growth_study
+
+        md_p, json_p = growth_study.run(
+            rebuild=args.rebuild,
+            workers=args.workers,
+            online=not args.offline,
+        )
+        print(choose("Estudio de crecimiento completado", "Growth model study complete")
+              + f":\n  Markdown: {md_p}\n  JSON:     {json_p}")
+        return
+    if args.study == "exit-deterioration":
+        from src.study import exit_study
+
+        md_p, json_p = exit_study.run(
+            rebuild=args.rebuild,
+            workers=args.workers,
+        )
+        print(choose("Estudio de deterioro completado", "Exit deterioration study complete")
+              + f":\n  Markdown: {md_p}\n  JSON:     {json_p}")
+        return
+    if args.study == "technical":
+        from src.study import technical_study
+
+        res = technical_study.run(offline=args.offline, rebuild=args.rebuild)
+        out_d = technical_study._out_dir()
+        print(choose("Estudio técnico completado", "Technical study complete")
+              + f" ({res['n_episodes']} {choose('episodios', 'episodes')}, {res['n_tickers']} tickers):"
+              + f"\n  Markdown: {out_d / 'report.md'}\n  JSON:     {out_d / 'results.json'}")
         return
     from src.study import analysis, panel
 
+    if not Path(args.study).is_file() and not (panel.CONFIG_DIR / f"{args.study.replace('-', '_')}.json").is_file():
+        known = sorted(p.stem.replace("_", "-") for p in panel.CONFIG_DIR.glob("*.json") if p.stem != "strategy_comparison")
+        raise UserError(f"Unknown study {args.study!r}: use compare, growth-model, exit-deterioration, technical"
+                        + (f" or {', '.join(known)}" if known else ""))
     cfg = panel.load_config(args.study)
     if args.backtest:
         from src.study import backtest
 
-        path = backtest.main(args.study, args.backtest, args.top or cfg["backtest"]["top_n"])
+        path = backtest.main(args.study, args.backtest, args.top or cfg["backtest"]["top_n"],
+                             offline=args.offline, rebuild=args.rebuild)
         print(f"Backtest of {', '.join(args.backtest)}: {path}")
         return
-    df = panel.build(cfg, rebuild=args.rebuild)
+    df = panel.build(cfg, rebuild=args.rebuild, offline=args.offline)
     out = panel.out_dir(cfg)
     analysis.run(cfg, df, out)
     print(f"Study {cfg['study_id']}: {len(df)} universe observations; report: {out / 'report.md'}")
+
+
+def _lab(args) -> None:
+    from src import lab as LAB
+    from src.i18n import choose
+
+    if LAB.load_draft(args.slug) is None:
+        known = ", ".join(sorted(d["slug"] for d in LAB.list_drafts())) or choose("ninguno", "none")
+        raise UserError(choose(f"No existe el borrador «{args.slug}» (borradores: {known}).",
+                               f"Lab draft {args.slug!r} not found (drafts: {known})."))
+    if args.lab_cmd == "eval":
+        res = LAB.evaluate_draft_today(args.slug, cutoff=args.cutoff, limit=args.limit, force=args.force)
+        fn = res["funnel"]
+        print(
+            f"{choose('Evaluación', 'Lab eval')} '{args.slug}' ({res['cutoff']}, {res['elapsed_s']}s, "
+            f"{choose('caché', 'cache')}={res['used_cache']}): "
+            f"SEC {fn['total_sec']} -> {choose('Higiene', 'Hygiene')} {fn['passed_hygiene']} -> "
+            f"{choose('Mandato', 'Mandate')} {fn['passed_mandate']} "
+            f"(auto {fn['auto_selected']}, manual {fn['manual_eligible']})"
+        )
+        return
+    if args.lab_cmd == "backtest":
+        res = LAB.run_backtest(
+            args.slug, mode=args.mode, start=args.start, end=args.end,
+            rebuild=args.rebuild, workers=args.workers, offline=args.offline,
+        )
+        a1 = res["escalones"]["e1_fast"]["a1"]
+        alpha = choose("n/d", "n/a") if a1["alpha_spy"] is None else f"{a1['alpha_spy']:+.1%}"
+        sharpe = choose("n/d", "n/a") if a1["sharpe"] is None else format(a1["sharpe"], ".2f")
+        print(
+            f"{choose('Simulación', 'Lab backtest')} '{args.slug}' ({res['mode']}, "
+            f"{res['period']['start']}->{res['period']['end']}, {res['elapsed_s']}s): "
+            f"CAGR A1 {a1['cagr']*100:.1f}%, MaxDD {a1['max_drawdown']*100:.1f}%, "
+            f"Sharpe {sharpe}, {choose('coste', 'cost')} {res['cost_bps']:.0f} {choose('pb', 'bp')}, "
+            f"{choose('Alfa frente a SPY', 'Alpha vs SPY')} {alpha}"
+        )
+        return
 
 
 def _use_facts_zip(path: str) -> None:
@@ -291,7 +430,10 @@ def _deep(args, parser) -> None:
         from src.deep import llm, tracking
 
         names = {"bear": "bajista", "base": "normal", "bull": "alcista"}
-        for a in tracking.check(connect(), args.cutoff or date.today().isoformat(), only=args.only, strategy=args.strategy):
+        checked = tracking.check(connect(), args.cutoff or date.today().isoformat(), only=args.only, strategy=args.strategy)
+        if not checked:
+            print("No hay análisis DEEP terminados que coincidan con los filtros indicados.")
+        for a in checked:
             ass = a["assessment"]
             if a["status"] == "waiting":
                 print(f"{a['ticker']:6s} esperando nota de revisión (estado: {ass['thesis_state']} · "
@@ -320,6 +462,7 @@ def _deep(args, parser) -> None:
             cutoff=args.cutoff,
             online=not args.offline,
             force=bool(args.force),
+            reread=bool(getattr(args, "reread", False)),
         )
         for tk, info in res.items():
             rec_s = f" | conciliación: {info['reconciliation_status']}" if info.get("reconciliation_status") else ""
@@ -334,6 +477,8 @@ def _deep(args, parser) -> None:
             parser.error("deep reconcile needs --analysis-id ID")
         conn = connect()
         try:
+            if conn.execute("SELECT 1 FROM analysis WHERE id = ?", (args.analysis_id,)).fetchone() is None:
+                raise UserError(f"DEEP analysis #{args.analysis_id} does not exist.")
             llm_on = deep_llm.is_llm_enabled(conn)
             res = REC.reconcile(conn, args.analysis_id, prev_analysis_id=args.prev_id, run_llm=llm_on)
             if not res:
@@ -351,6 +496,7 @@ def _deep(args, parser) -> None:
         return
     if not args.run_dir:
         parser.error("deep needs --run-dir")
+    _require_run_dir(args.run_dir, "company_scores.json", "score")
     if args.action == "baseline":
         from src.deep import baseline
 
@@ -370,6 +516,11 @@ def _macro(args) -> None:
         explain=args.explain,
         include_tracked=bool(getattr(args, "include_tracked", False)),
     )
+    if snap.get("complete") is False:
+        from src.i18n import choose
+        print(choose("Lectura Macro incompleta. Sin cambios automáticos.",
+                     "Incomplete Macro reading. No automatic changes."), ", ".join(snap["incomplete_series"]))
+        return
     print(snap["deep_context_line"])
     alloc = snap["allocation"]
     w_str = " · ".join(f"{alloc['labels'].get(k, k)}: {F.pct(v, 0)}" for k, v in alloc["suggested_weights"].items())
@@ -440,6 +591,11 @@ def _technical(args) -> List[str]:
     return [r["ticker"] for r in rows if r["status"] not in ("ok", "vetoed")]
 
 
+def _local_host(host: str) -> str:
+    """Address this computer's browser uses: a server listening on every interface is opened on 127.0.0.1."""
+    return "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+
+
 def _ui(args, parser) -> None:
     import socket
     import threading
@@ -449,13 +605,14 @@ def _ui(args, parser) -> None:
     if bool(args.ssl_certfile) != bool(args.ssl_keyfile):
         parser.error("HTTPS requires both --ssl-certfile and --ssl-keyfile")
     scheme = "https" if args.ssl_certfile else "http"
-    url = f"{scheme}://{args.host}:{args.port}/"
+    local = _local_host(args.host)
+    url = f"{scheme}://{local}:{args.port}/"
     if not args.no_open:
         def _open_when_ready() -> None:
             deadline = time.monotonic() + 30.0
             while time.monotonic() < deadline:
                 try:
-                    with socket.create_connection((args.host, int(args.port)), timeout=0.4):
+                    with socket.create_connection((local, int(args.port)), timeout=0.4):
                         webbrowser.open(url)
                         return
                 except OSError:
@@ -490,6 +647,7 @@ def _ui(args, parser) -> None:
             auto_shutdown=not bool(getattr(args, "no_auto_shutdown", False)),
             shutdown_enabled=True,
             shutdown_callback=_request_exit,
+            trusted_hosts=[args.host],
         )
         cfg_kwargs = {k: v for k, v in kwargs.items() if k != "reload"}
         config = uvicorn.Config(app, **cfg_kwargs)
@@ -511,33 +669,43 @@ def _demo(args) -> None:
     from src.screening.config.settings import settings
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="honey_money_demo_"))
-    prev_env = {k: os.environ.get(k) for k in ("FEDERALES_DATA_DIR", "FEDERALES_CACHE_DIR", "SEC_EDGAR_DIR", "HONEY_MONEY_DEMO")}
+    demo_lang = (getattr(args, "lang", None) or "es").strip().lower()
+    prev_env = {k: os.environ.get(k) for k in ("FEDERALES_DATA_DIR", "FEDERALES_CACHE_DIR", "SEC_EDGAR_DIR", "HONEY_MONEY_DEMO", "HONEY_MONEY_LANG")}
     prev_paths = (settings.DATA_DIR, settings.CACHE_DIR, settings.SEC_DIR)
     try:
         os.environ["FEDERALES_DATA_DIR"] = str(tmp_dir)
         os.environ["FEDERALES_CACHE_DIR"] = str(tmp_dir / "cache")
         os.environ["SEC_EDGAR_DIR"] = str(tmp_dir / "sec_edgar")
         os.environ["HONEY_MONEY_DEMO"] = "1"
+        os.environ["HONEY_MONEY_LANG"] = demo_lang
         settings.DATA_DIR = tmp_dir
         settings.CACHE_DIR = tmp_dir / "cache"
         settings.SEC_DIR = tmp_dir / "sec_edgar"
 
         t0 = time.monotonic()
-        info = seed_demo_data(tmp_dir)
+        info = seed_demo_data(tmp_dir, lang=demo_lang)
         elapsed = time.monotonic() - t0
 
-        url = f"http://{args.host}:{args.port}/"
-        print(
-            f"Honey Money (MODO DEMO) listo en {elapsed:.2f} s · 4 empresas ficticias ({', '.join(info['tickers'])})\n"
-            f"  URL:  {url}\n"
-            f"  Base temporal: {info['db_path']} (tu base real no se toca; Ctrl+C para detener)"
-        )
+        local = _local_host(args.host)
+        url = f"http://{local}:{args.port}/"
+        if demo_lang == "en":
+            print(
+                f"Honey Money (DEMO MODE) ready in {elapsed:.2f} s · 4 fictional companies ({', '.join(info['tickers'])})\n"
+                f"  URL:  {url}\n"
+                f"  Temp DB: {info['db_path']} (your real DB is never touched; Ctrl+C to stop)"
+            )
+        else:
+            print(
+                f"Honey Money (MODO DEMO) listo en {elapsed:.2f} s · 4 empresas ficticias ({', '.join(info['tickers'])})\n"
+                f"  URL:  {url}\n"
+                f"  Base temporal: {info['db_path']} (tu base real no se toca; Ctrl+C para detener)"
+            )
         if not args.no_open:
             def _open_when_ready() -> None:
                 deadline = time.monotonic() + 25.0
                 while time.monotonic() < deadline:
                     try:
-                        with socket.create_connection((args.host, int(args.port)), timeout=0.4):
+                        with socket.create_connection((local, int(args.port)), timeout=0.4):
                             webbrowser.open(url)
                             return
                     except OSError:
@@ -560,6 +728,7 @@ def _demo(args) -> None:
             shutdown_enabled=True,
             shutdown_callback=_request_exit,
             demo_mode=True,
+            trusted_hosts=[args.host],
         )
         config = uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
         server = uvicorn.Server(config)
@@ -620,7 +789,10 @@ def _health(args) -> None:
 
     conn = connect()
     if args.accept or args.reject:
-        print(health.decide(conn, args.accept or args.reject, accept=bool(args.accept)))
+        try:
+            print(health.decide(conn, args.accept or args.reject, accept=bool(args.accept)))
+        except ValueError as exc:  # unknown or already decided proposal
+            raise UserError(f"{exc} (`honey_money health --proposals` lists the pending ones)") from exc
         return
     if args.splits and not args.run_dir:
         print(health.render_splits(health.splits_report()))
@@ -631,6 +803,7 @@ def _health(args) -> None:
         for r in rows:
             print(f"  [{r['id']}] {r['ticker']} {r['category']}: {r['cause']} -> {r['type']} {r['concept']} {r['tag']}".rstrip())
         return
+    _require_run_dir(args.run_dir, "run.json", "screen")
     meta = json.loads((Path(args.run_dir) / "run.json").read_text(encoding="utf-8"))
     health.record(conn, args.run_dir, meta["strategy_id"])
     rep = health.report(conn, args.run_dir)
@@ -658,12 +831,16 @@ def _fetch(args) -> None:
         from src.fetch import market_data
         market_data.run(args.cutoff, refresh=args.refresh)
     elif args.what == "statements":
+        _require_run_dir(args.run_dir, "run.json", "screen")
         pipeline.score(args.run_dir, fetch_statements=True)
     elif args.what == "xbrl":
         from src.fetch import sec_xbrl
+        for rd in args.run_dir:
+            _require_run_dir(rd, "filter.json", "screen")
         sec_xbrl.run(sec_xbrl.targets_of_runs(args.run_dir), args.cutoff, workers=args.workers)
     else:
         from src.fetch import sec_documents
+        _require_run_dir(args.run_dir, "filter.json", "screen")
         sec_documents.run(args.run_dir, args.cutoff, workers=args.workers)
 
 

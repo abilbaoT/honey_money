@@ -14,13 +14,19 @@ import json
 import os
 import re
 import sqlite3
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any, Dict, Optional
 
 from src.db import upsert
 from src.deep.config import load
 from src.screening.config.settings import settings
+
+
+requested: ContextVar[Optional[set[Path]]] = ContextVar("requested", default=None)
+analysis_scope: ContextVar[str] = ContextVar("analysis_scope", default="")
 
 
 class Unavailable(RuntimeError):
@@ -63,7 +69,11 @@ def is_llm_enabled(conn: Optional[sqlite3.Connection] = None) -> bool:
 
 
 def mode_label(mode_name: Optional[str]) -> str:
-    return "Mecánico (sin LLM)" if mode_name == "mechanical" else "Con LLM"
+    from src import i18n
+
+    if mode_name == "mechanical":
+        return i18n.choose("Mecánico (sin LLM)", "Mechanical (no LLM)")
+    return i18n.choose("Con LLM", "With LLM")
 
 
 def queue_dir() -> Path:
@@ -79,12 +89,16 @@ def parse_json(text: str) -> Dict[str, Any]:
     t = text.strip()
     t = re.sub(r"^```(?:json)?\s*|\s*```$", "", t)
     try:
-        return json.loads(t)
+        obj = json.loads(t)
     except json.JSONDecodeError:
         i, j = t.find("{"), t.rfind("}")
         if i < 0 or j <= i:
             raise
-        return json.loads(t[i:j + 1])
+        obj = json.loads(t[i:j + 1])
+    if not isinstance(obj, dict):
+        raise ValueError("Expected a JSON object")
+    json.dumps(obj, allow_nan=False)
+    return obj
 
 
 def _now() -> str:
@@ -93,14 +107,26 @@ def _now() -> str:
 
 def cached(conn: sqlite3.Connection, key: str) -> Optional[Dict[str, Any]]:
     row = conn.execute("SELECT response FROM llm_call WHERE key=?", (key,)).fetchone()
-    return json.loads(row["response"]) if row else None
+    if row:
+        try:
+            return parse_json(row["response"])
+        except (ValueError, TypeError, AttributeError):
+            conn.execute("DELETE FROM llm_call WHERE key=?", (key,))
+            conn.commit()
+    return None
 
 
 def ask(conn: sqlite3.Connection, stage: str, system: str, user: str) -> tuple:
     """(key, answer); answer is None while the skill has not answered yet.
     In mechanical mode (no LLM), never reads cached LLM answers and never touches the queue."""
     if not is_llm_enabled(conn):
-        raise Unavailable("modo mecánico (sin LLM) elegido en Ajustes")
+        from src import i18n
+        raise Unavailable(i18n.choose(
+            "modo mecánico (sin LLM) elegido en Ajustes",
+            "mechanical mode (no LLM) selected in Settings",
+        ))
+    if analysis_scope.get() and not stage.startswith(("reading:", "news:")):
+        stage = f"{stage}:{analysis_scope.get()}"
     key = _key(stage, system, user)
     hit = cached(conn, key)
     if hit is not None:
@@ -108,17 +134,32 @@ def ask(conn: sqlite3.Connection, stage: str, system: str, user: str) -> tuple:
     cpt = load()["reading"]["chars_per_token"]
     q = queue_dir()
     req, resp = q / f"{key}.request.json", q / f"{key}.response.json"
-    if resp.is_file():
-        text = resp.read_text(encoding="utf-8")
-        answer = parse_json(text)
-        _store(conn, key, stage, "skill", "agent", "skill", len(system + user) // cpt, len(text) // cpt, None, answer)
-        req.unlink(missing_ok=True)
-        resp.unlink(missing_ok=True)
-        return key, answer
-    if not req.is_file():
+    payload = {"key": key, "stage": stage, "system": system, "user": user}
+    try:
+        existing = json.loads(req.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        existing = None
+    matches = isinstance(existing, dict) and all(existing.get(k) == v for k, v in payload.items())
+    if matches and resp.is_file():
+        try:
+            text = resp.read_text(encoding="utf-8-sig")
+            answer = parse_json(text)
+        except (FileNotFoundError, ValueError):
+            resp.unlink(missing_ok=True)
+        else:
+            _store(conn, key, stage, "skill", "agent", "skill", len(system + user) // cpt, len(text) // cpt, None, answer)
+            req.unlink(missing_ok=True)
+            resp.unlink(missing_ok=True)
+            return key, answer
+    if not matches:
         q.mkdir(parents=True, exist_ok=True)
-        req.write_text(json.dumps({"key": key, "stage": stage, "system": system, "user": user,
-                                   "created_at": _now()}, ensure_ascii=False, indent=1), encoding="utf-8")
+        resp.unlink(missing_ok=True)
+        with NamedTemporaryFile("w", dir=q, encoding="utf-8", delete=False) as tmp:
+            json.dump(dict(payload, created_at=_now(), pid=os.getpid()), tmp, ensure_ascii=False, indent=1)
+        Path(tmp.name).replace(req)
+    active = requested.get()
+    if active is not None:
+        active.add(req)
     return key, None
 
 

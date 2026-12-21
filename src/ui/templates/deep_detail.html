@@ -3,13 +3,13 @@
 {% block content %}
 <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
   <div class="d-flex flex-wrap align-items-center gap-2">
-    <a href="/company/{{ view.ticker }}?strategy={{ view.strategy_id }}&tab=deep" class="btn btn-sm btn-primary">Abrir Vista 360° ({{ view.ticker }})</a>
-    <a href="/deep" class="btn btn-sm btn-outline-secondary">← Ranking DEEP</a>
+    <a href="/company/{{ view.ticker }}?strategy={{ view.strategy_id }}&tab=deep" class="btn btn-sm btn-primary">{{ _('Abrir Vista 360°', 'Open 360° View') }} ({{ view.ticker }})</a>
+    <a href="/deep" class="btn btn-sm btn-outline-secondary">{{ _('← Ranking DEEP', '← DEEP Ranking') }}</a>
     {% if view.siblings|length > 1 %}
       <select class="form-select form-select-sm" style="width: auto;" onchange="window.location='/deep/' + this.value">
         {% for sib in view.siblings %}
           <option value="{{ sib.id }}" {% if sib.id == view.id %}selected{% endif %}>
-            Análisis #{{ sib.id }} · {{ sib.strategy_id|strategy }} ({{ sib.cutoff }} · {{ 'Mecánico' if sib.mode == 'mechanical' else 'Con LLM' }})
+            {{ _('Análisis', 'Analysis') }} #{{ sib.id }} · {{ sib.strategy_id|strategy }} ({{ sib.cutoff }} · {{ _('Mecánico', 'Mechanical') if sib.mode == 'mechanical' else _('Con LLM', 'With LLM') }})
           </option>
         {% endfor %}
       </select>
@@ -19,14 +19,14 @@
     {% set ps = view.pair_state %}
     {% set pair_busy = active_scopes.get('pair:' ~ view.cik ~ ':' ~ view.strategy_id) %}
     {% if view.tech and ps and ps.can_run_technical %}
-      <a href="/company/{{ view.ticker }}?strategy={{ view.strategy_id }}&tab=tecnico" class="btn btn-sm btn-outline-primary">Plan técnico ({{ view.tech.plan_status|plan_status }})</a>
+      <a href="/company/{{ view.ticker }}?strategy={{ view.strategy_id }}&tab=tecnico" class="btn btn-sm btn-outline-primary">{{ _('Plan técnico', 'Technical plan') }} ({{ view.tech.plan_status|plan_status }})</a>
     {% elif ps and ps.can_run_technical %}
-      <a href="/technical?ticker={{ view.ticker }}&strategy={{ view.strategy_id }}" class="btn btn-sm btn-outline-primary">Calcular análisis técnico →</a>
+      <a href="/technical?ticker={{ view.ticker }}&strategy={{ view.strategy_id }}" class="btn btn-sm btn-outline-primary">{{ _('Calcular análisis técnico →', 'Run technical analysis →') }}</a>
     {% elif ps %}
-      <span class="text-secondary">{{ 'Veto de entrada FAST · ' ~ ps.entry_veto if ps.entry_veto else 'Análisis técnico no disponible: faltan escenarios de valoración utilizables' }}</span>
+      <span class="text-secondary">{{ _('Veto de entrada FAST · ', 'FAST entry veto · ') ~ ps.entry_veto if ps.entry_veto else _('Análisis técnico no disponible: faltan escenarios de valoración utilizables', 'Technical analysis unavailable: usable valuation scenarios are missing') }}</span>
     {% endif %}
     {% if ps and ps.is_investable %}
-      <a href="/portfolio?prefill_ticker={{ view.ticker }}&prefill_strategy={{ view.strategy_id }}" class="btn btn-sm btn-outline-success">Registrar en Cartera</a>
+      <a href="/portfolio?prefill_ticker={{ view.ticker }}&prefill_strategy={{ view.strategy_id }}" class="btn btn-sm btn-outline-success">{{ _('Registrar en Cartera', 'Log in Portfolio') }}</a>
     {% endif %}
     {% if ps and ps.can_rerun_deep %}
       <form hx-post="/jobs/run" hx-target="#deep-detail-job" hx-swap="innerHTML" class="d-inline">
@@ -36,13 +36,13 @@
         <input type="hidden" name="inline_banner" value="1" />
         <button type="submit"
                 class="btn btn-sm {% if ps.needs_deep_review %}btn-danger{% elif ps.can_upgrade_deep %}btn-outline-primary{% else %}btn-outline-secondary{% endif %}"
-                title="Rehace el análisis desde cero y muestra las diferencias"
+                title="{{ _('Rehace el análisis desde cero y muestra las diferencias', 'Re-runs the analysis from scratch and shows what changed') }}"
                 {% if pair_busy %}disabled{% endif %}>
-          {% if pair_busy %}Revisando DEEP…{% elif ps.can_upgrade_deep %}Revisar DEEP con LLM{% elif ps.needs_deep_review %}Revisar DEEP de {{ view.ticker }}{% else %}Actualizar DEEP{% endif %}
+          {% if pair_busy %}{{ _('Revisando DEEP…', 'Reviewing DEEP…') }}{% elif ps.can_upgrade_deep %}{{ _('Revisar DEEP con LLM', 'Review DEEP with LLM') }}{% elif ps.needs_deep_review %}{% if current_lang() == 'en' %}Review {{ view.ticker }} DEEP{% else %}Revisar DEEP de {{ view.ticker }}{% endif %}{% else %}{{ _('Actualizar DEEP', 'Update DEEP') }}{% endif %}
         </button>
       </form>
     {% else %}
-      <span class="fed-pill fed-pill-green" title="El análisis DEEP está vigente y sin disparadores activos">Análisis vigente</span>
+      <span class="fed-pill fed-pill-green" title="{{ _('El análisis DEEP está vigente y sin disparadores activos', 'DEEP analysis is current with no active triggers') }}">{{ _('Análisis vigente', 'Analysis current') }}</span>
     {% endif %}
   </div>
 </div>
@@ -54,7 +54,9 @@
   {% set b = view.basic %}
   {% include "partials/deep_basic.html" %}
 {% else %}
+  {% with explain_part = 'deep' %}{% include "partials/deep_explain.html" %}{% endwith %}
   {% include "partials/deep_panel.html" %}
+  {% with explain_part = 'escenarios' %}{% include "partials/deep_explain.html" %}{% endwith %}
 {% endif %}
 {% endblock %}
 

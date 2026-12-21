@@ -12,7 +12,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from src.db import resolve_path, upsert
+from src.db import upsert
 from src.deep import fmt as F, llm, read, validate
 from src.deep.config import load, prompt
 from src.deep.fmt import signal_value as fmt, unit
@@ -55,13 +55,14 @@ def _dedup_evidence_rows(
     kept: List[Any] = []
     meta: List[Tuple[str, set[str], set[str], set[str], Any]] = []
     for r in items:
+        from src.contracts import normalize_fact_topic
         if (
             drop_superseded_guide
             and r["form"] == "8-K"
             and r["section"] == "GUIDE"
             and latest_10k
             and r["filed_at"] <= latest_10k
-            and r["topic"] != "guia"
+            and normalize_fact_topic(r["topic"]) != "guidance"
         ):
             continue
         nq = _norm_text(r["quote"])
@@ -71,16 +72,16 @@ def _dedup_evidence_rows(
         k = r[key_field]
         is_dup = False
         for knq, kws, kwq, knu, kk in meta:
+            if k != kk or nu != knu:
+                continue
             if nq and knq and (nq == knq or (len(nq) >= 40 and nq in knq) or (len(knq) >= 40 and knq in nq)):
                 is_dup = True
                 break
-            if k == kk:
-                sim_s = len(ws & kws) / max(len(ws | kws), 1)
-                sim_q = len(wq & kwq) / max(len(wq | kwq), 1)
-                nums_ok = (not nu and not knu) or (nu and knu and (nu <= knu or knu <= nu))
-                if nums_ok and (sim_s >= 0.55 or sim_q >= 0.60):
-                    is_dup = True
-                    break
+            sim_s = len(ws & kws) / max(len(ws | kws), 1)
+            sim_q = len(wq & kwq) / max(len(wq | kwq), 1)
+            if sim_s >= 0.55 or sim_q >= 0.60:
+                is_dup = True
+                break
         if not is_dup:
             kept.append(r)
             meta.append((nq, ws, wq, nu, k))
@@ -94,24 +95,21 @@ def evidence(conn: sqlite3.Connection, analysis_id: int, cik: str, cutoff: str, 
     version = read.reading_version(profile)
     marks = ",".join("?" * len(doc_ids)) or "''"
     rows = conn.execute(
-        f"SELECT f.id, f.topic, f.type, f.statement, f.quote, d.form, d.section, d.filed_at, d.text_path FROM fact f "
+        f"SELECT f.id, f.topic, f.type, f.statement, f.quote, d.id document_id, d.form, d.section, d.filed_at FROM fact f "
         f"JOIN document d ON d.id=f.document_id WHERE f.verified=1 AND f.questionnaire_version=? "
-        f"AND d.filed_at<=? AND d.id IN ({marks}) "
+        f"AND d.cik=? AND d.filed_at<=? AND d.id IN ({marks}) "
         f"ORDER BY d.filed_at DESC, (d.form='10-Q') DESC, (d.form='10-K') DESC, f.id",
-        (version, cutoff, *doc_ids)).fetchall()
+        (version, cik, cutoff, *doc_ids)).fetchall()
     data = conn.execute(
-        f"SELECT x.id, x.kind, x.fields, x.quote, d.form, d.section, d.filed_at, d.text_path FROM datum x "
+        f"SELECT x.id, x.kind, x.fields, x.quote, d.id document_id, d.form, d.section, d.filed_at FROM datum x "
         f"JOIN document d ON d.id=x.document_id WHERE x.verified=1 AND x.questionnaire_version=? "
-        f"AND d.filed_at<=? AND d.id IN ({marks}) "
+        f"AND d.cik=? AND d.filed_at<=? AND d.id IN ({marks}) "
         f"ORDER BY x.kind, d.filed_at DESC, (d.form='10-Q') DESC, (d.form='10-K') DESC, x.id",
-        (version, cutoff, *doc_ids)).fetchall()
+        (version, cik, cutoff, *doc_ids)).fetchall()
     # Keep all verified rows in `pack` so the validator accepts every verified ID,
     # while deduplicating and compacting the prompt text sent to the LLM.
     facts = {f"F{r['id']}": (r["statement"], r["quote"]) for r in rows}
     facts.update({f"D{r['id']}": (r["fields"], r["quote"]) for r in data})
-    texts: Dict[str, str] = {}
-    sources = {k: texts.setdefault(r["text_path"], resolve_path(r["text_path"]).read_text(encoding="utf-8"))
-               for k, r in [(f"F{r['id']}", r) for r in rows] + [(f"D{r['id']}", r) for r in data]}
 
     tenk_dates = [r["filed_at"] for r in rows if r["form"] == "10-K"]
     latest_10k = max(tenk_dates) if tenk_dates else ""
@@ -132,25 +130,35 @@ def evidence(conn: sqlite3.Connection, analysis_id: int, cik: str, cutoff: str, 
         extra_nums = _num_tokens(r["quote"]) - _num_tokens(r["fields"])
         q_part = f" | «{r['quote']}»" if extra_nums else ""
         dlines.append(f"D{r['id']} [{r['form']} {r['section']} {r['filed_at']} · {r['kind']}] {r['fields']}{q_part}")
-    sig_rows = conn.execute("SELECT * FROM signal WHERE analysis_id=? ORDER BY name", (analysis_id,)).fetchall()
+    sig_rows = conn.execute("SELECT s.* FROM signal s JOIN analysis a ON a.id=s.analysis_id "
+                            "WHERE s.analysis_id=? AND a.cik=? AND a.cutoff<=? AND (s.as_of IS NULL OR s.as_of<=?) "
+                            "ORDER BY s.name", (analysis_id, cik, cutoff, cutoff)).fetchall()
     signals = {f"S:{s['name']}": s["value"] for s in sig_rows}
     slines = [f"S:{s['name']} = {fmt(s['name'], s['value'])}" + (f" [{s['color'].upper()}]" if s["color"] else "")
               + f" — {s['detail']}" + (f" (dato a {s['as_of']})" if s["as_of"] else "") for s in sig_rows]
     details = {f"S:{s['name']}": s["detail"] or "" for s in sig_rows}
-    news = headlines or []
+    news = [h for h in headlines or [] if h.get("date") and h["date"] <= cutoff]
     nlines = [f"{h['id']} [{h['date']} · {h['source']}] {h['headline']}" for h in news]
-    return {"facts": "\n".join(lines), "data": "\n".join(dlines) or "(ninguno)", "signals": "\n".join(slines),
+    coverage = {"facts": [r["id"] for r in rows], "data": [r["id"] for r in data],
+                "documents": sorted({r["document_id"] for r in rows + data})}
+    return {"coverage": coverage, "facts": "\n".join(lines), "data": "\n".join(dlines) or "(ninguno)", "signals": "\n".join(slines),
             "news": "\n".join(nlines) or "(sin titulares)",
-            "pack": validate.Pack(facts, signals, sources, details, {h["id"] for h in news})}
+            "pack": validate.Pack(facts, signals, details=details, news={h["id"] for h in news})}
 
 
-def ask_valid(conn, stage: str, user: str, check, system_prompt: str = "argue_system.md"
+def ask_valid(conn, stage: str, user: str, check, system_prompt: str = "argue_system.md", *, optional=False
               ) -> Tuple[Optional[str], Optional[Dict[str, Any]], List[str]]:
     system = prompt(system_prompt)
     key, answer = llm.ask(conn, stage, system, user)
     if answer is None:
         return key, None, []
-    errors = check(answer)
+    def checked(item):
+        try:
+            return check(item)
+        except (AttributeError, TypeError, ValueError, KeyError, IndexError, OverflowError) as exc:
+            return [f"Estructura de respuesta inválida ({type(exc).__name__})"]
+
+    errors = checked(answer)
     for attempt in range(load()["llm"]["max_validation_retries"]):
         if not errors:
             break
@@ -159,8 +167,8 @@ def ask_valid(conn, stage: str, user: str, check, system_prompt: str = "argue_sy
         key, again = llm.ask(conn, f"{stage}:retry{attempt + 1}", system, retry)
         if again is None:
             return key, None, []
-        answer, errors = again, check(again)
-    if errors:
+        answer, errors = again, checked(again)
+    if errors and not optional:
         # A manual relaunch must be able to request a fresh answer after the final rejection.
         conn.execute("DELETE FROM llm_call WHERE key=?", (key,))
         conn.commit()
@@ -189,7 +197,7 @@ def _scenario_prompt_parts(profile: Dict[str, Any]) -> Tuple[str, str, str]:
     if tg_b:
         tg_rule = (f" Además, cada escenario propone un `terminal_growth` numérico anclado en los datos "
                    f"(entre {F.pct(tg_b[0])} y {F.pct(tg_b[1])}, con orden bajista <= normal <= alcista), "
-                   f"justificado por la curva S del sector y el año 5 de los análogos históricos — sin suponer un 2,5 % automático.")
+                   f"justificado por el modelo general calibrado y el año 5 de los análogos históricos — sin suponer un 2,5 % automático.")
     ext_rule = sc_cfg.get("extremes_rule")
     if mode == "constant":
         schema = (

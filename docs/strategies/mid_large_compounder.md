@@ -26,15 +26,15 @@ aquí y por qué.
 En value la prueba histórica llegó al final, con scripts temporales y solo con las empresas que siguen vivas. Aquí el
 estudio va **antes** del diseño y es reproducible:
 
-- `federales study growth-persistence [--rebuild]` (`config/studies/growth_persistence.json`, `src/study/`): panel
-  point-in-time de `companyfacts.zip`, que incluye las empresas que dejaron de existir (sin sesgo de supervivencia en
-  los fundamentales). 15 cohortes anuales (2011–2025) en 4 regímenes de mercado, entrenamiento 2011–2016 y prueba
+- `honey_money study growth-persistence [--rebuild]` (`config/studies/growth_persistence.json`, `src/study/`): panel
+  de `companyfacts.zip`, que incluye empresas que dejaron de presentar informes. El estudio utilizó
+  15 cohortes anuales (2011–2025) en 4 regímenes de mercado, entrenamiento 2011–2016 y prueba
   2017–2025. Tamaño: capitalización flotante del 10-K frente a 3.600 M$ deflactados por el SPY.
 - Las variables candidatas se declaran con el mismo formato que los inputs de FAST, así que una variable que gana pasa
   tal cual al score.
 - Con precios (yfinance, solo empresas que cotizan hoy): rentabilidad de cada etiqueta, de cada variable y de carteras
   simuladas (top N con rebalanceo anual) para comparar propuestas de calidad, valoración y filtro.
-- `federales study growth-persistence --backtest <estrategias>`: la estrategia completa con el **motor real** de FAST en
+- `honey_money study growth-persistence --backtest <estrategias>`: la estrategia completa con el **motor real** de FAST en
   cada fecha (hechos y precios de esa fecha). Sirve para cualquier estrategia y para el registro del motor (Fase 7).
 
 **Qué encontró (y corrigió hipótesis):**
@@ -57,7 +57,7 @@ estudio va **antes** del diseño y es reproducible:
 | Mandato | Beneficio operativo > 0, caja de mantenimiento − SBC positiva (≥ 80 % de 5 años), no encoger | **Solo** ventas por acción ≥ 8 % anual a 3 años (`revenue_per_share_cagr_3y_or_annual`). **No exige beneficio ni autofinanciación** (decisión del usuario) |
 | Pilares | Rentabilidad 32 %, resiliencia 28 %, accionista 20 %, crecimiento 12 %, conversión 8 % | 4 pilares al 25 %: **rentabilidad del capital** (ROIC con pérdidas, ROIIC, margen de caja de mantenimiento), **ventaja** (margen bruto, su estabilidad, beneficio bruto / activos, margen operativo), **calidad del crecimiento** (ventas por acción, volatilidad, adquisiciones, fondo de comercio en el crecimiento) y **balance** (deuda neta / beneficio operativo con pérdidas) |
 | Curvas | Fijadas a mano y desaturadas en la auditoría | Calibradas con los percentiles 5/20/40/60/80/95 de la población histórica de la estrategia (0–100 puntos); todas absolutas, sin `peers` |
-| Penalizaciones | Integridad, apalancamiento extremo, dilución, F-score, pérdida operativa, reparto con deuda, infrainversión | Integridad y dilución extrema (el apalancamiento ya es un pilar; sin castigo a las pérdidas) |
+| Penalizaciones | Integridad, apalancamiento extremo, dilución, pérdida operativa, reparto con deuda, infrainversión (F-score retirado en 2.2.2: el mandato ya lo hacía inerte) | Integridad y dilución extrema (el apalancamiento ya es un pilar; sin castigo a las pérdidas) |
 | Valoración | Valor sin crecer al 9 %, beneficio operativo normalizado y caja económica (+50 % I+D, −SBC) | 60 % caja normal del accionista / VE (la de value) + 40 % **rentabilidad implícita mecánica** (la caja del accionista crece al ritmo de las ventas por acción, con tope del 25 %, y se frena al 2,5 % en 10 años). La implícita sola premia demasiado a quien más crece, que revierte |
 | Selección | Exponente 0,65, calidad ≥ 70 | Exponente 0,85, calidad ≥ 60; `≥ 80` automático / `75–80` manual / `< 75` bloqueada (FAST 4.1.0, con el umbral de entrada aprobado en el estudio comparativo) |
 

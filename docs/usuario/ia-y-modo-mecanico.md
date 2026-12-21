@@ -15,8 +15,30 @@ La aplicación **no usa claves de API de pago**. Cuando lanzas una tarea con IA,
 El asistente utiliza un modelo más ligero para lecturas de documentos y noticias, y uno más capaz para tesis, antítesis, escenarios, revisión de diferencias, lectura narrativa de Macro y comentarios técnicos.
 
 ### Qué aporta la IA y qué calcula siempre la aplicación
-- **Qué hace la IA:** lee los informes reales de la empresa (informe anual 10-K, trimestrales 10-Q, hechos relevantes 8-K y titulares recientes), extrae hechos con **citas textuales verificadas**, redacta las diez preguntas en español llano, plantea la tesis y la antítesis (el caso contrario), detecta fragilidades cualitativas (concentración de producto, vencimiento de patentes, cambios de dirección, presión de precios) y propone los supuestos razonados de crecimiento y margen.
-- **Qué calcula siempre la aplicación (sin IA):** todas las cifras finales —flujos de caja descontados, DCF inverso, valor por escenario, probabilidades dinámicas, rentabilidad anual esperada, planes técnicos, métricas de cartera y disparadores objetivos— se calculan de forma determinista. La IA nunca inventa una valoración final ni puede saltarse las reglas de riesgo.
+- **Qué hace la IA:** lee los informes reales de la empresa (informe anual 10-K, trimestrales 10-Q, hechos relevantes 8-K y titulares recientes), extrae hechos con **citas textuales verificadas**, redacta las diez preguntas en lenguaje llano (en español o inglés según tu idioma configurado), plantea la tesis y la antítesis (el caso contrario), detecta fragilidades cualitativas (concentración de producto, vencimiento de patentes, cambios de dirección, presión de precios) y propone los supuestos razonados de crecimiento y margen.
+- **Cálculos en Python.** La aplicación calcula los flujos descontados, el DCF inverso, las probabilidades, los planes técnicos, las métricas de cartera y los disparadores a partir de los datos y supuestos aceptados. Revisa las hipótesis del asistente y cómo afectan al rango.
+
+---
+
+## Cómo comprobar las fuentes de una ficha DEEP
+
+Python comprueba que la cita aparece en el fragmento leído y contrasta las cifras estructuradas con su unidad y escala. Una cita literal puede explicar solo parte de una frase. Si ves **«Revisar las citas»**, abre la fuente indicada y comprueba la empresa, el periodo, la columna y la unidad. En una tabla, la escala puede aparecer solo en el encabezado. El aviso también puede señalar una cita incompleta.
+
+**«Lectura incompleta»** señala documentos o secciones sin respaldo suficiente. **«Sin evidencia documental verificada»** significa que la ficha no contiene hechos ni datos documentales verificados. Las señales numéricas siguen disponibles. Quedan por contrastar cuestiones como la concentración de clientes y los litigios. En fichas antiguas la aplicación avisa si la tesis y la antítesis carecen de referencias documentales. Estos avisos no modifican el historial.
+
+Antes de la tesis, la aplicación cuenta por presentación, apartado y fragmento lo que el asistente devolvió y lo que superó la comprobación. Si un apartado necesario (negocio, riesgos, MD&A, cuerpo de un 8-K o nota de resultados) o el conjunto entero se queda sin hechos verificados, pide una **relectura dirigida** de esos fragmentos, con el encabezado de sus tablas y un número de intentos fijado en la configuración. Los fragmentos ya válidos no se vuelven a pedir. Si la relectura confirma, con un motivo, que el fragmento no trata nada pertinente, se declara como laguna sin inventar un riesgo.
+
+### Permiso de nueva entrada y ampliación
+
+La ficha muestra si permite una entrada o ampliación y qué impide continuar. Revisa el motivo tanto en Técnico como en Watchlist, alertas y Dinero nuevo. Si falla una revisión con cuentas más recientes, la ficha anterior queda como referencia histórica. Un reintento fallido con las mismas cuentas puede conservar la ficha vigente. Puedes registrar en Cartera una operación ya ejecutada.
+
+El motor busca préstamos, fondos de clientes, ingresos financieros y partidas de conciliación. El umbral inicial de materialidad es el **10 % de los ingresos de doce meses**. Es una cautela configurable y aún no está calibrada. Si se detecta actividad material, DEEP conserva el diagnóstico sin techo, valor sin crecimiento ni permiso de entrada. Cuando está disponible, muestra la conciliación del emisor. El flujo ajustado del emisor puede incluir financiación.
+
+### Procedencia de cada cifra
+
+En la pestaña DEEP de la Vista 360°, «Procedencia de cada cifra por pregunta» separa las señales calculadas por Python (valor, fecha, unidad y fórmula), las citas de documentos (presentación, apartado, fecha, encabezado, contexto y enlace) y las preguntas pendientes. En Escenarios verás qué supuesto mueve más el techo, qué dato lo contrastaría, el efecto de partidas faltantes o prorrateadas, la revisión de plausibilidad (cifra propuesta, cifra vigente y motivo) y, en un desplegable, «Lo que descuenta el precio». Un extraordinario solo ajusta el margen de partida si la cita acredita su pago en caja en el periodo; si no, se muestra como sensibilidad con ajuste cero.
+
+Al continuar una tarea se reutilizan las respuestas válidas a peticiones idénticas. Si cambias de idioma, las instrucciones cambian y el asistente puede necesitar otra lectura. Una revisión forzada conserva la ficha terminada mientras se prepara la nueva. Si falta el ejecutable, la solicitud queda pendiente.
 
 ---
 
@@ -26,7 +48,7 @@ Si desactivas la IA en **Ajustes**, ninguna etapa genera peticiones para el asis
 
 - **FAST, Cartera, Watchlist, Asistente de dinero nuevo, Calendario, Noticias y Actualización general** funcionan exactamente igual, porque no usan IA.
 - **Macro y Análisis técnico** calculan todos sus indicadores, niveles de alerta, reparto y tramos normalmente; solo omiten el bloque de lectura narrativa escrita por IA (mostrando un aviso claro).
-- **DEEP en modo mecánico:** calcula todas las señales numéricas, alertas críticas y fortalezas, y —cuando hay datos financieros suficientes— construye los tres escenarios a partir de **tasas base históricas de empresas comparables** (percentiles 25, 50 y 75) junto con el margen de caja actual y las probabilidades dinámicas.
+- **DEEP en modo mecánico:** calcula todas las señales numéricas, alertas críticas y fortalezas, y —cuando hay datos financieros suficientes— usa los percentiles P25, P50 y P75 del modelo calibrado de crecimiento y margen `FCF − SBC`. Si faltan esas estimaciones, intenta usar tasas base históricas. Python calcula las probabilidades y el DCF. El contraste completo de las tres vías requiere el análisis documental.
 
 ### Cómo leer la insignia «Mecánico · fiabilidad baja»
 Un análisis mecánico sirve para tener un orden de magnitud rápido del techo de valoración y la rentabilidad esperada, pero lleva siempre la insignia **«Mecánico · fiabilidad baja»** porque **no ve**:

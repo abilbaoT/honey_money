@@ -6,6 +6,8 @@ import pytest
 
 # Per-company caches go to a temporary folder, never into data/.
 os.environ.setdefault("FEDERALES_CACHE_DIR", tempfile.mkdtemp(prefix="federales_cache_"))
+# Starlette's TestClient addresses the app as http://testserver.
+os.environ.setdefault("HONEY_MONEY_ALLOWED_HOSTS", "testserver")
 
 DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 LOCAL_SNAPSHOTS = [
@@ -40,6 +42,26 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "local_data" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(autouse=True)
+def _never_the_real_database(monkeypatch, tmp_path_factory):
+    """No test may open data/federales.db through the app's paths: a test that runs the real
+    pipeline (FAST import, state sync) gets an empty database of its own instead."""
+    from src import db, strategy_registry
+    from src.ui import jobs
+
+    real = (DATA_DIR / "federales.db").resolve()
+    original = db.db_path
+    stand_in = tmp_path_factory.mktemp("no_real_db") / "federales.db"
+
+    def guarded():
+        path = original()
+        return stand_in if path.resolve() == real else path
+
+    for module in (db, jobs, strategy_registry):
+        monkeypatch.setattr(module, "db_path", guarded)
+    yield
 
 
 @pytest.fixture(autouse=True)
