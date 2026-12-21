@@ -36,10 +36,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="light dark" />
   <title>{{ page_title }} · Honey Money</title>
-  <link rel="icon" type="image/png" href="/static/logo.png" />
+  <link rel="icon" type="image/png" href="/static/logo.png?v=4" />
   <link rel="stylesheet" href="/static/vendor/tabler.min.css" />
   <link rel="stylesheet" href="/static/vendor/tabulator_bootstrap5.min.css" />
-  <link rel="stylesheet" href="/static/app.css?v=17" />
+  <link rel="stylesheet" href="/static/app.css?v=18" />
   <script>
     (function() {
       var saved = localStorage.getItem("federales-bs-theme");
@@ -60,7 +60,7 @@
         </button>
         <h1 class="navbar-brand navbar-brand-autodark py-2 px-2">
           <a href="/" class="hm-brand-lockup">
-            <img src="/static/logo.png" width="56" height="56" alt="" class="hm-brand-logo" decoding="async" />
+            <img src="/static/logo.png?v=4" width="56" height="56" alt="" class="hm-brand-logo" decoding="async" />
             <div>
               <div class="hm-brand-name">Honey Money</div>
               <div class="hm-brand-tag">{{ t('app.tagline') }}</div>
@@ -372,7 +372,7 @@
               ov.className = "hm-closed-overlay";
               ov.innerHTML =
                 '<div class="card p-4" style="max-width:420px;">' +
-                '<img src="/static/logo.png" width="64" height="64" alt="Honey Money" class="hm-brand-logo mx-auto mb-3" style="width:64px;height:64px;border-radius:16px;" />' +
+                '<img src="/static/logo.png?v=4" width="76" height="76" alt="Honey Money" class="hm-brand-logo mx-auto mb-3" style="width:76px;height:76px;" />' +
                 '<h3 class="mb-2" style="font-family:Georgia,serif;">' + (isEn ? 'Honey Money closed' : 'Honey Money cerrado') + '</h3>' +
                 '<p class="text-secondary small mb-0">' + (isEn ? 'The local server stopped cleanly. You can close this tab now.' : 'El proceso local se ha detenido correctamente. Ya puedes cerrar esta pestaña.') + '</p>' +
                 '</div>';

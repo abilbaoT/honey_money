@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/logo.png" width="96" height="96" alt="Honey Money" />
+  <img src="docs/images/logo-full.png" width="160" height="160" alt="Honey Money" />
 </p>
 
 <h1 align="center">Honey Money</h1>
